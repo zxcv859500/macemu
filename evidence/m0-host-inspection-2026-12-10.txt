@@ -1,0 +1,45 @@
+M0 host inspection evidence
+Assessment date: 2026-12-10 (Asia/Seoul)
+Environment: selected Codex Cloud Linux environment; no environment identifier or credentials included.
+
+Shell observations (commands and output retained):
+$ uname -m
+x86_64
+$ uname -s
+Linux
+$ df -B1 /workspace/zxcv859500/macemu
+Filesystem       1B-blocks    Used   Available Use% Mounted on
+overlay        33770192896 4370432 32031059968   1% /
+$ cat /sys/fs/cgroup/cpu.max
+400000 100000
+$ cat /sys/fs/cgroup/memory.max
+17179869184
+$ command -v qemu-system-aarch64
+(no output)
+$ command -v rustc
+(no output)
+$ command -v cargo
+(no output)
+$ command -v go
+/usr/bin/go
+$ command -v gcc
+/usr/bin/gcc
+$ command -v docker
+/usr/local/bin/docker
+
+Device observations:
+/dev/kvm: absent
+/dev/dri: absent
+/dev/udmabuf: absent
+
+Cloud environment status observation (structured fields, 2026-12-10):
+connectivity: connected
+observed_phase: running
+observations_current: true
+network_policy.mode: restricted
+network_policy.state: enforced
+network_policy.presets: package_managers
+effective_allowed_hosts include github.com and codeload.github.com; no image-source host was tested.
+portals: []
+
+Scope: these observations describe host resources and tool availability only. They are not emulator-build, guest-boot, macOS-execution, or storage-sufficiency evidence.
