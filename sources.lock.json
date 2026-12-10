@@ -1566,5 +1566,53 @@
     },
     "qualification_boundary": "Process-level QMP integration only. Blank pflash files and -S ensure no guest instructions are executed. Does not prove supervisor ownership, macOS boot, or M2 acceptance.",
     "private_log": "../macemu-private/evidence/mv006-qmp-qemu-integration-2026-12-10-05.log"
+  },
+  "m0_sparse_filesystem_probe": {
+    "run_id": "m0-sparse-filesystem-probe-2026-12-10-01",
+    "evidence": "reproduced",
+    "filesystem": "selected Cloud overlay filesystem",
+    "procedure": {
+      "logical_file_bytes": 34359738368,
+      "truncate_allocation_bytes": 0,
+      "writes": [
+        {
+          "offset_bytes": 0,
+          "length_bytes": 4096
+        },
+        {
+          "offset_bytes": 17179869184,
+          "length_bytes": 4096
+        },
+        {
+          "offset_bytes": 34359734272,
+          "length_bytes": 4096
+        }
+      ],
+      "allocation_safety_limit_bytes": 67108864
+    },
+    "result": {
+      "allocated_bytes_after_writes": 12288,
+      "free_bytes_before": 17045626880,
+      "free_bytes_after_cleanup": 17045626880,
+      "temporary_file_removed": true
+    },
+    "restore_source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "files_sha256": {
+        "crates/reims-restore/src/pipeline.rs": "2e7b5c9ccfb535a4bd82669c07432aa1695de063e9eda1937ee6387d6bb7a031",
+        "crates/reims-restore/src/download.rs": "c24e8e49d5e50e23ad700dfbe3be16c4fe56f16d6888a6fe9bf37f1d9166a6b9",
+        "crates/reims-restore/src/sys/unix.rs": "a3cde455c12d1a050352372d723d67b92c23c40950bbcd999424de646f501b64",
+        "crates/reims-restore/src/aux_storage.rs": "8ddbbd13e057f20250c9759813ef79aa9532879724db781b600338b84c1d25bc"
+      },
+      "download_preflight_margin_bytes": 67108864,
+      "restore_preflight_formula": "system_allocated_bytes + copied_image_bytes + 2 GiB SLACK + 2 * 32 MiB AUX_SIZE",
+      "restore_fixed_overhead_after_ipsw_bytes": 2214592512,
+      "ipsw_content_length_bytes": 14790601661,
+      "combined_lower_bound_before_system_and_images_bytes": 17005194173,
+      "remaining_for_system_and_images_bytes": 40432707
+    },
+    "qualification_boundary": "The probe reproduces sparse-file behavior only. It does not reproduce the actual IPSW body or digest, target system/image allocation, TSS/key-service flow, restore, bootstrap, or macOS boot. No IPSW content was downloaded; no M0 gate is accepted.",
+    "private_log": "../macemu-private/evidence/m0-sparse-filesystem-probe-2026-12-10-01.log"
   }
 }
