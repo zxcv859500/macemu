@@ -1329,7 +1329,7 @@
       "cpuset_cpus_effective": "0-4",
       "memory_limit_bytes": 17179869184,
       "overlay_total_bytes": 33770192896,
-      "overlay_available_bytes": 21153271808,
+      "overlay_available_bytes": 21153099776,
       "devices": {
         "/dev/kvm": false,
         "/dev/dri": false,
@@ -1337,5 +1337,129 @@
       }
     },
     "private_log": "../macemu-private/evidence/m0-environment-and-bootstrap-inspection-2026-12-10-02.log"
+  },
+  "cpu_vulkan_probe": {
+    "run_id": "m0-lavapipe-probe-2026-12-10-01",
+    "evidence": "reproduced",
+    "purpose": "enumerate a CPU-only Vulkan device without a host GPU device",
+    "container": {
+      "image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "platform": "linux/amd64",
+      "docker_server": "29.9.2",
+      "rootless": true,
+      "privileged": false,
+      "device_mappings": [],
+      "dev_dri_present": false
+    },
+    "packages": {
+      "mesa-vulkan-drivers": "22.3.6-1+deb12u2",
+      "vulkan-tools": "1.3.239.0+dfsg1-1",
+      "libvulkan1": "1.3.239.0-1"
+    },
+    "command": "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json vulkaninfo --summary",
+    "result": {
+      "exit_code": 0,
+      "instance_version": "1.3.239",
+      "device_type": "PHYSICAL_DEVICE_TYPE_CPU",
+      "device_name": "llvmpipe (LLVM 15.0.6, 256 bits)",
+      "driver": "Mesa 22.3.6 (LLVM 15.0.6)",
+      "device_api_version": "1.3.230",
+      "surface_information_skipped": true
+    },
+    "initial_attempt": {
+      "result": "apt sandbox failed before Vulkan probe",
+      "reason": "rootless container with --cap-drop=ALL could not perform setgroups for the _apt sandbox",
+      "corrected_by": "use APT::Sandbox::User=root in the ephemeral container"
+    },
+    "qualification_boundary": "Vulkan device enumeration only; no reims-vgpu, rendering, guest memory sharing, /dev/udmabuf, QEMU, macOS boot, or Setup Assistant was tested.",
+    "private_log": "../macemu-private/evidence/m0-lavapipe-probe-2026-12-10-01.log"
+  },
+  "cpu_vulkan_host_pointer_import_probe": {
+    "run_id": "m0-lavapipe-probe-2026-12-10-01-host-pointer-import",
+    "evidence": "reproduced",
+    "purpose": "verify the VK_EXT_external_memory_host host-allocation import and buffer fill/readback primitive on CPU-only lavapipe",
+    "container": {
+      "image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "platform": "linux/amd64",
+      "docker_server": "29.9.2",
+      "rootless": true,
+      "privileged": false,
+      "device_mappings": [],
+      "dev_dri_present": false
+    },
+    "packages": {
+      "gcc": "4:12.2.0-3",
+      "libc6-dev": "2.36-9+deb12u15",
+      "libvulkan-dev": "1.3.239.0-1",
+      "libvulkan1": "1.3.239.0-1",
+      "mesa-vulkan-drivers": "22.3.6-1+deb12u2"
+    },
+    "source_sha256": "3bb865828916976cebe6346e39ef5432537ad94bcb0a9783b72bee229625add9",
+    "source": "../macemu-private/evidence/lavapipe-host-pointer-probe.c",
+    "compile_command": "cc -O2 -Wall -Wextra -Werror /tmp/probe.c -lvulkan -o /tmp/probe",
+    "run_command": "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json /tmp/probe",
+    "result": {
+      "exit_code": 0,
+      "device_type": "PHYSICAL_DEVICE_TYPE_CPU",
+      "device_name": "llvmpipe (LLVM 15.0.6, 256 bits)",
+      "device_api_version": "1.3.230",
+      "host_import": "passed",
+      "min_imported_host_pointer_alignment": 4096,
+      "host_coherent_memory": true,
+      "buffer_fill_readback": "0xa17e539c"
+    },
+    "qualification_boundary": "Standalone Vulkan host-allocation import and buffer fill/readback only; no reims-vgpu, QEMU, guest-memory sharing, rendering, /dev/udmabuf copy path, macOS boot, or Setup Assistant was tested.",
+    "private_log": "../macemu-private/evidence/m0-lavapipe-probe-2026-12-10-01.log"
+  },
+  "cpu_vulkan_memfd_host_pointer_import_probe": {
+    "run_id": "m0-lavapipe-probe-2026-12-10-01-memfd-host-pointer-import",
+    "evidence": "reproduced",
+    "purpose": "test VK_EXT_external_memory_host import/fill/readback on a MAP_SHARED memfd mapping like Linux guest RAM backing",
+    "container": {
+      "image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "platform": "linux/amd64",
+      "docker_server": "29.9.2",
+      "rootless": true,
+      "privileged": false,
+      "device_mappings": [],
+      "dev_dri_present": false
+    },
+    "packages": {
+      "gcc": "4:12.2.0-3",
+      "libc6-dev": "2.36-9+deb12u15",
+      "libvulkan-dev": "1.3.239.0-1",
+      "libvulkan1": "1.3.239.0-1",
+      "mesa-vulkan-drivers": "22.3.6-1+deb12u2"
+    },
+    "source_sha256": "7fd9c4ad1fac05f653ba34d8e32e5026c540d543c4626713dc569c17aaa0713d",
+    "source": "../macemu-private/evidence/lavapipe-memfd-pointer-probe.c",
+    "memory_backing": "memfd_create + ftruncate + MAP_SHARED mmap",
+    "compile_command": "cc -O2 -Wall -Wextra -Werror /tmp/probe.c -lvulkan -o /tmp/probe",
+    "run_command": "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json /tmp/probe",
+    "result": {
+      "exit_code": 0,
+      "device_type": "PHYSICAL_DEVICE_TYPE_CPU",
+      "device_name": "llvmpipe (LLVM 15.0.6, 256 bits)",
+      "device_api_version": "1.3.230",
+      "host_import": "passed",
+      "min_imported_host_pointer_alignment": 4096,
+      "host_coherent_memory": true,
+      "buffer_fill_readback": "0xa17e539c"
+    },
+    "qualification_boundary": "Generic memfd-backed host-pointer import and Vulkan buffer fill/readback only; not a QEMU region or reims-vgpu import. No device-less guest rendering, /dev/udmabuf behavior, guest boot, or Setup Assistant was tested.",
+    "private_log": "../macemu-private/evidence/m0-lavapipe-probe-2026-12-10-01.log"
+  },
+  "reims_vgpu_crate_test_attempt": {
+    "run_id": "m0-lavapipe-probe-2026-12-10-01-upstream-test",
+    "repository": "steelbrain/reims-vgpu",
+    "commit": "a096219de829868f33d649270a6c69d62907efa1",
+    "container": "rust:1.99.1-bookworm@sha256:4715c3ad743951a3cea90e8b432f2a17e0ef5f3f3c3abf75108879e783b396f0",
+    "toolchain": "nightly-2026-11-03 (1.101.0-nightly)",
+    "command": "cargo test --locked -p reims-vgpu-vulkan buffers_on_vulkan -- --nocapture",
+    "result": "not_executed",
+    "exit_code": 101,
+    "reason": "Cargo required a Cargo.lock update while --locked prohibited it; the command stopped before compilation and the test body.",
+    "source_mount_read_only": true,
+    "private_log": "../macemu-private/evidence/m0-lavapipe-probe-2026-12-10-01.log"
   }
 }
