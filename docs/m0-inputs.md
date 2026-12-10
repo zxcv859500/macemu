@@ -14,7 +14,7 @@ M0 must resolve pinned sources, a matched image tuple, authentication and SSH pr
 |---|---|---|---|
 | Host architecture | Linux `x86_64`; the intended ARM64 guest would require TCG | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Recorded |
 | CPU and memory | Cgroup quota `400000 / 100000` (4 CPUs); `memory.max` is 17,179,869,184 bytes (16 GiB) | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Recorded |
-| Workspace storage | Overlay reports 33,770,192,896 bytes total and 32,031,059,968 bytes available (about 29.82 GiB free) | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Insufficient evidence for image capacity |
+| Workspace storage | Overlay reports 33,770,192,896 bytes total and 32,031,059,968 bytes available (about 29.83 GiB free) | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Insufficient evidence for image capacity |
 | Acceleration and graphics | `/dev/kvm`, `/dev/dri`, and `/dev/udmabuf` are absent | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | P0/V1 must use the software/headless path |
 | Build tools | QEMU, `rustc`, and `cargo` are absent; Go, GCC, and Docker are present | `reproduced` (host inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Not a build result |
 | Network and portals | Cloud network policy is restricted; GitHub API access worked. No inbound portals were reported. The image/artifact source path has not been checked. | `reproduced` (environment inspection; [retained evidence](../evidence/m0-host-inspection-2026-12-10.txt)) | Source access unresolved |
@@ -55,7 +55,7 @@ upper-bound image storage
 + retained free-space margin
 ```
 
-Until each component has a defensible bound, do not download an image, start a build that competes with a VM for the shared memory budget, or call the available 29.82 GiB sufficient. Full disk copies remain the conservative assumption until a copy/overlay strategy is qualified for the selected backend.
+Until each component has a defensible bound, do not download an image, start a build that competes with a VM for the shared memory budget, or call the available 29.83 GiB sufficient. Full disk copies remain the conservative assumption until a copy/overlay strategy is qualified for the selected backend.
 
 ## Required next evidence
 
