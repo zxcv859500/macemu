@@ -18,6 +18,7 @@
 - [ ] **MV-001 · Resources, sources, image supply, permissions, digests, bootstrap** · `진행 중`
   - Completion evidence: M0 checklist, storage estimate, and a supply route that does not require a user-operated Mac.
   - This initial record confirms two candidate source commits and current host limits. It does not resolve the required image tuple or close M0.
+  - Initial M0 report merged in [PR #1](https://github.com/zxcv859500/macemu/pull/1), merge commit `eebdf32b570066bd69ea6f5a6b4ba208f399dc0e` (2026-12-10). M0 remains blocked.
 - [ ] **MV-002 · Pinned QEMU/Ambrosia Linux build** · `대기`
   - Depends on source and resource findings from MV-001. Must record the selected features, no-GPU machine path, and successful Linux build separately from guest boot.
 - [ ] **MV-003 · Image importer, aux normalization, tuple manifest** · `대기`
