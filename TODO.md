@@ -30,8 +30,9 @@
   - Depends on MV-002 and MV-003. Requires serial logs, authenticated SSH, OS build/architecture, and guest file-I/O evidence.
 - [ ] **MV-005 · Guest bootstrap, toolchain, native smoke** · `외부 환경 필요`
   - Depends on MV-004. Requires the fixed native smoke binary, assertions, and guest results.
-- [ ] **MV-006 · Supervisor, QMP, deadlines, cancellation, storage recovery** · `대기`
+- [ ] **MV-006 · Supervisor, QMP, deadlines, cancellation, storage recovery** · `진행 중`
   - Depends on MV-004. Requires lifecycle, failure, clean-shutdown, and forced-shutdown tests.
+  - Partial preparation only: the standard-library QMP client passes protocol unit tests and an optional integration with the pinned QEMU process (`query-status=prelaunch`, QMP `quit`, exit 0). The probe holds QEMU before guest instructions and uses blank pflash files. No run-owned supervisor, lifecycle journal, phase deadlines, or guest shutdown is verified; acceptance remains blocked on M2.
 - [ ] **MV-007 · Job API, file transfer, artifacts, JSON results** · `대기`
   - Depends on MV-005 and MV-006. Requires correct success, failure, uncertainty, and collection behavior.
 - [ ] **MV-008 · V1 repeated validation and delivery documentation** · `대기`

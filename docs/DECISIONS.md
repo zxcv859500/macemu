@@ -64,3 +64,12 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** the source documents terminal-rendered guest display and keyboard/mouse/text input before Remote Login is enabled. The M1 build explicitly disabled `reims-vgpu`, initialized `vmapple` with `graphics=off`, and exposed no display controller in its QMP device graph. Separate rootless-container probes reproduced Mesa lavapipe enumeration and a primitive `VK_EXT_external_memory_host` import/fill/readback using aligned heap and `MAP_SHARED` memfd mappings without `/dev/dri`; they did not test the selected runtime, `reims-vgpu`, rendering, or QEMU guest memory.
 - **Affected contracts:** SPEC §§2, 6, 7, 9, 19–20; M0/M2.
 - **Open evidence:** a matching CPU-only QEMU/display configuration, `reims-vgpu` operation on lavapipe, guest memory-copy behavior without `/dev/udmabuf`, Setup Assistant interaction and account creation, Remote Login enablement, SSH server-key enrollment, and no-host-GPU qualification. The pinned source calls the runtime's host-pointer importer and has Linux dma-buf/copy fallbacks; its guest pages still use `/dev/udmabuf`, and its documented `pool_host_memory=1` configuration can fail on Linux without udmabuf. Neither source inspection nor a standalone Vulkan import of a generic memfd mapping is a boot or bootstrap result.
+
+## D-008 · Keep the initial QMP client narrow and dependency-free
+
+- **Date:** 2026-12-10
+- **Status:** protocol unit implemented; QEMU process exchange reproduced; supervisor integration pending
+- **Decision:** implement QMP greeting, capability handshake, request correlation, event delivery, errors, and context deadlines in a standard-library Go package before adding process supervision.
+- **Reason:** QMP is required to inspect backend status and control QEMU for a later boot experiment. A bounded event queue closes the transport on overflow so an unconsumed lifecycle event is never silently treated as absent. Unit tests can verify protocol handling without representing a Linux fake guest as M2 evidence.
+- **Affected contracts:** SPEC §§4, 8, 10, 14, 18–19; MV-006.
+- **Open evidence:** process ownership and lifetime across CLI exit, socket permissions/policy, journal/recovery, monotonic deadlines, event-driven lifecycle, supervisor/job cancellation, clean guest shutdown, forced termination, cleanup, and M2 dependency. The optional QEMU-process probe verifies QMP exchange and process exit only; it does not run guest instructions.

@@ -1461,5 +1461,108 @@
     "reason": "Cargo required a Cargo.lock update while --locked prohibited it; the command stopped before compilation and the test body.",
     "source_mount_read_only": true,
     "private_log": "../macemu-private/evidence/m0-lavapipe-probe-2026-12-10-01.log"
+  },
+  "mv006_qmp_transport_unit": {
+    "run_id": "mv-006-qmp-unit-2026-12-10-04",
+    "evidence": "reproduced",
+    "scope": "QMP JSON transport, handshake, request IDs, events, command errors, timeouts, cancellation during blocked writes, and connection close handling",
+    "module": "github.com/zxcv859500/macemu",
+    "go_mod_version": "1.26.5",
+    "toolchain": "go1.26.5 linux/amd64",
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "docker_server": "29.9.2",
+      "rootless": true,
+      "privileged": false,
+      "device_mappings": []
+    },
+    "source_sha256": {
+      "go.mod": "bc09463922d3ee086aa0d024745023b3046b7d51a3de1beab573b02c44df28be",
+      "internal/qmp/client.go": "6c957d92293432c434f4d9534e8442d7d96bfd0bb8b8bc2518a4aa50fd336374",
+      "internal/qmp/client_test.go": "e91ae9a71069784da03b8fb87951e74a1571e80123bdcd7bd13958781e1770dd"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal/qmp/client.go internal/qmp/client_test.go)\"",
+      "unit_tests": "go test -race ./internal/qmp",
+      "static_analysis": "go vet ./internal/qmp",
+      "test_binary": "CGO_ENABLED=0 go test -c -o mv006-qmp.test ./internal/qmp"
+    },
+    "result": {
+      "exit_code": 0,
+      "gofmt": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "static_test_binary": "passed"
+    },
+    "qualification_boundary": "Protocol unit tests use net.Pipe. The separate mv006_qmp_qemu_process_integration record covers QMP exchange with a pinned QEMU process held before guest instructions; neither record tests VM lifecycle supervision, a guest image, macOS boot, or M2 acceptance.",
+    "private_log": "../macemu-private/evidence/mv006-qmp-unit-2026-12-10-04.log"
+  },
+  "mv006_qmp_qemu_process_integration": {
+    "run_id": "mv-006-qmp-qemu-process-2026-12-10-05",
+    "evidence": "reproduced",
+    "scope": "QMP client handshake and command exchange with one pinned QEMU vmapple process held before guest instructions",
+    "source_sha256": {
+      "go.mod": "bc09463922d3ee086aa0d024745023b3046b7d51a3de1beab573b02c44df28be",
+      "internal/qmp/client.go": "6c957d92293432c434f4d9534e8442d7d96bfd0bb8b8bc2518a4aa50fd336374",
+      "internal/qmp/client_test.go": "e91ae9a71069784da03b8fb87951e74a1571e80123bdcd7bd13958781e1770dd"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "firmware_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef"
+    },
+    "runtime_container": {
+      "image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "platform": "linux/amd64",
+      "rootless": true,
+      "privileged": false,
+      "device_mappings": [],
+      "installed_packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libgnutls30": "3.7.9-2+deb12u7",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1",
+        "libzstd1": "1.5.4+dfsg2-5+deb12u1"
+      }
+    },
+    "qemu_arguments": [
+      "-machine vmapple,uuid=1,graphics=off",
+      "-accel tcg",
+      "-m 1G",
+      "-smp 1",
+      "-bios <pinned Ambrosia firmware>",
+      "-drive <blank 1 MiB aux pflash>",
+      "-drive <blank 1 MiB root pflash>",
+      "-display none",
+      "-serial none",
+      "-monitor none",
+      "-S",
+      "-qmp unix:<temporary socket>,server=on,wait=off",
+      "-L <pinned QEMU pc-bios directory>"
+    ],
+    "test_command": "/tests/mv006-qmp.test -test.run TestPinnedQMPProcess -test.v",
+    "result": {
+      "exit_code": 0,
+      "qmp_handshake": "passed",
+      "query_status": {
+        "status": "prelaunch",
+        "running": false
+      },
+      "quit_reply": "received",
+      "qemu_exit_code": 0,
+      "guest_instructions_executed": false,
+      "guest_boot_attempted": false,
+      "macos_booted": false
+    },
+    "qualification_boundary": "Process-level QMP integration only. Blank pflash files and -S ensure no guest instructions are executed. Does not prove supervisor ownership, macOS boot, or M2 acceptance.",
+    "private_log": "../macemu-private/evidence/mv006-qmp-qemu-integration-2026-12-10-05.log"
   }
 }
