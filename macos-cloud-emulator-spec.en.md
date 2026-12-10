@@ -4,7 +4,7 @@
 
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
-- Status: pre-implementation design informed by public source inspection and Cloud resource inspection.
+- Status: implementation in progress; M1 backend build accepted, M0 inputs and M2 guest boot still blocked.
 - Runtime status: **macOS boot, SSH, native compilation, and GUI execution have not been reproduced in this Cloud environment.**
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
@@ -76,7 +76,9 @@ P0 and V1 are implementation targets. V2 is a research stage intended to broaden
 | Linux ARM macOS experiment | TCG boot, SSH, and GPU-assisted desktop results were published for x86_64 Linux [S3] | `reported` |
 | QEMU fork | The inspected revision permits TCG for `vmapple` [S4] | `source-inspected` |
 | Orchard | Source and a workflow exist for obtaining a public VM image and running it on Linux [S5, S6] | `source-inspected` |
-| Boot in this Cloud | No boot has been attempted | Unverified |
+| Ambrosia 14.6.1 support | The pinned README reports macOS 14.6.1 (23G93) booting under TCG, checked through `csrutil status` over SSH [S2] | `reported` |
+| IPSW restore route | `reims-restore` documents disk, aux, machine identity, and Ambrosia configuration generation from an IPSW on Linux without running a VM; its pinned 0.1.0 release utility built in this Cloud environment [S15, S16, sources.lock.json] | `source-inspected` for the route; `reproduced` for the utility build only |
+| Boot in this Cloud | QEMU initialized `vmapple` under TCG and stopped at QMP `prelaunch`; no macOS guest instruction ran [the implementation record](docs/PROGRESS.md) | `reproduced` for machine initialization only |
 | Orchard image with Ambrosia | Image normalization and exact boot compatibility require confirmation | Unverified |
 | CPU-only GUI in this Cloud | No working reproduction exists in this task | Unverified |
 
@@ -94,7 +96,7 @@ External boot times, frame counts, and success rates MUST NOT be presented as pe
 | Control | QMP Unix socket, serial log, SSH | Runtime protocol version |
 | Image | Installed macOS disk, matching aux/NVRAM, matching ECID | Provenance, digests, OS build, normalization rules |
 
-These commits are inspected candidates, not a combination already approved by a local build or boot. M1 and M2 determine adoption. Build-time graphics dependencies and runtime GPU requirements MUST be distinguished. Unnecessary graphics components SHOULD be excluded from the headless build.
+These commits have been built together as an M1 candidate bundle, and its paused machine initialization was reproduced. The guest combination has not been booted locally. M2 determines guest qualification and adoption. Build-time graphics dependencies and runtime GPU requirements MUST be distinguished. Unnecessary graphics components SHOULD be excluded from the headless build.
 
 QEMU and Ambrosia MUST be managed as one backend bundle. The implementation MUST NOT automatically replace them with a default branch's latest revision. Source archives, submodules, Rust toolchain, Cargo dependencies, and local patches MUST also be pinned.
 
@@ -102,7 +104,8 @@ QEMU and Ambrosia MUST be managed as one backend bundle. The implementation MUST
 
 - The proposed V1 target is **macOS 14.6.1, ARM64**. External Ambrosia boot reports motivate this choice; obtaining a compatible image remains a prerequisite.
 - The exact OS build and image digest have not been selected. M0 MUST resolve them.
-- Ambrosia reports booting macOS 13.6. Separately, Orchard documents a public `cirruslabs/macos-ventura-base` image acquisition route. The currently obtainable image's exact version, build, digest, availability, and compatibility have **not** been established. These two observations MUST NOT be conflated.
+- The pinned Ambrosia README reports macOS 14.6.1 (23G93) under TCG, with `csrutil status` checked over SSH [S2]. This is an external report, not local boot evidence. Ambrosia also reports macOS 13.6, and Orchard documents a public `cirruslabs/macos-ventura-base` acquisition route. The Orchard image's currently obtainable build, digest, availability, and Ambrosia compatibility have **not** been established. These observations MUST NOT be conflated.
+- `reims-restore` documents generating the root disk, aux storage, and ECID from an Apple IPSW on Linux through file I/O and HTTPS [S15, S16]. It is a candidate no-Mac supply route, not a selected or authorized image tuple. The applicable Apple usage terms, Apple endpoint access, target IPSW digest, and storage peak remain unresolved.
 - A Ventura image MAY be evaluated as a diagnostic candidate after M0 resolves its actual metadata. A successful 13.x boot MUST NOT be recorded as 14.6.1 support.
 - An application requiring another minimum macOS version needs a separately registered and qualified image/backend combination.
 - ARM64 guest execution does not imply emulation of a particular physical M2, M3, M4, or later Mac.
@@ -162,7 +165,7 @@ The following values were inspected in the selected Cloud instance on 2026-12-10
 | Architecture | x86_64 | ARM guest runs through TCG |
 | Cgroup CPU quota | `400000 / 100000` = 4 CPUs | Use effective quota rather than total host CPU count |
 | Cgroup memory limit | 17,179,869,184 bytes = 16 GiB | Shared limit for guest, QEMU, builders, and other processes |
-| Workspace free space | Approximately 29.8 GiB | Image preparation requires a storage estimate |
+| Workspace free space | Approximately 20.43 GiB after M1 build artifacts; overlay total approximately 31.45 GiB | The conservative restore candidate estimate exceeds this filesystem; see [M0 inputs](docs/m0-inputs.md) |
 | `/dev/kvm` | Absent | Use TCG |
 | `/dev/dri`, `/dev/nvidia0` | Absent | No hardware graphics backend is available |
 | `/dev/udmabuf` | Absent | A graphics path requiring it cannot be used unchanged |
@@ -207,19 +210,24 @@ Required free space = upper bound for newly stored base image data
 - Firmware and pflash paths can read raw disks directly. Do not assume qcow2 can replace every disk path.
 - Unknown size bounds MUST produce `RESOURCE_ESTIMATE_REQUIRED`; do not substitute an optimistic estimate.
 - A workspace in the 100 GiB class is an initial operational recommendation, not a measured minimum.
-- The observed approximately 30 GiB of free space MUST NOT be declared sufficient without resolving the image and copy strategy.
+- The observed approximately 20.43 GiB of free space after M1 MUST NOT be declared sufficient without resolving the image, restore, and copy strategy. The current `reims-restore` candidate's conservative IPSW-plus-disk estimate is about 45.77 GiB before margins.
 - Monitor space during downloads, cloning, and jobs, and terminate safely before exhausting the filesystem.
 
 ## 6. Image supply and integrity contract
 
 ### 6.1 Installed-image prerequisite
 
-The initial backend boots an installed macOS system. Supplying an IPSW or recovery image alone does not provide an automatic installation path. The input MUST contain a bootable root disk, its corresponding aux/NVRAM state, and the matching ECID.
+The initial backend boots an installed macOS system. An IPSW or recovery image alone is not a bootable VM input; an installation/restore pipeline must produce the root disk, corresponding aux/NVRAM state, matching ECID, and any required firmware configuration. The input MUST contain a bootable tuple.
 
-Permitted source categories are:
+Candidate source categories, subject to source and use-condition verification, are:
 
 1. A public preinstalled VM artifact whose provenance and usage conditions have been evaluated.
 2. An artifact repository containing a VM bundle the user is authorized to use.
+3. An Apple IPSW with a validated restore tool that runs without requiring the user to operate a separate Mac and that can complete the required first-boot and bootstrap steps under the no-GPU/no-KVM profile. `reims-restore` 0.1.0 is a source-inspected candidate whose Linux release build was reproduced; no IPSW has been restored.
+
+The inspected `reims-restore` flow first boots the guest to create its Data volume, resets, runs `finish-eacs`, and then proceeds to Setup Assistant [S16]. No headless account or Remote Login provisioning path was found in the inspected utility. This route does not meet the initial-image requirement until a no-Mac, no-GPU path completes Setup Assistant and configures the initial account and SSH state.
+
+Apple's official macOS Sonoma Software License Agreement says it is for use on Apple-branded systems. Sections 2A, 2B(iii), and 2J describe hardware and virtualization restrictions; Section 3 defines conditional leasing for permitted developer services [S18]. A public IPSW URL does not establish authorization. M0 MUST establish the Cloud host's applicable ownership/control or developer-service lease conditions, or another written Apple permission, before image restore or execution.
 
 A workflow that requires the user to install macOS on a separate Mac and copy the files fails the project's operating constraint and MUST be reported as `BOOTSTRAP_BLOCKED`. Reusing an externally prepared image does not mean this project has reimplemented the official macOS installation process or created macOS from scratch.
 
@@ -943,8 +951,9 @@ Implementation agents MUST work through these gates in dependency order. They MA
 | Item | Current status | Decision gate | If unresolved or failed |
 |---|---|---|---|
 | Compatible 14.6.1 image, exact build/digest | Unresolved | M0 | Block or explicitly revise target; another version is not equivalent |
-| Image usage conditions and continued availability | Unresolved | M0 | Do not import until the source and applicable conditions are established |
-| SSH and trustworthy host-key enrollment | Unverified | M0/M2 | Exclude a route requiring GUI or user-operated Mac preparation |
+| Image usage conditions and continued availability | Official macOS Sonoma terms source-inspected; applicability to this Cloud host/use unresolved | M0 | Do not restore or execute until host/use authorization is established |
+| Headless Setup Assistant and initial account | No path identified for the `reims-restore` candidate | M0 | Keep the candidate open; do not count the image route as complete |
+| SSH and trustworthy host-key enrollment | Unverified; the restore candidate ends at Setup Assistant before a known account/Remote Login state | M0/M2 | Exclude a route that requires user-operated Mac preparation or an unsupported GUI step |
 | QEMU fork's no-GPU build/runtime | Source-supported candidate | M1 | Isolate headless components or reassess backend |
 | Orchard image with Ambrosia | Unverified | M2 | Record incompatibility; obtain a qualified matching tuple |
 | Disk copy/reflink/overlay path | Unresolved | M0/M2 | Budget full copy; do not apply qcow2 arbitrarily |
@@ -1002,6 +1011,14 @@ The following sources informed the 2026-12-10 investigation. Mutable external pa
 - **[S12] Ambrosia Linux build:** [build guide](https://github.com/steelbrain/ambrosia/blob/db6aa658fef8f20097d6a24fe85536bfecfc15d8/docs/building.md), [Rust toolchain](https://github.com/steelbrain/ambrosia/blob/db6aa658fef8f20097d6a24fe85536bfecfc15d8/rust-toolchain.toml), [Makefile](https://github.com/steelbrain/ambrosia/blob/db6aa658fef8f20097d6a24fe85536bfecfc15d8/Makefile).
 - **[S13] Installed guest preparation requirements:** <https://github.com/steelbrain/ambrosia/blob/db6aa658fef8f20097d6a24fe85536bfecfc15d8/docs/how-to/install-a-guest.md\>
 - **[S14] Ambrosia TCG execution guide:** <https://github.com/steelbrain/ambrosia/blob/db6aa658fef8f20097d6a24fe85536bfecfc15d8/docs/how-to/run-under-tcg.md\>
+- **[S15] reims-vgpu Linux TCG and IPSW restore workflow:** <https://github.com/steelbrain/reims-vgpu/tree/a096219de829868f33d649270a6c69d62907efa1> and <https://github.com/steelbrain/reims-vgpu/blob/a096219de829868f33d649270a6c69d62907efa1/docs/qemu.md\>
+- **[S16] reims-restore output tuple, storage minimum, and restore process:** <https://github.com/steelbrain/reims-vgpu/blob/a096219de829868f33d649270a6c69d62907efa1/crates/reims-restore/docs/design.md\>
+- **[S17] Third-party macOS 14.6.1 IPSW URL/size metadata:** <https://github.com/Leviidev/Henge/blob/7b557301195f130f900b1b4cd105c9ecf0fbc109/ios/Henge/Installer.swift\>. This is source metadata, not an Apple response verified in this Cloud instance.
+- **[S18] Official macOS Sonoma Software License Agreement:** <https://www.apple.com/legal/sla/docs/macOSSonoma.pdf>. The PDF was downloaded and source-inspected; its digest and relevant provisions are recorded in [sources.lock.json](sources.lock.json). Applicability to the selected Cloud host remains unresolved.
 
-Only public source/document inspection and host resource inspection were performed while preparing this specification. No macOS image was downloaded; no emulator was built; no guest was booted; no application build/run or GUI test was performed.
+The original design research and the subsequent implementation status are distinguished in [implementation progress](docs/PROGRESS.md). The pinned Linux QEMU/Ambrosia builds and paused machine initialization were reproduced for M1. No macOS image was downloaded; no macOS guest was booted; no native application build/run or GUI test was performed.
+
+## Change history
+
+- **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 usage-condition evidence and candidate-route constraints are clarified. M0 remains blocked on host/use authorization, functional personalization, headless bootstrap, image digest and tuple, and storage.
 d

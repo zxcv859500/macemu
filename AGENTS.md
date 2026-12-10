@@ -1,24 +1,100 @@
-# 작업 목록 관리
+# Implementation agent instructions
 
-- 작업을 시작할 때 저장소 루트의 `TODO.md`를 읽고 관련 작업 ID와 현재 상태를 확인합니다.
-- 구현·검증 중 상태가 바뀌면 같은 작업에서 `TODO.md`도 갱신합니다.
-- 완료 표시는 해당 항목의 완료 기준을 확인한 뒤에만 합니다. 결과 문서, 커밋 또는 CI 근거를 남깁니다.
-- 미검증 항목과 필요한 외부 환경을 유지하고, 선택 항목을 확정된 요구사항으로 취급하지 않습니다.
-- 새 작업은 기존 ID를 재사용하지 않고 추가합니다. 비밀 키나 접속 토큰을 작업 기록에 넣지 않습니다.
-- RDP 비교나 성능·보안 변경은 추론 수준을 높여 사용자-visible 동작, 불변식,
-  위협 모델, 성능 영향, 회귀 위험을 별도로 검토하고 근거와 미검증 가정을 기록합니다.
-- 하나의 작업 단위마다 전용 브랜치·커밋·pull request를 만들고, 서로 다른 작업의
-  변경을 한 PR에 섞지 않습니다. PR 본문에는 검증 명령, 결과, 외부 검증 잔여 항목을 적습니다.
-- PR을 만든 뒤 변경 파일과 테스트 결과를 다시 리뷰하고, 완료 기준을 충족하지 못한
-  항목은 TODO에서 완료로 표시하지 않습니다.
+## Scope and source of truth
 
-# 작업 단위 PR 리뷰와 병합 절차
+These instructions guide implementation of the **macOS Emulation and Validation Environment for Codex Cloud** described in [macos-cloud-emulator-spec.en.md](macos-cloud-emulator-spec.en.md).
 
-- PR 하나에는 하나의 일관된 작업 단위만 담는다. 다음 작업 단위는 현재 PR이 병합된 뒤 시작한다.
-- 구현, quota-free 검증, 필요한 진행 문서와 근거 갱신을 마친 뒤 그 작업 단위의 PR을 만든다. Actions quota가 부족하면 로컬 Linux 또는 Docker runner를 사용하고, 로컬 결과를 GitHub status check로 표현하지 않는다. 로컬 Linux/Docker 결과는 해당 환경에서 확인 가능한 범위만 충족하며, macOS/Windows 네이티브 동작·권한·하드웨어·외부망을 대체하지 않는다.
-- PR 생성 후 독립적인 서브에이전트에게 실제 PR diff와 변경된 계약·테스트·문서를 리뷰하도록 요청한다. 코드 변경은 진입 경로, 데이터 흐름, 호환성, 오류·취소·복구, 플랫폼 경계를 확인하고, 기획·문서 변경은 목표·의존 순서·상태·사용자 안내와 근거가 맞는지 확인한다.
-- 각 리뷰 회차 결과는 PR 대화에 별도의 코멘트로 남긴다. 코멘트에는 리뷰한 head SHA, 범위, 발견 사항, 수정·재검증 결과 또는 발견 사항 없음/재리뷰 불필요 여부를 기록한다. PR 본문은 요약·검증·범위에 사용하고 리뷰 로그로 수정하지 않는다.
-- 리뷰에서 실행 가능한 수정 사항이 나오면 반영해 커밋·푸시하고 관련 검증을 다시 실행한 뒤, 같은 서브에이전트에게 수정된 diff와 앞선 발견 사항을 재리뷰하도록 요청한다. 수정·재리뷰를 반복해 남은 실행 가능한 발견 사항이 없다는 확인을 받는다. 첫 리뷰에서 발견 사항이 없으면 바로 다음 단계로 간다.
-- 리뷰를 마친 최신 head에 미해결 리뷰 스레드나 남은 수정 요청이 없는지 확인한다. 해당 PR에 적용되는 필수 검증은 성공해야 하며, 실패하거나 대기 중이면 병합하지 않는다. 플랫폼 제외·외부 선행조건은 해당 PR의 완료 범위 밖인 경우에만 예외로 허용하고, TODO의 완료 기준은 별도로 충족해야 한다. 필요한 검증 결과와 범위가 기록된 경우에만 확인한 최신 head SHA를 지정해 PR을 병합한다.
-- 독립 리뷰어의 실제 결과와 리뷰한 full head SHA가 PR 대화에 남아 있어야 한다. 리뷰 경로가 없거나 결과를 받지 못하면 독립 리뷰 완료로 표시하지 않고 병합하지 않는다.
-- 병합 뒤 GitHub에서 병합 상태와 merge commit SHA를 확인하고, 관련 진행 문서와 근거에 기록한다. 확인을 마친 뒤에만 다음 작업 단위를 시작한다.
+- Keep this file beside the specification when handing the project to another agent.
+- The specification defines product requirements, contracts, evidence levels, and acceptance criteria. This file defines how to work through them.
+- Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
+- This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
+- Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
+- Do not initialize Git, create branches, commit, push, open a PR, or merge merely because this file is named `AGENTS.md`. Use a repository workflow only when explicitly requested or required by an applicable workflow for the actual implementation workspace.
+- A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
+
+## Mission and non-negotiable constraints
+
+Build a Linux-hosted execution environment that boots **actual ARM macOS**, runs programs inside that guest, and returns reliable validation results.
+
+1. The user must not need to operate a separate physical Mac, Mac server, or macOS CI runner.
+2. P0 and V1 must not require host KVM, a GPU, `/dev/udmabuf`, a host kernel module, or a privileged container.
+3. Use the specification's QEMU TCG and Ambrosia path as the initial candidate. Missing KVM does not establish that software CPU emulation is impossible.
+4. Do not substitute mocked APIs, a Linux fake guest, cross-compilation on Linux, or external macOS CI for actual macOS guest execution evidence.
+5. A preinstalled image may be consumed through a verified supply route. Do not hide a preparation step that requires the user to acquire or operate a Mac.
+6. Implement headless boot and native validation first. GUI support is a separate research stage with its own acceptance evidence.
+7. Do not claim physical Apple hardware behavior, encoding performance, GUI support, or security equivalence from headless emulation results.
+
+The original specification records **no macOS boot reproduction in this Cloud environment**. Check the implementation evidence ledger for subsequent results; do not assume either success or permanent impossibility.
+
+## Start every implementation session
+
+1. Read the full specification on first entry. On resumption, read its change history, the active milestone, and the sections relevant to the intended changes.
+2. Locate the actual standalone workspace and inspect existing files and changes. Preserve work already present.
+3. Read `docs/PROGRESS.md` and `docs/DECISIONS.md` if they exist. Inspect relevant run manifests and failure logs before repeating an experiment.
+4. Identify the current `MV-###` work item, the next unmet gate, its prerequisites, and the smallest experiment or change that can advance it.
+5. Recheck environment-dependent facts: architecture, effective CPU quota/cpuset, memory limits, free storage, relevant device availability, and outbound access.
+6. Explain the immediate action and expected evidence briefly, then perform the authorized work.
+
+If the specification is missing, search for its filename in the supplied workspace or attachments. Do not replace it with assumptions about an unrelated application. Ask for the missing document only if it cannot be found.
+
+## Maintain durable implementation state
+
+When implementation begins, create these small records if absent:
+
+- `docs/PROGRESS.md`: work item, status, gate, evidence, blockers, and next action.
+- `docs/DECISIONS.md`: consequential choices, alternatives considered, rationale, affected contracts, and specification changes.
+- `sources.lock.json`: resolved source revisions, toolchains, dependencies, and local patch digests, using the schema established during implementation.
+- A private runtime/evidence directory outside distributable source artifacts for images, run state, credentials, and detailed logs.
+
+Use specification IDs `MV-001` through `MV-010`, gates `M0` through `M5`, and tests `T01` through `T27`. Add distinct IDs for new work; do not reuse unrelated application task IDs.
+
+For each work item, record:
+
+```text
+ID and scope
+Status: pending | in_progress | blocked | verification_pending | accepted
+Required gate and prerequisites
+Exact source/build/image/configuration identities
+Commands or procedures executed and their results
+Evidence paths and run IDs
+Remaining assumptions or blockers
+Next concrete action
+```
+
+Record failures and partial progress. A gate is accepted only when its required evidence exists. Keep documentation-only progress distinct from runtime acceptance.
+
+## Work in dependency order
+
+| Gate | Work | Required evidence before acceptance |
+|---|---|---|
+| M0 | Resolve sources, image supply, bootstrap, access, and resources | A digest-pinned candidate image tuple, workable preparation route, and storage/resource budget |
+| M1 | Build the pinned backend on Linux | QEMU TCG and matching machine/firmware builds; no GPU/KVM runtime requirement |
+| M2 | Boot actual macOS | Serial evidence, authenticated SSH, OS/build/architecture, and guest file I/O |
+| M3 | Establish native validation | Guest compiler/SDK identity, native compilation and execution, fixed readiness assertions, and correct failure propagation |
+| M4 | Complete the V1 runner | Applicable T01–T27 evidence, three independent clean runs, reliable collection, cancellation, cleanup, and reset |
+| M5 | Qualify GUI capabilities | Actual CPU-only guest desktop, frames, input, and scenario-specific API evidence |
+
+- Follow the detailed dependency graph in specification section 19. Independent work may proceed when its own prerequisites are satisfied.
+- Before M2, prioritize a narrow, reproducible boot experiment over a large product scaffold. Build only the host checks, image handling, and process controls needed to conduct that experiment safely and diagnose it.
+- Do not spend the entire effort implementing interfaces around an untested backend while calling boot feasibility complete.
+- Qualification mode may run an unqualified candidate to collect evidence. Ordinary V1 jobs require a qualified combination. Avoid a circular rule that demands a qualified image before its first qualification boot.
+- Keep GUI work separate from V1 acceptance. Do not quietly weaken the no-GPU condition or move execution to another host.
+
+## Handle blockers constructively
+
+- State the exact blocker and the evidence behind it: resource shortage, inaccessible artifact, unresolved image format, authentication failure, build failure, kernel panic, or missing capability.
+- Distinguish a limitation of the current environment or selected backend from a claim of technical impossibility.
+- Investigate plausible alternatives within the user's constraints. Change one meaningful variable at a time and retain the failing baseline and logs.
+- Do not repeat the same expensive experiment without a new hypothesis or changed input.
+- Continue independent authorized work while a dependent step is blocked. Do not invent evidence or mark the blocked gate complete.
+- Ask the user only for genuinely missing credentials, constraints, access, a consequential scope decision, or authorization not already provided. Prepare the concrete choice and explain why it is needed.
+- A source or target change must be recorded and requalified. Do not silently switch OS versions, image digests, firmware, or backend forks to make a test appear to pass.
+
+## Preserve evidence quality
+
+Use these evidence labels exactly:
+
+- `reported`: an external project published a result.
+- `source-inspected`: relevant source, configuration, or scripts were inspected.
+- `reproduced`: execution in this Cloud environment produced retained inputs, environment details, and logs.
+- `accepted`: the applicable acceptance gate in the specification passed.

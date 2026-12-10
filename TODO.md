@@ -1,13 +1,13 @@
 # macemu work plan
 
-`SPEC.md` is the authoritative product contract. Work item IDs below come from its standalone project breakdown and are not borrowed from another repository. A checked box means its stated completion evidence exists; source inspection alone is not boot or native-execution evidence.
+`macos-cloud-emulator-spec.en.md` is the authoritative product contract. Work item IDs below come from its standalone project breakdown and are not borrowed from another repository. A checked box means its stated completion evidence exists; source inspection alone is not boot or native-execution evidence.
 
 ## Current gates
 
 - [ ] **M0 — Inputs available** · `외부 환경 필요`
-  - **Blocker:** no authorized, compatible macOS 14.6.1 ARM64 image source and immutable digest have been established. The matched root/aux/ECID tuple, SSH setup and trusted host-key enrollment, image usage conditions, and bounded storage estimate are unresolved.
+  - **Blocker:** `reims-restore` is built and Ambrosia reports 14.6.1 TCG support, but the official Sonoma terms require an authorized Apple-branded host or applicable developer-service permission; the Cloud host/use basis is unknown. The IPSW URL responds, but TSS/key personalization is unverified. The documented restore also ends at Setup Assistant, with no headless account/Remote Login bootstrap found. No immutable IPSW digest or generated output tuple exists; Cloud storage is below the conservative estimate.
   - Current evidence and next steps: [M0 inputs and resources](docs/m0-inputs.md).
-- [ ] **M1 — Backend built on Linux** · `대기`
+- [x] **M1 — Backend built on Linux** · `accepted` — pinned QEMU/Ambrosia builds and a no-KVM/no-GPU `vmapple` initialization probe are recorded in [implementation progress](docs/PROGRESS.md). No guest was booted.
 - [ ] **M2 — Actual macOS boot** · `외부 환경 필요`
 - [ ] **M3 — Native validation available** · `외부 환경 필요`
 - [ ] **M4 — V1 accepted** · `대기`
@@ -17,10 +17,12 @@
 
 - [ ] **MV-001 · Resources, sources, image supply, permissions, digests, bootstrap** · `진행 중`
   - Completion evidence: M0 checklist, storage estimate, and a supply route that does not require a user-operated Mac.
-  - This initial record confirms two candidate source commits and current host limits. It does not resolve the required image tuple or close M0.
-  - Initial M0 report merged in [PR #1](https://github.com/zxcv859500/macemu/pull/1), merge commit `eebdf32b570066bd69ea6f5a6b4ba208f399dc0e` (2026-12-10). M0 remains blocked.
-- [ ] **MV-002 · Pinned QEMU/Ambrosia Linux build** · `대기`
-  - Depends on source and resource findings from MV-001. Must record the selected features, no-GPU machine path, and successful Linux build separately from guest boot.
+  - Exact QEMU/Ambrosia and `reims-restore` archive, dependency, toolchain, and build identities are recorded in [sources.lock.json](sources.lock.json). The official macOS Sonoma terms are source-inspected; applicable host/service authorization, functional TSS/key access, immutable IPSW digest, generated image tuple, headless Setup Assistant/account bootstrap, and storage bound remain unresolved.
+  - Initial M0 report merged in [PR #1](https://github.com/zxcv859500/macemu/pull/1), merge commit `eebdf32b570066bd69ea6f5a6b4ba208f399dc0e`; source and environment follow-up merged in [PR #2](https://github.com/zxcv859500/macemu/pull/2), merge commit `87c76efb8dc1d057e811c24f56b00d8dea665916` (2026-12-10). M0 remains blocked.
+- [x] **MV-002 · Pinned QEMU/Ambrosia Linux build** · `accepted`
+  - QEMU `11.1.50` and Ambrosia firmware built from the locked sources; binary and firmware hashes are recorded in [sources.lock.json](sources.lock.json).
+  - QEMU exposes TCG only; the pinned `vmapple` machine initialized with graphics disabled in an unprivileged container with no KVM/GPU devices. QMP reported `prelaunch`; guest instructions were not executed. See [implementation progress](docs/PROGRESS.md).
+  - M1 acceptance does not close M0, M2, or actual macOS execution.
 - [ ] **MV-003 · Image importer, aux normalization, tuple manifest** · `대기`
   - Depends on MV-001. Requires importer, immutability, and normalization-provenance evidence.
 - [ ] **MV-004 · Actual macOS P0 boot** · `외부 환경 필요`
