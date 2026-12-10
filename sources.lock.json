@@ -1211,7 +1211,25 @@
           "docs/qemu.md",
           "crates/reims-restore/docs/design.md",
           "crates/reims-restore/src/main.rs"
-        ]
+        ],
+        "headless_terminal_viewer": {
+          "evidence": "source-inspected",
+          "repository": "https://github.com/steelbrain/reims-vgpu",
+          "commit": "a096219de829868f33d649270a6c69d62907efa1",
+          "commands": [
+            "reims-ctl start NAME --headless",
+            "reims-ctl view NAME"
+          ],
+          "documented_capability": "Terminal-rendered guest display with keyboard, mouse, and pasted-text input, including setup before Remote Login is enabled.",
+          "source_paths": [
+            "README.md",
+            "crates/reims-ctl/src/cli.rs"
+          ],
+          "selected_backend_fit": "not_available_in_current_build",
+          "reason": "M1 QEMU was configured with --disable-reims-vgpu; the vmapple probe used graphics=off and QMP showed no display controller.",
+          "cpu_only_display_path_qualified": false,
+          "guest_setup_reproduced": false
+        }
       },
       "storage_estimate": {
         "evidence": "source-inspected and reproduced",
@@ -1294,5 +1312,30 @@
       "3": "Permitted developer-service lease has stated conditions including a 24-consecutive-hour minimum, end-user exclusive use/control of the Apple Software and Apple-branded hardware, acceptance of applicable terms, and advance notice to Apple Developer Relations."
     },
     "cloud_host_and_use_authorization": "unresolved"
+  },
+  "latest_m0_environment_recheck": {
+    "run_id": "m0-environment-and-bootstrap-inspection-2026-12-10-02",
+    "evidence": "reproduced",
+    "network": {
+      "connectivity": "connected",
+      "policy_mode": "unrestricted",
+      "policy_state": "enforced",
+      "observations_current": true,
+      "inbound_portals": []
+    },
+    "host": {
+      "architecture": "x86_64",
+      "cpu_quota_cores": 4,
+      "cpuset_cpus_effective": "0-4",
+      "memory_limit_bytes": 17179869184,
+      "overlay_total_bytes": 33770192896,
+      "overlay_available_bytes": 21153271808,
+      "devices": {
+        "/dev/kvm": false,
+        "/dev/dri": false,
+        "/dev/udmabuf": false
+      }
+    },
+    "private_log": "../macemu-private/evidence/m0-environment-and-bootstrap-inspection-2026-12-10-02.log"
   }
 }

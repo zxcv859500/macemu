@@ -55,3 +55,12 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** Apple's official macOS Sonoma Software License Agreement is titled “For use on Apple-branded Systems.” Sections 2A, 2B(iii), and 2J contain Apple-branded hardware restrictions; Section 3 describes a permitted developer-service lease subject to specific conditions. The Cloud physical host identity is unavailable, and no lease or separate written permission has been provided. This records the source requirements without determining whether the current deployment qualifies.
 - **Affected contracts:** SPEC §§3.3, 6, 19–20; R-001, R-005; M0/M2.
 - **Open evidence:** the Cloud host's physical hardware identity and the applicable ownership/control, Section 3 lease, or separate written authorization; user acceptance of applicable terms; storage and functional personalization route.
+
+## D-007 · Treat terminal Setup Assistant viewing as an unqualified bootstrap candidate
+
+- **Date:** 2026-12-10
+- **Status:** candidate only; current M0 blocker remains
+- **Decision:** record the pinned `reims-vgpu` repository's `reims-ctl start --headless` plus `reims-ctl view` flow as a possible interactive way to complete Setup Assistant, but do not treat it as available in the selected backend.
+- **Reason:** the source documents terminal-rendered guest display and keyboard/mouse/text input before Remote Login is enabled. The M1 build explicitly disabled `reims-vgpu`, initialized `vmapple` with `graphics=off`, and exposed no display controller in its QMP device graph. Whether a CPU-only display path can satisfy the no-host-GPU contract has not been investigated or reproduced.
+- **Affected contracts:** SPEC §§2, 6, 7, 9, 19–20; M0/M2.
+- **Open evidence:** a matching CPU-only QEMU/display configuration, Setup Assistant interaction and account creation, Remote Login enablement, SSH server-key enrollment, and no-host-GPU qualification. This source inspection is not a boot or bootstrap result.
