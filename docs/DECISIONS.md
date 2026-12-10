@@ -45,7 +45,7 @@ This file records consequential implementation choices. Each decision lists its 
 - **Decision:** investigate `steelbrain/reims-vgpu`'s `reims-restore` source as a possible no-Mac route for producing the target root disk, aux image, and ECID from an Apple IPSW on Linux.
 - **Reason:** the pinned Ambrosia README reports 14.6.1 (23G93) TCG support, while the restore design says it performs file I/O and HTTPS without running a VM or Apple's restore code. The 0.1.0 release utility built from its pinned archive and Cargo.lock. This confirms the tool build, not the image route's terms, use, restore, or boot.
 - **Affected contracts:** SPEC §§3.3, 6, 7, 19–20; R-001, R-002, R-005; M0/M2.
-- **Open evidence:** applicable Apple host/service authorization; functional TSS/key-service access; exact IPSW digest; resulting tuple and storage peak; headless completion of EACS/Setup Assistant and account/SSH bootstrap; actual TCG boot. The restore's documented output reaches Setup Assistant. HEAD requests to the legal PDF and IPSW return 200, but no IPSW body was downloaded. The current Cloud overlay has about 20.43 GiB free versus a conservative 45.77 GiB IPSW-plus-disk budget.
+- **Open evidence:** applicable Apple host/service authorization; functional TSS/key-service access; exact IPSW digest; resulting tuple and storage peak; headless completion of EACS/Setup Assistant and account/SSH bootstrap; actual TCG boot. The restore's documented output reaches Setup Assistant. HEAD requests to the legal PDF and IPSW return 200, but no IPSW body was downloaded. The latest Cloud overlay check has 15.88 GiB free versus a conservative 45.77 GiB IPSW-plus-disk budget.
 
 ## D-006 · Require an authorized Apple host/use route before image restore
 
