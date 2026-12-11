@@ -7,8 +7,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Keep this file beside the specification when handing the project to another agent.
 - The specification defines product requirements, contracts, evidence levels, and acceptance criteria. This file defines how to work through them.
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
-- This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
-- Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
+- Work directly in the user-selected MacEmu checkout, even when the Cloud shell starts in a different directory. Keep MacEmu source changes in this repository.
 - For this explicitly requested implementation, work in the selected MacEmu repository; complete each coherent work unit with relevant verification, then create a local commit and push it. Do not open a PR or merge unless the user requests it.
 - A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
 
