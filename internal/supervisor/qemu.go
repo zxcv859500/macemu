@@ -105,15 +105,20 @@ type Process struct {
 	eventMu       sync.Mutex
 	guestShutdown bool
 
-	stopMu  sync.Mutex
-	stopped bool
-	result  StopResult
+	stopMu        sync.Mutex
+	stopped       bool
+	result        StopResult
+	phaseObserver func(string, time.Time, time.Duration)
 }
 
 // Start launches QEMU with private stdout/stderr logs, creates a dedicated
 // process group, and waits for QMP greeting and capabilities negotiation.
 // Returning successfully proves a live QEMU control endpoint, not guest boot.
 func Start(ctx context.Context, conf Config) (*Process, error) {
+	return startWithPhaseObserver(ctx, conf, nil)
+}
+
+func startWithPhaseObserver(ctx context.Context, conf Config, observe func(string, time.Time, time.Duration)) (*Process, error) {
 	if ctx == nil {
 		return nil, errors.New("supervisor: nil context")
 	}
@@ -221,17 +226,29 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	}
 
 	p := &Process{
-		cmd:         cmd,
-		conf:        conf,
-		qmpLog:      qmpLog,
-		output:      output,
-		serial:      serial,
-		qmpLogLimit: conf.QMPLogMaxBytes,
-		pgid:        cmd.Process.Pid,
-		done:        make(chan struct{}),
-		eventDone:   make(chan struct{}),
+		cmd:           cmd,
+		conf:          conf,
+		qmpLog:        qmpLog,
+		output:        output,
+		serial:        serial,
+		qmpLogLimit:   conf.QMPLogMaxBytes,
+		pgid:          cmd.Process.Pid,
+		done:          make(chan struct{}),
+		eventDone:     make(chan struct{}),
+		phaseObserver: observe,
 	}
 	go p.wait()
+	if observe != nil {
+		started := time.Now()
+		effectiveTimeout := conf.ConnectTimeout
+		if parentDeadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(parentDeadline)
+			if remaining < effectiveTimeout {
+				effectiveTimeout = remaining
+			}
+		}
+		observe("qmp_connect", started, effectiveTimeout)
+	}
 	client, err := dialUntilReady(ctx, conf.QMPPath, conf.ConnectTimeout, p.done)
 	if err != nil {
 		p.terminateOwned()
@@ -450,17 +467,25 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	if p.stopped {
 		return p.result
 	}
+	recordPhase := func(name string, timeout time.Duration) {
+		if p.phaseObserver != nil {
+			p.phaseObserver(name, time.Now(), timeout)
+		}
+	}
+	recordPhase("qemu_shutdown", qemuStopBound(p.conf))
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	result := StopResult{PID: p.PID(), ProcessGroup: p.pgid, ExitCode: -1}
 	if !p.exited() {
+		recordPhase("guest_powerdown_request", p.conf.CommandTimeout)
 		commandCtx, cancel := context.WithTimeout(ctx, p.conf.CommandTimeout)
 		_, powerErr := p.execute(commandCtx, "system_powerdown", nil)
 		cancel()
 		if powerErr != nil {
 			result.Reason = "guest powerdown request failed: " + powerErr.Error()
 		}
+		recordPhase("graceful_shutdown", p.conf.GracefulStopTimeout)
 		gracefulExit := powerErr == nil && p.waitFor(ctx, p.conf.GracefulStopTimeout)
 		if gracefulExit {
 			result.Method = "powerdown-exit-unconfirmed"
@@ -471,12 +496,14 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 			if ctx.Err() != nil && result.Reason == "" {
 				result.Reason = "stop context ended before graceful shutdown: " + ctx.Err().Error()
 			}
+			recordPhase("qmp_quit_request", p.conf.CommandTimeout)
 			quitCtx, quitCancel := context.WithTimeout(context.Background(), p.conf.CommandTimeout)
 			_, quitErr := p.execute(quitCtx, "quit", nil)
 			quitCancel()
 			if quitErr != nil && result.Reason == "" {
 				result.Reason = "QMP quit request failed: " + quitErr.Error()
 			}
+			recordPhase("qmp_quit_wait", p.conf.QMPQuitTimeout)
 			if p.waitFor(context.Background(), p.conf.QMPQuitTimeout) {
 				if quitErr == nil {
 					result.Method = "qmp-quit"
@@ -488,11 +515,13 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 				if err := p.signalOwnedGroup(syscall.SIGTERM); err != nil {
 					result.Reason = joinReason(result.Reason, "TERM process-group signal failed: "+err.Error())
 				}
+				recordPhase("process_term_wait", p.conf.TERMTimeout)
 				if !p.waitFor(context.Background(), p.conf.TERMTimeout) {
 					result.Method = "process-kill"
 					if err := p.signalOwnedGroup(syscall.SIGKILL); err != nil {
 						result.Reason = joinReason(result.Reason, "KILL process-group signal failed: "+err.Error())
 					}
+					recordPhase("process_kill_wait", p.conf.KILLTimeout)
 					if !p.waitFor(context.Background(), p.conf.KILLTimeout) {
 						result.Reason = joinReason(result.Reason, "owned QEMU process remained alive after KILL deadline")
 					}
@@ -506,6 +535,7 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	// Process exit closes QMP. Give the reader time to drain final events so
 	// the result does not lose a guest shutdown that raced with process exit.
 	if p.exited() {
+		recordPhase("qmp_event_drain", p.conf.CommandTimeout)
 		select {
 		case <-p.eventDone:
 		case <-time.After(p.conf.CommandTimeout):

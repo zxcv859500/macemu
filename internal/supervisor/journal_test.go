@@ -118,7 +118,7 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	if err := json.Unmarshal(resultFields["cleanup"], &cleanupFields); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"shutdown_mode", "qemu_process_exited", "qemu_exit_code", "guest_shutdown", "process_cleanup_verified", "port_cleanup_verified", "base_integrity_verified"} {
+	for _, key := range []string{"shutdown_mode", "stop_result", "qemu_process_exited", "qemu_exit_code", "guest_shutdown", "process_cleanup_verified", "port_cleanup_verified", "base_integrity_verified"} {
 		if string(cleanupFields[key]) != "null" {
 			t.Errorf("unreached cleanup.%s should be explicit null, got %s", key, cleanupFields[key])
 		}

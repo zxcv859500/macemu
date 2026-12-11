@@ -38,14 +38,15 @@ type RunGuestIdentity struct {
 // RunCleanupEvidence records shutdown and cleanup observations available to the
 // finalizer. Unknown evidence is represented by null pointers.
 type RunCleanupEvidence struct {
-	ShutdownMode           *string  `json:"shutdown_mode"`
-	QEMUProcessExited      *bool    `json:"qemu_process_exited"`
-	QEMUExitCode           *int     `json:"qemu_exit_code"`
-	GuestShutdown          *bool    `json:"guest_shutdown"`
-	ProcessCleanupVerified *bool    `json:"process_cleanup_verified"`
-	PortCleanupVerified    *bool    `json:"port_cleanup_verified"`
-	BaseIntegrityVerified  *bool    `json:"base_integrity_verified"`
-	Errors                 []string `json:"errors"`
+	ShutdownMode           *string     `json:"shutdown_mode"`
+	StopResult             *StopResult `json:"stop_result"`
+	QEMUProcessExited      *bool       `json:"qemu_process_exited"`
+	QEMUExitCode           *int        `json:"qemu_exit_code"`
+	GuestShutdown          *bool       `json:"guest_shutdown"`
+	ProcessCleanupVerified *bool       `json:"process_cleanup_verified"`
+	PortCleanupVerified    *bool       `json:"port_cleanup_verified"`
+	BaseIntegrityVerified  *bool       `json:"base_integrity_verified"`
+	Errors                 []string    `json:"errors"`
 }
 
 // RunArtifactEvidence includes declarations even when collection was not reached.
@@ -608,8 +609,13 @@ func cloneRunGuest(value RunGuestIdentity) RunGuestIdentity {
 }
 
 func cloneRunCleanup(value RunCleanupEvidence) RunCleanupEvidence {
+	var stopResult *StopResult
+	if value.StopResult != nil {
+		copy := *value.StopResult
+		stopResult = &copy
+	}
 	return RunCleanupEvidence{
-		ShutdownMode: cloneStringPointer(value.ShutdownMode), QEMUProcessExited: cloneBool(value.QEMUProcessExited),
+		ShutdownMode: cloneStringPointer(value.ShutdownMode), StopResult: stopResult, QEMUProcessExited: cloneBool(value.QEMUProcessExited),
 		QEMUExitCode: cloneIntPointer(value.QEMUExitCode), GuestShutdown: cloneBool(value.GuestShutdown),
 		ProcessCleanupVerified: cloneBool(value.ProcessCleanupVerified), PortCleanupVerified: cloneBool(value.PortCleanupVerified),
 		BaseIntegrityVerified: cloneBool(value.BaseIntegrityVerified), Errors: append([]string{}, value.Errors...),

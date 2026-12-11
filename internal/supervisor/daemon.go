@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -22,6 +23,10 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	config, err := ReadDaemonConfig(configPath)
 	if err != nil {
 		return err
+	}
+	phaseRecorder := newDaemonPhaseRecorder(config.QEMU)
+	if deadline, ok := ctx.Deadline(); ok {
+		phaseRecorder.recordDeadline("supervisor_lifetime", deadline, time.Until(deadline))
 	}
 	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
 	journal, err := NewJournal(journalRoot, config.RunID)
@@ -39,20 +44,28 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	if err := journal.Transition(StatePreparing, "establishing QEMU process and capture resources"); err != nil {
 		return fmt.Errorf("supervisor daemon: journal preparation: %w", err)
 	}
-	process, err := Start(ctx, config.QEMU)
+	process, err := startWithPhaseObserver(ctx, config.QEMU, phaseRecorder.record)
 	if err != nil {
 		startErr := fmt.Errorf("supervisor daemon: start QEMU: %w", err)
 		if ctx.Err() != nil {
 			startErr = errors.Join(startErr, ctx.Err())
 		}
 		outcome := OutcomeInfrastructureError
+		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 		switch ctx.Err() {
 		case context.Canceled:
 			outcome = OutcomeCancelled
+			evidence.CancellationPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
 		case context.DeadlineExceeded:
 			outcome = OutcomeTimedOut
+			evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
+		default:
+			if errors.Is(err, context.DeadlineExceeded) {
+				outcome = OutcomeTimedOut
+				evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
+			}
 		}
-		journalErr := finishDaemonJournal(journal, outcome, startErr.Error())
+		journalErr := finishDaemonJournal(journal, outcome, startErr.Error(), evidence)
 		return errors.Join(startErr, journalErr)
 	}
 	if err := journal.Transition(StateBooting, "owned QEMU process and QMP control channel established"); err != nil {
@@ -61,7 +74,11 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 			<-process.done
 			result = process.Stop(context.Background())
 		}
-		return errors.Join(fmt.Errorf("supervisor daemon: journal booting: %w", err), stopResultError(result))
+		transitionErr := fmt.Errorf("supervisor daemon: journal booting: %w", err)
+		reason := describeStop(transitionErr.Error(), result)
+		cleanup := daemonCleanupEvidence(config, result, true, transitionErr)
+		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, reason, phaseRecorder.evidence(cleanup))
+		return errors.Join(transitionErr, stopResultError(result), journalErr)
 	}
 	journalFinished := make(chan struct{})
 	var stopMu sync.Mutex
@@ -81,7 +98,11 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 			return result, errors.New("owned QEMU process exit was not confirmed")
 		}
 		reason := describeStop("control stop requested", result)
-		if err := journal.Finish(OutcomeCancelled, reason); err != nil {
+		cleanup := daemonCleanupEvidence(config, result, false, nil)
+		evidence := phaseRecorder.evidence(cleanup)
+		evidence.CancellationPhase = stringPointer("qemu_shutdown")
+		evidence.Limitations = append(evidence.Limitations, "The control socket remains active while the stop response is returned, so complete socket cleanup is not yet observable at finalization.")
+		if err := journal.FinishWithEvidence(OutcomeCancelled, reason, evidence); err != nil {
 			return result, fmt.Errorf("finalize stopped run journal: %w", err)
 		}
 		close(journalFinished)
@@ -96,7 +117,8 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 			result = process.Stop(context.Background())
 		}
 		startErr := fmt.Errorf("supervisor daemon: create control server: %w", err)
-		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, describeStop(startErr.Error(), result))
+		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(err, stopResultError(result)))
+		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, describeStop(startErr.Error(), result), phaseRecorder.evidence(cleanup))
 		return errors.Join(startErr, stopResultError(result), journalErr)
 	}
 
@@ -110,17 +132,26 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		}
 	}
 
-	outcome := OutcomeCancelled
-	terminationReason := "supervisor cancellation requested"
+	outcome := OutcomeInfrastructureError
+	terminationReason := "control server ended unexpectedly"
+	var evidence RunResultEvidence
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		outcome = OutcomeTimedOut
+		terminationReason = "supervisor context deadline exceeded"
+		evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
+	} else if errors.Is(ctx.Err(), context.Canceled) {
+		outcome = OutcomeCancelled
+		terminationReason = "supervisor cancellation requested"
+		evidence.CancellationPhase = stringPointer("supervisor_lifetime")
+	}
 	if ctx.Err() == nil {
 		outcome = OutcomeInfrastructureError
-		terminationReason = "control server ended unexpectedly"
 	}
 	stopMu.Lock()
 	if journal.State() != StateStopping && journal.State() != StateFinished {
 		if err := journal.Transition(StateStopping, terminationReason); err != nil {
 			fmt.Fprintf(os.Stderr, "supervisor daemon: could not journal STOPPING; continuing bounded cleanup: %v\n", err)
-			outcome = OutcomeInfrastructureError
+			terminationReason = joinReason(terminationReason, "could not journal STOPPING: "+err.Error())
 		}
 	}
 	stopMu.Unlock()
@@ -143,15 +174,22 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	stopMu.Lock()
 	finishedByControlStop := journal.State() == StateFinished
 	if !finishedByControlStop {
-		if shutdownErr != nil || !result.ProcessExited {
+		if (shutdownErr != nil || !result.ProcessExited) && outcome != OutcomeCancelled && outcome != OutcomeTimedOut {
 			outcome = OutcomeInfrastructureError
 		}
 		if shutdownErr != nil {
-			terminationReason = describeStop("shutdown failed: "+shutdownErr.Error(), result)
+			terminationReason = describeStop(terminationReason+"; shutdown cleanup failed: "+shutdownErr.Error(), result)
 		} else {
 			terminationReason = describeStop(terminationReason, result)
 		}
-		if err := journal.Finish(outcome, terminationReason); err != nil {
+		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result)))
+		evidence = phaseRecorder.evidence(cleanup)
+		if outcome == OutcomeTimedOut {
+			evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
+		} else if outcome == OutcomeCancelled {
+			evidence.CancellationPhase = stringPointer("supervisor_lifetime")
+		}
+		if err := journal.FinishWithEvidence(outcome, terminationReason, evidence); err != nil {
 			stopMu.Unlock()
 			return errors.Join(fmt.Errorf("supervisor daemon: finalize lifecycle journal: %w", err), shutdownErr, stopResultError(result))
 		}
@@ -175,14 +213,164 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	return nil
 }
 
-func finishDaemonJournal(journal *Journal, outcome RunOutcome, reason string) error {
+func finishDaemonJournal(journal *Journal, outcome RunOutcome, reason string, evidence RunResultEvidence) error {
 	if err := journal.Transition(StateStopping, reason); err != nil {
 		return fmt.Errorf("journal STOPPING: %w", err)
 	}
-	if err := journal.Finish(outcome, reason); err != nil {
+	if err := journal.FinishWithEvidence(outcome, reason, evidence); err != nil {
 		return fmt.Errorf("journal final result: %w", err)
 	}
 	return nil
+}
+
+type daemonPhaseRecorder struct {
+	mu            sync.Mutex
+	deadlinesUTC  map[string]string
+	timeoutsMS    map[string]int64
+	lastPhaseName string
+}
+
+func newDaemonPhaseRecorder(config Config) *daemonPhaseRecorder {
+	config = defaults(config)
+	configured := map[string]time.Duration{
+		"qmp_connect":             config.ConnectTimeout,
+		"guest_powerdown_request": config.CommandTimeout,
+		"graceful_shutdown":       config.GracefulStopTimeout,
+		"qmp_quit_request":        config.CommandTimeout,
+		"qmp_quit_wait":           config.QMPQuitTimeout,
+		"process_term_wait":       config.TERMTimeout,
+		"process_kill_wait":       config.KILLTimeout,
+		"qmp_event_drain":         config.CommandTimeout,
+		"qemu_shutdown":           qemuStopBound(config),
+	}
+	timeouts := make(map[string]int64, len(configured))
+	for name, timeout := range configured {
+		timeouts[name] = durationMillisCeil(timeout)
+	}
+	return &daemonPhaseRecorder{deadlinesUTC: map[string]string{}, timeoutsMS: timeouts}
+}
+
+func (r *daemonPhaseRecorder) record(name string, started time.Time, timeout time.Duration) {
+	if name == "" || timeout <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.deadlinesUTC[name] = started.Add(timeout).UTC().Format(time.RFC3339Nano)
+	if _, ok := r.timeoutsMS[name]; !ok {
+		r.timeoutsMS[name] = durationMillisCeil(timeout)
+	}
+	r.lastPhaseName = name
+	r.mu.Unlock()
+}
+
+func (r *daemonPhaseRecorder) recordDeadline(name string, deadline time.Time, timeout time.Duration) {
+	if name == "" || deadline.IsZero() || timeout <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.deadlinesUTC[name] = deadline.UTC().Format(time.RFC3339Nano)
+	r.timeoutsMS[name] = durationMillisCeil(timeout)
+	r.lastPhaseName = name
+	r.mu.Unlock()
+}
+
+func (r *daemonPhaseRecorder) lastPhaseOr(fallback string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastPhaseName != "" {
+		return r.lastPhaseName
+	}
+	return fallback
+}
+
+func (r *daemonPhaseRecorder) evidence(cleanup RunCleanupEvidence) RunResultEvidence {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	deadlines := make(map[string]string, len(r.deadlinesUTC))
+	for name, deadline := range r.deadlinesUTC {
+		deadlines[name] = deadline
+	}
+	timeouts := make(map[string]int64, len(r.timeoutsMS))
+	for name, timeout := range r.timeoutsMS {
+		timeouts[name] = timeout
+	}
+	return RunResultEvidence{
+		PhaseDeadlinesUTC: deadlines,
+		PhaseTimeoutsMS:   timeouts,
+		Cleanup:           cloneRunCleanup(cleanup),
+	}
+}
+
+func durationMillisCeil(value time.Duration) int64 {
+	ms := value.Milliseconds()
+	if value%time.Millisecond != 0 {
+		ms++
+	}
+	return ms
+}
+
+func daemonCleanupEvidence(config DaemonConfig, result StopResult, portCleanupKnown bool, cleanupErr error) RunCleanupEvidence {
+	stopResult := result
+	processExited := result.ProcessExited
+	processClean := result.ProcessExited && processGroupExited(result.ProcessGroup)
+	cleanup := RunCleanupEvidence{
+		ShutdownMode:           stringPointer(result.Method),
+		StopResult:             &stopResult,
+		QEMUProcessExited:      boolPointer(processExited),
+		GuestShutdown:          boolPointer(result.GuestShutdown),
+		ProcessCleanupVerified: boolPointer(processClean),
+		Errors:                 []string{},
+	}
+	if result.ProcessExited && result.ExitCode >= 0 {
+		exitCode := result.ExitCode
+		cleanup.QEMUExitCode = &exitCode
+	}
+	if portCleanupKnown {
+		portsClean := daemonPortsExited(config)
+		cleanup.PortCleanupVerified = boolPointer(portsClean)
+		if !portsClean {
+			cleanup.Errors = appendUniqueString(cleanup.Errors, "one or more run-owned Unix sockets remain after shutdown")
+		}
+	}
+	if result.Reason != "" {
+		cleanup.Errors = appendUniqueString(cleanup.Errors, result.Reason)
+	}
+	for _, message := range []string{result.ControlLogError, result.OutputLogError, result.SerialLogError} {
+		if message != "" {
+			cleanup.Errors = appendUniqueString(cleanup.Errors, message)
+		}
+	}
+	if !processExited {
+		cleanup.Errors = appendUniqueString(cleanup.Errors, "QEMU process exit was not confirmed")
+	}
+	if !processClean {
+		cleanup.Errors = appendUniqueString(cleanup.Errors, "owned QEMU process group was not confirmed empty")
+	}
+	if cleanupErr != nil {
+		cleanup.Errors = appendUniqueString(cleanup.Errors, cleanupErr.Error())
+	}
+	return cleanup
+}
+
+func processGroupExited(processGroup int) bool {
+	if processGroup <= 0 {
+		return false
+	}
+	err := syscall.Kill(-processGroup, 0)
+	return errors.Is(err, syscall.ESRCH)
+}
+
+func daemonPortsExited(config DaemonConfig) bool {
+	paths := []string{config.ControlSocketPath, config.QEMU.QMPPath}
+	if config.QEMU.SerialPath != "" {
+		paths = append(paths, serialSocketPath(config.QEMU.QMPPath))
+	}
+	for _, path := range paths {
+		if _, err := os.Lstat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 func describeStop(reason string, result StopResult) string {

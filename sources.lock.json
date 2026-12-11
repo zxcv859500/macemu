@@ -3092,5 +3092,56 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-run-result-2026-12-11-01.md",
     "qualification_boundary": "Run-level schema is available through Journal.FinishWithEvidence but RunDaemon does not supply phase deadlines/timeouts or structured StopResult cleanup; job/CLI integration, authenticated guest transport, artifact transfer, actual macOS boot, and native Darwin execution remain unverified."
+  },
+  "mv006_run_daemon_evidence": {
+    "run_id": "mv-006-run-daemon-evidence-2026-12-11-01",
+    "work_item": "MV-006",
+    "evidence": "reproduced",
+    "scope": "RunDaemon wiring for QEMU phase timeout/deadline evidence, StopResult persistence, process-group/socket cleanup observations, and timeout/cancellation outcome preservation",
+    "policy": {
+      "phase_deadlines": "stamp UTC deadline when each observed QMP-connect or shutdown/escalation phase begins; include a caller context lifetime deadline when configured",
+      "phase_timeouts_ms": "record validated/defaulted QEMU connect and stop phase limits plus aggregate shutdown bound",
+      "cleanup": "persist nested StopResult; verify owned process group and Unix socket paths where observable; keep control socket and base integrity null when not yet verifiable",
+      "outcome_precedence": "a running context deadline is TIMED_OUT; cleanup errors do not replace timeout/cancellation primary outcome or reason"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/supervisor/daemon.go": "1c5b094421b8eafa162c77d43e2c6eae3c9a2ed1211d59145808226d9371ac25",
+      "internal/supervisor/daemon_test.go": "3659df82a7bdfb8a106f4f0aeece8a51647343429d5e1147c3820edb17e65443",
+      "internal/supervisor/qemu.go": "5fb4e1b33f922e4e4643e03ed6ffd0542f757c7861cc329e3b8972a7354e5218",
+      "internal/supervisor/result.go": "3f17f9c4df4a0713d091e024e44a7f1a3cb6489b999a9110cd4e25fb9163e926",
+      "internal/supervisor/journal_test.go": "248046e4e264e2b7edbfd0a1e1d887d4fbc15b0f2da67cb0bbbc70368b2cf9db"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_supervisor_race_tests": "go test -race ./internal/supervisor -run 'Test(RunDaemon|LaunchStartsDetachedSupervisorAfterLauncherParentExits)' -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "focused_supervisor_race_tests": "passed",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "startup_timeout_and_cancellation_phase_evidence": "passed",
+      "run_lifetime_deadline_maps_to_timed_out": "passed",
+      "stop_result_and_log_capture_projection": "passed",
+      "owned_process_group_cleanup_check": "passed",
+      "unix_socket_cleanup_after_daemon_shutdown": "passed",
+      "control_socket_and_base_integrity_unobserved_values": "remain null as designed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv006-run-daemon-evidence-2026-12-11-01.log",
+      "../macemu-private/evidence/mv006-run-daemon-evidence-2026-12-11-02.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-run-daemon-evidence-2026-12-11-01.md",
+    "qualification_boundary": "Supervisor tests use a QMP shim/fake QEMU. Control stop finalizes before its response so the active control socket remains unknown; base-image integrity is not configured; QEMU startup errors do not yet return structured StopResult; readiness/job deadline policy, recovery, guest shutdown, Cloud survival, macOS runtime, and native Darwin execution remain unverified."
   }
 }

@@ -103,6 +103,15 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 		!strings.Contains(stoppedJournal.Result.TerminationReason, "guest_shutdown=true") {
 		t.Fatalf("journal after control stop=%+v error=%v, want complete cancelled result", stoppedJournal, err)
 	}
+	cleanup := stoppedJournal.Result.Cleanup
+	if stoppedJournal.Result.JobResult != nil || stoppedJournal.Result.CancellationPhase == nil || *stoppedJournal.Result.CancellationPhase != "qemu_shutdown" ||
+		stoppedJournal.Result.PhaseDeadlinesUTC["qmp_connect"] == "" || stoppedJournal.Result.PhaseDeadlinesUTC["qemu_shutdown"] == "" ||
+		stoppedJournal.Result.PhaseDeadlinesUTC["graceful_shutdown"] == "" || stoppedJournal.Result.PhaseTimeoutsMS["qmp_connect"] != config.QEMU.ConnectTimeout.Milliseconds() ||
+		cleanup.StopResult == nil || *cleanup.StopResult != *stopped.StopResult || cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
+		cleanup.QEMUExitCode == nil || *cleanup.QEMUExitCode != 0 || cleanup.GuestShutdown == nil || !*cleanup.GuestShutdown ||
+		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified || cleanup.PortCleanupVerified != nil || cleanup.BaseIntegrityVerified != nil {
+		t.Fatalf("run-level phase/cleanup evidence=%+v, want exact stop observations with unverified control-port/base state", stoppedJournal.Result)
+	}
 	second, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
 	})
@@ -199,7 +208,65 @@ func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
 				!strings.Contains(completed.Result.TerminationReason, test.wantReason) {
 				t.Fatalf("startup lifecycle journal=%+v error=%v, want complete %s outcome", completed, err, test.want)
 			}
+			if completed.Result.PhaseDeadlinesUTC["qmp_connect"] == "" || completed.Result.PhaseTimeoutsMS["qmp_connect"] != config.QEMU.ConnectTimeout.Milliseconds() {
+				t.Fatalf("startup phase evidence=%+v, want configured QMP connect timeout and actual deadline", completed.Result)
+			}
+			if test.timeout && (completed.Result.TimeoutPhase == nil || *completed.Result.TimeoutPhase != "qmp_connect") {
+				t.Fatalf("startup timeout phase=%v, want qmp_connect", completed.Result.TimeoutPhase)
+			}
+			if !test.timeout && (completed.Result.CancellationPhase == nil || *completed.Result.CancellationPhase != "qmp_connect") {
+				t.Fatalf("startup cancellation phase=%v, want qmp_connect", completed.Result.CancellationPhase)
+			}
 		})
+	}
+}
+
+func TestRunDaemonPersistsRunDeadlineAndCleanupOutcome(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- RunDaemon(ctx, configPath) }()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		response, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: "status",
+		})
+		if err == nil && response.OperationStatus == "succeeded" && response.ProcessRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("QEMU did not become available before the run deadline: response=%+v error=%v", response, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunDaemon after bounded lifetime: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		cancel()
+		t.Fatal("RunDaemon did not finish after its context deadline")
+	}
+
+	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+	completed, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeTimedOut || completed.Result == nil ||
+		completed.Result.TimeoutPhase == nil || *completed.Result.TimeoutPhase != "supervisor_lifetime" || completed.Result.CancellationPhase != nil ||
+		completed.Result.PhaseDeadlinesUTC["supervisor_lifetime"] == "" || completed.Result.PhaseTimeoutsMS["supervisor_lifetime"] <= 0 {
+		t.Fatalf("run deadline result=%+v error=%v, want TIMED_OUT with supervisor_lifetime phase", completed, err)
+	}
+	cleanup := completed.Result.Cleanup
+	if cleanup.StopResult == nil || !cleanup.StopResult.GuestShutdown || cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
+		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified || cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified {
+		t.Fatalf("run deadline cleanup=%+v, want guest, process, and socket observations", cleanup)
 	}
 }
 
