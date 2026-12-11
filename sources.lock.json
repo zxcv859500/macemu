@@ -2075,5 +2075,89 @@
     "guest_instructions_executed": false,
     "macos_booted": false,
     "private_log": "../macemu-private/evidence/mv006-standalone-supervisor-2026-12-11-01.md"
+  },
+  "mv006_pinned_qemu_supervisor_runtime": {
+    "run_id": "mv-006-pinned-qemu-supervisor-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "built standalone supervisor launches pinned QEMU under its restricted environment; no guest instructions or macOS boot",
+    "source_sha256": {
+      "internal/supervisor/pinned_qemu_test.go": "4e503af139776b1cf6edc69e851430c7c879d208621eb8291023a03a74d1439d"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "runtime_container": {
+      "base_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "probe_image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "python_version": "3.12.16",
+      "rootless": true,
+      "network": "none",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": [],
+      "packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libgnutls30": "3.7.9-2+deb12u7",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1",
+        "libzstd1": "1.5.4+dfsg2-5+deb12u1"
+      }
+    },
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "supervisor_binary_sha256": "8bb298214c892d9b58baaba838ba4a766107c4b05015d71320874a0eb14de7cb",
+      "test_binary_sha256": "7c6ac6e352bd107ff27ba3316d7256e70b5b30a9bab83c64f158b0cf8fdb45e6"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_supervisor_build": "CGO_ENABLED=0 go build -o /private/build/macemu-supervisor-probe ./cmd/macemu-supervisor",
+      "static_supervisor_test_binary": "CGO_ENABLED=0 go test -c -o /private/build/macemu-supervisor-probe.test ./internal/supervisor",
+      "darwin_arm64_test_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /private/build/macemu-supervisor-darwin-probe.test ./internal/supervisor",
+      "darwin_arm64_supervisor_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /private/build/macemu-supervisor-darwin-probe ./cmd/macemu-supervisor",
+      "pinned_qemu_test": "/private/build/macemu-supervisor-probe.test -test.run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -test.v"
+    },
+    "qemu_arguments": [
+      "-machine vmapple,uuid=1,graphics=off",
+      "-accel tcg -m 1G -smp 1",
+      "-bios <pinned Ambrosia firmware>",
+      "two blank 1 MiB pflash drives",
+      "-display none -monitor none -S",
+      "QMP Unix socket in private run directory",
+      "supervisor Unix socket serial chardev",
+      "-L <pinned QEMU pc-bios directory>"
+    ],
+    "result": {
+      "exit_code": 0,
+      "qmp_status": "prelaunch, running=false",
+      "serial_chardev_connected": true,
+      "serial_bytes": 0,
+      "stop_method": "qmp-quit",
+      "forced": true,
+      "process_exited": true,
+      "guest_shutdown": false,
+      "environment_secret_sentinels_absent": true,
+      "private_HOME_TMPDIR_and_cwd": true,
+      "full_go_race_vet_and_cross_builds": "passed",
+      "no_guest_instructions": true,
+      "macos_booted": false
+    },
+    "cloud_executor_interruption_qualified": false,
+    "darwin_runtime_qualified": false,
+    "private_log": "../macemu-private/evidence/mv006-pinned-qemu-supervisor-2026-12-11-03.log",
+    "evidence_note": "../macemu-private/evidence/mv006-pinned-qemu-supervisor-2026-12-11-01.md"
   }
 }
