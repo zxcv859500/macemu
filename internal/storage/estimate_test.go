@@ -90,6 +90,24 @@ func TestCheckAvailableReturnsStructuredShortfall(t *testing.T) {
 	}
 }
 
+func TestCheckRetainedMarginUsesOnlyEmergencyReserve(t *testing.T) {
+	input := completeInputs()
+	estimate, err := CheckRetainedMargin(899, input)
+	if !errors.Is(err, ErrInsufficientSpace) {
+		t.Fatalf("CheckRetainedMargin error = %v, want insufficient space", err)
+	}
+	var shortfall *InsufficientSpaceError
+	if !errors.As(err, &shortfall) {
+		t.Fatalf("CheckRetainedMargin error type = %T, want *InsufficientSpaceError", err)
+	}
+	if estimate.PlannedPeakBytes != 4500 || estimate.RequiredFreeBytes != 900 || estimate.AvailableFreeBytes != 899 || estimate.MissingFreeBytes != 1 {
+		t.Fatalf("bad reserve shortfall: estimate=%+v", estimate)
+	}
+	if _, err := CheckRetainedMargin(900, input); err != nil {
+		t.Fatalf("exact retained margin should pass: %v", err)
+	}
+}
+
 func TestCalculateFailsClosedOnOverflowAndInvalidObservation(t *testing.T) {
 	input := completeInputs()
 	input.BaseImageDataBytes = known(math.MaxUint64)
@@ -121,5 +139,18 @@ func TestPreflightMeasuresFilesystemContainingDestination(t *testing.T) {
 	}
 	if estimate.AvailableFreeBytes == 0 || estimate.RequiredFreeBytes != 0 {
 		t.Fatalf("unexpected filesystem preflight: %+v", estimate)
+	}
+}
+
+func TestAvailableBytesMeasuresFilesystemContainingPath(t *testing.T) {
+	available, err := AvailableBytes(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available == 0 {
+		t.Fatalf("AvailableBytes() = 0, want positive filesystem availability")
+	}
+	if _, err := AvailableBytes(""); !errors.Is(err, ErrResourceEstimateRequired) {
+		t.Fatalf("empty path error = %v, want resource estimate required", err)
 	}
 }

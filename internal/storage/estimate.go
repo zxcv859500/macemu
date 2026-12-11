@@ -150,6 +150,22 @@ func CheckAvailable(available uint64, input Inputs) (Estimate, error) {
 	return estimate, nil
 }
 
+// CheckRetainedMargin ensures the filesystem still has the configured emergency reserve. It is
+// suitable for a runtime watchdog when phase-specific allocation reports are unavailable.
+func CheckRetainedMargin(available uint64, input Inputs) (Estimate, error) {
+	estimate, err := Calculate(input)
+	if err != nil {
+		return Estimate{}, err
+	}
+	estimate.AvailableFreeBytes = available
+	estimate.RequiredFreeBytes = estimate.RetainedFreeSpaceBytes
+	if available < estimate.RequiredFreeBytes {
+		estimate.MissingFreeBytes = estimate.RequiredFreeBytes - available
+		return estimate, &InsufficientSpaceError{Estimate: estimate}
+	}
+	return estimate, nil
+}
+
 // Preflight measures free bytes on the filesystem containing dir and checks the complete budget.
 func Preflight(dir string, input Inputs) (Estimate, error) {
 	capacity, err := filesystemSpace(dir)

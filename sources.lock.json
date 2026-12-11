@@ -3463,6 +3463,54 @@
       "../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.log"
     ],
     "evidence_note": "../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.md",
-    "qualification_boundary": "No production config builder supplies qualified workspace-specific bounds. Runtime capacity polling and safe shutdown on capacity loss are not wired to QEMU writes or restore/download/build/job phases."
+    "qualification_boundary": "No production config builder supplies qualified workspace-specific bounds. D-036 adds a retained-margin runtime watchdog, but QEMU disk allocation and per-component progress through restore/download/build/job phases are not monitored."
+  },
+  "mv006_storage_reserve_watchdog": {
+    "run_id": "mv006-storage-watchdog-2026-12-11-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-036",
+    "evidence": "reproduced",
+    "scope": "poll retained free-space margin during RunDaemon and stop QEMU safely when the reserve is lost or cannot be measured",
+    "behavior": {
+      "poll_interval": "1s",
+      "threshold": "configured RetainedFreeSpaceBytes only",
+      "capacity_shortfall": "transition STOPPING, close control server for bounded QEMU shutdown, finalize INFRASTRUCTURE_ERROR with INSUFFICIENT_SPACE",
+      "capacity_probe_failure": "transition STOPPING, close control server for bounded QEMU shutdown, finalize INFRASTRUCTURE_ERROR with RESOURCE_ESTIMATE_REQUIRED"
+    },
+    "implementation_sha256": {
+      "internal/storage/filesystem.go": "ead669978d8e9b10d1fffa78df65bc53990348d4d7831ee76abbae7b75bc965a",
+      "internal/storage/estimate.go": "91568128d84219628110e6f07512d075ff65c2ce49930ab2317f337051698c3b",
+      "internal/storage/estimate_test.go": "7767285e44ea6c06e1ce2a2cdd46a52e39f6bdc565fcf6b869d233ec67ca51d4",
+      "internal/supervisor/daemon.go": "f68c7738a89c18a6b570b2d446ea554ef5029a8223a25a7d1355390d6805cc70",
+      "internal/supervisor/daemon_test.go": "299d24c719a5a536ed7ebad47054c06ee5232f64004f7ed51579980835dd22d8"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_race_tests": "go test -race ./internal/storage ./internal/supervisor -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_race_tests": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "reserve_shortfall": "finalized INFRASTRUCTURE_ERROR / INSUFFICIENT_SPACE; graceful QEMU shutdown confirmed",
+      "capacity_probe_failure": "finalized INFRASTRUCTURE_ERROR / RESOURCE_ESTIMATE_REQUIRED; graceful QEMU shutdown confirmed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv006-storage-watchdog-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-storage-watchdog-2026-12-11-01.md",
+    "qualification_boundary": "Emergency retained-margin guard only; no per-component progress or remaining phase budget is monitored, and no production builder supplies qualified workspace-specific bounds."
   }
 }

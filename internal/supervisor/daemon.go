@@ -14,13 +14,23 @@ import (
 )
 
 const daemonShutdownMargin = 10 * time.Second
+const daemonStoragePollInterval = time.Second
 
 // RunDaemon owns one QEMU process for the lifetime of a standalone supervisor.
 // Context cancellation initiates bounded shutdown. Returning successfully only
 // means that the owned QEMU process exited; it does not mean that a guest booted.
 func RunDaemon(ctx context.Context, configPath string) (retErr error) {
+	return runDaemonWithStorageMonitor(ctx, configPath, daemonStoragePollInterval, storage.AvailableBytes)
+}
+
+type storageAvailableProbe func(string) (uint64, error)
+
+func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe) (retErr error) {
 	if ctx == nil {
 		return errors.New("supervisor daemon: nil context")
+	}
+	if pollInterval <= 0 || available == nil {
+		return errors.New("supervisor daemon: storage monitor interval and capacity probe are required")
 	}
 	config, err := ReadDaemonConfig(configPath)
 	if err != nil {
@@ -42,10 +52,7 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	}()
 	storageEstimate, err := storage.Preflight(config.Storage.Directory, config.Storage.Budget)
 	if err != nil {
-		code := "RESOURCE_ESTIMATE_REQUIRED"
-		if errors.Is(err, storage.ErrInsufficientSpace) {
-			code = "INSUFFICIENT_SPACE"
-		}
+		code := storageReasonCode(err)
 		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
 		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), fmt.Errorf("journal preflight: %w", transitionErr))
@@ -142,13 +149,33 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		return errors.Join(startErr, stopResultError(result), journalErr)
 	}
 
-	select {
-	case <-ctx.Done():
-	case <-server.Done():
-	case <-journalFinished:
+	monitorTicker := time.NewTicker(pollInterval)
+	defer monitorTicker.Stop()
+	var storageCapacityError error
+	active := true
+	for active {
 		select {
 		case <-ctx.Done():
+			active = false
 		case <-server.Done():
+			active = false
+		case <-journalFinished:
+			select {
+			case <-ctx.Done():
+			case <-server.Done():
+			}
+			active = false
+		case <-monitorTicker.C:
+			availableBytes, probeErr := available(config.Storage.Directory)
+			if probeErr != nil {
+				storageCapacityError = fmt.Errorf("%w: monitor filesystem at %q: %v", storage.ErrResourceEstimateRequired, config.Storage.Directory, probeErr)
+				active = false
+				break
+			}
+			if _, err := storage.CheckRetainedMargin(availableBytes, config.Storage.Budget); err != nil {
+				storageCapacityError = err
+				active = false
+			}
 		}
 	}
 
@@ -166,6 +193,10 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	}
 	if ctx.Err() == nil {
 		outcome = OutcomeInfrastructureError
+	}
+	if storageCapacityError != nil {
+		outcome = OutcomeInfrastructureError
+		terminationReason = fmt.Sprintf("storage reserve monitor stopped QEMU: %v", storageCapacityError)
 	}
 	stopMu.Lock()
 	if journal.State() != StateStopping && journal.State() != StateFinished {
@@ -204,6 +235,11 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		}
 		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result)))
 		evidence = phaseRecorder.evidence(cleanup)
+		if storageCapacityError != nil {
+			evidence.PrimaryReasonCode = storageReasonCode(storageCapacityError)
+			evidence.InfrastructureError = stringPointer(storageCapacityError.Error())
+			evidence.Limitations = append(evidence.Limitations, "QEMU was stopped after the filesystem reserve was lost or could no longer be measured.")
+		}
 		if outcome == OutcomeTimedOut {
 			evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
 		} else if outcome == OutcomeCancelled {
@@ -230,7 +266,17 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	if !result.ProcessExited {
 		return fmt.Errorf("supervisor daemon: owned process exit is unconfirmed: %s", result.Reason)
 	}
+	if storageCapacityError != nil {
+		return errors.Join(fmt.Errorf("supervisor daemon: storage capacity monitor: %w", storageCapacityError), shutdownErr, stopResultError(result))
+	}
 	return nil
+}
+
+func storageReasonCode(err error) string {
+	if errors.Is(err, storage.ErrInsufficientSpace) {
+		return "INSUFFICIENT_SPACE"
+	}
+	return "RESOURCE_ESTIMATE_REQUIRED"
 }
 
 func finishDaemonJournal(journal *Journal, outcome RunOutcome, reason string, evidence RunResultEvidence) error {

@@ -74,6 +74,57 @@ func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
 	}
 }
 
+func TestRunDaemonStopsQEMUWhenStorageReserveIsLost(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		available  storageAvailableProbe
+		wantReason string
+		wantCode   string
+		wantError  error
+	}{
+		{
+			name: "reserve shortfall",
+			available: func(string) (uint64, error) {
+				return 0, nil
+			},
+			wantReason: "short by 1",
+			wantCode:   "INSUFFICIENT_SPACE",
+			wantError:  storage.ErrInsufficientSpace,
+		},
+		{
+			name: "capacity probe failure",
+			available: func(string) (uint64, error) {
+				return 0, errors.New("statfs unavailable")
+			},
+			wantReason: "statfs unavailable",
+			wantCode:   "RESOURCE_ESTIMATE_REQUIRED",
+			wantError:  storage.ErrResourceEstimateRequired,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config, configPath := launchTestDaemonConfig(t, "graceful")
+			config.Storage.Budget.RetainedFreeSpaceBytes = storage.Bound{Bytes: 1, Known: true}
+			if err := WriteDaemonConfig(configPath, config); err != nil {
+				t.Fatal(err)
+			}
+			err := runDaemonWithStorageMonitor(context.Background(), configPath, 10*time.Millisecond, test.available)
+			if !errors.Is(err, test.wantError) {
+				t.Fatalf("RunDaemon error=%v, want %v", err, test.wantError)
+			}
+			recovered, err := ReadJournal(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal"), config.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if recovered.State != StateFinished || recovered.Outcome != OutcomeInfrastructureError || recovered.Result == nil || recovered.Result.PrimaryReasonCode != test.wantCode || !strings.Contains(recovered.Result.TerminationReason, test.wantReason) {
+				t.Fatalf("storage-monitor run=%+v, want finalized infrastructure result %s", recovered, test.wantCode)
+			}
+			if recovered.Result.Cleanup.StopResult == nil || !recovered.Result.Cleanup.StopResult.ProcessExited || !recovered.Result.Cleanup.StopResult.GuestShutdown {
+				t.Fatalf("storage-monitor cleanup=%+v, want confirmed graceful QEMU shutdown", recovered.Result.Cleanup)
+			}
+		})
+	}
+}
+
 func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	if err := WriteDaemonConfig(configPath, config); err != nil {
