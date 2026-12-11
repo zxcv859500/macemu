@@ -63,16 +63,6 @@ type JournalRecord struct {
 	ResultSHA256 string         `json:"result_sha256,omitempty"`
 }
 
-// FinalRunResult is atomically written before the terminal journal record.
-type FinalRunResult struct {
-	Version           int        `json:"version"`
-	RunID             string     `json:"run_id"`
-	Outcome           RunOutcome `json:"outcome"`
-	TerminationReason string     `json:"termination_reason,omitempty"`
-	CompletedAt       time.Time  `json:"completed_at"`
-	ElapsedNanos      int64      `json:"elapsed_nanos"`
-}
-
 // Journal serializes lifecycle transitions and durable finalization for one run.
 type Journal struct {
 	mu        sync.Mutex
@@ -181,6 +171,13 @@ func (j *Journal) Transition(next LifecycleState, reason string) error {
 // FINISHED record with the result digest. A crash between these steps is
 // detectable as an uncommitted result.
 func (j *Journal) Finish(outcome RunOutcome, reason string) error {
+	return j.FinishWithEvidence(outcome, reason, RunResultEvidence{})
+}
+
+// FinishWithEvidence atomically persists the mandatory run-result schema and
+// any job, guest, input, capability, timeout, or cleanup evidence supplied by
+// run orchestration before committing the terminal journal record.
+func (j *Journal) FinishWithEvidence(outcome RunOutcome, reason string, evidence RunResultEvidence) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
@@ -203,20 +200,19 @@ func (j *Journal) Finish(outcome RunOutcome, reason string) error {
 		return fmt.Errorf("journal: cannot finish from %s", j.state)
 	}
 
-	now := time.Now()
-	result := FinalRunResult{
-		Version:           journalVersion,
-		RunID:             j.runID,
-		Outcome:           outcome,
-		TerminationReason: reason,
-		CompletedAt:       now.UTC(),
-		ElapsedNanos:      time.Since(j.startedAt).Nanoseconds(),
+	now := time.Now().UTC()
+	result, err := buildFinalRunResult(j.runID, j.startedAt, now, time.Since(j.startedAt), outcome, reason, j.state, evidence)
+	if err != nil {
+		return fmt.Errorf("journal: build final result: %w", err)
 	}
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return fmt.Errorf("journal: encode final result: %w", err)
 	}
 	encoded = append(encoded, '\n')
+	if len(encoded) > maxFinalRunResultBytes {
+		return fmt.Errorf("journal: final result exceeds %d bytes", maxFinalRunResultBytes)
+	}
 	if err := atomicWrite(filepath.Join(j.dir, "result.json"), encoded); err != nil {
 		return fmt.Errorf("journal: atomically write final result: %w", err)
 	}
@@ -421,6 +417,10 @@ func validateResultFile(dir string, terminal JournalRecord, snapshot RecoveredRu
 		snapshot.Finalization = "invalid_result_file"
 		return snapshot, nil
 	}
+	if info.Size() > maxFinalRunResultBytes {
+		snapshot.Finalization = "invalid_result_file"
+		return snapshot, nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return RecoveredRun{}, fmt.Errorf("journal: read final result: %w", err)
@@ -444,6 +444,12 @@ func validateResultFile(dir string, terminal JournalRecord, snapshot RecoveredRu
 		result.ElapsedNanos < 0 || result.ElapsedNanos > terminal.ElapsedNanos {
 		snapshot.Finalization = "result_identity_mismatch"
 		return snapshot, nil
+	}
+	if result.SchemaVersion != 0 {
+		if err := validateFinalRunResult(result); err != nil {
+			snapshot.Finalization = "invalid_result"
+			return snapshot, nil
+		}
 	}
 	snapshot.Finalization = "complete"
 	snapshot.Result = &result

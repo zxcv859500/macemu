@@ -1,10 +1,14 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/job"
 )
 
 func privateJournalRoot(t *testing.T) string {
@@ -51,6 +55,74 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	if recovered.Result == nil || recovered.Result.TerminationReason != "test cancellation" {
 		t.Fatalf("result=%+v, want persisted termination reason", recovered.Result)
 	}
+	if recovered.Result.SchemaVersion != finalRunSchemaVersion || recovered.Result.Host.Arch == "" ||
+		recovered.Result.EvidenceLevel != "reproduced" || recovered.Result.Guest.OSVersion != nil || recovered.Result.JobID != nil {
+		t.Fatalf("result does not satisfy the run-level schema or explicit unreached nulls: %+v", recovered.Result)
+	}
+	resultBytes, err := os.ReadFile(filepath.Join(journal.RunDir(), "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resultFields map[string]json.RawMessage
+	if err := json.Unmarshal(resultBytes, &resultFields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"schema_version", "run_id", "job_id", "request_id", "job_spec_digest", "started_at_utc", "completed_at_utc",
+		"elapsed_nanos", "phase_deadlines_utc", "phase_timeouts_ms", "backend_manifest_sha256", "image_manifest_sha256", "runtime_sha256", "profile", "profile_sha256", "source_archive_sha256",
+		"host", "guest", "outcome", "reason_code", "primary_reason_code", "guest_job_outcome", "guest_exit_code",
+		"termination_signal", "commands", "assertions", "termination_reason", "transport_error", "infrastructure_error", "timeout_phase", "cancellation_phase", "uncertainty_reason",
+		"expected_artifacts", "artifacts", "collection", "cleanup", "capabilities", "evidence_level", "limitations", "job_result",
+	} {
+		if _, ok := resultFields[key]; !ok {
+			t.Errorf("result.json omitted mandatory field %q", key)
+		}
+	}
+	for _, key := range []string{
+		"job_id", "request_id", "job_spec_digest", "backend_manifest_sha256", "image_manifest_sha256", "runtime_sha256",
+		"profile", "profile_sha256", "source_archive_sha256", "guest_job_outcome", "guest_exit_code", "termination_signal",
+		"transport_error", "infrastructure_error", "timeout_phase", "cancellation_phase", "uncertainty_reason", "collection", "job_result",
+	} {
+		if string(resultFields[key]) != "null" {
+			t.Errorf("unreached result.%s should be explicit null, got %s", key, resultFields[key])
+		}
+	}
+	var guestFields map[string]json.RawMessage
+	if err := json.Unmarshal(resultFields["guest"], &guestFields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"os_version", "os_build", "arch", "boot_identity"} {
+		if string(guestFields[key]) != "null" {
+			t.Errorf("unreached guest.%s should be null, got %s", key, guestFields[key])
+		}
+	}
+	var hostFields map[string]json.RawMessage
+	if err := json.Unmarshal(resultFields["host"], &hostFields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"arch", "cpu_quota", "effective_cpu_count", "memory_limit_bytes", "resource_observations"} {
+		if _, ok := hostFields[key]; !ok {
+			t.Errorf("result.json host omitted mandatory field %q", key)
+		}
+	}
+	var capabilities map[string]string
+	if err := json.Unmarshal(resultFields["capabilities"], &capabilities); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"native_toolchain", "gui_session", "guest_boot"} {
+		if _, ok := capabilities[key]; !ok {
+			t.Errorf("result.json capabilities omitted required status %q", key)
+		}
+	}
+	var cleanupFields map[string]json.RawMessage
+	if err := json.Unmarshal(resultFields["cleanup"], &cleanupFields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"shutdown_mode", "qemu_process_exited", "qemu_exit_code", "guest_shutdown", "process_cleanup_verified", "port_cleanup_verified", "base_integrity_verified"} {
+		if string(cleanupFields[key]) != "null" {
+			t.Errorf("unreached cleanup.%s should be explicit null, got %s", key, cleanupFields[key])
+		}
+	}
 	for _, path := range []string{filepath.Join(journal.RunDir(), "events.jsonl"), filepath.Join(journal.RunDir(), "result.json")} {
 		info, err := os.Stat(path)
 		if err != nil || info.Mode().Perm() != 0o600 {
@@ -63,6 +135,108 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	}
 	if len(entries) != 2 {
 		t.Fatalf("run directory entries=%v, want only journal and atomic result", entries)
+	}
+}
+
+func TestJournalPersistsNestedJobEvidenceInRunResult(t *testing.T) {
+	root := privateJournalRoot(t)
+	journal, err := NewJournal(root, "run-job-result-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting, StateStopping} {
+		if err := journal.Transition(state, "constructed integration evidence"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exitCode := 17
+	transportError := true
+	jobResult := &job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: "run-job-result-001", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: "request-001", JobSpecDigest: "sha256:" + strings.Repeat("a", 64),
+		Profile: job.Profile{Name: "native-cli", Version: 1}, SourceSHA256: strings.Repeat("b", 64),
+		Outcome: job.OutcomeFailed, PrimaryReasonCode: job.OutcomeReasonCommandFailed,
+		GuestJobOutcome: job.GuestJobFailed, GuestExitCode: &exitCode, TransportError: transportError,
+		Commands:   []job.JobCommandResult{{Index: 0, Status: job.CommandExited, ExitCode: &exitCode}},
+		Assertions: []job.JobAssertionResult{}, ExpectedArtifacts: []job.Artifact{{Path: "project/app", Required: true}},
+		CleanupReasonCodes: []string{}, InfrastructureReasons: []string{}, Warnings: []string{},
+	}
+	evidence := RunResultEvidence{
+		JobResult: jobResult, Capabilities: map[string]string{"native_toolchain": "available"},
+		Limitations: []string{"synthetic test evidence"},
+	}
+	if err := journal.FinishWithEvidence(OutcomeFailed, "job assertion failed", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := ReadJournal(root, "run-job-result-001")
+	if err != nil || recovered.Finalization != "complete" || recovered.Result == nil {
+		t.Fatalf("read nested run result=%+v err=%v", recovered, err)
+	}
+	result := recovered.Result
+	if result.JobResult == nil || result.JobID == nil || *result.JobID != jobResult.JobID || result.RequestID == nil || *result.RequestID != jobResult.RequestID ||
+		result.GuestJobOutcome == nil || *result.GuestJobOutcome != job.GuestJobFailed || result.GuestExitCode == nil || *result.GuestExitCode != exitCode ||
+		result.TransportError == nil || !*result.TransportError || result.Profile == nil || result.SourceArchiveSHA256 == nil ||
+		len(result.Commands) != 1 || len(result.ExpectedArtifacts) != 1 || len(result.Artifacts) != 1 || result.Artifacts[0].Status != "not_attempted" {
+		t.Fatalf("nested job evidence was not projected into the run result: %+v", result)
+	}
+}
+
+func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
+	root := privateJournalRoot(t)
+	journal, err := NewJournal(root, "run-unqualified-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting, StateStopping} {
+		if err := journal.Transition(state, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.Finish(OutcomePassed, ""); err == nil {
+		t.Fatal("accepted PASSED without guest/job, inputs, and cleanup evidence")
+	}
+	if _, err := os.Stat(filepath.Join(journal.RunDir(), "result.json")); !os.IsNotExist(err) {
+		t.Fatalf("invalid PASSED attempt wrote a result: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFinalRunResultRejectsMissingRequiredGroupsAndNonSpecOutcome(t *testing.T) {
+	started := time.Now().UTC()
+	base, err := buildFinalRunResult("run-schema-validation", started, started.Add(time.Second), time.Second,
+		OutcomeBlocked, "preflight not qualified", StatePreflight, RunResultEvidence{})
+	if err != nil {
+		t.Fatalf("build result: %v", err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(*FinalRunResult)
+	}{
+		{name: "native_toolchain", mutate: func(result *FinalRunResult) { delete(result.Capabilities, "native_toolchain") }},
+		{name: "gui_session", mutate: func(result *FinalRunResult) { delete(result.Capabilities, "gui_session") }},
+		{name: "guest_boot", mutate: func(result *FinalRunResult) { delete(result.Capabilities, "guest_boot") }},
+		{name: "cpu_quota_observation", mutate: func(result *FinalRunResult) { delete(result.Host.ResourceObservations, "cpu_quota") }},
+		{name: "invalid_cpu_quota_observation", mutate: func(result *FinalRunResult) { result.Host.ResourceObservations["cpu_quota"] = "maybe" }},
+		{name: "memory_limit_observation", mutate: func(result *FinalRunResult) { delete(result.Host.ResourceObservations, "memory_limit") }},
+		{name: "cpuset_observation", mutate: func(result *FinalRunResult) { delete(result.Host.ResourceObservations, "cpuset_cpus") }},
+		{name: "invalid_cpuset_observation", mutate: func(result *FinalRunResult) { result.Host.ResourceObservations["cpuset_cpus"] = "3-1" }},
+		{name: "host_interruption_is_not_outcome_enum", mutate: func(result *FinalRunResult) { result.Outcome = OutcomeHostInterrupted }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result := base
+			result.Capabilities = cloneStringMap(base.Capabilities)
+			result.Host.ResourceObservations = cloneStringMap(base.Host.ResourceObservations)
+			test.mutate(&result)
+			if err := validateFinalRunResult(result); err == nil {
+				t.Fatal("accepted malformed final result")
+			}
+		})
 	}
 }
 

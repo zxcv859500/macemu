@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-007 (versioned job result persistence)
+**Active work item:** MV-007 (SPEC run-level result schema and job integration)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a TSS TLS failure before Apple responds, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
 
@@ -88,6 +88,16 @@ Race tests cover pass, required artifact missing, optional artifact warning, ass
 Full pinned Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed. Commands, implementation hashes, and private logs are in `sources.lock.json` and `../macemu-private/evidence/mv007-job-result-2026-12-11-01.md`.
 
 **Boundary:** this is a job-level result object, not the full SPEC §§13.2–13.3 run-level document. Host architecture/resource limits, backend/image/runtime digests, guest identity/capabilities, phase deadlines, supervisor shutdown evidence, and final run cleanup must be supplied by run-level aggregation. Pre-dispatch blocking and `RunDaemon`/CLI finalization remain separate. No authenticated guest transport, actual macOS run, or Darwin runtime test was performed.
+
+### MV-007 · SPEC-shaped run-level result document — partial implementation
+
+[`internal/supervisor/result.go`](../internal/supervisor/result.go) defines schema-version-1 `result.json` with the SPEC §13.2 field groups: run/job identity, UTC and monotonic timing, phase deadline/timeout maps, backend/image/runtime/profile and source digests, host architecture and resource observations, explicit-null guest identity, outcomes and failure indicators, command/assertion/artifact evidence, cleanup state, capabilities, evidence level, and limitations. `Journal.Finish` now writes this envelope; `FinishWithEvidence` lets orchestration provide structured inputs while leaving unreached evidence null. The journal retains its atomic write, digest-linked FINISHED record, and 4 MiB result cap. Validation rejects missing schema groups, malformed values, nested job/run identity mismatches, and outcomes outside the SPEC enum. `PASSED` additionally requires a passing job, identified guest, manifest digests, available guest boot/native toolchain, and verified shutdown and cleanup.
+
+The host section records architecture, `GOMAXPROCS`, cgroup-v2 CPU quota/memory limit when readable, and the effective cpuset text or an explicit unknown/unlimited observation. Missing guest/input/cleanup evidence is not synthesized; limitations describe the missing groups.
+
+**Verification (D-029):** pinned Go `1.26.5` race tests for the supervisor and full repository passed; `go vet ./...`, Linux static build, and Darwin/arm64 cross-build passed. The cross-build is compile-only. Commands, implementation hashes, and retained logs are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-run-result-2026-12-11-01.md` and `.log`.
+
+**Boundary:** the result schema is implemented at the journal API, but `RunDaemon` does not yet pass its measured phase deadlines/timeouts or structured `StopResult` cleanup into `FinishWithEvidence`. The CLI, authenticated guest transport, source/artifact transfer, actual guest execution, Darwin runtime, and local Apple Silicon test remain unimplemented/unverified. No macOS boot or Apple authorization conclusion follows from these host-side tests.
 
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 

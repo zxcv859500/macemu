@@ -3040,5 +3040,57 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-job-result-2026-12-11-01.md",
     "qualification_boundary": "Job-level document only, not the full SPEC run-level result. No RunDaemon/CLI integration, authenticated guest transport, actual macOS execution, or native Darwin test."
+  },
+  "mv007_run_result_schema": {
+    "run_id": "mv-007-run-result-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "policy": {
+      "schema_version": 1,
+      "max_result_bytes": 4194304,
+      "unreached_values": "serialize explicit nulls and retain a limitation instead of inferring guest, input, job, or cleanup evidence",
+      "host_observations": ["architecture", "GOMAXPROCS", "cgroup-v2 CPU quota", "cgroup-v2 memory limit", "effective cpuset"],
+      "passed_gate": "require a passing job, guest OS/build/arch/boot identity, backend/image/runtime/profile digests, available guest_boot and native_toolchain capabilities, verified guest/QEMU shutdown, process and port cleanup, base integrity, and no cleanup errors",
+      "result_outcomes": ["PASSED", "FAILED", "BLOCKED", "TIMED_OUT", "CANCELLED", "INFRASTRUCTURE_ERROR", "RESULT_UNKNOWN"]
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/supervisor/result.go": "e1848e698378a512754538e22d070a9227792d47bcfedd45c925dc8943eda0af",
+      "internal/supervisor/journal.go": "7608883eaabe2d845e3cfeb9a322dd2b7e11dfa473c0c4b1fadf717d09a67d89",
+      "internal/supervisor/journal_test.go": "3962cb57997db4ecf8ad3cbf694eaaab49448c6b3968054b5807c6b72206e582"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_supervisor_race_tests": "go test -race ./internal/supervisor -run 'Test(Journal|FinalRunResult)' -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "repository_integrity": "git diff --check; jq -e . sources.lock.json"
+    },
+    "result": {
+      "focused_supervisor_race_tests": "passed",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "mandatory_schema_groups_and_explicit_nulls": "passed",
+      "nested_job_result_projection_and_identity": "passed",
+      "missing_capability_or_resource_observation_rejection": "passed",
+      "invalid_resource_status_and_cpuset_rejection": "passed",
+      "non_spec_result_enum_rejection": "passed",
+      "unqualified_pass_rejection": "passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-run-result-2026-12-11-01.log",
+      "../macemu-private/evidence/mv007-run-result-2026-12-11-02.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-run-result-2026-12-11-01.md",
+    "qualification_boundary": "Run-level schema is available through Journal.FinishWithEvidence but RunDaemon does not supply phase deadlines/timeouts or structured StopResult cleanup; job/CLI integration, authenticated guest transport, artifact transfer, actual macOS boot, and native Darwin execution remain unverified."
   }
 }
