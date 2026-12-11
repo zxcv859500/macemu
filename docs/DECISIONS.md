@@ -539,3 +539,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5, 8, 10, 11; MV-001, MV-006, MV-007.
 - **Verification:** unit tests parse the SPEC example and cover mandatory/unknown/null/duplicate/trailing input, ID/policy/resource/timeout bounds, file symlinks and size limits, and JSON marshal round trips. Repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-runtime-config-2026-12-11-01.md`.
 - **Open evidence:** this package is not called by the CLI or supervisor. It does not inspect live host resource limits, resolve backend/image qualification, qualify a copy strategy, enforce concurrent VM count, start a run, or verify a guest.
+
+## D-055 · Measure effective host resources
+
+- **Date:** 2026-12-11
+- **Status:** runtime requests can be checked against current CPU quota/cpuset and available memory
+- **Decision:** probe Linux cgroup v1/v2 quota, cpuset, memory limit and current usage, with `/proc/meminfo` fallback for unlimited memory. On Darwin, get logical CPU count from `sysctl hw.ncpu` and available page counts from `vm_stat` using a sanitized child environment. Fail closed when a platform cannot provide resource values. Compare configured vCPU count to effective integer quota and require guest RAM plus the SPEC's 4 GiB runtime headroom to fit currently available memory.
+- **Reason:** configured limits alone do not show whether the current Cloud executor can admit a run after other builders or processes consume memory; the check must reflect quota and current usage.
+- **Affected contracts:** SPEC §§5.1–5.2, 8.2; MV-001, MV-006.
+- **Verification:** synthetic tests cover Linux cgroup v1/v2, cpusets, unlimited memory fallback, sub-vCPU and malformed limit rejection, and configured host-capacity failures. Two live Cloud snapshots observed 4 effective vCPUs and 11,614,822,400 then 9,787,867,136 available bytes; the example runtime needs 12,884,901,888 bytes including headroom and was rejected at both snapshots. Full repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-host-resource-preflight-2026-12-11-01.md`.
+- **Open evidence:** the check is not integrated into runtime config/CLI or supervisor preflight, and no active-run lock enforces the single-VM limit. Darwin runtime measurements were not executed. The observed memory availability is time-varying; these snapshots do not establish steady-state capacity. No QEMU or guest run occurred.

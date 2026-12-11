@@ -4585,5 +4585,61 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-runtime-config-2026-12-11-01.log"
     ]
+  },
+  "mv006_host_resource_preflight": {
+    "run_id": "mv006-host-resource-preflight-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-055",
+    "evidence": "reproduced",
+    "scope": "measure effective CPU quota/cpuset and current available memory for runtime admission checks",
+    "source_sha256": {
+      "internal/runtimeconfig/host.go": "825687a5f8a77000b6ae21d57a065656fb9f2c1615800bce6d73e96b2a225cce",
+      "internal/runtimeconfig/host_linux.go": "296a1c0ea24088cff44a9fc6024a64d8b583c134e71253b67f1d89eb5fc43df1",
+      "internal/runtimeconfig/host_darwin.go": "dcccc5e03d82ac5b5459db96b5d2d11ee03416fbdc88ae337550c9c66568a1f7",
+      "internal/runtimeconfig/host_other.go": "fb427c66aaf15947efab282e4207881bcd531e9d14eb158b1c1f6a377870dd38",
+      "internal/runtimeconfig/host_linux_test.go": "754199d31503d7731a322f75c1f5969f03871af608e631901eb65198639a1fc7",
+      "internal/runtimeconfig/host_darwin_test.go": "c1a90f2c9e2dccce39ed48b34a466d6db3f5290822dfb5d7342dca4b46fd127d"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_resource_tests": "go test -race ./internal/runtimeconfig",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "darwin_arm64_test_compile": "GOOS=darwin GOARCH=arm64 go test -c -o /tmp/runtimeconfig-darwin.test ./internal/runtimeconfig",
+      "gofmt_check": "gofmt -d internal/runtimeconfig",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_resource_tests": "passed; cgroup v1/v2 fixture checks and live Cloud resource probe",
+      "live_cloud_limits": {
+        "effective_vcpus": 4,
+        "available_memory_bytes": 11614822400,
+        "latest_available_memory_bytes": 9787867136,
+        "sample_guest_memory_bytes": 8589934592,
+        "required_headroom_bytes": 4294967296,
+        "required_total_bytes": 12884901888,
+        "shortfall_bytes": 1270079488,
+        "latest_shortfall_bytes": 3097034752,
+        "sample_runtime_admitted_at_observations": false
+      },
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed"
+    },
+    "qualification_boundary": "Linux Cloud cgroup limits were measured; Darwin sysctl/vm_stat code was compiled but not run. Memory availability changes over time and these snapshots do not establish steady-state capacity. The check is not integrated into VM launch; no QEMU or guest ran and no host authorization or Apple-use conclusion was made.",
+    "evidence_note": "../macemu-private/evidence/mv006-host-resource-preflight-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-host-resource-preflight-2026-12-11-01.log"
+    ]
   }
 }
