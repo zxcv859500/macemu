@@ -1977,5 +1977,45 @@
     "macos_booted": false,
     "cloud_process_lifetime_qualified": false,
     "private_log": "../macemu-private/evidence/mv006-control-socket-2026-12-11-01.md"
+  },
+  "mv006_qemu_environment_allowlist_unit": {
+    "run_id": "mv-006-qemu-environment-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "QEMU child environment allowlist policy using local QMP helper process; no pinned QEMU execution",
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "internal/supervisor/environment.go": "c2ea8a9c2f36f862b866e557d6e581405d37f2dd339723c4fe860fb8ae5004f8",
+      "internal/supervisor/qemu.go": "5fc4472827f3c147c85fde424d88e8523120d7cc580649114bf271830690f679",
+      "internal/supervisor/qemu_test.go": "9ba7efcb90d30d22dd92d6f260823c6ee7c0befd9b38c401e794c291cddaa2f5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal)\"",
+      "race_tests": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "static_test_binary": "CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor.test ./internal/supervisor"
+    },
+    "result": {
+      "exit_code": 0,
+      "format_check": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "static_test_binary": "passed"
+    },
+    "environment_tests": [
+      "OPENAI_API_KEY, GITHUB_TOKEN, CODEX_CLOUD_TOKEN, and SSH_AUTH_SOCK absent in child process",
+      "private run directory used for HOME, TMPDIR, and default working directory",
+      "explicit allowlisted LD_LIBRARY_PATH propagated",
+      "unallowlisted environment names and malformed entries rejected",
+      "relative executable and external working directory rejected"
+    ],
+    "host_sandbox_established": false,
+    "pinned_qemu_executed_with_allowlist": false,
+    "macos_qualification": "not_run",
+    "private_log": "../macemu-private/evidence/mv006-qemu-environment-2026-12-11-01.md"
   }
 }

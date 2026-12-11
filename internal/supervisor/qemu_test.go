@@ -38,6 +38,29 @@ func TestQEMUHelperProcess(t *testing.T) {
 		_, _ = fmt.Fprint(os.Stdout, strings.Repeat("o", 2048))
 		_, _ = fmt.Fprint(os.Stderr, strings.Repeat("e", 2048))
 	}
+	if os.Getenv("MACEMU_QEMU_HELPER_MODE") == "env-check" {
+		workingDir, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("get helper working directory: %v", err)
+		}
+		report := map[string]any{
+			"api_key_present":      os.Getenv("OPENAI_API_KEY") != "",
+			"github_token_present": os.Getenv("GITHUB_TOKEN") != "",
+			"cloud_token_present":  os.Getenv("CODEX_CLOUD_TOKEN") != "",
+			"ssh_agent_present":    os.Getenv("SSH_AUTH_SOCK") != "",
+			"private_home":         os.Getenv("HOME") == filepath.Dir(os.Getenv("MACEMU_QMP_PATH")),
+			"private_tmp":          os.Getenv("TMPDIR") == filepath.Dir(os.Getenv("MACEMU_QMP_PATH")),
+			"private_cwd":          workingDir == filepath.Dir(os.Getenv("MACEMU_QMP_PATH")),
+			"library_path":         os.Getenv("LD_LIBRARY_PATH"),
+		}
+		encoded, err := json.Marshal(report)
+		if err != nil {
+			t.Fatalf("encode environment report: %v", err)
+		}
+		if err := os.WriteFile(os.Getenv("MACEMU_QEMU_HELPER_ENV_REPORT"), encoded, 0o600); err != nil {
+			t.Fatalf("write environment report: %v", err)
+		}
+	}
 	if socket := os.Getenv("MACEMU_SERIAL_SOCKET"); socket != "" {
 		serial, err := net.Dial("unix", socket)
 		if err != nil {
@@ -129,28 +152,21 @@ func newHelperProcess(t *testing.T, mode string) *Process {
 		qmpLogLimit = 1024
 	}
 	serialEnv := ""
+	envReport := ""
+	var qemuEnv []string
 	if mode == "serial-spam" {
 		serialLimit = 128
 		serialPath = filepath.Join(dir, "serial.log")
 		serialEnv = "MACEMU_SERIAL_SOCKET=" + serialSocketPath(socket)
 	}
-	helperProgram := filepath.Join(dir, "qemu-shim")
-	helperScript := "#!/bin/sh\nexec \"$MACEMU_QEMU_HELPER_BINARY\" -test.run=^TestQEMUHelperProcess$\n"
-	if err := os.WriteFile(helperProgram, []byte(helperScript), 0o700); err != nil {
-		t.Fatal(err)
+	if mode == "env-check" {
+		envReport = filepath.Join(dir, "env-report.json")
+		qemuEnv = []string{"LD_LIBRARY_PATH=/reviewed/runtime/lib"}
 	}
-	env := []string{
-		"MACEMU_QEMU_HELPER=1",
-		"MACEMU_QEMU_HELPER_BINARY=" + os.Args[0],
-		"MACEMU_QMP_PATH=" + socket,
-		"MACEMU_QEMU_HELPER_MODE=" + mode,
-	}
-	if serialEnv != "" {
-		env = append(env, serialEnv)
-	}
+	helperProgram := writeQEMUHelperProgram(t, dir, socket, mode, serialEnv, envReport)
 	p, err := Start(ctx, Config{
 		Program: helperProgram,
-		Env:     env,
+		Env:     qemuEnv,
 		QMPPath: socket, Stdout: filepath.Join(dir, "stdout.log"), Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
 		SerialPath: serialPath, SerialMaxBytes: serialLimit,
 		ConnectTimeout: time.Second, CommandTimeout: 300 * time.Millisecond,
@@ -167,6 +183,30 @@ func newHelperProcess(t *testing.T, mode string) *Process {
 		}
 	})
 	return p
+}
+
+func writeQEMUHelperProgram(t *testing.T, dir, qmpPath, mode, serialSocket, envReport string) string {
+	t.Helper()
+	path := filepath.Join(dir, "qemu-shim")
+	var script strings.Builder
+	fmt.Fprintf(&script, "#!/bin/sh\nexport MACEMU_QEMU_HELPER=%s\n", shellQuote("1"))
+	fmt.Fprintf(&script, "export MACEMU_QMP_PATH=%s\n", shellQuote(qmpPath))
+	fmt.Fprintf(&script, "export MACEMU_QEMU_HELPER_MODE=%s\n", shellQuote(mode))
+	if serialSocket != "" {
+		fmt.Fprintf(&script, "export MACEMU_SERIAL_SOCKET=%s\n", shellQuote(strings.TrimPrefix(serialSocket, "MACEMU_SERIAL_SOCKET=")))
+	}
+	if envReport != "" {
+		fmt.Fprintf(&script, "export MACEMU_QEMU_HELPER_ENV_REPORT=%s\n", shellQuote(envReport))
+	}
+	fmt.Fprintf(&script, "exec %s -test.run=^TestQEMUHelperProcess$\n", shellQuote(os.Args[0]))
+	if err := os.WriteFile(path, []byte(script.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func TestStartStatusAndOwnedProcessGroup(t *testing.T) {
@@ -249,6 +289,78 @@ func TestQEMUOutputCaptureIsBoundedAndCountsDiscardedBytes(t *testing.T) {
 		if err != nil || info.Size() > 128 {
 			t.Fatalf("output log %s size=%v error=%v, want <=128", path, info, err)
 		}
+	}
+}
+
+func TestQEMUEnvironmentDoesNotInheritHostSecrets(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "must-not-enter-qemu")
+	t.Setenv("GITHUB_TOKEN", "must-not-enter-qemu")
+	t.Setenv("CODEX_CLOUD_TOKEN", "must-not-enter-qemu")
+	t.Setenv("SSH_AUTH_SOCK", "/host/private/agent.sock")
+	p := newHelperProcess(t, "env-check")
+	result := p.Stop(context.Background())
+	if !result.ProcessExited {
+		t.Fatalf("helper did not exit: %+v", result)
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(p.conf.QMPPath), "env-report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		APIKeyPresent   bool   `json:"api_key_present"`
+		GitHubToken     bool   `json:"github_token_present"`
+		CloudToken      bool   `json:"cloud_token_present"`
+		SSHAgentPresent bool   `json:"ssh_agent_present"`
+		PrivateHome     bool   `json:"private_home"`
+		PrivateTmp      bool   `json:"private_tmp"`
+		PrivateCWD      bool   `json:"private_cwd"`
+		LibraryPath     string `json:"library_path"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.APIKeyPresent || report.GitHubToken || report.CloudToken || report.SSHAgentPresent ||
+		!report.PrivateHome || !report.PrivateTmp || !report.PrivateCWD || report.LibraryPath != "/reviewed/runtime/lib" {
+		t.Fatalf("child environment was not isolated as configured: %+v", report)
+	}
+}
+
+func TestStartRejectsNonAllowlistedEnvironmentEntries(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []string{
+		"OPENAI_API_KEY=secret", "GITHUB_TOKEN=secret", "CODEX_CLOUD_TOKEN=secret",
+		"SSH_AUTH_SOCK=/private/agent.sock", "HOME=/host/home", "PATH=/tmp", "MACEMU_CUSTOM=value", "not-an-assignment",
+	} {
+		_, err := Start(context.Background(), Config{
+			Program: os.Args[0], Env: []string{item}, QMPPath: filepath.Join(dir, "qmp.sock"),
+			Stdout: filepath.Join(dir, "stdout.log"), Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "environment") {
+			t.Errorf("Start Env=%q error=%v, want allowlist rejection", item, err)
+		}
+	}
+}
+
+func TestStartRejectsRelativeExecutableAndExternalWorkingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := Config{
+		QMPPath: filepath.Join(dir, "qmp.sock"), Stdout: filepath.Join(dir, "stdout.log"),
+		Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
+	}
+	base.Program = "qemu-system-aarch64"
+	if _, err := Start(context.Background(), base); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+		t.Fatalf("relative program error=%v, want absolute path rejection", err)
+	}
+	base.Program = os.Args[0]
+	base.Dir = t.TempDir()
+	if _, err := Start(context.Background(), base); err == nil || !strings.Contains(err.Error(), "inside the private run directory") {
+		t.Fatalf("external working directory error=%v, want private path rejection", err)
 	}
 }
 
@@ -348,9 +460,9 @@ func TestStartTimeoutTerminatesOwnedHelper(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
+	helperProgram := writeQEMUHelperProgram(t, dir, filepath.Join(dir, "other.sock"), "graceful", "", "")
 	_, err := Start(ctx, Config{
-		Program: os.Args[0], Args: []string{"-test.run=^TestQEMUHelperProcess$"},
-		Env:     []string{"MACEMU_QEMU_HELPER=1", "MACEMU_QMP_PATH=" + filepath.Join(dir, "other.sock"), "MACEMU_QEMU_HELPER_MODE=graceful"},
+		Program: helperProgram,
 		QMPPath: filepath.Join(dir, "never.sock"), Stdout: filepath.Join(dir, "stdout.log"), Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
 		ConnectTimeout: 50 * time.Millisecond, TERMTimeout: 100 * time.Millisecond, KILLTimeout: time.Second,
 	})

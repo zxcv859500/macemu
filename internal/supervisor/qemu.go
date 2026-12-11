@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,7 +22,9 @@ import (
 type Config struct {
 	Program string
 	Args    []string
-	Dir     string
+	// Dir must be the private run directory or a subdirectory of it.
+	Dir string
+	// Env contains only reviewed, non-secret variables from the QEMU allowlist.
 	Env     []string
 	QMPPath string
 	Stdout  string
@@ -117,15 +120,56 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	if conf.Program == "" || conf.QMPPath == "" || conf.Stdout == "" || conf.Stderr == "" || conf.QMPLogPath == "" {
 		return nil, errors.New("supervisor: program, QMP path, stdout, stderr and QMP log paths are required")
 	}
+	if !filepath.IsAbs(conf.Program) {
+		return nil, errors.New("supervisor: QEMU program path must be absolute")
+	}
+	for _, path := range []string{conf.QMPPath, conf.Stdout, conf.Stderr, conf.QMPLogPath} {
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("supervisor: output path must be absolute: %s", path)
+		}
+	}
+	if conf.SerialPath != "" && !filepath.IsAbs(conf.SerialPath) {
+		return nil, fmt.Errorf("supervisor: serial output path must be absolute: %s", conf.SerialPath)
+	}
 	conf = defaults(conf)
 	if conf.QMPLogMaxBytes < 1024 {
 		return nil, errors.New("supervisor: QMP log limit must be at least 1024 bytes")
 	}
-	if err := os.MkdirAll(filepath.Dir(conf.QMPPath), 0o700); err != nil {
+	privateRunDir, err := filepath.Abs(filepath.Dir(conf.QMPPath))
+	if err != nil {
+		return nil, fmt.Errorf("supervisor: resolve private run directory: %w", err)
+	}
+	workingDir := privateRunDir
+	if conf.Dir != "" {
+		if !filepath.IsAbs(conf.Dir) {
+			return nil, errors.New("supervisor: QEMU working directory must be absolute")
+		}
+		workingDir, err = filepath.Abs(conf.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("supervisor: resolve QEMU working directory: %w", err)
+		}
+		relative, relErr := filepath.Rel(privateRunDir, workingDir)
+		if relErr != nil || relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return nil, errors.New("supervisor: QEMU working directory must be inside the private run directory")
+		}
+	}
+	qemuEnv, err := qemuEnvironment(conf.Env, privateRunDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(privateRunDir, 0o700); err != nil {
 		return nil, fmt.Errorf("make QMP socket directory: %w", err)
 	}
-	if err := requirePrivateDirectory(filepath.Dir(conf.QMPPath)); err != nil {
+	if err := requirePrivateDirectory(privateRunDir); err != nil {
 		return nil, err
+	}
+	if workingDir != privateRunDir {
+		if err := os.MkdirAll(workingDir, 0o700); err != nil {
+			return nil, fmt.Errorf("make private QEMU working directory: %w", err)
+		}
+		if err := requirePrivateDirectory(workingDir); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateDistinctPaths(conf); err != nil {
 		return nil, err
@@ -163,8 +207,8 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	}
 
 	cmd := exec.Command(conf.Program, conf.Args...)
-	cmd.Dir = conf.Dir
-	cmd.Env = append(os.Environ(), conf.Env...)
+	cmd.Dir = workingDir
+	cmd.Env = qemuEnv
 	cmd.Stdout, cmd.Stderr = output.writers()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

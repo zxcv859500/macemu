@@ -132,3 +132,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8, 10, 14; R-006; MV-006, MV-007.
 - **Evidence:** Linux race tests cover QMP status, run identity and protocol version, invalid operation and oversized-request rejection, client disconnect, repeated stop, private socket permissions, and owned-process cleanup. Exact source hashes and test commands are in `sources.lock.json`; details are in `../macemu-private/evidence/mv006-control-socket-2026-12-11-01.md`.
 - **Open evidence:** connect the service to the durable journal and a standalone supervisor executable, then qualify that process across CLI exit and Cloud interruption. No QEMU guest or actual macOS workload was used.
+
+## D-015 · Restrict the QEMU child environment
+
+- **Date:** 2026-12-11
+- **Status:** environment allowlist implemented; pinned-QEMU compatibility pending
+- **Decision:** do not inherit the supervisor's environment wholesale. Use a fixed system `PATH`, pass only non-secret locale/timezone values from the host, set `HOME` and temporary paths inside the private run directory, and allow explicit overrides only for reviewed locale and dynamic-library path names. Require an absolute QEMU executable and keep its working directory inside the private run directory.
+- **User-visible behavior and invariants:** QEMU receives no inherited `OPENAI_API_KEY`, GitHub/Cloud token, `SSH_AUTH_SOCK`, host `HOME`, or host `TMPDIR`. Explicit `Config.Env` entries outside the allowlist are rejected before process creation. Dynamic library paths remain available through explicit configuration for the pinned runtime.
+- **Threat model:** a malicious guest may exploit QEMU or inspect its process environment. This change removes ambient credential/agent variables and host-home defaults from that child. It does not prevent a QEMU compromise from reading other files accessible to the same host user, and it does not establish a complete sandbox.
+- **Performance impact:** environment construction adds negligible startup work and no runtime data-path cost.
+- **Regression risk:** QEMU builds may need a dynamic-library variable or other runtime setting absent from the initial allowlist. Add only source-reviewed, non-secret names with evidence; do not restore wholesale inheritance. The pinned QEMU binary has not been tested with this environment yet.
+- **Affected contracts:** SPEC §§9.3, 15.1, 18; R-002, R-006; MV-006.
+- **Evidence:** race tests set sentinel API/GitHub/Cloud tokens and `SSH_AUTH_SOCK`, then verify they are absent from the child, while private `HOME`/`TMP`/cwd and an explicit `LD_LIBRARY_PATH` are present. Unknown/sensitive names and external working directories are rejected. Commands, source hashes, and the private log are recorded in `sources.lock.json` and `../macemu-private/evidence/mv006-qemu-environment-2026-12-11-01.md`.
+- **Open evidence:** execute the pinned QEMU binary under this environment in Cloud and Darwin/arm64, inspect its required runtime variables, and retain the exclusion tests.
