@@ -529,3 +529,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8, 10; MV-006, MV-007.
 - **Verification:** tests exercise status, resume, and stop through `--run` using a private `MACEMU_RUN_ROOT`; they reject missing/shared roots and traversal IDs, and check completed-journal fallback. Full repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-id-cli-2026-12-11-01.md`.
 - **Open evidence:** `MACEMU_RUN_ROOT` is an implementation-specific required setting until the runtime config contract defines a standard root. This does not add `vm start`, OS_READY detection, job commands, guest transport, or artifact export. No QEMU or guest was launched.
+
+## D-054 · Parse V1 runtime configuration
+
+- **Date:** 2026-12-11
+- **Status:** SPEC §11.1 runtime JSON has a strict standalone parser and policy validator
+- **Decision:** define typed V1 runtime, resource, network, storage, readiness, and timeout values. Require all top-level fields; reject duplicate keys at any nesting depth, unknown fields, null mandatory objects, trailing JSON values, oversized inputs, unsafe IDs, non-headless graphics, outbound networking, non-loopback SSH, unsupported reset/copy policy, unsupported readiness profiles, out-of-policy CPU/memory/timeouts, and negative retry counts. Accept only OS probe or native-smoke version 1 in this implementation. Do not treat parsing as run authorization or execution readiness.
+- **Reason:** the user-facing `vm start --config runtime.json` contract needs a validated host runtime document before resource preflight or QEMU arguments can be built.
+- **Affected contracts:** SPEC §§5, 8, 10, 11; MV-001, MV-006, MV-007.
+- **Verification:** unit tests parse the SPEC example and cover mandatory/unknown/null/duplicate/trailing input, ID/policy/resource/timeout bounds, file symlinks and size limits, and JSON marshal round trips. Repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-runtime-config-2026-12-11-01.md`.
+- **Open evidence:** this package is not called by the CLI or supervisor. It does not inspect live host resource limits, resolve backend/image qualification, qualify a copy strategy, enforce concurrent VM count, start a run, or verify a guest.

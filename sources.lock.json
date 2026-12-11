@@ -4543,5 +4543,47 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-run-id-cli-2026-12-11-01.log"
     ]
+  },
+  "mv006_runtime_config": {
+    "run_id": "mv006-runtime-config-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-054",
+    "evidence": "reproduced",
+    "scope": "parse and validate the strict headless SPEC V1 runtime configuration",
+    "source_sha256": {
+      "internal/runtimeconfig/runtime.go": "91af95dc5f3c8a90c9c8a565f9bc88057bf63aa754fe72387eefc914db6d29ad",
+      "internal/runtimeconfig/runtime_test.go": "1e9103cad7afd13e71dab6dde6cc035ac3e7cc4cbc0dde703594be92297f71ca"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/runtimeconfig",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "gofmt_check": "gofmt -d internal/runtimeconfig",
+      "diff_check": "git diff --check",
+      "lock_json_validation": "python3 -m json.tool sources.lock.json"
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "lock_json_validation": "passed",
+      "host_resource_or_guest_execution": "not performed; this is a parser and static policy validator only"
+    },
+    "qualification_boundary": "No host CPU/memory availability, image/backend qualification, storage-copy realization, concurrent-run limit, QEMU launch, macOS guest, or Apple-use condition was tested.",
+    "evidence_note": "../macemu-private/evidence/mv006-runtime-config-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-runtime-config-2026-12-11-01.log"
+    ]
   }
 }
