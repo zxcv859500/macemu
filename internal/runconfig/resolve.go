@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,15 +33,17 @@ const (
 // backend profile. Digests are required so executable paths alone are never
 // treated as backend identity.
 type Backend struct {
-	ID                string `json:"id"`
-	QEMUProgram       string `json:"qemu_program"`
-	QEMUProgramSHA256 string `json:"qemu_program_sha256"`
-	QEMUImg           string `json:"qemu_img"`
-	QEMUImgSHA256     string `json:"qemu_img_sha256"`
-	QEMUDataDir       string `json:"qemu_data_dir"`
-	QEMUDataDirSHA256 string `json:"qemu_data_dir_sha256"`
-	Firmware          string `json:"firmware"`
-	FirmwareSHA256    string `json:"firmware_sha256"`
+	ID                      string `json:"id"`
+	QEMUProgram             string `json:"qemu_program"`
+	QEMUProgramSHA256       string `json:"qemu_program_sha256"`
+	QEMUImg                 string `json:"qemu_img"`
+	QEMUImgSHA256           string `json:"qemu_img_sha256"`
+	QEMUDataDir             string `json:"qemu_data_dir"`
+	QEMUDataDirSHA256       string `json:"qemu_data_dir_sha256"`
+	QEMURuntimeLibDir       string `json:"qemu_runtime_lib_dir,omitempty"`
+	QEMURuntimeLibDirSHA256 string `json:"qemu_runtime_lib_dir_sha256,omitempty"`
+	Firmware                string `json:"firmware"`
+	FirmwareSHA256          string `json:"firmware_sha256"`
 }
 
 // Request is the fully resolved set of local inputs needed to translate a
@@ -123,6 +126,9 @@ func ReadBackendFile(filename string) (Backend, error) {
 		backend.QEMUImg == "" || backend.QEMUImgSHA256 == "" || backend.QEMUDataDir == "" ||
 		backend.QEMUDataDirSHA256 == "" || backend.Firmware == "" || backend.FirmwareSHA256 == "" {
 		return Backend{}, errors.New("backend profile: all identifiers, paths, and SHA-256 digests are required")
+	}
+	if (backend.QEMURuntimeLibDir == "") != (backend.QEMURuntimeLibDirSHA256 == "") {
+		return Backend{}, errors.New("backend profile: QEMU runtime library path and digest must be supplied together")
 	}
 	return backend, nil
 }
@@ -317,6 +323,15 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			KILLTimeout:         3 * time.Second,
 		},
 	}
+	if request.Backend.QEMURuntimeLibDir != "" {
+		libraryPathVariable := "LD_LIBRARY_PATH"
+		if runtime.GOOS == "darwin" {
+			libraryPathVariable = "DYLD_LIBRARY_PATH"
+		} else if runtime.GOOS != "linux" {
+			return Resolution{}, fmt.Errorf("run config: QEMU runtime library paths are unsupported on %s", runtime.GOOS)
+		}
+		config.QEMU.Env = []string{libraryPathVariable + "=" + request.Backend.QEMURuntimeLibDir}
+	}
 	if err := supervisor.ValidateDaemonConfig(config); err != nil {
 		return Resolution{}, fmt.Errorf("run config: generated daemon config is invalid: %w", err)
 	}
@@ -383,6 +398,66 @@ func verifyBackend(backend Backend) error {
 	}
 	if !strings.EqualFold(got, backend.QEMUDataDirSHA256) {
 		return fmt.Errorf("run config: QEMU data directory SHA-256 %s does not match pinned digest", got)
+	}
+	if (backend.QEMURuntimeLibDir == "") != (backend.QEMURuntimeLibDirSHA256 == "") {
+		return errors.New("run config: QEMU runtime library directory path and pinned SHA-256 must be supplied together")
+	}
+	if backend.QEMURuntimeLibDir != "" {
+		if !filepath.IsAbs(backend.QEMURuntimeLibDir) || strings.ContainsRune(backend.QEMURuntimeLibDir, os.PathListSeparator) || !validSHA256(backend.QEMURuntimeLibDirSHA256) {
+			return errors.New("run config: QEMU runtime library directory path and pinned SHA-256 are required")
+		}
+		if err := verifyRuntimeLibraryDirectory(backend.QEMURuntimeLibDir, backend.QEMURuntimeLibDirSHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyRuntimeLibraryDirectory(path, expectedSHA256 string) error {
+	const name = "QEMU runtime library directory"
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("run config: inspect %s: %w", name, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("run config: %s must be a non-symlink directory not writable by group or others", name)
+	}
+	fileCount := 0
+	err = filepath.WalkDir(path, func(entryPath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink is not permitted: %s", entryPath)
+		}
+		entryInfo, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entryInfo.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("runtime entry is writable by group or others: %s", entryPath)
+		}
+		if entryInfo.IsDir() {
+			return nil
+		}
+		if !entryInfo.Mode().IsRegular() {
+			return fmt.Errorf("non-regular runtime entry is not permitted: %s", entryPath)
+		}
+		fileCount++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("run config: inspect %s: %w", name, err)
+	}
+	if fileCount == 0 {
+		return fmt.Errorf("run config: %s must contain at least one regular file", name)
+	}
+	got, err := hashDirectory(path)
+	if err != nil {
+		return fmt.Errorf("run config: hash %s: %w", name, err)
+	}
+	if !strings.EqualFold(got, expectedSHA256) {
+		return fmt.Errorf("run config: %s SHA-256 %s does not match pinned digest", name, got)
 	}
 	return nil
 }

@@ -25,7 +25,8 @@ JSON, and files over 64 KiB. `MACEMU_SUPERVISOR_PROGRAM` optionally selects an
 absolute executable path; otherwise `macemu-supervisor` is resolved beside the
 `macemu` executable.
 
-The backend profile has the following required JSON fields:
+The backend profile requires the following fields and may also include the
+paired runtime-library fields shown below:
 
 ```json
 {
@@ -36,14 +37,21 @@ The backend profile has the following required JSON fields:
   "qemu_img_sha256": "64 lowercase hexadecimal characters",
   "qemu_data_dir": "/absolute/path/to/qemu-data",
   "qemu_data_dir_sha256": "64 lowercase hexadecimal characters",
+  "qemu_runtime_lib_dir": "/absolute/path/to/private/runtime-libs",
+  "qemu_runtime_lib_dir_sha256": "64 lowercase hexadecimal characters",
   "firmware": "/absolute/path/to/ambrosia.bin",
   "firmware_sha256": "64 lowercase hexadecimal characters"
 }
 ```
 
-The values above describe the schema, not a usable backend tuple. The resolver
-checks the executable, firmware, and data-directory hashes against the profile
-before creating a run.
+The runtime-library directory and its digest are an optional pair. When set,
+the resolver checks the complete regular-file tree, rejects symlinks and
+group/world-writable entries, and passes that single directory as
+`LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. This supports
+backend builds whose shared libraries are not installed on the host. The other
+values describe the schema, not a usable backend tuple. The resolver checks
+the executable, firmware, and data-directory hashes against the profile before
+creating a run.
 
 ## Response and exit status
 

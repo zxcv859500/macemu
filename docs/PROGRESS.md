@@ -1,9 +1,9 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-006 (synchronous `vm start` wiring and readiness wait)
-**Status:** `in_progress`
-**Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
+**Active work item:** D-064 (backend profile create/verify workflow)
+**Status:** `pending`
+**Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
 
 ## MV-003 · Versioned image tuple manifest and pinned aux adapter — partial implementation
 
@@ -255,6 +255,16 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 **Verification:** the focused race suite passed for supervisor, vmstart, runconfig, and CLI packages. The full `go test -race ./...` suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 test compilation for the changed packages all passed. Gofmt and `git diff --check` passed. Darwin checks are compile-only. Coverage includes strict private backend JSON, CLI responses, authenticated journal readiness, early finalized `BLOCKED` journal recovery, terminal failure reporting, cancellation, wait timeout, safe run IDs, and delayed QMP startup bounded by the configured boot deadline. See [D-062](DECISIONS.md#d-062--wire-synchronous-vm-start-to-os_ready), [vm start operation](vm-start.md), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-synchronous-vm-start-2026-12-11-01.md`.
 
 **Boundary:** the Cloud private image store has no qualified guest tuple, so `vm start` was not run end-to-end and no guest was launched or connected over SSH. Unit/race tests use synthetic profiles, journals, and QMP shims. This work does not implement `native-smoke`, a production secret manager, or backend build/discovery. Cloud host identity and Apple-specific authorization remain unverified; no compliance or violation conclusion is made.
+
+### D-063 · Pin QEMU runtime shared libraries
+
+Backend profiles may now carry an optional runtime-library directory and digest pair. `runconfig.Resolve` verifies the complete regular-file tree, rejects symlinks and group/world-writable entries, rejects path-list injection, and sets only `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS in the deterministic QEMU child environment. The profile reader requires both fields together.
+
+The private Cloud bundle contains the source-locked QEMU 11.1.50, qemu-img, Ambrosia firmware, a symlink-free QEMU data tree, and ten shared libraries copied from the pinned QEMU runtime image. The profile hashes match the locked QEMU, qemu-img, and firmware binaries. QEMU and qemu-img version checks pass with the private library path. The production supervisor integration starts QEMU under TCG with blank pflash, reaches QMP `prelaunch` with `running=false`, then exits with confirmed process cleanup.
+
+**Verification:** the real private backend profile passes strict profile loading, artifact/tree hash verification, synthetic qualified-tuple resolution, and runtime-path propagation. The pinned supervisor/QEMU probe passed with no network and all capabilities dropped. Full `go test -race ./...`, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and changed-package Darwin test compilation passed. Darwin checks are compile-only. See [D-063](DECISIONS.md#d-063--pin-qemu-runtime-shared-libraries), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-backend-runtime-profile-2026-12-11-01.md`.
+
+**Boundary and next action:** this is a no-guest process/control probe. It does not execute guest instructions, boot macOS, establish `OS_READY`, run SSH or native validation, or qualify the bundle on Darwin/Apple Silicon. The private profile was generated for verification; there is no create/verify CLI yet. D-064 will add that repeatable workflow. M0 source/image supply, host authorization, storage margin, and bootstrap remain unresolved.
 
 ### Standalone supervisor and detached launcher — partial implementation
 

@@ -5041,5 +5041,104 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-synchronous-vm-start-2026-12-11-01.log"
     ]
+  },
+  "mv006_backend_runtime_profile": {
+    "run_id": "mv-006-backend-runtime-profile-2026-12-11-01",
+    "work_item": "D-063",
+    "decision": "D-063",
+    "evidence": "reproduced",
+    "scope": "Pinned QEMU runtime-library paths are verified by the run resolver and passed to the managed supervisor; real QEMU reaches vmapple TCG prelaunch with blank flash. No guest instructions or macOS boot.",
+    "source_sha256": {
+      "internal/runconfig/resolve.go": "0e3dd0b5c424a0dace43de30d98f4aba8fc58d42cde54f0db966ce6229f332b1",
+      "internal/runconfig/resolve_test.go": "7da94a02a71b714a2e1849d5d4c326039f858b967a7deacfd3d5d974c45c7b7e",
+      "internal/supervisor/pinned_qemu_test.go": "35f43315d844c24bebb4a3852f6f04d31a9123e1d4ba3fe0cc0316f7aee98160",
+      "docs/vm-start.md": "d42d20adf7cd771d40483f3a9aef008d966329d2da250c74ce7d31c410312c57",
+      "docs/PROGRESS.md": "4f8c067913754556adb33f76a2f9e173ac6af872d728be5416bced28ffcfa5d1",
+      "docs/DECISIONS.md": "bfdb80177c4db9bd571565250467a6deea64baf7a67223f30e7cda5c4351caa3"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "qemu_runtime_image": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1"
+      }
+    },
+    "backend_profile": {
+      "private_path": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/backend.json",
+      "mode": "0600",
+      "sha256": "dc9eaefd46e170b68866fbcd7e64ed7f12959e90a5a2fa323e085534d16bc80a",
+      "id": "ambrosia-vmapple-tcg-candidate",
+      "qemu_data_file_count": 13,
+      "qemu_data_dir_sha256": "525a79bed68c1524f89eee8b1264ff778f19eb2702d00b4545c0c99469f948b6",
+      "runtime_lib_file_count": 10,
+      "runtime_lib_dir_sha256": "3624286e0e6b01b89ddcceceedec8259dbe5fbc04f36a62ef6bbdebe3aa823e4"
+    },
+    "artifact_sha256": {
+      "qemu_system_aarch64": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "ambrosia_firmware": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "runtime_libraries": {
+        "libaio.so.1": "a912d3c2a289fe84d59c7852a4038fc512aad75a076d22cb4d46c7b95d246caf",
+        "libfdt.so.1": "eec98cca18bb43f3f1c9af3ff67fdba8daeeaad4c220cb890f38cb9931fec170",
+        "libgio-2.0.so.0": "5eb29a8a41206d23ea321159267e2799e5426975fb4501a062f90efc4450444d",
+        "libglib-2.0.so.0": "1708487c60fb32855e9d4aec503f0c32dcb74c6834a839e015ccbd27a606a879",
+        "libgmodule-2.0.so.0": "99144134d198f50b484b257fdc7c82a4035ff6c6753575e31457d5494bf23965",
+        "libgobject-2.0.so.0": "59c621c45fadf0024cacd9e6982f540c26d1a0922c14d0c1dbe408129afe2385",
+        "libnuma.so.1": "bb2bb9250f348587ea3b7594a0a22055312134e55d065434d1f7e22e99ebf1d5",
+        "libpixman-1.so.0": "cbbdbb3a14ee65123419a6bafcca3f66faad1255efd05ef818da66da1baf9eee",
+        "libslirp.so.0": "cd021edf1481d66728604dfbc8dc3d7526f694a814a7a42ca8808beec6b7996b",
+        "libusb-1.0.so.0": "9d0e975d3666b74954e280aa2a8f6a4ec3af70b14deec891ae7cbe0aa7be0a01"
+      }
+    },
+    "commands": {
+      "qemu_version": "LD_LIBRARY_PATH=<private runtime-lib dir> <private qemu-system-aarch64> --version",
+      "qemu_img_version": "LD_LIBRARY_PATH=<private runtime-lib dir> <private qemu-img> --version",
+      "shared_library_resolution": "LD_LIBRARY_PATH=<private runtime-lib dir> ldd <private qemu-system-aarch64> and qemu-img; fail on any \"not found\" entry",
+      "profile_resolution": "MACEMU_TEST_BACKEND_PROFILE=<private backend.json> go test ./internal/runconfig -run ^TestPinnedBackendProfileFromEnvironment$ -count=1 -v",
+      "supervisor_qemu_integration": "MACEMU_QEMU_BINARY=/qemu/bin/qemu-system-aarch64 MACEMU_QEMU_DATA_DIR=/qemu/qemu-data MACEMU_QEMU_RUNTIME_LIB_DIR=/qemu/runtime-libs MACEMU_AMBROSIA_FIRMWARE=/qemu/firmware/ambrosia.bin MACEMU_SUPERVISOR_BINARY=/qemu/bin/macemu-supervisor MACEMU_QEMU_EXPECTED_SHA256=0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08 MACEMU_AMBROSIA_EXPECTED_SHA256=247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef go test ./internal/supervisor -run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -count=1 -v",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/runconfig and ./internal/supervisor",
+      "gofmt_check": "gofmt -d internal/runconfig/resolve.go internal/runconfig/resolve_test.go internal/supervisor/pinned_qemu_test.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "qemu_version": "passed; QEMU 11.1.50",
+      "qemu_img_version": "passed; qemu-img 11.1.50",
+      "shared_library_resolution": "passed; no unresolved dependencies in host and pinned Go builder checks with the private runtime directory",
+      "profile_resolution": "passed; strict profile read, artifact/tree digest verification, synthetic qualified tuple resolution, and LD_LIBRARY_PATH propagation",
+      "supervisor_qemu_integration": "passed; QMP reported prelaunch/running=false, QEMU serial endpoint was present, stop used QMP quit, process_exited=true, guest_shutdown=false",
+      "full_race_tests": "passed all packages; internal/supervisor completed in 53.712s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed; compile-only",
+      "gofmt_check": "passed",
+      "diff_check": "passed",
+      "iteration_findings": [
+        "The first QEMU runtime attempt reported missing libpixman-1.so.0 in the Go builder; the private profile was expanded to ten runtime libraries from the pinned QEMU runtime image.",
+        "The first supervisor integration exposed a test run-root permission assumption; the test now explicitly makes its temporary parent mode 0700."
+      ]
+    },
+    "qualification_boundary": "No macOS image, guest instruction, macOS boot, serial guest output, SSH, OS_READY, native validation, Darwin runtime, or Apple Silicon execution. The private backend profile was generated for this verification; there is no profile creation CLI. M0 image supply, restore storage, bootstrap, host identity, and Apple usage authorization remain unresolved.",
+    "evidence_note": "../macemu-private/evidence/mv006-backend-runtime-profile-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-backend-runtime-profile-2026-12-11-01.log"
+    ]
   }
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,13 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 		config.GuestReadiness.Username != fixture.request.GuestSSH.Username || config.GuestReadiness.TimeoutSeconds != fixture.request.Runtime.Timeouts.Boot {
 		t.Fatalf("guest readiness config=%+v", config.GuestReadiness)
 	}
+	libraryPathVariable := "LD_LIBRARY_PATH"
+	if runtime.GOOS == "darwin" {
+		libraryPathVariable = "DYLD_LIBRARY_PATH"
+	}
+	if len(config.QEMU.Env) != 1 || config.QEMU.Env[0] != libraryPathVariable+"="+fixture.request.Backend.QEMURuntimeLibDir {
+		t.Fatalf("QEMU runtime environment=%q", config.QEMU.Env)
+	}
 	if config.VMappleDisks == nil || config.VMappleDisks.ImageID != fixture.request.Runtime.ImageID || config.VMappleDisks.BackendID != testBackendID {
 		t.Fatalf("vmapple disks=%+v", config.VMappleDisks)
 	}
@@ -166,6 +174,18 @@ func TestResolveRejectsUnqualifiedOrMismatchedInputsBeforeRunCreation(t *testing
 			name:   "bad QEMU data digest",
 			mutate: func(f *resolveFixture) { f.request.Backend.QEMUDataDirSHA256 = strings.Repeat("0", 64) },
 			want:   "QEMU data directory SHA-256",
+		},
+		{
+			name:   "bad QEMU runtime library digest",
+			mutate: func(f *resolveFixture) { f.request.Backend.QEMURuntimeLibDirSHA256 = strings.Repeat("0", 64) },
+			want:   "QEMU runtime library directory SHA-256",
+		},
+		{
+			name: "QEMU runtime library path list injection",
+			mutate: func(f *resolveFixture) {
+				f.request.Backend.QEMURuntimeLibDir += string(os.PathListSeparator) + "/unpinned"
+			},
+			want: "QEMU runtime library directory path",
 		},
 		{
 			name:   "retry cannot share a run",
@@ -246,6 +266,70 @@ func TestResolveRejectsBackendSymlinkAndImageDigestMismatch(t *testing.T) {
 			t.Fatalf("Resolve error=%v, want data-directory digest failure", err)
 		}
 	})
+	t.Run("runtime libraries directory is group writable", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		if err := os.Chmod(fixture.request.Backend.QEMURuntimeLibDir, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "not writable by group or others") {
+			t.Fatalf("Resolve error=%v, want writable runtime directory rejection", err)
+		}
+	})
+	t.Run("runtime library file is world writable", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		libraryPath := filepath.Join(fixture.request.Backend.QEMURuntimeLibDir, "libfdt.so.1")
+		if err := os.Chmod(libraryPath, 0o606); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "writable by group or others") {
+			t.Fatalf("Resolve error=%v, want writable runtime file rejection", err)
+		}
+	})
+}
+
+func TestReadBackendFileRequiresRuntimeLibraryPathAndDigestTogether(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.Backend.QEMURuntimeLibDirSHA256 = ""
+	data, err := json.Marshal(fixture.request.Backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "backend.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadBackendFile(path); err == nil || !strings.Contains(err.Error(), "path and digest must be supplied together") {
+		t.Fatalf("ReadBackendFile error=%v, want paired runtime library fields", err)
+	}
+}
+
+func TestPinnedBackendProfileFromEnvironment(t *testing.T) {
+	path := os.Getenv("MACEMU_TEST_BACKEND_PROFILE")
+	if path == "" {
+		t.Skip("set MACEMU_TEST_BACKEND_PROFILE to validate a private backend profile")
+	}
+	backend, err := ReadBackendFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backend.ID != testBackendID {
+		t.Fatalf("profile backend ID=%q, want %q", backend.ID, testBackendID)
+	}
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.Backend = backend
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libraryPathVariable := "LD_LIBRARY_PATH"
+	if runtime.GOOS == "darwin" {
+		libraryPathVariable = "DYLD_LIBRARY_PATH"
+	}
+	if len(resolved.DaemonConfig.QEMU.Env) != 1 || resolved.DaemonConfig.QEMU.Env[0] != libraryPathVariable+"="+backend.QEMURuntimeLibDir {
+		t.Fatalf("resolved QEMU environment=%q", resolved.DaemonConfig.QEMU.Env)
+	}
 }
 
 type resolveFixture struct {
@@ -307,6 +391,13 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 	if err := os.WriteFile(filepath.Join(dataDir, "bios.bin"), []byte("pinned BIOS asset"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	runtimeLibDir := filepath.Join(base, "qemu-runtime-libs")
+	if err := os.Mkdir(runtimeLibDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeLibDir, "libfdt.so.1"), []byte("synthetic libfdt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	runRoot := filepath.Join(base, "runs")
 	if err := os.Mkdir(runRoot, 0o700); err != nil {
 		t.Fatal(err)
@@ -334,6 +425,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 				QEMUProgram: qemu, QEMUProgramSHA256: fileDigest(t, qemu),
 				QEMUImg: qemuImg, QEMUImgSHA256: fileDigest(t, qemuImg),
 				QEMUDataDir: dataDir, QEMUDataDirSHA256: directoryDigest(t, dataDir),
+				QEMURuntimeLibDir: runtimeLibDir, QEMURuntimeLibDirSHA256: directoryDigest(t, runtimeLibDir),
 				Firmware: firmware, FirmwareSHA256: fileDigest(t, firmware),
 			},
 		},

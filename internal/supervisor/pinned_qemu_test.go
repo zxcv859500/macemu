@@ -28,6 +28,7 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	qemu := os.Getenv("MACEMU_QEMU_BINARY")
 	firmware := os.Getenv("MACEMU_AMBROSIA_FIRMWARE")
 	dataDir := os.Getenv("MACEMU_QEMU_DATA_DIR")
+	runtimeLibDir := os.Getenv("MACEMU_QEMU_RUNTIME_LIB_DIR")
 	supervisorBinary := os.Getenv("MACEMU_SUPERVISOR_BINARY")
 	expectedQEMU := os.Getenv("MACEMU_QEMU_EXPECTED_SHA256")
 	expectedFirmware := os.Getenv("MACEMU_AMBROSIA_EXPECTED_SHA256")
@@ -45,6 +46,9 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		if !filepath.IsAbs(path) {
 			t.Fatalf("integration path must be absolute: %s", path)
 		}
+	}
+	if runtimeLibDir != "" && (!filepath.IsAbs(runtimeLibDir) || strings.ContainsRune(runtimeLibDir, os.PathListSeparator)) {
+		t.Fatalf("runtime library directory must be one absolute path: %s", runtimeLibDir)
 	}
 	qemuHash, err := fileSHA256(qemu)
 	if err != nil {
@@ -72,7 +76,11 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	t.Setenv("HOME", hostHome)
 	t.Setenv("TMPDIR", hostTemp)
 
-	runDir := filepath.Join(t.TempDir(), "run")
+	runParent := t.TempDir()
+	if err := os.Chmod(runParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(runParent, "run")
 	if err := os.Mkdir(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +127,9 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 			TERMTimeout:         2 * time.Second,
 			KILLTimeout:         2 * time.Second,
 		},
+	}
+	if runtimeLibDir != "" {
+		config.QEMU.Env = []string{"LD_LIBRARY_PATH=" + runtimeLibDir}
 	}
 	configPath := filepath.Join(runDir, "daemon.json")
 	if err := WriteDaemonConfig(configPath, config); err != nil {
