@@ -1,0 +1,333 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const controlProtocolVersion = 1
+const maxControlMessageBytes = 16 << 10
+const controlRequestTimeout = 60 * time.Second
+const maxControlConnections = 16
+
+// ControlRequest is one versioned, run-scoped local management request.
+type ControlRequest struct {
+	Version   int    `json:"version"`
+	RunID     string `json:"run_id"`
+	Operation string `json:"operation"`
+}
+
+// ControlResponse keeps management-operation status separate from QEMU state.
+type ControlResponse struct {
+	Version         int         `json:"version"`
+	OperationStatus string      `json:"operation_status"`
+	RunID           string      `json:"run_id"`
+	ProcessRunning  bool        `json:"process_running"`
+	QEMUStatus      *Status     `json:"qemu_status,omitempty"`
+	StopResult      *StopResult `json:"stop_result,omitempty"`
+	Error           string      `json:"error,omitempty"`
+}
+
+// ControlServer transfers ownership of process to a private Unix-socket
+// management loop. Closing the loop stops the owned process within its bounds.
+type ControlServer struct {
+	runID    string
+	path     string
+	process  *Process
+	listener *net.UnixListener
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	sem      chan struct{}
+	workers  sync.WaitGroup
+	resultMu sync.Mutex
+	final    StopResult
+}
+
+// NewControlServer starts a private, versioned status/stop socket for one run.
+// Parent is the supervisor process lifetime, not a client request lifetime. A
+// disconnected client does not stop the QEMU process.
+func NewControlServer(parent context.Context, runID, socketPath string, process *Process) (*ControlServer, error) {
+	if parent == nil {
+		return nil, errors.New("supervisor control: nil context")
+	}
+	if !validRunID(runID) {
+		return nil, fmt.Errorf("supervisor control: invalid run ID %q", runID)
+	}
+	if socketPath == "" || process == nil {
+		return nil, errors.New("supervisor control: socket path and process are required")
+	}
+	dir := filepath.Dir(socketPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("supervisor control: create socket directory: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("supervisor control: inspect socket directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("supervisor control: socket directory must be private and not a symlink: %s", dir)
+	}
+	if _, err := os.Lstat(socketPath); err == nil {
+		return nil, fmt.Errorf("supervisor control: socket path already exists: %s", socketPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("supervisor control: inspect socket path: %w", err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		return nil, fmt.Errorf("supervisor control: listen: %w", err)
+	}
+	listener.SetUnlinkOnClose(true)
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, fmt.Errorf("supervisor control: set socket mode: %w", err)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	s := &ControlServer{
+		runID: runID, path: socketPath, process: process, listener: listener,
+		ctx: ctx, cancel: cancel, done: make(chan struct{}), sem: make(chan struct{}, maxControlConnections),
+	}
+	go s.serve()
+	return s, nil
+}
+
+// SocketPath returns the management socket path.
+func (s *ControlServer) SocketPath() string { return s.path }
+
+// Close stops accepting clients, waits for handlers, then stops the owned QEMU
+// process. A short caller deadline does not cancel the bounded cleanup itself.
+func (s *ControlServer) Close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.cancel()
+	select {
+	case <-s.done:
+		s.resultMu.Lock()
+		defer s.resultMu.Unlock()
+		if !s.final.ProcessExited {
+			return fmt.Errorf("supervisor control: owned process exit was not confirmed: %s", s.final.Reason)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *ControlServer) serve() {
+	defer close(s.done)
+	defer s.cancel()
+	defer func() {
+		result := s.process.Stop(context.Background())
+		s.resultMu.Lock()
+		s.final = result
+		s.resultMu.Unlock()
+	}()
+	stopListener := context.AfterFunc(s.ctx, func() { _ = s.listener.Close() })
+	defer stopListener()
+	for {
+		conn, err := s.listener.AcceptUnix()
+		if err != nil {
+			if s.ctx.Err() != nil {
+				break
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Temporary() {
+				continue
+			}
+			s.cancel()
+			break
+		}
+		select {
+		case s.sem <- struct{}{}:
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				defer func() { <-s.sem }()
+				s.handle(conn)
+			}()
+		default:
+			_ = writeControlResponse(conn, ControlResponse{
+				Version: controlProtocolVersion, OperationStatus: "failed", RunID: s.runID,
+				Error: "too many concurrent control requests",
+			})
+			_ = conn.Close()
+		}
+	}
+	s.workers.Wait()
+}
+
+func (s *ControlServer) handle(conn *net.UnixConn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(controlRequestTimeout))
+	stopClose := context.AfterFunc(s.ctx, func() { _ = conn.Close() })
+	defer stopClose()
+	request, err := readControlRequest(conn)
+	if err != nil {
+		_ = writeControlResponse(conn, ControlResponse{
+			Version: controlProtocolVersion, OperationStatus: "failed", RunID: s.runID,
+			Error: err.Error(),
+		})
+		return
+	}
+	response := s.dispatch(request)
+	_ = writeControlResponse(conn, response)
+}
+
+func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
+	response := ControlResponse{Version: controlProtocolVersion, RunID: s.runID}
+	if request.Version != controlProtocolVersion {
+		response.OperationStatus = "failed"
+		response.Error = "unsupported control protocol version"
+		return response
+	}
+	if request.RunID != s.runID {
+		response.OperationStatus = "failed"
+		response.Error = "request run_id does not match this supervisor"
+		return response
+	}
+	switch request.Operation {
+	case "status":
+		if s.process.exited() {
+			result := s.process.Stop(context.Background())
+			response.OperationStatus = "succeeded"
+			response.StopResult = &result
+			return response
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, s.process.conf.CommandTimeout)
+		defer cancel()
+		status, err := s.process.Status(ctx)
+		if err != nil {
+			if s.process.exited() {
+				result := s.process.Stop(context.Background())
+				response.OperationStatus = "succeeded"
+				response.StopResult = &result
+				return response
+			}
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = true
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = true
+		response.QEMUStatus = &status
+		return response
+	case "stop":
+		result := s.process.Stop(context.Background())
+		response.StopResult = &result
+		response.ProcessRunning = !result.ProcessExited
+		if result.ProcessExited {
+			response.OperationStatus = "succeeded"
+		} else {
+			response.OperationStatus = "failed"
+			response.Error = "owned process exit was not confirmed"
+		}
+		return response
+	default:
+		response.OperationStatus = "failed"
+		response.Error = "unsupported control operation"
+		return response
+	}
+}
+
+func readControlRequest(conn *net.UnixConn) (ControlRequest, error) {
+	data, err := io.ReadAll(io.LimitReader(conn, maxControlMessageBytes+1))
+	if err != nil {
+		return ControlRequest{}, fmt.Errorf("read control request: %w", err)
+	}
+	if len(data) > maxControlMessageBytes {
+		return ControlRequest{}, errors.New("control request exceeds size limit")
+	}
+	var request ControlRequest
+	if err := json.Unmarshal(data, &request); err != nil {
+		return ControlRequest{}, fmt.Errorf("decode control request: %w", err)
+	}
+	if !validRunID(request.RunID) {
+		return ControlRequest{}, errors.New("control request has invalid run_id")
+	}
+	return request, nil
+}
+
+func writeControlResponse(conn *net.UnixConn, response ControlResponse) error {
+	data, err := json.Marshal(response)
+	if err != nil {
+		return fmt.Errorf("encode control response: %w", err)
+	}
+	if len(data) > maxControlMessageBytes {
+		data, err = json.Marshal(ControlResponse{
+			Version: controlProtocolVersion, OperationStatus: "failed", RunID: response.RunID,
+			Error: "control response exceeds size limit",
+		})
+		if err != nil {
+			return fmt.Errorf("encode bounded control error: %w", err)
+		}
+	}
+	data = append(data, '\n')
+	if _, err := conn.Write(data); err != nil {
+		return fmt.Errorf("write control response: %w", err)
+	}
+	return nil
+}
+
+// Control sends one request to a private run supervisor. A client disconnect
+// does not cancel a stop operation already dispatched to the server.
+func Control(ctx context.Context, socketPath string, request ControlRequest) (ControlResponse, error) {
+	if ctx == nil {
+		return ControlResponse{}, errors.New("supervisor control: nil context")
+	}
+	if socketPath == "" || !validRunID(request.RunID) {
+		return ControlResponse{}, errors.New("supervisor control: socket path and valid run ID are required")
+	}
+	if request.Version != controlProtocolVersion {
+		return ControlResponse{}, fmt.Errorf("supervisor control: version must be %d", controlProtocolVersion)
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return ControlResponse{}, fmt.Errorf("supervisor control: encode request: %w", err)
+	}
+	if len(data) > maxControlMessageBytes {
+		return ControlResponse{}, errors.New("supervisor control: request exceeds size limit")
+	}
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		return ControlResponse{}, fmt.Errorf("supervisor control: connect: %w", err)
+	}
+	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
+	deadline := time.Now().Add(controlRequestTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return ControlResponse{}, fmt.Errorf("supervisor control: set deadline: %w", err)
+	}
+	data = append(data, '\n')
+	if _, err := conn.Write(data); err != nil {
+		return ControlResponse{}, fmt.Errorf("supervisor control: write request: %w", err)
+	}
+	if unix, ok := conn.(*net.UnixConn); ok {
+		if err := unix.CloseWrite(); err != nil {
+			return ControlResponse{}, fmt.Errorf("supervisor control: finish request: %w", err)
+		}
+	}
+	decoder := json.NewDecoder(io.LimitReader(conn, maxControlMessageBytes+1))
+	var response ControlResponse
+	if err := decoder.Decode(&response); err != nil {
+		return ControlResponse{}, fmt.Errorf("supervisor control: decode response: %w", err)
+	}
+	if response.Version != controlProtocolVersion || response.RunID != request.RunID {
+		return ControlResponse{}, errors.New("supervisor control: response identity or version mismatch")
+	}
+	return response, nil
+}

@@ -1934,5 +1934,48 @@
     "qemu_serial_stream_tested": false,
     "darwin_arm64_qualification": "not_run_in_cloud",
     "private_log": "../macemu-private/evidence/mv006-bounded-serial-2026-12-11-01.md"
+  },
+  "mv006_private_control_socket_unit": {
+    "run_id": "mv-006-control-socket-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "versioned private status/stop socket with local QMP helper process; no standalone daemon, real QEMU, or guest",
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "internal/supervisor/control.go": "a7c5339d8bd09982974bb94051fdd86af016fb185a2b6eb522ab6d606229b9fb",
+      "internal/supervisor/control_test.go": "6204be7d9e71b93f5505ba8c9ec031d18dac7dad599f70da48fb12df5f2f7ef7",
+      "internal/supervisor/qemu.go": "a2b0188f141e5ac9ee58d4c7951864e447ada8ec6e6fd5a4a5aa33233e74ddfa"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal)\"",
+      "race_tests": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "static_test_binary": "CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor.test ./internal/supervisor"
+    },
+    "result": {
+      "exit_code": 0,
+      "format_check": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "static_test_binary": "passed"
+    },
+    "control_socket_tests": [
+      "QMP status through versioned run-scoped request/response",
+      "disconnect without canceling the process",
+      "invalid operation, mismatched run ID, and unsupported protocol version rejection",
+      "oversized request rejection before operation dispatch",
+      "idempotent stop and separate operation/process status",
+      "private mode-0600 socket, server shutdown cleanup, and bounded stop of owned process"
+    ],
+    "standalone_supervisor_executable": false,
+    "journal_integration": false,
+    "guest_instructions_executed": false,
+    "macos_booted": false,
+    "cloud_process_lifetime_qualified": false,
+    "private_log": "../macemu-private/evidence/mv006-control-socket-2026-12-11-01.md"
   }
 }

@@ -55,26 +55,26 @@ type Status struct {
 // StopResult distinguishes an observed guest shutdown from QMP quit or OS
 // process-group signals. QMP quit is always reported as forced termination.
 type StopResult struct {
-	PID                  int
-	ProcessGroup         int
-	ExitCode             int
-	ProcessExited        bool
-	GuestShutdown        bool
-	Forced               bool
-	Method               string
-	Reason               string
-	ControlLogError      string
-	OutputLogError       string
-	OutputStdoutBytes    int64
-	OutputStderrBytes    int64
-	OutputDiscardedBytes int64
-	OutputTruncated      bool
-	SerialBytes          int64
-	SerialDiscardedBytes int64
-	SerialTruncated      bool
-	SerialLogError       string
-	QMPLogDiscardedBytes int64
-	QMPLogTruncated      bool
+	PID                  int    `json:"pid"`
+	ProcessGroup         int    `json:"process_group"`
+	ExitCode             int    `json:"exit_code"`
+	ProcessExited        bool   `json:"process_exited"`
+	GuestShutdown        bool   `json:"guest_shutdown"`
+	Forced               bool   `json:"forced"`
+	Method               string `json:"method"`
+	Reason               string `json:"reason,omitempty"`
+	ControlLogError      string `json:"control_log_error,omitempty"`
+	OutputLogError       string `json:"output_log_error,omitempty"`
+	OutputStdoutBytes    int64  `json:"output_stdout_bytes"`
+	OutputStderrBytes    int64  `json:"output_stderr_bytes"`
+	OutputDiscardedBytes int64  `json:"output_discarded_bytes"`
+	OutputTruncated      bool   `json:"output_truncated"`
+	SerialBytes          int64  `json:"serial_bytes"`
+	SerialDiscardedBytes int64  `json:"serial_discarded_bytes"`
+	SerialTruncated      bool   `json:"serial_truncated"`
+	SerialLogError       string `json:"serial_log_error,omitempty"`
+	QMPLogDiscardedBytes int64  `json:"qmp_log_discarded_bytes"`
+	QMPLogTruncated      bool   `json:"qmp_log_truncated"`
 }
 
 // Process owns one QEMU child, its process group, and its QMP connection.

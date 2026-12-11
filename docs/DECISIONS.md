@@ -121,3 +121,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8, 9, 14, 16; R-006; MV-006.
 - **Evidence:** Linux race tests use a local Unix-socket protocol helper and verify a 128-byte test limit, 1,920 discarded bytes, private file/socket modes and socket cleanup, and escaped QEMU client arguments. Test results and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-bounded-serial-2026-12-11-01.md`.
 - **Open evidence:** verify option parsing and serial output with the pinned QEMU binary, then run the process-group test on Darwin/arm64. No guest ran.
+
+
+## D-014 · Keep run management behind a private versioned socket
+
+- **Date:** 2026-12-11
+- **Status:** status/stop service implemented; executable, journal, and process-lifetime integration pending
+- **Decision:** expose run-scoped `status` and idempotent `stop` requests over a Unix socket in a private directory. The service owns the QEMU `Process`; client disconnects do not cancel it, and service shutdown attempts bounded QEMU cleanup.
+- **Reason:** the SPEC requires management to reconnect by run ID after a client disconnect, separate operation success from run/process state, and avoid broad process-name signaling. A local socket with a private directory and mode-0600 socket limits access to the run's OS user. Versioned bounded JSON requests provide a stable adapter surface for a later CLI.
+- **Affected contracts:** SPEC §§8, 10, 14; R-006; MV-006, MV-007.
+- **Evidence:** Linux race tests cover QMP status, run identity and protocol version, invalid operation and oversized-request rejection, client disconnect, repeated stop, private socket permissions, and owned-process cleanup. Exact source hashes and test commands are in `sources.lock.json`; details are in `../macemu-private/evidence/mv006-control-socket-2026-12-11-01.md`.
+- **Open evidence:** connect the service to the durable journal and a standalone supervisor executable, then qualify that process across CLI exit and Cloud interruption. No QEMU guest or actual macOS workload was used.
