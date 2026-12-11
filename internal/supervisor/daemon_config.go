@@ -45,6 +45,7 @@ type GuestReadinessConfig struct {
 	Username       string `json:"username"`
 	IdentityFile   string `json:"identity_file"`
 	KnownHostsFile string `json:"known_hosts_file"`
+	HostKeyAlias   string `json:"host_key_alias"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
@@ -238,7 +239,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		credentials := guestprobe.Credentials{
 			Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
-			KnownHostsFile: config.GuestReadiness.KnownHostsFile,
+			KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 		}
 		if err := guestprobe.ValidateInputs(config.GuestReadiness.SSHProgram, credentials); err != nil {
 			return fmt.Errorf("supervisor config: guest readiness inputs: %w", err)

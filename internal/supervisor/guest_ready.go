@@ -176,7 +176,7 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 		SSHProgram: config.GuestReadiness.SSHProgram, Port: config.Network.SSHHostPort,
 		Credentials: guestprobe.Credentials{
 			Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
-			KnownHostsFile: config.GuestReadiness.KnownHostsFile,
+			KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 		},
 		RunDir: filepath.Dir(config.QEMU.QMPPath), ExpectedOSVersion: manifest.Guest.Version,
 		ExpectedOSBuild: *manifest.Guest.Build, ExpectedArchitecture: manifest.Guest.Arch,

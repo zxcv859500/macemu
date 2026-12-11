@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -147,7 +148,8 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 	sshKnownHosts := filepath.Join(runDir, "test-known-hosts")
-	if err := os.WriteFile(sshKnownHosts, []byte(fmt.Sprintf("[127.0.0.1]:%d ssh-ed25519 synthetic-test-host-key\n", sshHostPort)), 0o600); err != nil {
+	knownHostEntry := guestprobe.HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
+	if err := os.WriteFile(sshKnownHosts, []byte(knownHostEntry), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	budget := emptyStorageBudget()
@@ -161,7 +163,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
 		GuestReadiness: &GuestReadinessConfig{
 			SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: sshIdentity,
-			KnownHostsFile: sshKnownHosts, TimeoutSeconds: 15 * 60,
+			KnownHostsFile: sshKnownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline"), TimeoutSeconds: 15 * 60,
 		},
 		VMappleDisks: &VMappleDiskConfig{
 			ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImg,

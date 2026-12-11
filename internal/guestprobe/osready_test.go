@@ -34,7 +34,7 @@ func TestCommandArgsPinSSHIdentityAndDisableAmbientAuthentication(t *testing.T) 
 	for _, required := range []string{
 		"/dev/null", "BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "IdentityFile=none",
 		"PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "PreferredAuthentications=publickey",
-		"ForwardAgent=no", "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "-T",
+		"ForwardAgent=no", "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "HostKeyAlias=" + request.Credentials.HostKeyAlias, "-T",
 		"GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + request.Credentials.KnownHostsFile,
 		"-i", request.Credentials.IdentityFile, "-p", "10022", "macemu@127.0.0.1",
 	} {
@@ -186,7 +186,8 @@ func newProbeFixture(t *testing.T, scriptBody string) Request {
 		t.Fatal(err)
 	}
 	knownHosts := filepath.Join(root, "known_hosts")
-	if err := os.WriteFile(knownHosts, []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-pinned-host-key\n"), 0o600); err != nil {
+	knownHostEntry := HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
+	if err := os.WriteFile(knownHosts, []byte(knownHostEntry), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ssh := filepath.Join(root, "ssh-test-shim")
@@ -196,7 +197,7 @@ func newProbeFixture(t *testing.T, scriptBody string) Request {
 	}
 	return Request{
 		SSHProgram: ssh, Port: 10022,
-		Credentials: Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts},
+		Credentials: Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts, HostKeyAlias: HostKeyAlias("hostkey://macemu/baseline")},
 		RunDir:      runDir, ExpectedOSVersion: "14.6.1", ExpectedOSBuild: "23G93", ExpectedArchitecture: "arm64",
 		Timeout: 2 * time.Second,
 	}

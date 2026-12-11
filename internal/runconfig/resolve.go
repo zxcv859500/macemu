@@ -179,6 +179,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		GuestReadiness: &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
+			HostKeyAlias:   request.GuestSSH.HostKeyAlias,
 			TimeoutSeconds: request.Runtime.Timeouts.Boot,
 		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{

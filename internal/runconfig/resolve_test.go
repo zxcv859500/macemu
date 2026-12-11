@@ -256,7 +256,8 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 		t.Fatal(err)
 	}
 	identity := writeBackendFile(t, filepath.Join(base, "bootstrap_id_ed25519"), []byte("synthetic private identity"), 0o600)
-	knownHosts := writeBackendFile(t, filepath.Join(base, "bootstrap_known_hosts"), []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-pinned-host-key\n"), 0o600)
+	knownHostEntry := guestprobe.HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
+	knownHosts := writeBackendFile(t, filepath.Join(base, "bootstrap_known_hosts"), []byte(knownHostEntry), 0o600)
 	return resolveFixture{
 		request: Request{
 			Runtime: runtimeconfig.Runtime{
@@ -271,7 +272,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 				Timeouts:      runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
 			},
 			RunID: "run-resolver-test-001", RunRoot: runRoot, ImageStoreDir: imageStore, SSHHostPort: 10022,
-			GuestSSH: guestprobe.Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts},
+			GuestSSH: guestprobe.Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline")},
 			Backend: Backend{
 				ID:          testBackendID,
 				QEMUProgram: qemu, QEMUProgramSHA256: fileDigest(t, qemu),

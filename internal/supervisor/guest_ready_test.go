@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 )
 
@@ -61,7 +62,8 @@ func guestReadinessFixture(t *testing.T, shimBody string) DaemonConfig {
 		t.Fatal(err)
 	}
 	knownHosts := filepath.Join(root, "known_hosts")
-	if err := os.WriteFile(knownHosts, []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-host-key\n"), 0o600); err != nil {
+	knownHostEntry := guestprobe.HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
+	if err := os.WriteFile(knownHosts, []byte(knownHostEntry), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	sshShim := filepath.Join(root, "ssh-shim")
@@ -72,7 +74,7 @@ func guestReadinessFixture(t *testing.T, shimBody string) DaemonConfig {
 		Network: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022},
 		GuestReadiness: &GuestReadinessConfig{
 			SSHProgram: sshShim, Username: "macemu", IdentityFile: identity,
-			KnownHostsFile: knownHosts, TimeoutSeconds: 2,
+			KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline"), TimeoutSeconds: 2,
 		},
 		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: store, ImageID: manifest.ImageID, BackendID: "backend-ready-001"},
 		QEMU:         Config{QMPPath: filepath.Join(runDir, "qmp.sock")},

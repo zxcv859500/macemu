@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
@@ -161,12 +162,13 @@ func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 	if err := os.WriteFile(identity, []byte("synthetic private identity"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(knownHosts, []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-host-key\n"), 0o600); err != nil {
+	knownHostEntry := guestprobe.HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
+	if err := os.WriteFile(knownHosts, []byte(knownHostEntry), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config.GuestReadiness = &GuestReadinessConfig{
 		SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: identity,
-		KnownHostsFile: knownHosts, TimeoutSeconds: 900,
+		KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline"), TimeoutSeconds: 900,
 	}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: filepath.Join(t.TempDir(), "images"),

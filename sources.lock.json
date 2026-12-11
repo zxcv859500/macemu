@@ -4915,5 +4915,73 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-supervisor-os-ready-2026-12-11-01.log"
     ]
+  },
+  "mv006_secret_reference_resolution": {
+    "run_id": "mv006-secret-reference-resolution-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-061",
+    "evidence": "reproduced",
+    "scope": "resolve manifest SSH credential and host-key references from a strict private index; pin stable OpenSSH HostKeyAlias independent of forwarded port",
+    "source_sha256": {
+      "TODO.md": "ddcc7f6332123a72a952e4ef342adddf6814d4ed0d9d55171179dd66470e4344",
+      "docs/DECISIONS.md": "d08594a9e4c603fa8978d907baac4a9f4adac54124831af8307c3b5d04da6778",
+      "docs/PROGRESS.md": "66d58cfec932e11b90439f4f10c43947b9e909572d484cd22d6e9ba7055690bf",
+      "docs/secret-reference-store.md": "6a35909d935fb5773bcab2f97493338f9ae46f5466ffff74e88f3cb6c6dffaa2",
+      "internal/guestprobe/osready.go": "ed8efa964d2e2771f284bc9d31a6df382cfe67e6e4418a20d942b9d2a4b21ff6",
+      "internal/guestprobe/osready_test.go": "aeee43b0566cacf6b3fe9aff782cab12f7e372a6036b30871e44f1b66f841b99",
+      "internal/runconfig/resolve.go": "10c359f35f0a27c50a8244fc3b8e87f20a1ee63ec599c1b49f7485f22b435126",
+      "internal/runconfig/resolve_test.go": "f1d9b16cc9943023c03a72833160497264616671988b0ec1fef4b4c8d6b67389",
+      "internal/secretrefs/resolve.go": "2c6877bf7ad9daad70214f34b123fe269d231fa65a3d87332d39aa689952ff39",
+      "internal/secretrefs/resolve_test.go": "dd8e13e1254f83be264368602b1ad687a6d6da07ab8397bae2e17263987c1ad7",
+      "internal/supervisor/daemon_config.go": "c7e3f12c46b2bdfed8f374a458952f5b27059aa85a6f779b5aafbcaea7e38a6e",
+      "internal/supervisor/daemon_config_test.go": "adb9b5ae98b8915e0bbedc2b5a853290dbee2d0c101d638d26e11cd133947b44",
+      "internal/supervisor/guest_ready.go": "4a05f4434d9d3529cca4a7d40fe78dda6ebe3fba0695d525d1aa5dcfda2f7743",
+      "internal/supervisor/guest_ready_test.go": "4a1677970a918799f4dcbff52617f95ab4928fe448599a32e71af66a6fdf11d9",
+      "internal/supervisor/vmapple_disks_integration_test.go": "4a0ebb19f5301c257264f2cef054a79e65a6c51f1fa571705d14e04bbfb19174"
+    },
+    "secret_index_contract": {
+      "version": 1,
+      "root_permissions": "0700",
+      "index_permissions": "0600",
+      "nested_directory_permissions": "0700",
+      "private_file_permissions": "0600",
+      "credential_reference": "secret://authority/name -> username plus private-key path relative to root",
+      "host_key_reference": "hostkey://authority/name -> OpenSSH known_hosts path relative to root",
+      "host_key_alias": "macemu-hk- followed by lowercase SHA-256 hex of exact host-key reference"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/guestprobe-darwin-arm64.test ./internal/guestprobe",
+      "darwin_arm64_secretrefs_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/secretrefs-darwin-arm64.test ./internal/secretrefs",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/supervisor-darwin-arm64.test ./internal/supervisor",
+      "gofmt_check": "gofmt -l $(find cmd internal -name \"*.go\" -type f)",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages; internal/supervisor completed in 52.243s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_guestprobe_test_compile": "passed; compile-only",
+      "darwin_arm64_secretrefs_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed on host checkout"
+    },
+    "qualification_boundary": "Tests use temporary synthetic qualified image metadata, private key files, and a synthetic OpenSSH public host-key entry. No Cloud secret manager, real bootstrap credential, guest SSH connection, qualified image tuple, QEMU macOS boot, or Apple Silicon execution occurred. Local resolver behavior is implemented but vm start does not yet call it. Environment metadata does not determine Apple license conditions; no compliance or violation conclusion is made.",
+    "evidence_note": "../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.log"
+    ]
   }
 }

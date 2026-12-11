@@ -31,6 +31,7 @@ type Credentials struct {
 	Username       string
 	IdentityFile   string
 	KnownHostsFile string
+	HostKeyAlias   string
 }
 
 // Request binds one loopback SSH port to the exact guest identity in the image
@@ -151,6 +152,9 @@ func validateRequest(request Request) error {
 	if !filepath.IsAbs(request.SSHProgram) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.Credentials.IdentityFile) || !filepath.IsAbs(request.Credentials.KnownHostsFile) {
 		return errors.New("SSH, run, identity, and known-host paths must be absolute")
 	}
+	if !validHostKeyAlias(request.Credentials.HostKeyAlias) {
+		return errors.New("SSH host-key alias is invalid")
+	}
 	if request.Port < 1024 || request.Port > 65535 {
 		return errors.New("loopback SSH port must be between 1024 and 65535")
 	}
@@ -174,6 +178,9 @@ func validateRequest(request Request) error {
 func ValidateInputs(sshProgram string, credentials Credentials) error {
 	if !filepath.IsAbs(sshProgram) || !filepath.IsAbs(credentials.IdentityFile) || !filepath.IsAbs(credentials.KnownHostsFile) {
 		return errors.New("SSH, identity, and known-host paths must be absolute")
+	}
+	if !validHostKeyAlias(credentials.HostKeyAlias) {
+		return errors.New("SSH host-key alias is invalid")
 	}
 	if !validUsername(credentials.Username) {
 		return errors.New("SSH username is invalid")
@@ -216,6 +223,7 @@ func commandArgs(request Request, nonce string) []string {
 		"-o", "ForwardAgent=no",
 		"-o", "ClearAllForwardings=yes",
 		"-o", "StrictHostKeyChecking=yes",
+		"-o", "HostKeyAlias=" + request.Credentials.HostKeyAlias,
 		"-o", "GlobalKnownHostsFile=/dev/null",
 		"-o", "UserKnownHostsFile=" + request.Credentials.KnownHostsFile,
 		"-o", "CheckHostIP=no",
@@ -226,6 +234,23 @@ func commandArgs(request Request, nonce string) []string {
 		request.Credentials.Username + "@127.0.0.1",
 		osProbeScript(nonce),
 	}
+}
+
+func validHostKeyAlias(value string) bool {
+	const prefix = "macemu-hk-"
+	if !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(value, prefix))
+	return err == nil
+}
+
+// HostKeyAlias derives a stable OpenSSH known_hosts name for an enrollment
+// reference. It keeps guest host-key verification independent of the ephemeral
+// loopback forwarding port selected for a run.
+func HostKeyAlias(reference string) string {
+	digest := sha256.Sum256([]byte(reference))
+	return "macemu-hk-" + hex.EncodeToString(digest[:])
 }
 
 func osProbeScript(nonce string) string {

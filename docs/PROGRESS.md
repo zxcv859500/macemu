@@ -240,7 +240,13 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 
 **D-060 · Supervisor-owned OS_READY probing:** daemon config v6 adds system OpenSSH and private identity/known-host inputs with a bounded boot-to-readiness deadline. Managed VMapple configs require this probe. After QMP is ready, `RunDaemon` retries transient loopback SSH unavailability, while authentication, pinned-host-key, image identity, and probe errors fail the run. Only an internally produced successful observation matching the qualified image/build/ARM64 and restricted SSH port is fsynced with the `BOOTING -> OS_READY` journal event. Status recovery and the final result retain the authenticated identity, file-I/O result, and credential-file digests. The control protocol rejects duplicate keys, unknown fields, and trailing JSON. `runconfig.Resolve` supplies the system OpenSSH path and readiness deadline from the runtime config. See [D-060](DECISIONS.md#d-060--supervisor-owned-os_ready-probing), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-supervisor-os-ready-2026-12-11-01.md`.
 
-**Boundary:** supervisor and resolver tests use synthetic images, key files, and SSH shims. No real guest, SSH authentication, QEMU macOS boot, secret-reference resolution, or Apple Silicon execution ran. `vm start` still does not call the resolver.
+**Boundary:** supervisor and resolver tests use synthetic images, key files, and SSH shims. No real guest, SSH authentication, QEMU macOS boot, Cloud secret-provider access, or Apple Silicon execution ran. `vm start` still does not call the resolver; D-061 separately covers local reference resolution with synthetic files.
+
+### D-061 · Private SSH reference resolution
+
+`internal/secretrefs` now resolves the exact credential and host-key refs in a qualified image manifest through a strict mode-0600 index under a private secret root. It rejects unresolved refs, duplicate/unknown fields, traversal, symlinks, and insecure files. Guest host verification uses a stable `HostKeyAlias` derived from the manifest enrollment ref, so a randomly selected loopback port does not weaken pinned-key checking. See [D-061](DECISIONS.md#d-061--resolve-private-ssh-references-and-pin-a-stable-host-key-alias), [the local secret-reference format](secret-reference-store.md), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.md`.
+
+**Boundary:** the resolver tests use synthetic private files and pinned-key fixtures. `vm start` does not yet call it, no external secret manager is integrated, and no real SSH or macOS guest execution occurred.
 
 ### Standalone supervisor and detached launcher — partial implementation
 
