@@ -1,0 +1,324 @@
+package auxnormalize
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"hash/adler32"
+	"hash/crc32"
+	"io"
+	"strings"
+	"testing"
+)
+
+func TestNormalizeValidPinnedRestoreAux(t *testing.T) {
+	source := fixture()
+	var output bytes.Buffer
+	result, err := Normalize(context.Background(), bytes.NewReader(source), int64(len(source)), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPayload := source[headerBytes:]
+	if !bytes.Equal(output.Bytes(), wantPayload) {
+		t.Fatal("normalized payload differs from the source payload")
+	}
+	sourceDigest := sha256.Sum256(source)
+	normalizedDigest := sha256.Sum256(wantPayload)
+	if result.SourceSHA256 != hex.EncodeToString(sourceDigest[:]) ||
+		result.NormalizedSHA256 != hex.EncodeToString(normalizedDigest[:]) ||
+		result.SourceBytes != int64(sourceBytes) || result.NormalizedBytes != int64(payloadBytes) ||
+		result.HeaderRemovedBytes != headerBytes || result.NormalizerVersion != Version {
+		t.Fatalf("normalization result=%+v", result)
+	}
+}
+
+func TestNormalizeRejectsUnknownOrCorruptLayoutsWithoutWriting(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func([]byte)
+		want   string
+	}{
+		{
+			name: "wrong VZ magic",
+			mutate: func(src []byte) {
+				src[0] ^= 0xff
+			},
+			want: "VZ header magic",
+		},
+		{
+			name: "wrong VZ version",
+			mutate: func(src []byte) {
+				binary.LittleEndian.PutUint32(src[8:12], 3)
+			},
+			want: "VZ header magic",
+		},
+		{
+			name: "wrong VZ marker",
+			mutate: func(src []byte) {
+				binary.LittleEndian.PutUint32(src[0x10:0x14], 2)
+			},
+			want: "VZ header magic",
+		},
+		{
+			name: "nonzero VZ reserved byte",
+			mutate: func(src []byte) {
+				src[0x24] = 1
+			},
+			want: "nonzero VZ header byte",
+		},
+		{
+			name: "bad CHRP bank header checksum",
+			mutate: func(src []byte) {
+				src[headerBytes+nvramOffset+1] ^= 1
+			},
+			want: "nvram header checksum mismatch",
+		},
+		{
+			name: "bad CHRP partition checksum",
+			mutate: func(src []byte) {
+				bank := src[headerBytes+nvramOffset : headerBytes+nvramOffset+nvramBank]
+				bank[0x21] ^= 1
+				sealBank(bank)
+			},
+			want: "common header checksum mismatch",
+		},
+		{
+			name: "bad CHRP NVRAM checksum",
+			mutate: func(src []byte) {
+				src[headerBytes+nvramOffset+0x100] ^= 1
+			},
+			want: "Adler-32 mismatch",
+		},
+		{
+			name: "bad partition bounds",
+			mutate: func(src []byte) {
+				binary.LittleEndian.PutUint16(src[headerBytes+nvramOffset+0x22:headerBytes+nvramOffset+0x24], 1)
+				sealBank(src[headerBytes+nvramOffset : headerBytes+nvramOffset+nvramBank])
+			},
+			want: "common header signature or length",
+		},
+		{
+			name: "missing required NVRAM key",
+			mutate: func(src []byte) {
+				bank := src[headerBytes+nvramOffset : headerBytes+nvramOffset+nvramBank]
+				for i := 0x20 + 16; i < 0x60000; i++ {
+					bank[i] = 0
+				}
+				writeCHRPPartition(bank[0x20:0x60000], 0x71, "common", "restore-outcome=initial_engine_success")
+				sealBank(bank)
+			},
+			want: `required key "restore-perform-shutdown" is absent`,
+		},
+		{
+			name: "invalid CHRP escaped value",
+			mutate: func(src []byte) {
+				bank := src[headerBytes+nvramOffset : headerBytes+nvramOffset+nvramBank]
+				key := []byte("boop-storage-nonces=")
+				at := bytes.Index(bank, key)
+				valueStart := at + len(key)
+				terminator := bytes.IndexByte(bank[valueStart:], 0) + valueStart
+				bank[terminator-1] = 0xff
+				sealBank(bank)
+			},
+			want: "invalid CHRP zero/0xff escape",
+		},
+		{
+			name: "wrong NVRAM generation",
+			mutate: func(src []byte) {
+				bank := src[headerBytes+nvramOffset+nvramBank : headerBytes+nvramOffset+2*nvramBank]
+				binary.LittleEndian.PutUint32(bank[0x14:0x18], 3)
+				sealBank(bank)
+			},
+			want: "generation is 3",
+		},
+		{
+			name: "NVRAM banks diverge",
+			mutate: func(src []byte) {
+				bank := src[headerBytes+nvramOffset+nvramBank : headerBytes+nvramOffset+2*nvramBank]
+				at := bytes.Index(bank, []byte("initial_engine_success"))
+				bank[at] ^= 1
+				sealBank(bank)
+			},
+			want: "fresh-restore NVRAM banks contain different state",
+		},
+		{
+			name: "bad EAN header CRC",
+			mutate: func(src []byte) {
+				src[headerBytes+eanOffset+eanCRCAt] ^= 1
+			},
+			want: "header CRC-32 mismatch",
+		},
+		{
+			name: "bad aptk slot CRC",
+			mutate: func(src []byte) {
+				src[headerBytes+eanOffset+eanPage+10] ^= 1
+			},
+			want: "aptk slot: CRC-32 mismatch",
+		},
+		{
+			name: "wrong EAN aptk tag",
+			mutate: func(src []byte) {
+				src[headerBytes+eanOffset+0x1ec] ^= 1
+			},
+			want: "aptk entry tag",
+		},
+		{
+			name: "aptk slot exceeds the EAN region",
+			mutate: func(src []byte) {
+				ean := src[headerBytes+eanOffset : headerBytes+eanOffset+eanBytes]
+				binary.LittleEndian.PutUint32(ean[0x1f4:0x1f8], eanBytes)
+				binary.LittleEndian.PutUint32(ean[0x10:0x14], eanBytes+eanPage)
+				binary.LittleEndian.PutUint32(ean[eanCRCAt:eanCRCAt+4], crc32.ChecksumIEEE(ean[:eanCRCAt]))
+			},
+			want: "aptk slot size or used-end offset is invalid",
+		},
+		{
+			name: "nonzero unused aux region",
+			mutate: func(src []byte) {
+				src[headerBytes+1] = 1
+			},
+			want: "reserved payload range",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := fixture()
+			test.mutate(source)
+			var output bytes.Buffer
+			_, err := Normalize(context.Background(), bytes.NewReader(source), int64(len(source)), &output)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Normalize error=%v, want substring %q", err, test.want)
+			}
+			if output.Len() != 0 {
+				t.Fatalf("invalid source wrote %d output bytes before validation", output.Len())
+			}
+		})
+	}
+}
+
+func TestNormalizeRejectsWrongSizeAndHonorsCancellation(t *testing.T) {
+	source := fixture()
+	var output bytes.Buffer
+	if _, err := Normalize(context.Background(), bytes.NewReader(source), int64(len(source)-1), &output); err == nil || !strings.Contains(err.Error(), "source size") {
+		t.Fatalf("wrong-size source error=%v", err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Normalize(canceled, bytes.NewReader(source), int64(len(source)), &output); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled source error=%v", err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("rejected source wrote %d bytes", output.Len())
+	}
+}
+
+func TestNormalizeReportsDestinationWriteFailure(t *testing.T) {
+	writer := shortWriter{}
+	_, err := Normalize(context.Background(), bytes.NewReader(fixture()), sourceBytes, writer)
+	if err == nil || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short destination error=%v", err)
+	}
+}
+
+func TestNormalizeRejectsSourceMutationDuringCopy(t *testing.T) {
+	source := fixture()
+	writer := &mutatingWriter{source: source}
+	_, err := Normalize(context.Background(), bytes.NewReader(source), sourceBytes, writer)
+	if err == nil || !strings.Contains(err.Error(), "source changed while it was being validated or copied") {
+		t.Fatalf("changed source error=%v", err)
+	}
+}
+
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+type mutatingWriter struct {
+	source  []byte
+	mutated bool
+}
+
+func (w *mutatingWriter) Write(p []byte) (int, error) {
+	if !w.mutated {
+		w.source[headerBytes+copyChunk+17] = 1
+		w.mutated = true
+	}
+	return len(p), nil
+}
+
+func fixture() []byte {
+	source := make([]byte, sourceBytes)
+	header := source[:headerBytes]
+	copy(header[:8], vzMagic[:])
+	binary.LittleEndian.PutUint32(header[8:12], 2)
+	binary.LittleEndian.PutUint32(header[0x10:0x14], 1)
+
+	body := source[headerBytes:]
+	writeBank(body[nvramOffset:nvramOffset+nvramBank], firstGen)
+	writeBank(body[nvramOffset+nvramBank:nvramOffset+2*nvramBank], secondGen)
+	writeEAN(body[eanOffset : eanOffset+eanBytes])
+	return source
+}
+
+func writeBank(bank []byte, generation uint32) {
+	writeCHRPHeader(bank[:16], 0x5a, 0x20, "nvram")
+	writeCHRPPartition(bank[0x20:0x60000], 0x71, "common",
+		"restore-perform-shutdown=SHUTDOWN", "restore-outcome=initial_engine_success")
+	writeCHRPPartition(bank[0x60000:], 0x70, "system",
+		"auto-boot=true", "boop-storage-nonces=12345678901234567890123456789012",
+		"boop-storage-misc=111", "boot-volume=type:container:group", "boot-args=", "bootdelay=0")
+	binary.LittleEndian.PutUint32(bank[0x14:0x18], generation)
+	sealBank(bank)
+}
+
+func writeCHRPPartition(partition []byte, signature byte, name string, entries ...string) {
+	writeCHRPHeader(partition[:16], signature, len(partition), name)
+	offset := 16
+	for _, entry := range entries {
+		copy(partition[offset:], entry)
+		offset += len(entry)
+		partition[offset] = 0
+		offset++
+	}
+}
+
+func writeCHRPHeader(header []byte, signature byte, length int, name string) {
+	clear(header)
+	header[0] = signature
+	binary.LittleEndian.PutUint16(header[2:4], uint16(length/16))
+	copy(header[4:16], name)
+	sum := uint32(header[0])
+	for _, value := range header[2:16] {
+		sum += uint32(value)
+		sum = (sum & 0xff) + (sum >> 8)
+	}
+	header[1] = byte(sum)
+}
+
+func sealBank(bank []byte) {
+	binary.LittleEndian.PutUint32(bank[0x10:0x14], adler32.Checksum(bank[0x14:]))
+}
+
+func writeEAN(ean []byte) {
+	manifest := []byte("synthetic-localpolicy-manifest")
+	slotBytes := eanPage
+	copy(ean[eanPage:eanPage+len(manifest)], manifest)
+	binary.LittleEndian.PutUint32(ean[0:4], 1)
+	binary.LittleEndian.PutUint32(ean[4:8], 0xeaea_eaea)
+	binary.LittleEndian.PutUint32(ean[8:12], 1)
+	binary.LittleEndian.PutUint32(ean[0x0c:0x10], eanBytes)
+	binary.LittleEndian.PutUint32(ean[0x10:0x14], uint32(eanPage+slotBytes))
+	copy(ean[0x1ec:0x1f0], "ktpa")
+	binary.LittleEndian.PutUint32(ean[0x1f0:0x1f4], eanPage)
+	binary.LittleEndian.PutUint32(ean[0x1f4:0x1f8], uint32(slotBytes))
+	binary.LittleEndian.PutUint32(ean[0x1f8:0x1fc], 1)
+	binary.LittleEndian.PutUint32(ean[0x1fc:0x200], crc32.ChecksumIEEE(ean[eanPage:eanPage+slotBytes]))
+	binary.LittleEndian.PutUint32(ean[eanCRCAt:eanCRCAt+4], crc32.ChecksumIEEE(ean[:eanCRCAt]))
+}

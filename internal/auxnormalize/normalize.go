@@ -1,0 +1,446 @@
+// Package auxnormalize validates and normalizes the pinned reims-restore aux format.
+package auxnormalize
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash/adler32"
+	"hash/crc32"
+	"io"
+)
+
+const (
+	// Version identifies the exact reims-restore adapter and normalization contract.
+	Version = "reims-restore-a096219de829868f33d649270a6c69d62907efa1-vz-aux-v1"
+
+	headerBytes  = 16 << 10
+	payloadBytes = 32 << 20
+	sourceBytes  = headerBytes + payloadBytes
+	copyChunk    = 1 << 20
+	checkChunk   = 64 << 10
+
+	nvramOffset = 0x00a00000
+	nvramBank   = 0x00080000
+	firstGen    = 2
+	secondGen   = 1
+
+	eanOffset = 0x01a00000
+	eanBytes  = 0x00600000
+	eanPage   = 0x1000
+	eanCRCAt  = 0x0ffc
+)
+
+var vzMagic = [...]byte{0xa5, 0xd5, 0xb3, 0xfe, 0x97, 0xad, 0x1d, 0x27}
+
+// Result records the exact input/output digests and adapter normalization.
+type Result struct {
+	SourceSHA256       string
+	NormalizedSHA256   string
+	SourceBytes        int64
+	NormalizedBytes    int64
+	HeaderRemovedBytes uint64
+	NormalizerVersion  string
+}
+
+// Normalize validates a reims-restore Virtualization.framework aux image, removes its
+// documented 16 KiB wrapper, and streams the 32 MiB QEMU payload to dst. Structural validation
+// is tied to reims-restore commit a096219de829868f33d649270a6c69d62907efa1: exact VZ header,
+// fresh CHRP NVRAM banks and checksums, and the restore's EAN aptk slot and CRCs. It rejects
+// unknown layouts instead of guessing a header offset. If Normalize returns an error after
+// writing starts, the caller must discard any bytes written to dst.
+func Normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Result, error) {
+	if ctx == nil {
+		return Result{}, errors.New("aux normalizer: nil context")
+	}
+	if src == nil || dst == nil {
+		return Result{}, errors.New("aux normalizer: source and destination are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if size != sourceBytes {
+		return Result{}, fmt.Errorf("aux normalizer: source size is %d bytes, want %d for the pinned adapter", size, sourceBytes)
+	}
+	expectedSourceHash, err := digestRange(ctx, src, 0, sourceBytes)
+	if err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: hash source before validation: %w", err)
+	}
+	header, err := readAt(ctx, src, 0, headerBytes)
+	if err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: read VZ header: %w", err)
+	}
+	if err := validateVZHeader(header); err != nil {
+		return Result{}, err
+	}
+	if err := validatePayload(ctx, src); err != nil {
+		return Result{}, err
+	}
+
+	sourceHash := sha256.New()
+	if _, err := sourceHash.Write(header); err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: hash VZ header: %w", err)
+	}
+	normalizedHash := sha256.New()
+	copyTo := io.MultiWriter(dst, normalizedHash, sourceHash)
+	section := io.NewSectionReader(src, headerBytes, payloadBytes)
+	copied, err := io.CopyBuffer(copyTo, contextReader{ctx: ctx, r: section}, make([]byte, copyChunk))
+	if err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: copy normalized payload: %w", err)
+	}
+	if copied != payloadBytes {
+		return Result{}, fmt.Errorf("aux normalizer: copied %d payload bytes, want %d", copied, payloadBytes)
+	}
+	if !bytes.Equal(sourceHash.Sum(nil), expectedSourceHash) {
+		return Result{}, errors.New("aux normalizer: source changed while it was being validated or copied")
+	}
+	return Result{
+		SourceSHA256:       hex.EncodeToString(sourceHash.Sum(nil)),
+		NormalizedSHA256:   hex.EncodeToString(normalizedHash.Sum(nil)),
+		SourceBytes:        sourceBytes,
+		NormalizedBytes:    payloadBytes,
+		HeaderRemovedBytes: headerBytes,
+		NormalizerVersion:  Version,
+	}, nil
+}
+
+func validateVZHeader(header []byte) error {
+	if len(header) != headerBytes || !bytes.Equal(header[:8], vzMagic[:]) ||
+		binary.LittleEndian.Uint32(header[8:12]) != 2 ||
+		binary.LittleEndian.Uint32(header[0x10:0x14]) != 1 {
+		return errors.New("aux normalizer: VZ header magic, version, or marker does not match the pinned adapter")
+	}
+	for i, value := range header {
+		if i < 12 || i >= 0x10 && i < 0x14 {
+			continue
+		}
+		if value != 0 {
+			return fmt.Errorf("aux normalizer: unexpected nonzero VZ header byte at %#x", i)
+		}
+	}
+	return nil
+}
+
+func validatePayload(ctx context.Context, src io.ReaderAt) error {
+	for _, region := range []struct {
+		start int64
+		end   int64
+	}{
+		{0, nvramOffset},
+		{nvramOffset + 2*nvramBank, eanOffset},
+		{eanOffset + eanBytes, payloadBytes},
+	} {
+		if err := requireZero(ctx, src, headerBytes+region.start, region.end-region.start); err != nil {
+			return fmt.Errorf("aux normalizer: unexpected data in reserved payload range [%#x,%#x): %w", region.start, region.end, err)
+		}
+	}
+	var firstBank []byte
+	for index, generation := range []uint32{firstGen, secondGen} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		at := int64(headerBytes + nvramOffset + int64(index)*nvramBank)
+		bank, err := readAt(ctx, src, at, int(nvramBank))
+		if err != nil {
+			return fmt.Errorf("aux normalizer: read NVRAM bank %d: %w", index, err)
+		}
+		if err := validateBank(bank, generation); err != nil {
+			return fmt.Errorf("aux normalizer: NVRAM bank %d: %w", index, err)
+		}
+		if index == 0 {
+			firstBank = bank
+		} else if !bytes.Equal(firstBank[:0x10], bank[:0x10]) || !bytes.Equal(firstBank[0x18:], bank[0x18:]) {
+			return errors.New("aux normalizer: fresh-restore NVRAM banks contain different state")
+		}
+	}
+	if err := validateEAN(ctx, src); err != nil {
+		return fmt.Errorf("aux normalizer: EAN storage: %w", err)
+	}
+	return nil
+}
+
+func validateBank(bank []byte, generation uint32) error {
+	if len(bank) != int(nvramBank) {
+		return errors.New("bank has an unexpected size")
+	}
+	if err := validateCHRPHeader(bank[:16], 0x5a, 0x20, "nvram"); err != nil {
+		return fmt.Errorf("invalid CHRP bank header: %w", err)
+	}
+	if got := binary.LittleEndian.Uint32(bank[0x10:0x14]); got != adler32.Checksum(bank[0x14:]) {
+		return errors.New("Adler-32 mismatch")
+	}
+	if got := binary.LittleEndian.Uint32(bank[0x14:0x18]); got != generation {
+		return fmt.Errorf("generation is %d, want %d for the pinned fresh-restore layout", got, generation)
+	}
+	commonLength := 0x60000 - 0x20
+	systemLength := int(nvramBank) - 0x60000
+	common := bank[0x20 : 0x20+commonLength]
+	system := bank[0x60000:]
+	if err := validatePartition(common[:16], common, 0x71, commonLength, "common"); err != nil {
+		return err
+	}
+	if err := validatePartition(system[:16], system, 0x70, systemLength, "system"); err != nil {
+		return err
+	}
+	commonKeys, err := parseEntries(common[16:])
+	if err != nil {
+		return fmt.Errorf("common partition entries: %w", err)
+	}
+	if err := requireKeys(commonKeys, "restore-perform-shutdown", "restore-outcome"); err != nil {
+		return fmt.Errorf("common partition: %w", err)
+	}
+	systemKeys, err := parseEntries(system[16:])
+	if err != nil {
+		return fmt.Errorf("system partition entries: %w", err)
+	}
+	if err := requireKeys(systemKeys, "auto-boot", "boop-storage-nonces", "boop-storage-misc", "boot-volume", "boot-args", "bootdelay"); err != nil {
+		return fmt.Errorf("system partition: %w", err)
+	}
+	return nil
+}
+
+func validatePartition(header, partition []byte, signature byte, length int, name string) error {
+	if len(partition) != length {
+		return fmt.Errorf("%s partition has an unexpected size", name)
+	}
+	return validateCHRPHeader(header, signature, length, name)
+}
+
+func validateCHRPHeader(header []byte, signature byte, length int, name string) error {
+	if len(header) != 16 || header[0] != signature ||
+		int(binary.LittleEndian.Uint16(header[2:4]))*16 != length {
+		return fmt.Errorf("%s header signature or length is invalid", name)
+	}
+	expectedName := make([]byte, 12)
+	copy(expectedName, name)
+	if !bytes.Equal(header[4:16], expectedName) {
+		return fmt.Errorf("%s header name is invalid", name)
+	}
+	sum := uint32(header[0])
+	for _, value := range header[2:16] {
+		sum += uint32(value)
+		sum = (sum & 0xff) + (sum >> 8)
+	}
+	if byte(sum) != header[1] {
+		return fmt.Errorf("%s header checksum mismatch", name)
+	}
+	return nil
+}
+
+func parseEntries(data []byte) (map[string]struct{}, error) {
+	keys := make(map[string]struct{})
+	for offset := 0; offset < len(data); {
+		if data[offset] == 0 {
+			if !allZero(data[offset:]) {
+				return nil, errors.New("nonzero bytes follow partition padding")
+			}
+			return keys, nil
+		}
+		terminator := bytes.IndexByte(data[offset:], 0)
+		if terminator < 0 {
+			return nil, errors.New("entry is not NUL-terminated")
+		}
+		entry := data[offset : offset+terminator]
+		equals := bytes.IndexByte(entry, '=')
+		if equals < 1 {
+			return nil, errors.New("entry does not have a nonempty name and equals sign")
+		}
+		key := string(entry[:equals])
+		for _, char := range key {
+			if !(char >= 'a' && char <= 'z') && !(char >= 'A' && char <= 'Z') &&
+				!(char >= '0' && char <= '9') && char != '-' && char != '_' && char != '.' {
+				return nil, fmt.Errorf("entry has an invalid key %q", key)
+			}
+		}
+		if _, exists := keys[key]; exists {
+			return nil, fmt.Errorf("duplicate entry key %q", key)
+		}
+		if err := validateEscapedValue(entry[equals+1:]); err != nil {
+			return nil, fmt.Errorf("entry %q: %w", key, err)
+		}
+		keys[key] = struct{}{}
+		offset += terminator + 1
+	}
+	return nil, errors.New("partition entries have no NUL padding")
+}
+
+func validateEscapedValue(value []byte) error {
+	for i := 0; i < len(value); i++ {
+		if value[i] != 0xff {
+			continue
+		}
+		if i+1 == len(value) || value[i+1]&0x7f == 0 {
+			return errors.New("invalid CHRP zero/0xff escape")
+		}
+		i++
+	}
+	return nil
+}
+
+func requireKeys(keys map[string]struct{}, required ...string) error {
+	for _, key := range required {
+		if _, exists := keys[key]; !exists {
+			return fmt.Errorf("required key %q is absent", key)
+		}
+	}
+	return nil
+}
+
+func validateEAN(ctx context.Context, src io.ReaderAt) error {
+	base := int64(headerBytes + eanOffset)
+	header, err := readAt(ctx, src, base, eanPage)
+	if err != nil {
+		return fmt.Errorf("read EAN header: %w", err)
+	}
+	word := func(at int) uint32 { return binary.LittleEndian.Uint32(header[at : at+4]) }
+	if word(0) != 1 || word(4) != 0xeaea_eaea || word(8) != 1 || word(0x0c) != eanBytes {
+		return errors.New("header version, magic, entry count, or region size does not match the restore adapter")
+	}
+	if !allZero(header[0x14:0x1ec]) || !allZero(header[0x204:eanCRCAt]) {
+		return errors.New("unexpected EAN header data outside the pinned aptk record")
+	}
+	if !bytes.Equal(header[0x1ec:0x1f0], []byte("ktpa")) || word(0x1f0) != eanPage ||
+		word(0x1f8) != 1 || word(0x200) != 0 {
+		return errors.New("aptk entry tag, offset, flags, or reserved field is invalid")
+	}
+	slotBytes := word(0x1f4)
+	usedEnd := word(0x10)
+	if slotBytes == 0 || slotBytes%eanPage != 0 || slotBytes > eanBytes-eanPage ||
+		usedEnd != word(0x1f0)+slotBytes {
+		return errors.New("aptk slot size or used-end offset is invalid")
+	}
+	if word(eanCRCAt) != crc32.ChecksumIEEE(header[:eanCRCAt]) {
+		return errors.New("header CRC-32 mismatch")
+	}
+	if err := requireCRC(ctx, src, base+int64(eanPage), int64(slotBytes), word(0x1fc)); err != nil {
+		return fmt.Errorf("aptk slot: %w", err)
+	}
+	if err := requireZero(ctx, src, base+int64(usedEnd), int64(eanBytes-usedEnd)); err != nil {
+		return fmt.Errorf("nonzero bytes follow aptk slot: %w", err)
+	}
+	return nil
+}
+
+func requireCRC(ctx context.Context, src io.ReaderAt, offset, length int64, want uint32) error {
+	crc := crc32.NewIEEE()
+	buf := make([]byte, checkChunk)
+	for done := int64(0); done < length; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		amount := int64(len(buf))
+		if amount > length-done {
+			amount = length - done
+		}
+		if err := readAtInto(ctx, src, offset+done, buf[:amount]); err != nil {
+			return err
+		}
+		if _, err := crc.Write(buf[:amount]); err != nil {
+			return err
+		}
+		done += amount
+	}
+	if crc.Sum32() != want {
+		return errors.New("CRC-32 mismatch")
+	}
+	return nil
+}
+
+func digestRange(ctx context.Context, src io.ReaderAt, offset, length int64) ([]byte, error) {
+	digest := sha256.New()
+	buf := make([]byte, copyChunk)
+	for done := int64(0); done < length; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		amount := int64(len(buf))
+		if amount > length-done {
+			amount = length - done
+		}
+		if err := readAtInto(ctx, src, offset+done, buf[:amount]); err != nil {
+			return nil, err
+		}
+		if _, err := digest.Write(buf[:amount]); err != nil {
+			return nil, err
+		}
+		done += amount
+	}
+	return digest.Sum(nil), nil
+}
+
+func requireZero(ctx context.Context, src io.ReaderAt, offset, length int64) error {
+	buf := make([]byte, checkChunk)
+	for done := int64(0); done < length; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		amount := int64(len(buf))
+		if amount > length-done {
+			amount = length - done
+		}
+		if err := readAtInto(ctx, src, offset+done, buf[:amount]); err != nil {
+			return err
+		}
+		if !allZero(buf[:amount]) {
+			return errors.New("range is not zero-filled")
+		}
+		done += amount
+	}
+	return nil
+}
+
+func readAt(ctx context.Context, src io.ReaderAt, offset int64, length int) ([]byte, error) {
+	data := make([]byte, length)
+	if err := readAtInto(ctx, src, offset, data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func readAtInto(ctx context.Context, src io.ReaderAt, offset int64, data []byte) error {
+	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := src.ReadAt(data, offset)
+		if n > 0 {
+			offset += int64(n)
+			data = data[n:]
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && len(data) == 0 {
+				return nil
+			}
+			return err
+		}
+		if n == 0 {
+			return io.ErrNoProgress
+		}
+	}
+	return nil
+}
+
+func allZero(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
