@@ -9,7 +9,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
 - This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
 - Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
-- Do not initialize Git, create branches, commit, push, open a PR, or merge merely because this file is named `AGENTS.md`. Use a repository workflow only when explicitly requested or required by an applicable workflow for the actual implementation workspace.
+- Create one dedicated commit for each completed and verified implementation work item; keep separate work items in separate commits. Do not push, open a PR, or merge unless explicitly requested or required by an applicable workflow for the actual implementation workspace.
 - A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
 
 ## Mission and non-negotiable constraints
