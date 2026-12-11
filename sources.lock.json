@@ -2558,5 +2558,55 @@
     "effective_local_source_sha256": {
       "crates/reims-restore/src/pipeline.rs": "2e005824cebcbc1cc657160ec5dbb9d45a8ab4ae9ace5923263cc677a77c2f02"
     }
+  },
+  "mv003_machine_identifier_parser": {
+    "run_id": "mv-003-machine-identifier-2026-12-11-01",
+    "work_item": "MV-003",
+    "evidence": "reproduced",
+    "scope": "strict ECID extraction from the pinned restore machine-identifier binary plist contract; standard plist fixtures only",
+    "upstream_contract": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "source_license": "GPL-2.0-or-later OR LGPL-3.0-or-later",
+      "upstream_pipeline_sha256": "2e7b5c9ccfb535a4bd82669c07432aa1695de063e9eda1937ee6387d6bb7a031",
+      "effective_local_pipeline_sha256": "2e005824cebcbc1cc657160ec5dbb9d45a8ab4ae9ace5923263cc677a77c2f02",
+      "range_read_patch_sha256": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "output_contract": "machine-identifier.bin is a binary plist with one dictionary entry ECID containing an unsigned 64-bit integer"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/imagemanifest/machine_identifier.go": "75b833fddd3960a4db4a856fd5a2191aacf6e66f5a4b3646a54c9dd59998744e",
+      "internal/imagemanifest/machine_identifier_test.go": "3b51d968e90c05352f8ede7c9466a72a2b5b10e1db32b6929b219ee3a71484de"
+    },
+    "fixture_source": "Python standard-library plistlib binary plist encoder",
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "targeted_race_suite": "go test -race ./internal/imagemanifest -count=1 -v",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "standard_binary_plist_fixtures": "passed, including uint64 maximum",
+      "malformed_plist_cases": "passed",
+      "targeted_race_suite": "passed",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-01.log",
+      "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-02.log",
+      "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-03.log",
+      "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-04.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-01.md",
+    "qualification_boundary": "No actual machine-identifier.bin, IPSW, root disk, or aux restore output was read; no ECID source provenance, image qualification, authorization, bootstrap, native runtime, or guest boot evidence."
   }
 }

@@ -179,3 +179,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.1–6.3, 16; MV-001, MV-003.
 - **Evidence:** `internal/auxnormalize` validates synthetic restore-shaped inputs and rejects malformed VZ/CHRP/EAN headers, checksums, offsets, missing keys, divergent banks, nonzero reserved regions, source mutation, cancellation, and output errors. Pinned Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. Exact upstream source paths/hash, implementation hashes, commands, and failed test attempts are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-aux-normalizer-2026-12-11-01.md`.
 - **Open evidence:** obtain an actual authorized restore output and run the adapter against it; compare its measured source and normalized digests with the import manifest; qualify the root/aux/ECID tuple and guest separately. Synthetic fixture agreement does not show that Apple restore output conforms or boots.
+
+## D-019 · Read ECID from the pinned binary machine identifier
+
+- **Date:** 2026-12-11
+- **Status:** strict one-key binary plist reader implemented; actual restore file unavailable
+- **Decision:** parse only the binary plist `{ECID: uint64}` emitted by the pinned `reims-restore` pipeline. Require one `ECID` dictionary entry with an unsigned value, validate trailer/table/object bounds and references, and return decimal text without float conversion or precision loss. Do not accept an arbitrary caller ECID as provenance.
+- **Reason:** SPEC §6.3 binds ECID to the matched root/aux source. The restore output writes a binary `machine-identifier.bin`; the importer needs a bounded way to read that exact metadata and preserve the complete uint64 range.
+- **Affected contracts:** SPEC §§6.2–6.3, 16; MV-003.
+- **Evidence:** tests cover 1/2/4/8/16-byte integer encodings, Python `plistlib` standard binary fixtures (including `uint64` maximum), malformed trailer/object/reference/key/value cases, and the manifest package. Full pinned Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. Source and implementation hashes, commands, and failed-then-corrected test logs are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-machine-identifier-2026-12-11-01.md`.
+- **Open evidence:** compare against a `machine-identifier.bin` actually emitted by the pinned Rust plist writer; integrate it with real restore outputs and source digest; qualify the matched tuple and guest separately. Standard plist fixtures do not prove the actual importer or boot.
