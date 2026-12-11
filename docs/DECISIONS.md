@@ -399,3 +399,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 7; M0, M2; MV-001, MV-002, MV-004.
 - **Verification:** pinned QEMU 11.1.50 initialized paused `vmapple` with blank QCOW2 pflash files and returned QMP `prelaunch`; QMP `quit` exited 0 and no guest instructions ran. Writing a 16 MiB repeated-byte pattern with `qemu-io` left a 17,104,896-byte QCOW2 file, while offline `qemu-img convert -c` produced a 348,160-byte file. Commands, binary hashes, container identity, and private logs are in `sources.lock.json` and `../macemu-private/evidence/mv001-qcow2-storage-probe-2026-12-11-01.md`.
 - **Open evidence:** the repeated-byte pattern is synthetic and says nothing about the compressibility of macOS restore data. QCOW2 pflash initialization is not a guest boot or full disk-format qualification. A direct-compressed restore writer or a bounded streaming conversion path remains to be implemented and tested before it can count toward the storage budget.
+
+## D-041 · Monitor job artifact collection allocation
+
+- **Date:** 2026-12-11
+- **Status:** verified-file collection can report measured allocation to the job-artifact storage phase
+- **Decision:** add `CollectArtifactsWithMonitor` as an opt-in path bound to the exact private destination parent. Report regular-file allocation every 64 MiB during transfer and after sync, verify size and digest before publishing, and complete the phase with retained verified-file allocation. If the storage bound is exceeded, remove the unverified temporary file, reset progress to the retained allocation, and stop collecting further artifacts.
+- **Reason:** artifact transfer was the remaining MV-007 phase with a defined storage component but no progress-aware collection entry point.
+- **Affected contracts:** SPEC §§5.3, 8–13; MV-007; T02.
+- **Verification:** tests cover monitored completion, over-bound cleanup and phase finalization, retention of earlier verified files, rejection during a large transfer, and monitor-directory mismatch. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv007-artifact-storage-monitor-2026-12-11-01.md`.
+- **Open evidence:** file allocation was measured on Linux only; directory metadata is not reported. No production job orchestrator invokes this API, and authenticated guest artifact inspection and transport remain open.

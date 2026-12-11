@@ -12,6 +12,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 // ArtifactEvidence is the guest-side inspection result for one requested artifact.
@@ -46,6 +48,8 @@ const (
 	ArtifactReasonStoreFailed     = "ARTIFACT_STORE_FAILED"
 	ArtifactReasonCancelled       = "ARTIFACT_COLLECTION_CANCELLED"
 )
+
+const artifactStorageReportInterval uint64 = 64 << 20
 
 // ArtifactSource supplies bytes for paths that the guest has already reported as present.
 // Implementations should use an authenticated transport and honor context cancellation.
@@ -147,6 +151,17 @@ type CollectionResult struct {
 // each verified file into a new private destination. Per-file failures are recorded so available
 // artifacts can still be retained; the caller decides the final run outcome.
 func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidence, source ArtifactSource, destination string, policy Policy) (CollectionResult, error) {
+	return collectArtifacts(ctx, spec, evidence, source, destination, policy, nil)
+}
+
+// CollectArtifactsWithMonitor tracks physical allocation while temporary artifact files are
+// written, and completes the SPEC §5.3 job-artifact phase after verified files are published.
+// The monitor must target the exact private destination parent.
+func CollectArtifactsWithMonitor(ctx context.Context, spec Spec, evidence []ArtifactEvidence, source ArtifactSource, destination string, policy Policy, monitor *storage.Monitor) (CollectionResult, error) {
+	return collectArtifacts(ctx, spec, evidence, source, destination, policy, monitor)
+}
+
+func collectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidence, source ArtifactSource, destination string, policy Policy, monitor *storage.Monitor) (CollectionResult, error) {
 	if ctx == nil || source == nil {
 		return CollectionResult{}, errors.New("job artifacts: context and source are required")
 	}
@@ -163,6 +178,10 @@ func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 	}
 	if filepath.Clean(destinationAbs) != destinationAbs {
 		return CollectionResult{}, errors.New("job artifacts: destination must be a clean absolute path")
+	}
+	destinationParent := filepath.Dir(destinationAbs)
+	if monitor != nil && filepath.Clean(monitor.Directory()) != destinationParent {
+		return CollectionResult{}, errors.New("job artifacts: storage monitor must target the exact private destination parent")
 	}
 	destinationBase := filepath.Base(destinationAbs)
 	if destinationBase == "." || destinationBase == string(filepath.Separator) || destinationBase == "" {
@@ -189,6 +208,10 @@ func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 	defer outputRoot.Close()
 
 	limitBytes := int64(spec.ArtifactLimitMiB) << 20
+	var storageProgress *artifactStorageTracker
+	if monitor != nil {
+		storageProgress = &artifactStorageTracker{monitor: monitor, outputDirectory: destinationAbs}
+	}
 	result := CollectionResult{Status: "complete", RequiredMissing: []string{}, Warnings: []string{}, InfrastructureReasons: []string{}, Items: make([]ArtifactItemResult, 0, len(spec.Artifacts))}
 	for _, artifact := range spec.Artifacts {
 		item := ArtifactItemResult{Path: artifact.Path, Required: artifact.Required}
@@ -234,8 +257,29 @@ func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 			result.Items = append(result.Items, item)
 			continue
 		}
-		collectedBytes, digest, collectErr := collectOneArtifact(ctx, source, outputRoot, artifact.Path, observation)
+		collectedBytes, digest, collectErr := collectOneArtifact(ctx, source, outputRoot, artifact.Path, observation, storageProgress)
 		if collectErr != nil {
+			if storageProgress != nil {
+				if _, resetErr := monitor.ResetPhaseAfterCleanup(storage.ComponentJobArtifacts, storageProgress.completedAllocatedBytes); resetErr != nil {
+					item.Status = ArtifactCollectionError
+					item.ReasonCode = ArtifactReasonStoreFailed
+					result.InfrastructureReasons = append(result.InfrastructureReasons, ArtifactReasonStoreFailed)
+					appendArtifactStorageReason(&result, resetErr)
+					result.Status = "partial"
+					result.Items = append(result.Items, item)
+					break
+				}
+			}
+			var storageFailure *artifactStorageFailure
+			if errors.As(collectErr, &storageFailure) {
+				item.Status = ArtifactCollectionError
+				item.ReasonCode = ArtifactReasonStoreFailed
+				result.InfrastructureReasons = append(result.InfrastructureReasons, ArtifactReasonStoreFailed)
+				appendArtifactStorageReason(&result, storageFailure.cause)
+				result.Status = "partial"
+				result.Items = append(result.Items, item)
+				break
+			}
 			item.Status = ArtifactCollectionError
 			item.ReasonCode = ArtifactReasonTransferFailed
 			if errors.Is(collectErr, errArtifactIntegrity) {
@@ -261,12 +305,35 @@ func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 		item.Status = ArtifactCollected
 		item.Size = collectedBytes
 		item.SHA256 = "sha256:" + digest
+		if storageProgress != nil {
+			completed, ok := checkedAdd(storageProgress.completedAllocatedBytes, storageProgress.currentAllocatedBytes)
+			if !ok {
+				item.Status = ArtifactCollectionError
+				item.ReasonCode = ArtifactReasonStoreFailed
+				result.InfrastructureReasons = append(result.InfrastructureReasons, ArtifactReasonStoreFailed, storage.ErrResourceEstimateRequired.Error())
+				result.Status = "partial"
+				result.Items = append(result.Items, item)
+				_ = outputRoot.Remove(filepath.FromSlash(artifact.Path))
+				break
+			}
+			storageProgress.completedAllocatedBytes = completed
+		}
 		result.BytesCollected += collectedBytes
 		result.Items = append(result.Items, item)
 	}
 	if err := syncOutputDirectory(destinationAbs); err != nil {
 		result.Status = "partial"
 		result.InfrastructureReasons = append(result.InfrastructureReasons, ArtifactReasonStoreFailed)
+	}
+	if storageProgress != nil {
+		if _, err := monitor.CompletePhase(storage.ComponentJobArtifacts, storageProgress.completedAllocatedBytes); err != nil {
+			result.Status = "partial"
+			result.InfrastructureReasons = append(result.InfrastructureReasons, ArtifactReasonStoreFailed)
+			appendArtifactStorageReason(&result, err)
+			if _, resetErr := monitor.ResetPhaseAfterCleanup(storage.ComponentJobArtifacts, storageProgress.completedAllocatedBytes); resetErr != nil {
+				appendArtifactStorageReason(&result, resetErr)
+			}
+		}
 	}
 	return result, nil
 }
@@ -275,6 +342,70 @@ var (
 	errArtifactIntegrity   = errors.New("job artifacts: content integrity check failed")
 	errArtifactDestination = errors.New("job artifacts: destination write failed")
 )
+
+type artifactStorageTracker struct {
+	monitor                 *storage.Monitor
+	outputDirectory         string
+	completedAllocatedBytes uint64
+	currentAllocatedBytes   uint64
+}
+
+func (t *artifactStorageTracker) report(temporary string) error {
+	current, err := storage.AllocatedBytes(filepath.Join(t.outputDirectory, temporary))
+	if err != nil {
+		return &artifactStorageFailure{cause: err}
+	}
+	total, ok := checkedAdd(t.completedAllocatedBytes, current)
+	if !ok {
+		return &artifactStorageFailure{cause: storage.ErrResourceEstimateRequired}
+	}
+	if _, err := t.monitor.ReportAllocated(storage.ComponentJobArtifacts, total); err != nil {
+		return &artifactStorageFailure{cause: err}
+	}
+	t.currentAllocatedBytes = current
+	return nil
+}
+
+type artifactStorageFailure struct{ cause error }
+
+func (e *artifactStorageFailure) Error() string {
+	return "job artifacts: storage monitor: " + e.cause.Error()
+}
+func (e *artifactStorageFailure) Unwrap() error { return e.cause }
+
+func appendArtifactStorageReason(result *CollectionResult, err error) {
+	switch {
+	case errors.Is(err, storage.ErrInsufficientSpace):
+		result.InfrastructureReasons = append(result.InfrastructureReasons, storage.ErrInsufficientSpace.Error())
+	case errors.Is(err, storage.ErrResourceEstimateRequired):
+		result.InfrastructureReasons = append(result.InfrastructureReasons, storage.ErrResourceEstimateRequired.Error())
+	case errors.Is(err, storage.ErrInvalidProgress):
+		result.InfrastructureReasons = append(result.InfrastructureReasons, "STORAGE_PROGRESS_INVALID")
+	default:
+		result.InfrastructureReasons = append(result.InfrastructureReasons, "STORAGE_MONITOR_ERROR")
+	}
+}
+
+type artifactStorageProgressWriter struct {
+	tracker      *artifactStorageTracker
+	temporary    string
+	written      uint64
+	lastReported uint64
+}
+
+func (w *artifactStorageProgressWriter) Write(data []byte) (int, error) {
+	if uint64(len(data)) > ^uint64(0)-w.written {
+		return 0, &artifactStorageFailure{cause: storage.ErrResourceEstimateRequired}
+	}
+	w.written += uint64(len(data))
+	if w.written-w.lastReported >= artifactStorageReportInterval {
+		if err := w.tracker.report(w.temporary); err != nil {
+			return 0, err
+		}
+		w.lastReported = w.written
+	}
+	return len(data), nil
+}
 
 func validateArtifactEvidence(spec Spec, evidence []ArtifactEvidence) (map[string]ArtifactEvidence, error) {
 	wanted := make(map[string]struct{}, len(spec.Artifacts))
@@ -314,7 +445,7 @@ func validateArtifactEvidence(spec Spec, evidence []ArtifactEvidence) (map[strin
 	return observed, nil
 }
 
-func collectOneArtifact(ctx context.Context, source ArtifactSource, outputRoot *os.Root, name string, expected ArtifactEvidence) (int64, string, error) {
+func collectOneArtifact(ctx context.Context, source ArtifactSource, outputRoot *os.Root, name string, expected ArtifactEvidence, storageProgress *artifactStorageTracker) (int64, string, error) {
 	reader, err := source.OpenArtifact(ctx, name)
 	if err != nil {
 		return 0, "", err
@@ -352,7 +483,11 @@ func collectOneArtifact(ctx context.Context, source ArtifactSource, outputRoot *
 	}()
 	hash := sha256.New()
 	limited := io.LimitReader(contextReader{ctx: ctx, reader: reader}, expected.Size+1)
-	copied, copyErr := io.Copy(io.MultiWriter(file, hash), limited)
+	var destination io.Writer = io.MultiWriter(file, hash)
+	if storageProgress != nil {
+		destination = io.MultiWriter(file, hash, &artifactStorageProgressWriter{tracker: storageProgress, temporary: temporary})
+	}
+	copied, copyErr := io.Copy(destination, limited)
 	if copyErr != nil {
 		return 0, "", fmt.Errorf("artifact source read: %w", copyErr)
 	}
@@ -369,6 +504,11 @@ func collectOneArtifact(ctx context.Context, source ArtifactSource, outputRoot *
 	}
 	if err := file.Sync(); err != nil {
 		return 0, "", fmt.Errorf("%w: sync output: %v", errArtifactDestination, err)
+	}
+	if storageProgress != nil {
+		if err := storageProgress.report(temporary); err != nil {
+			return 0, "", err
+		}
 	}
 	if err := file.Close(); err != nil {
 		return 0, "", fmt.Errorf("%w: close output: %v", errArtifactDestination, err)

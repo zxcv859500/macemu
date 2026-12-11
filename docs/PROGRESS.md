@@ -226,7 +226,7 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 
 **Verification (D-034):** storage race tests and the full repository race suite passed with pinned Go 1.26.5; vet, static Linux build, and Darwin/arm64 cross-build passed. Coverage includes initial preflight shortage, progress capacity accounting, cleanup that reduces a phase's final footprint, external capacity loss, invalid phase reports, and post-completion writes. The Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md`.
 
-**Boundary:** the monitor is not yet wired to restore, download, build, clone, QEMU, or artifact phases. Import and archive extraction report their regular-file block allocations; callers must still stop or clean up safely when the monitor returns an error.
+**Boundary:** the monitor is not yet wired to restore, download, build, clone, or QEMU phases. Image import, job-source extraction, and artifact collection report their regular-file block allocations; callers must still stop or clean up safely when the monitor returns an error.
 
 ### MV-007 · Job-source archive storage monitoring — partial implementation
 
@@ -235,6 +235,14 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 **Verification (D-039):** tests cover successful phase completion, actual-allocation over-bound rejection and cleanup, retry reset, and monitor-directory mismatch. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and source hashes are recorded in `sources.lock.json` and private note `../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md`.
 
 **Boundary:** file-block measurement was exercised on Linux only. Directory and link metadata remain protected by the archive's conservative filesystem-space preflight but are not included in the monitor reports. No production job orchestrator calls the monitored API yet.
+
+### MV-007 · Job artifact storage monitoring — partial implementation
+
+`CollectArtifactsWithMonitor` requires the monitor to target the exact private destination parent. It reports regular-file physical allocation while a temporary artifact is written and after sync, verifies the guest-reported size and SHA-256 before publishing, then completes `ComponentJobArtifacts` with the retained verified-file allocation. A storage-bound failure removes the unverified temporary file, resets phase progress to already retained verified artifacts, and stops further artifact collection. Existing verified artifacts remain available when a later transfer fails.
+
+**Verification (D-041):** tests cover successful phase completion, zero-bound rejection and cleanup, retention of an earlier verified file when a later artifact exceeds the bound, early rejection during a large streamed artifact, and monitor-directory mismatch. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and source hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-artifact-storage-monitor-2026-12-11-01.md`.
+
+**Boundary:** physical block measurement ran on Linux only. Parent-directory and nested-directory metadata are not included in monitor reports. No production job orchestrator invokes this API yet, and guest-side artifact inspection plus authenticated artifact transport remain open.
 
 ### MV-006/MV-007 · RunDaemon storage preflight — partial implementation
 

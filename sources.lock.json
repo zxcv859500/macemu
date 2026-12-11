@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3409,13 +3409,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC §5.3 component"
+        "known upper bound for every SPEC \u00a75.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -3718,5 +3718,54 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-qcow2-storage-probe-2026-12-11-01.md",
     "qualification_boundary": "The repeated-byte pattern is synthetic and not representative of macOS restore data. QCOW2 pflash initialization is not a guest boot. Offline compression requires another output path; no direct-compressed restore writer or bounded conversion has been implemented."
+  },
+  "mv007_artifact_storage_monitor": {
+    "run_id": "mv007-artifact-storage-monitor-2026-12-11-01",
+    "work_item": "MV-007",
+    "decision": "D-041",
+    "evidence": "reproduced",
+    "scope": "connect job artifact collection allocation progress to storage.Monitor",
+    "behavior": {
+      "api": "CollectArtifactsWithMonitor",
+      "filesystem_binding": "monitor directory must exactly match the private artifact destination parent",
+      "allocation_measurement": "cumulative regular-file allocated blocks from st_blocks in 512-byte units on Linux and Darwin",
+      "reporting": "report every 64 MiB of transfer and after file sync; complete the phase only after size and SHA-256 validation and publication",
+      "failure": "remove unverified temporary output, reset progress to retained verified artifact allocation, and stop further collection on storage failure"
+    },
+    "implementation_sha256": {
+      "internal/job/artifact.go": "c9f6dde248a8942e8f47e4bd6bd0c7d70118885aaef634ba9d3520671c5548ea",
+      "internal/job/artifact_test.go": "26ff37f813780b508c2da7b7092af172a2d8d59a20c81e1a2d998f6815270303"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/job -run 'TestCollectArtifactsWithMonitor' -count=1",
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "format_check": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "success_case": "verified artifact collection completed ComponentJobArtifacts",
+      "over_bound_case": "unverified output removed and monitor finalized after a zero-byte bound rejection",
+      "early_rejection_case": "65 MiB streamed artifact stopped at the first 64 MiB allocation report and temporary output was removed",
+      "path_mismatch_case": "monitor targeting another directory was rejected before output creation",
+      "retained_file_case": "earlier verified artifact remained published when a later artifact exceeded the bound; the unverified file was removed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifact-storage-monitor-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-artifact-storage-monitor-2026-12-11-01.md",
+    "qualification_boundary": "Linux file-allocation measurement only. Directory metadata is not reported; Darwin is compile-only; no production job orchestrator or authenticated guest artifact transport invokes this API."
   }
 }

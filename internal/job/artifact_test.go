@@ -1,14 +1,18 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestCollectArtifactsCopiesAndVerifiesPresentFiles(t *testing.T) {
@@ -55,6 +59,222 @@ func TestCollectArtifactsCopiesAndVerifiesPresentFiles(t *testing.T) {
 	if err != nil || dirInfo.Mode().Perm() != 0o700 {
 		t.Fatalf("collected directory mode=%v err=%v", dirInfo.Mode(), err)
 	}
+}
+
+func TestCollectArtifactsWithMonitorCompletesStoragePhase(t *testing.T) {
+	base := privateTempDir(t)
+	sourceDir := filepath.Join(base, "guest-files")
+	if err := os.Mkdir(sourceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("verified artifact bytes")
+	writePrivateFile(t, sourceDir, "output.bin", data)
+	source, err := NewLocalArtifactSource(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	spec := artifactTestSpec(t, Artifact{Path: "output.bin", Required: true})
+	monitor := artifactTestStorageMonitor(t, base, 1<<20)
+	destination := filepath.Join(base, "monitored")
+	result, err := CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{
+		Path: "output.bin", Status: ArtifactPresent, Size: int64(len(data)), SHA256: artifactDigest(data),
+	}}, source, destination, DefaultPolicy(), monitor)
+	if err != nil || result.Status != "complete" || result.BytesCollected != int64(len(data)) {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobArtifacts, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("artifact storage phase remains writable after collection: %v", err)
+	}
+}
+
+func TestCollectArtifactsWithMonitorRejectsOverBoundAndKeepsNoUnverifiedFile(t *testing.T) {
+	base := privateTempDir(t)
+	sourceDir := filepath.Join(base, "guest-files")
+	if err := os.Mkdir(sourceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("artifact exceeds zero-byte storage bound")
+	writePrivateFile(t, sourceDir, "output.bin", data)
+	source, err := NewLocalArtifactSource(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	spec := artifactTestSpec(t, Artifact{Path: "output.bin", Required: true})
+	monitor := artifactTestStorageMonitor(t, base, 0)
+	destination := filepath.Join(base, "over-bound")
+	result, err := CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{
+		Path: "output.bin", Status: ArtifactPresent, Size: int64(len(data)), SHA256: artifactDigest(data),
+	}}, source, destination, DefaultPolicy(), monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "partial" || result.Items[0].ReasonCode != ArtifactReasonStoreFailed {
+		t.Fatalf("over-bound collection result=%+v", result)
+	}
+	if !strings.Contains(strings.Join(result.InfrastructureReasons, ","), storage.ErrResourceEstimateRequired.Error()) {
+		t.Fatalf("storage bound reason is missing: %+v", result.InfrastructureReasons)
+	}
+	if _, err := os.Lstat(filepath.Join(destination, "output.bin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("over-bound artifact was retained: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobArtifacts, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("artifact storage phase was not finalized after rejection: %v", err)
+	}
+}
+
+func TestCollectArtifactsWithMonitorKeepsEarlierVerifiedFileOnOverBound(t *testing.T) {
+	base := privateTempDir(t)
+	sourceDir := filepath.Join(base, "guest-files")
+	if err := os.Mkdir(sourceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first := []byte("verified first artifact")
+	second := bytes.Repeat([]byte("B"), 2<<20)
+	writePrivateFile(t, sourceDir, "first.bin", first)
+	writePrivateFile(t, sourceDir, "second.bin", second)
+	source, err := NewLocalArtifactSource(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	spec := artifactTestSpec(t,
+		Artifact{Path: "first.bin", Required: true},
+		Artifact{Path: "second.bin", Required: true},
+	)
+	monitor := artifactTestStorageMonitor(t, base, 1<<20)
+	destination := filepath.Join(base, "retained-on-over-bound")
+	result, err := CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{
+		{Path: "first.bin", Status: ArtifactPresent, Size: int64(len(first)), SHA256: artifactDigest(first)},
+		{Path: "second.bin", Status: ArtifactPresent, Size: int64(len(second)), SHA256: artifactDigest(second)},
+	}, source, destination, DefaultPolicy(), monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "partial" || len(result.Items) != 2 || result.Items[0].Status != ArtifactCollected || result.Items[1].ReasonCode != ArtifactReasonStoreFailed {
+		t.Fatalf("retained over-bound result=%+v", result)
+	}
+	if got, err := os.ReadFile(filepath.Join(destination, "first.bin")); err != nil || !bytes.Equal(got, first) {
+		t.Fatalf("verified artifact was not retained: bytes=%d err=%v", len(got), err)
+	}
+	if _, err := os.Lstat(filepath.Join(destination, "second.bin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("over-bound artifact was published: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobArtifacts, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("artifact storage phase was not finalized after retained-file rejection: %v", err)
+	}
+}
+
+func TestCollectArtifactsWithMonitorStopsDuringLargeOverBoundTransfer(t *testing.T) {
+	base := privateTempDir(t)
+	const fill = byte('A')
+	size := int64(artifactStorageReportInterval + (1 << 20))
+	hash := sha256.New()
+	chunk := make([]byte, 1<<20)
+	for index := range chunk {
+		chunk[index] = fill
+	}
+	for remaining := size; remaining > 0; {
+		count := min(int64(len(chunk)), remaining)
+		_, _ = hash.Write(chunk[:count])
+		remaining -= count
+	}
+	spec := artifactTestSpec(t, Artifact{Path: "large.bin", Required: true})
+	monitor := artifactTestStorageMonitor(t, base, 1<<20)
+	destination := filepath.Join(base, "large-over-bound")
+	result, err := CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{
+		Path: "large.bin", Status: ArtifactPresent, Size: size, SHA256: "sha256:" + hex.EncodeToString(hash.Sum(nil)),
+	}}, repeatedByteArtifactSource{size: size, value: fill}, destination, DefaultPolicy(), monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "partial" || result.Items[0].ReasonCode != ArtifactReasonStoreFailed {
+		t.Fatalf("large over-bound result=%+v", result)
+	}
+	if !strings.Contains(strings.Join(result.InfrastructureReasons, ","), storage.ErrResourceEstimateRequired.Error()) {
+		t.Fatalf("large transfer did not report its storage bound failure: %+v", result.InfrastructureReasons)
+	}
+	entries, err := os.ReadDir(destination)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("unverified temporary artifact remains: entries=%v err=%v", entries, err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobArtifacts, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("artifact storage phase was not finalized after early rejection: %v", err)
+	}
+}
+
+func TestCollectArtifactsWithMonitorRequiresMatchingDestinationParent(t *testing.T) {
+	base := privateTempDir(t)
+	sourceDir := filepath.Join(base, "guest-files")
+	if err := os.Mkdir(sourceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewLocalArtifactSource(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	spec := artifactTestSpec(t, Artifact{Path: "missing", Required: false})
+	other := privateTempDir(t)
+	monitor := artifactTestStorageMonitor(t, other, 1<<20)
+	destination := filepath.Join(base, "mismatch")
+	_, err = CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{Path: "missing", Status: ArtifactMissing}}, source, destination, DefaultPolicy(), monitor)
+	if err == nil || !strings.Contains(err.Error(), "exact private destination parent") {
+		t.Fatalf("mismatched monitor error=%v", err)
+	}
+	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mismatched monitor created output: %v", err)
+	}
+}
+
+func artifactTestStorageMonitor(t *testing.T, directory string, artifactBound uint64) *storage.Monitor {
+	t.Helper()
+	knownZero := storage.Bound{Known: true}
+	inputs := storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
+		JobSourceExtractedBytes: knownZero,
+		JobArtifactBytes:        storage.Bound{Bytes: artifactBound, Known: true}, RetainedFreeSpaceBytes: knownZero,
+	}
+	monitor, _, err := storage.NewMonitor(directory, inputs)
+	if err != nil {
+		t.Fatalf("create artifact storage monitor: %v", err)
+	}
+	return monitor
+}
+
+type repeatedByteArtifactSource struct {
+	size  int64
+	value byte
+}
+
+func (s repeatedByteArtifactSource) OpenArtifact(ctx context.Context, _ string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return io.NopCloser(&repeatedByteArtifactReader{remaining: s.size, value: s.value}), nil
+}
+
+type repeatedByteArtifactReader struct {
+	remaining int64
+	value     byte
+}
+
+func (r *repeatedByteArtifactReader) Read(data []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	count := len(data)
+	if int64(count) > r.remaining {
+		count = int(r.remaining)
+	}
+	for index := 0; index < count; index++ {
+		data[index] = r.value
+	}
+	r.remaining -= int64(count)
+	return count, nil
 }
 
 func TestCollectArtifactsDistinguishesConfirmedMissingFromCollectionFailure(t *testing.T) {
