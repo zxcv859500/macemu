@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-003 (manifest-contract slice)
+**Active work item:** MV-007 (versioned job result persistence)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a TSS TLS failure before Apple responds, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
 
@@ -53,7 +53,7 @@ Absolute and parent-traversal paths, duplicate/conflicting entries, device/FIFO/
 
 `BeginDispatch` fsyncs a start-intent record and its containing directory before returning a dispatch ticket. The ticket binds run ID, job ID, request ID, canonical spec digest, and a 256-bit nonce. `Acknowledge` requires matching job ID and nonce. `Complete` writes a bounded canonical JSON result and SHA-256; `MarkUnknown` durably records uncertain completion. A reopened `dispatching` or `running` store refuses another dispatch; callers can query the guest identity, mark uncertainty, or reconcile late acknowledgment/result evidence. Updates use mode-0600 temporary files, fsync, and atomic rename. Tests cover concurrent same-request submissions, second-store lock conflict, request conflicts, single-slot behavior, dispatch ordering, nonce matching, idempotent acknowledgments/results, restart reads, unknown-result recovery, and record/result tampering. Pinned full Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed.
 
-**Boundary:** this store is not yet connected to `RunDaemon`, the management socket, a CLI, or an authenticated guest runner. A caller that owns the store is trusted to deliver guest acknowledgments/results only after transport authentication. The command sequencer (D-026) is a separate host-side component and is not integrated with the store. Authenticated artifact transport (D-025 is a local/test interface), final SPEC result schema, VM cleanup integration, and actual macOS execution remain open. See decision D-024 and private evidence `../macemu-private/evidence/mv007-job-store-2026-12-11-01.md`.
+**Boundary:** this store is not yet connected to `RunDaemon`, the management socket, a CLI, or an authenticated guest runner. A caller that owns the store is trusted to deliver guest acknowledgments/results only after transport authentication. The command sequencer (D-026) is a separate host-side component and is not integrated with the store. Authenticated artifact transport (D-025 is a local/test interface), the full run-level SPEC result schema, VM cleanup integration, and actual macOS execution remain open. See decision D-024 and private evidence `../macemu-private/evidence/mv007-job-store-2026-12-11-01.md`.
 
 ### MV-007 · Artifact evidence and collection — partial implementation
 
@@ -61,7 +61,7 @@ Absolute and parent-traversal paths, duplicate/conflicting entries, device/FIFO/
 
 The `ArtifactSource` interface is ready for an authenticated transport adapter; the current `LocalArtifactSource` only provides a safe local fixture. Race tests cover valid hashes, required/optional absence, unknown/omitted evidence, transfer failure, content tampering, symlink rejection, size bounds, private modes, and destination preservation. The pinned full Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. See decision D-025 and private evidence `../macemu-private/evidence/mv007-artifacts-2026-12-11-01.md`.
 
-**Boundary:** no guest-side artifact inspector or SSH/SFTP adapter is wired. Transfer of captured command output into artifact records, full result schema, and cleanup integration remain open. Local fixture collection is not guest artifact evidence.
+**Boundary:** no guest-side artifact inspector or SSH/SFTP adapter is wired. Transfer of captured command output into artifact records, the full run-level result schema, and cleanup integration remain open. Local fixture collection is not guest artifact evidence.
 
 ### MV-007 · Sequential command execution and bounded output capture — partial implementation
 
@@ -69,7 +69,7 @@ The `ArtifactSource` interface is ready for an authenticated transport adapter; 
 
 Stdout and stderr are captured to exclusive mode-0600 files under a mode-0700 run-private output tree. A default 64 MiB combined cap keeps only the initial byte prefix, computes SHA-256 over retained bytes, and records stored/discarded counts and truncation. Outputs are synced before close. Race tests use an injected in-process runner to cover ordered argv requests, bounded output and hashes, nonzero early exit, signal stop, unknown transport completion, preservation of a known exit alongside transport error, invalid runner protocol observations, command/job deadlines, timeout/cancellation precedence, unresolved-secret and ticket preflight, pre-cancellation, and output-path collision. Full pinned Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed. Exact commands, source hashes, and logs are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-command-sequencer-2026-12-11-01.md`.
 
-**Boundary:** no SSH/SFTP transport, macOS guest runner, secret-value delivery channel, durable per-command journal, supervisor/store/CLI integration, artifact transfer, or full SPEC result/cleanup handling is connected. The outcome precedence helper is recorded separately in D-027 but is not integrated. These tests reproduce host controller behavior with a fake runner only; they do not execute commands in macOS. Darwin/arm64 is compile-only in this Cloud environment.
+**Boundary:** no SSH/SFTP transport, macOS guest runner, secret-value delivery channel, durable per-command journal, sequencer-to-supervisor/store/CLI integration, artifact transfer, or full run-level result/cleanup handling is connected. D-028 persists resolved job-level evidence in the store, but does not connect the runner or collector to it. These tests reproduce host controller behavior with a fake runner only; they do not execute commands in macOS. Darwin/arm64 is compile-only in this Cloud environment.
 
 ### MV-007 · Job outcome precedence — partial implementation
 
@@ -77,7 +77,17 @@ Stdout and stderr are captured to exclusive mode-0600 files under a mode-0700 ru
 
 Race tests cover pass, required artifact missing, optional artifact warning, assertion failure/unknown, incomplete/malformed collection evidence, infrastructure failure with observed guest failure, cleanup failure after guest success, unknown completion precedence, timeout/cancellation reason retention, and blocked/missing execution inputs. Full pinned Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed. Commands, source hashes, and logs are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-outcome-resolver-2026-12-11-01.md`.
 
-**Boundary:** this is a pure job-level decision helper, not the SPEC's complete versioned final run result. It is not wired to `Store`, `RunDaemon`, the CLI, real command/guest transport, artifact transfer, run cleanup, or persistent `result.json`. No guest execution or result JSON integration was tested.
+**Boundary:** this is a pure job-level decision helper, not the SPEC's complete versioned final run result. D-028 connects it to the durable job store, but it is not wired to `RunDaemon`, the CLI, real command/guest transport, artifact transfer, run cleanup, or the run-level `result.json`. No guest execution or run-level result integration was tested.
+
+### MV-007 · Versioned job result persistence — partial implementation
+
+[`internal/job/result.go`](../internal/job/result.go) defines deterministic schema-version-1 JSON for one job nested inside the run-level result. It binds the result to the dispatch ticket and canonical job-spec digest, and records the profile/source digest, accepted/start/completion UTC timestamps, monotonic elapsed duration, job and command timeouts, aggregate guest exit/signal, ordered command status and output references, assertions, declared artifacts, collection evidence, cleanup reason codes, warnings, and infrastructure reasons. Artifact transfer failures set the transport-error indicator. The builder rejects mismatched artifact declarations, command timeouts, output accounting, malformed metadata, and timestamps outside the durable acceptance/completion interval.
+
+`Store.CompleteOutcome` resolves the outcome and persists the result through the existing bounded canonical `Store.Complete` path. For uncertain guest completion, `Store.MarkUnknownWithResult` records the versioned result and digest in the `result_unknown` state. Tests reopen that state, verify the digest-protected document, retain idempotent reason-only retries, clear the unresolved snapshot after a late matching acknowledgment, and replace it with the later known result. A dispatched job cannot be finalized as `BLOCKED`.
+
+Full pinned Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed. Commands, implementation hashes, and private logs are in `sources.lock.json` and `../macemu-private/evidence/mv007-job-result-2026-12-11-01.md`.
+
+**Boundary:** this is a job-level result object, not the full SPEC §§13.2–13.3 run-level document. Host architecture/resource limits, backend/image/runtime digests, guest identity/capabilities, phase deadlines, supervisor shutdown evidence, and final run cleanup must be supplied by run-level aggregation. Pre-dispatch blocking and `RunDaemon`/CLI finalization remain separate. No authenticated guest transport, actual macOS run, or Darwin runtime test was performed.
 
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 

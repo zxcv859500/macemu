@@ -2992,5 +2992,53 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-outcome-resolver-2026-12-11-01.md",
     "qualification_boundary": "Constructed host-side evidence only. No store/supervisor/CLI integration, guest transport, artifact transfer, actual macOS execution, persistent result.json, or native Darwin test."
+  },
+  "mv007_job_result": {
+    "run_id": "mv-007-job-result-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "deterministic versioned job-level result document with durable completion and RESULT_UNKNOWN snapshot reconciliation",
+    "policy": {
+      "schema_version": 1,
+      "max_result_bytes": 1048576,
+      "canonical_json": true,
+      "unknown_result_snapshot": "persist result JSON and SHA-256 in the result_unknown state; preserve non-redispatch behavior; clear on late matching acknowledgment; replace on reconciled completion",
+      "blocked_dispatched_job": "reject finalization as a store state conflict"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/job/result.go": "95479bed64fb44cd4d17a93bf2a16ef612b3ec23678d9e80b68f55faf7df8908",
+      "internal/job/result_test.go": "cf6d2be0d8c856ab18512895976797a605513be2da816dca19298b0cf9a3addd",
+      "internal/job/store.go": "65bb3b67e41d40c66ae7492617056df986114f947fe17bc27e1a205bf819e085"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "deterministic_versioned_job_result": "passed",
+      "declared_artifacts_and_collection_transport_error": "passed",
+      "durable_known_completion_and_idempotent_replay": "passed",
+      "unknown_result_persistence_reopen_and_digest": "passed",
+      "unknown_reason_transition_validation": "passed",
+      "late_acknowledgment_and_completion_reconciliation": "passed",
+      "blocked_and_identity_mismatch_protection": "passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-result-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-job-result-2026-12-11-01.md",
+    "qualification_boundary": "Job-level document only, not the full SPEC run-level result. No RunDaemon/CLI integration, authenticated guest transport, actual macOS execution, or native Darwin test."
   }
 }

@@ -294,6 +294,8 @@ func (s *Store) Acknowledge(jobID, nonce string) (Record, error) {
 	record.AcknowledgedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	record.FinishedAt = ""
 	record.UnknownReason = ""
+	record.Result = nil
+	record.ResultSHA256 = ""
 	if err := s.commitLocked(record); err != nil {
 		return Record{}, err
 	}
@@ -341,8 +343,22 @@ func (s *Store) Complete(jobID, nonce string, resultJSON []byte) (Record, error)
 
 // MarkUnknown records that a started job's completion cannot currently be established.
 func (s *Store) MarkUnknown(jobID, nonce, reason string) (Record, error) {
+	return s.MarkUnknownWithResult(jobID, nonce, reason, nil)
+}
+
+// MarkUnknownWithResult durably records uncertain completion and its versioned job result
+// when available. A later matching acknowledgment or completion can still reconcile it.
+func (s *Store) MarkUnknownWithResult(jobID, nonce, reason string, resultJSON []byte) (Record, error) {
 	if reason == "" || len(reason) > maxUnknownReasonBytes || strings.ContainsRune(reason, '\x00') {
 		return Record{}, errors.New("job store: unknown-result reason must be bounded, non-empty, and contain no NUL")
+	}
+	var canonical json.RawMessage
+	if len(resultJSON) != 0 {
+		var err error
+		canonical, err = canonicalJSONObject(resultJSON, maxJobResultBytes)
+		if err != nil {
+			return Record{}, fmt.Errorf("job store: invalid unknown-result document: %w", err)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -355,16 +371,31 @@ func (s *Store) MarkUnknown(jobID, nonce, reason string) (Record, error) {
 	if s.record.Nonce != nonce {
 		return Record{}, ErrJobNonceMismatch
 	}
-	if s.record.State == StateResultUnknown && s.record.UnknownReason == reason {
-		return cloneRecord(*s.record), nil
+	if s.record.State == StateResultUnknown {
+		if s.record.UnknownReason != reason {
+			return Record{}, ErrJobStateConflict
+		}
+		if bytes.Equal(s.record.Result, canonical) || len(canonical) == 0 {
+			return cloneRecord(*s.record), nil
+		}
+		// Upgrade a legacy reason-only record with its first structured unknown result.
+		if len(s.record.Result) != 0 {
+			return Record{}, ErrRequestConflict
+		}
 	}
-	if s.record.State != StateDispatching && s.record.State != StateRunning {
+	if s.record.State != StateDispatching && s.record.State != StateRunning && s.record.State != StateResultUnknown {
 		return Record{}, ErrJobStateConflict
 	}
 	record := cloneRecord(*s.record)
 	record.State = StateResultUnknown
 	record.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	record.UnknownReason = reason
+	record.Result = canonical
+	record.ResultSHA256 = ""
+	if len(canonical) != 0 {
+		digest := sha256.Sum256(canonical)
+		record.ResultSHA256 = "sha256:" + hex.EncodeToString(digest[:])
+	}
 	if err := s.commitLocked(record); err != nil {
 		return Record{}, err
 	}
@@ -540,8 +571,22 @@ func validateRecord(record Record) error {
 	case StateResultUnknown:
 		if !validRecordTime(record.DispatchIntentAt) || !validRecordTime(record.FinishedAt) ||
 			(record.AcknowledgedAt != "" && !validRecordTime(record.AcknowledgedAt)) || record.UnknownReason == "" ||
-			len(record.UnknownReason) > maxUnknownReasonBytes || strings.ContainsRune(record.UnknownReason, '\x00') || len(record.Result) != 0 || record.ResultSHA256 != "" {
+			len(record.UnknownReason) > maxUnknownReasonBytes || strings.ContainsRune(record.UnknownReason, '\x00') {
 			return errors.New("job store: unknown-result record has inconsistent fields")
+		}
+		if len(record.Result) == 0 {
+			if record.ResultSHA256 != "" {
+				return errors.New("job store: unknown-result record has a digest without a result")
+			}
+		} else {
+			canonical, err := canonicalJSONObject(record.Result, maxJobResultBytes)
+			if err != nil || !bytes.Equal(canonical, record.Result) {
+				return errors.New("job store: unknown-result document is invalid or non-canonical")
+			}
+			digest := sha256.Sum256(canonical)
+			if record.ResultSHA256 != "sha256:"+hex.EncodeToString(digest[:]) {
+				return errors.New("job store: unknown-result document digest mismatch")
+			}
 		}
 	default:
 		return errors.New("job store: record has unknown state")
