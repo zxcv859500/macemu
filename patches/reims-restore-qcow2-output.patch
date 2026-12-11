@@ -1,0 +1,1155 @@
+--- a/crates/reims-ctl/Cargo.lock
++++ b/crates/reims-ctl/Cargo.lock
+@@ -390,0 +391,10 @@
++name = "combine"
++version = "4.6.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
++dependencies = [
++ "bytes",
++ "memchr",
++]
++
++[[package]]
+@@ -426,0 +437,16 @@
++
++[[package]]
++name = "core-foundation"
++version = "0.10.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
++dependencies = [
++ "core-foundation-sys",
++ "libc",
++]
++
++[[package]]
++name = "core-foundation-sys"
++version = "0.8.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+@@ -1196,0 +1223,49 @@
++name = "jni"
++version = "0.22.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
++dependencies = [
++ "cfg-if",
++ "combine",
++ "jni-macros",
++ "jni-sys",
++ "log",
++ "simd_cesu8",
++ "thiserror 2.0.21",
++ "walkdir",
++ "windows-link",
++]
++
++[[package]]
++name = "jni-macros"
++version = "0.22.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "rustc_version",
++ "simd_cesu8",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "jni-sys"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
++dependencies = [
++ "jni-sys-macros",
++]
++
++[[package]]
++name = "jni-sys-macros"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
++dependencies = [
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
+@@ -1477,0 +1553,6 @@
++
++[[package]]
++name = "openssl-probe"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+@@ -2123,0 +2205,12 @@
++name = "rustls-native-certs"
++version = "0.8.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4a073f5dc7469f984c52ad2752b63b0807745133b6de880b7b64c1ac4c48aec4"
++dependencies = [
++ "openssl-probe",
++ "rustls-pki-types",
++ "schannel",
++ "security-framework",
++]
++
++[[package]]
+@@ -2130,0 +2224,27 @@
++
++[[package]]
++name = "rustls-platform-verifier"
++version = "0.7.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1167586491e2b18b8bfbb293e8180ec17c201c4f076d7cb3070ca964e7598f98"
++dependencies = [
++ "core-foundation",
++ "core-foundation-sys",
++ "jni",
++ "log",
++ "once_cell",
++ "rustls",
++ "rustls-native-certs",
++ "rustls-platform-verifier-android",
++ "rustls-webpki",
++ "security-framework",
++ "security-framework-sys",
++ "webpki-root-certs",
++ "windows-sys 0.52.0",
++]
++
++[[package]]
++name = "rustls-platform-verifier-android"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
+@@ -2153,0 +2274,15 @@
++
++[[package]]
++name = "same-file"
++version = "1.0.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
++dependencies = [
++ "winapi-util",
++]
++
++[[package]]
++name = "schannel"
++version = "0.1.31"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+@@ -2175,0 +2311,23 @@
++name = "security-framework"
++version = "3.7.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
++dependencies = [
++ "bitflags 2.13.2",
++ "core-foundation",
++ "core-foundation-sys",
++ "libc",
++ "security-framework-sys",
++]
++
++[[package]]
++name = "security-framework-sys"
++version = "2.17.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
++dependencies = [
++ "core-foundation-sys",
++ "libc",
++]
++
++[[package]]
+@@ -2327,0 +2486,15 @@
++
++[[package]]
++name = "simd_cesu8"
++version = "1.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
++dependencies = [
++ "simdutf8",
++]
++
++[[package]]
++name = "simdutf8"
++version = "0.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+@@ -2726,0 +2900 @@
++ "rustls-platform-verifier",
+@@ -2780,0 +2955,10 @@
++]
++
++[[package]]
++name = "walkdir"
++version = "2.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
++dependencies = [
++ "same-file",
++ "winapi-util",
+@@ -2843,0 +3028,9 @@
++name = "webpki-root-certs"
++version = "1.0.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
++dependencies = [
++ "rustls-pki-types",
++]
++
++[[package]]
+@@ -2938,0 +3132,9 @@
++
++[[package]]
++name = "winapi-util"
++version = "0.1.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
++dependencies = [
++ "windows-sys 0.52.0",
++]
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -77,0 +78 @@
++            disk_format: reims_restore::disk::DiskFormat::Raw,
+--- a/crates/reims-restore/src/containers.rs
++++ b/crates/reims-restore/src/containers.rs
+@@ -6 +5,0 @@
+-use std::fs::File;
+@@ -249 +248 @@
+-fn copy_exact(r: &mut dyn Read, w: &mut File, len: u64) -> Result<()> {
++fn copy_exact<W: Write>(r: &mut dyn Read, w: &mut W, len: u64) -> Result<()> {
+@@ -274,2 +273,2 @@
+-pub fn write_container(
+-    disk: &mut File,
++pub fn write_container<W: Write + Seek>(
++    disk: &mut W,
+--- /dev/null
++++ b/crates/reims-restore/src/disk.rs
+@@ -0,0 +1,234 @@
++//! Raw or compressed QCOW2 restore disk access.
++
++use std::fs::{File, OpenOptions};
++use std::io::{self, Read, Seek, SeekFrom, Write};
++use std::path::Path;
++
++/// Format of the root disk produced by a restore.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
++#[value(rename_all = "kebab-case")]
++pub enum DiskFormat {
++    /// Sparse raw image; supported by all restore and firmware paths.
++    #[default]
++    Raw,
++    /// Zstandard-compressed QCOW2 written through QEMU's compressed block filter.
++    Qcow2,
++}
++
++enum Backing {
++    Raw(File),
++    #[cfg(unix)]
++    Qcow2(crate::qcow2::Export),
++}
++
++/// Open disk handle with sequential, random-access, and APFS source interfaces.
++pub(crate) struct DiskFile {
++    backing: Backing,
++    size: u64,
++}
++
++impl DiskFormat {
++    /// Detects QCOW2 from its magic and validates the fields needed to open an NBD export.
++    pub(crate) fn detect(path: &Path) -> io::Result<Self> {
++        let mut file = File::open(path)?;
++        let mut magic = [0u8; 4];
++        file.read_exact(&mut magic)?;
++        if &magic != b"QFI\xfb" {
++            return Ok(Self::Raw);
++        }
++        let mut header = [0u8; 28];
++        file.read_exact(&mut header)?;
++        let version = u32::from_be_bytes(header[..4].try_into().unwrap());
++        let cluster_bits = u32::from_be_bytes(header[16..20].try_into().unwrap());
++        let size = u64::from_be_bytes(header[20..28].try_into().unwrap());
++        if !matches!(version, 2 | 3)
++            || !(9..=21).contains(&cluster_bits)
++            || size == 0
++            || size % 4096 != 0
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "invalid or unsupported QCOW2 disk header",
++            ));
++        }
++        Ok(Self::Qcow2)
++    }
++}
++
++impl DiskFile {
++    pub(crate) fn create(path: &Path, format: DiskFormat, size: u64) -> io::Result<()> {
++        match format {
++            DiskFormat::Raw => {
++                let file = File::create(path)?;
++                let _ = crate::sys::set_sparse(&file);
++                file.set_len(size)
++            }
++            DiskFormat::Qcow2 => {
++                #[cfg(unix)]
++                {
++                    crate::qcow2::Export::create_image(path, size)
++                }
++                #[cfg(not(unix))]
++                {
++                    let _ = (path, size);
++                    Err(io::Error::new(
++                        io::ErrorKind::Unsupported,
++                        "QCOW2 restore output requires Unix sockets",
++                    ))
++                }
++            }
++        }
++    }
++
++    pub(crate) fn open(path: &Path, format: DiskFormat, read_only: bool) -> io::Result<Self> {
++        match format {
++            DiskFormat::Raw => {
++                let file = if read_only {
++                    File::open(path)?
++                } else {
++                    OpenOptions::new().read(true).write(true).open(path)?
++                };
++                let size = file.metadata()?.len();
++                Ok(Self {
++                    backing: Backing::Raw(file),
++                    size,
++                })
++            }
++            DiskFormat::Qcow2 => {
++                #[cfg(unix)]
++                {
++                    let size = qcow2_virtual_size(path)?;
++                    let export = crate::qcow2::Export::open(path, size, read_only)?;
++                    Ok(Self {
++                        backing: Backing::Qcow2(export),
++                        size,
++                    })
++                }
++                #[cfg(not(unix))]
++                {
++                    let _ = (path, read_only);
++                    Err(io::Error::new(
++                        io::ErrorKind::Unsupported,
++                        "QCOW2 restore output requires Unix sockets",
++                    ))
++                }
++            }
++        }
++    }
++
++    pub(crate) fn sync_all(&mut self) -> io::Result<()> {
++        match &mut self.backing {
++            Backing::Raw(file) => file.sync_all(),
++            #[cfg(unix)]
++            Backing::Qcow2(export) => export.close(),
++        }
++    }
++}
++
++fn qcow2_virtual_size(path: &Path) -> io::Result<u64> {
++    let mut file = File::open(path)?;
++    let mut header = [0u8; 32];
++    file.read_exact(&mut header)?;
++    if &header[..4] != b"QFI\xfb" {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "disk is not QCOW2",
++        ));
++    }
++    let version = u32::from_be_bytes(header[4..8].try_into().unwrap());
++    let cluster_bits = u32::from_be_bytes(header[20..24].try_into().unwrap());
++    let size = u64::from_be_bytes(header[24..32].try_into().unwrap());
++    if !matches!(version, 2 | 3)
++        || !(9..=21).contains(&cluster_bits)
++        || size == 0
++        || size % 4096 != 0
++    {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "invalid or unsupported QCOW2 disk header",
++        ));
++    }
++    Ok(size)
++}
++
++impl Read for DiskFile {
++    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++        match &mut self.backing {
++            Backing::Raw(file) => file.read(buf),
++            #[cfg(unix)]
++            Backing::Qcow2(export) => export.read(buf),
++        }
++    }
++}
++
++impl Write for DiskFile {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        match &mut self.backing {
++            Backing::Raw(file) => file.write(buf),
++            #[cfg(unix)]
++            Backing::Qcow2(export) => export.write(buf),
++        }
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        match &mut self.backing {
++            Backing::Raw(file) => file.flush(),
++            #[cfg(unix)]
++            Backing::Qcow2(export) => export.flush(),
++        }
++    }
++}
++
++impl Seek for DiskFile {
++    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
++        match &mut self.backing {
++            Backing::Raw(file) => file.seek(from),
++            #[cfg(unix)]
++            Backing::Qcow2(export) => export.seek(from),
++        }
++    }
++}
++
++#[cfg(unix)]
++impl std::os::unix::fs::FileExt for DiskFile {
++    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
++        match &self.backing {
++            Backing::Raw(file) => std::os::unix::fs::FileExt::read_at(file, buf, offset),
++            Backing::Qcow2(export) => std::os::unix::fs::FileExt::read_at(export, buf, offset),
++        }
++    }
++
++    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<usize> {
++        match &self.backing {
++            Backing::Raw(file) => std::os::unix::fs::FileExt::write_at(file, buf, offset),
++            Backing::Qcow2(export) => std::os::unix::fs::FileExt::write_at(export, buf, offset),
++        }
++    }
++}
++
++#[cfg(windows)]
++impl reims_apfs::file_at::FileAt for DiskFile {
++    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
++        use std::os::windows::fs::FileExt as _;
++        match &self.backing {
++            Backing::Raw(file) => file.seek_read(buf, offset),
++        }
++    }
++
++    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<usize> {
++        use std::os::windows::fs::FileExt as _;
++        match &self.backing {
++            Backing::Raw(file) => file.seek_write(buf, offset),
++        }
++    }
++}
++
++impl reims_apfs::dev::Source for DiskFile {
++    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
++        reims_apfs::file_at::FileAt::read_exact_at(self, buf, offset)
++    }
++
++    fn len(&self) -> u64 {
++        self.size
++    }
++}
+--- a/crates/reims-restore/src/lib.rs
++++ b/crates/reims-restore/src/lib.rs
+@@ -13,0 +14 @@
++pub mod disk;
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -16 +16 @@
+-use reims_restore::{catalog, download};
++use reims_restore::{catalog, disk::DiskFormat, download};
+@@ -65,0 +66,3 @@
++        /// The root disk format; QCOW2 uses QEMU's compressed NBD writer.
++        #[arg(long, value_enum, default_value_t = DiskFormat::Raw)]
++        disk_format: DiskFormat,
+@@ -118,0 +122 @@
++            disk_format,
+@@ -125,0 +130 @@
++            disk_format,
+@@ -157,0 +163 @@
++    disk_format: DiskFormat,
+@@ -170,0 +177 @@
++        disk_format,
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -26 +26,4 @@
+-use crate::{anchors, containers, image, img4, kernelcache, plan, policy, policy_nonce};
++use crate::{
++    anchors, containers, disk::DiskFile, disk::DiskFormat, image, img4, kernelcache, plan, policy,
++    policy_nonce,
++};
+@@ -36,0 +40,2 @@
++    /// The root disk image format. Raw is the portable default; QCOW2 needs the pinned QEMU tools.
++    pub disk_format: DiskFormat,
+@@ -309 +314 @@
+-    let files = Files::new(&r.dir);
++    let files = Files::with_format(&r.dir, r.disk_format);
+@@ -380,4 +385 @@
+-    let mut disk = OpenOptions::new()
+-        .write(true)
+-        .open(files.part(DISK))
+-        .context("open the disk")?;
++    let mut disk = files.open_disk(DISK, false).context("open the disk")?;
+@@ -498,0 +501 @@
++    disk_format: DiskFormat,
+@@ -501,0 +505 @@
++    #[cfg(test)]
+@@ -502,0 +507,4 @@
++        Self::with_format(dir, DiskFormat::Raw)
++    }
++
++    fn with_format(dir: &Path, disk_format: DiskFormat) -> Self {
+@@ -504,0 +513 @@
++            disk_format,
+@@ -515,4 +524,9 @@
+-            let f = File::create(&p).with_context(|| format!("make {}", p.display()))?;
+-            let _ = crate::sys::set_sparse(&f);
+-            f.set_len(size)
+-                .with_context(|| format!("size {} to {size} bytes", p.display()))?;
++            if name == DISK {
++                DiskFile::create(&p, self.disk_format, size)
++                    .with_context(|| format!("make {}", p.display()))?;
++            } else {
++                let f = File::create(&p).with_context(|| format!("make {}", p.display()))?;
++                let _ = crate::sys::set_sparse(&f);
++                f.set_len(size)
++                    .with_context(|| format!("size {} to {size} bytes", p.display()))?;
++            }
+@@ -520,0 +535,5 @@
++    }
++
++    fn open_disk(&self, name: &str, read_only: bool) -> Result<DiskFile> {
++        DiskFile::open(&self.part(name), self.disk_format, read_only)
++            .with_context(|| format!("open {}", self.part(name).display()))
+@@ -526 +545 @@
+-        let disk = File::open(self.part(DISK)).context("open the disk")?;
++        let disk = self.open_disk(DISK, true)?;
+@@ -672 +691,7 @@
+-fn copy_sparse(from: &File, at: u64, len: u64, to: &Path, to_at: u64) -> Result<()> {
++fn copy_sparse<F: reims_apfs::file_at::FileAt>(
++    from: &F,
++    at: u64,
++    len: u64,
++    to: &Path,
++    to_at: u64,
++) -> Result<()> {
+@@ -731 +756,3 @@
+-    let left = eacs_request_left(&dir.join(DISK))?;
++    let disk_path = dir.join(DISK);
++    let disk_format = DiskFormat::detect(&disk_path).context("identify the disk format")?;
++    let left = eacs_request_left(&disk_path, disk_format)?;
+@@ -754,5 +781 @@
+-    let disk = OpenOptions::new()
+-        .read(true)
+-        .write(true)
+-        .open(dir.join(DISK))
+-        .context("open the disk")?;
++    let mut disk = DiskFile::open(&disk_path, disk_format, false).context("open the disk")?;
+@@ -824,2 +847,3 @@
+-fn eacs_request_left(disk: &Path) -> Result<Option<String>> {
+-    let f = File::open(disk).with_context(|| format!("open {}", disk.display()))?;
++fn eacs_request_left(disk: &Path, format: DiskFormat) -> Result<Option<String>> {
++    let f =
++        DiskFile::open(disk, format, true).with_context(|| format!("open {}", disk.display()))?;
+@@ -978,0 +1003,73 @@
++    #[cfg(unix)]
++    #[test]
++    fn compressed_disk_file_round_trips_when_qemu_is_configured() {
++        use reims_apfs::file_at::FileAt as _;
++
++        if std::env::var_os("MACEMU_QEMU_IMG").is_none()
++            || std::env::var_os("MACEMU_QEMU_NBD").is_none()
++        {
++            eprintln!(
++                "skipping QCOW2 disk-file integration; set MACEMU_QEMU_IMG and MACEMU_QEMU_NBD"
++            );
++            return;
++        }
++        let directory = temp_dir();
++        let files = Files::with_format(&directory, DiskFormat::Qcow2);
++        let size = (64 << 20) + 4096;
++        files.make(size).unwrap();
++        let image = files.part(DISK);
++        assert_eq!(DiskFormat::detect(&image).unwrap(), DiskFormat::Qcow2);
++        let payload = vec![0x5a; 4096];
++        {
++            let disk = files.open_disk(DISK, false).unwrap();
++            disk.write_all_at(&payload, 4096).unwrap();
++            let mut disk = disk;
++            disk.sync_all().unwrap();
++        }
++        assert!(std::fs::metadata(&image).unwrap().len() < 1 << 20);
++
++        let disk = DiskFile::open(&image, DiskFormat::Qcow2, true).unwrap();
++        let mut actual = vec![0; payload.len()];
++        disk.read_exact_at(&mut actual, 4096).unwrap();
++        assert_eq!(actual, payload);
++        let mut disk = disk;
++        disk.sync_all().unwrap();
++        std::fs::remove_dir_all(&directory).unwrap();
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured() {
++        if std::env::var_os("MACEMU_QEMU_IMG").is_none()
++            || std::env::var_os("MACEMU_QEMU_NBD").is_none()
++        {
++            eprintln!("skipping QCOW2 APFS integration; set MACEMU_QEMU_IMG and MACEMU_QEMU_NBD");
++            return;
++        }
++        let directory = temp_dir();
++        let files = Files::with_format(&directory, DiskFormat::Qcow2);
++        let table = Table::layout(MIN_DISK).unwrap();
++        files.make(MIN_DISK).unwrap();
++        let group = Uuid::from_u128(0xbf30_4653);
++        {
++            let mut disk = files.open_disk(DISK, false).unwrap();
++            table.write(&mut disk).unwrap();
++            write_main_on(&disk, &table, group, true);
++            disk.sync_all().unwrap();
++        }
++        let path = files.part(DISK);
++        assert!(
++            eacs_request_left(&path, DiskFormat::Qcow2)
++                .unwrap()
++                .is_some()
++        );
++        {
++            let mut disk = files.open_disk(DISK, false).unwrap();
++            write_main_on(&disk, &table, group, false);
++            disk.sync_all().unwrap();
++        }
++        assert_eq!(eacs_request_left(&path, DiskFormat::Qcow2).unwrap(), None);
++        files.discard();
++        std::fs::remove_dir_all(&directory).unwrap();
++    }
++
+@@ -980,7 +1077,6 @@
+-        use reims_apfs::file_at::FileAt as _;
+-        OpenOptions::new()
+-            .write(true)
+-            .open(p)
+-            .unwrap()
+-            .write_all_at(b, at)
+-            .unwrap();
++        let f = OpenOptions::new().write(true).open(p).unwrap();
++        write_at_on(&f, at, b);
++    }
++
++    fn write_at_on<F: reims_apfs::file_at::FileAt>(f: &F, at: u64, b: &[u8]) {
++        f.write_all_at(b, at).unwrap();
+@@ -1027,0 +1124,10 @@
++        let file = OpenOptions::new().write(true).open(disk).unwrap();
++        write_main_on(&file, t, group, request);
++    }
++
++    fn write_main_on<F: reims_apfs::file_at::FileAt>(
++        disk: &F,
++        t: &Table,
++        group: Uuid,
++        request: bool,
++    ) {
+@@ -1079 +1185 @@
+-            write_at(disk, base + addr * block, b);
++            write_at_on(disk, base + addr * block, b);
+@@ -1082 +1188 @@
+-            write_at(disk, base + first * block, &cookie);
++            write_at_on(disk, base + first * block, &cookie);
+@@ -1220 +1326,4 @@
+-        assert_eq!(eacs_request_left(&d.join(DISK)).unwrap(), Some(path));
++        assert_eq!(
++            eacs_request_left(&d.join(DISK), DiskFormat::Raw).unwrap(),
++            Some(path)
++        );
+@@ -1222 +1331,4 @@
+-        assert_eq!(eacs_request_left(&d.join(DISK)).unwrap(), None);
++        assert_eq!(
++            eacs_request_left(&d.join(DISK), DiskFormat::Raw).unwrap(),
++            None
++        );
+--- a/crates/reims-restore/src/qcow2.rs
++++ b/crates/reims-restore/src/qcow2.rs
+@@ -8 +8 @@
+-use std::os::unix::fs::FileExt;
++use std::os::unix::fs::{FileExt, PermissionsExt};
+@@ -10,0 +11 @@
++use std::process::{Child, Command, Stdio};
+@@ -12 +13,2 @@
+-use std::time::Duration;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::{Duration, Instant};
+@@ -30,0 +33,4 @@
++const DEFAULT_CLUSTER_SIZE: u32 = 4096;
++const DEFAULT_CACHED_CLUSTERS: usize = MAX_CACHED_CLUSTERS;
++
++static NEXT_SOCKET: AtomicU64 = AtomicU64::new(0);
+@@ -46,0 +53,2 @@
++    read_only: bool,
++    server_flush: bool,
+@@ -63,0 +72,19 @@
++    ) -> io::Result<Self> {
++        Self::connect_mode(socket, size, cluster_size, cached_clusters, false)
++    }
++
++    fn connect_read_only(
++        socket: &Path,
++        size: u64,
++        cluster_size: u32,
++        cached_clusters: usize,
++    ) -> io::Result<Self> {
++        Self::connect_mode(socket, size, cluster_size, cached_clusters, true)
++    }
++
++    fn connect_mode(
++        socket: &Path,
++        size: u64,
++        cluster_size: u32,
++        cached_clusters: usize,
++        read_only: bool,
+@@ -92,0 +120,2 @@
++            read_only,
++            server_flush: false,
+@@ -168 +197,2 @@
+-        if transmission_flags & SERVER_FLUSH == 0 || transmission_flags & SERVER_TRIM == 0 {
++        self.server_flush = transmission_flags & SERVER_FLUSH != 0;
++        if !self.read_only && (!self.server_flush || transmission_flags & SERVER_TRIM == 0) {
+@@ -261,0 +292,6 @@
++        }
++        if self.read_only {
++            return Err(io::Error::new(
++                io::ErrorKind::PermissionDenied,
++                "NBD export is read-only",
++            ));
+@@ -340,0 +377,3 @@
++        if self.read_only && !self.server_flush {
++            return Ok(());
++        }
+@@ -465,0 +505,264 @@
++/// A QEMU `compress` block-filter export with its server process and private socket directory.
++pub(crate) struct Export {
++    disk: Disk,
++    server: Child,
++    socket_dir: std::path::PathBuf,
++    closed: bool,
++}
++
++impl Export {
++    pub(crate) fn create_image(path: &Path, size: u64) -> io::Result<()> {
++        if size == 0 || size % u64::from(DEFAULT_CLUSTER_SIZE) != 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "QCOW2 disk size must be positive and aligned to 4096 bytes",
++            ));
++        }
++        if path.exists() {
++            return Err(io::Error::new(
++                io::ErrorKind::AlreadyExists,
++                format!("{} already exists", path.display()),
++            ));
++        }
++        let qemu_img = tool_path("MACEMU_QEMU_IMG", "qemu-img");
++        let output = Command::new(qemu_img)
++            .args([
++                "create",
++                "-f",
++                "qcow2",
++                "-o",
++                "cluster_size=4096,compression_type=zstd",
++            ])
++            .arg(path)
++            .arg(size.to_string())
++            .output()?;
++        if !output.status.success() {
++            return Err(io::Error::other(format!(
++                "qemu-img create failed: {}",
++                String::from_utf8_lossy(&output.stderr).trim()
++            )));
++        }
++        Ok(())
++    }
++
++    pub(crate) fn open(path: &Path, size: u64, read_only: bool) -> io::Result<Self> {
++        if size == 0 || size % u64::from(DEFAULT_CLUSTER_SIZE) != 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "QCOW2 export size must be positive and aligned to 4096 bytes",
++            ));
++        }
++        let image_name = path.file_name().ok_or_else(|| {
++            io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "QCOW2 image path has no file name",
++            )
++        })?;
++        let image_dir = path
++            .parent()
++            .filter(|p| !p.as_os_str().is_empty())
++            .unwrap_or(Path::new("."));
++        let socket_dir = private_socket_dir()?;
++        let socket = socket_dir.join("nbd.sock");
++        let image_options = format!(
++            "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename={}",
++            image_name.to_string_lossy()
++        );
++        let qemu_nbd = tool_path("MACEMU_QEMU_NBD", "qemu-nbd");
++        let log_path = socket_dir.join("qemu-nbd.log");
++        let log = match std::fs::File::create(&log_path) {
++            Ok(log) => log,
++            Err(error) => {
++                let _ = std::fs::remove_dir_all(&socket_dir);
++                return Err(error);
++            }
++        };
++        let mut command = Command::new(qemu_nbd);
++        command
++            .current_dir(image_dir)
++            .args([
++                "--persistent",
++                "--discard=unmap",
++                "--socket",
++                socket.to_str().ok_or_else(|| {
++                    io::Error::new(io::ErrorKind::InvalidInput, "NBD socket path is not UTF-8")
++                })?,
++                "--shared=1",
++                "--image-opts",
++                &image_options,
++            ])
++            .stdout(Stdio::null())
++            .stderr(Stdio::from(log));
++        if read_only {
++            command.arg("--read-only");
++        }
++        let mut server = match command.spawn() {
++            Ok(server) => server,
++            Err(error) => {
++                let _ = std::fs::remove_dir_all(&socket_dir);
++                return Err(error);
++            }
++        };
++        let deadline = Instant::now() + Duration::from_secs(5);
++        let disk = loop {
++            let connected = if read_only {
++                Disk::connect_read_only(
++                    &socket,
++                    size,
++                    DEFAULT_CLUSTER_SIZE,
++                    DEFAULT_CACHED_CLUSTERS,
++                )
++            } else {
++                Disk::connect(&socket, size, DEFAULT_CLUSTER_SIZE, DEFAULT_CACHED_CLUSTERS)
++            };
++            match connected {
++                Ok(disk) => break disk,
++                Err(error) if Instant::now() < deadline => {
++                    if let Some(status) = server.try_wait()? {
++                        let log = std::fs::read_to_string(&log_path).unwrap_or_default();
++                        let _ = std::fs::remove_dir_all(&socket_dir);
++                        return Err(io::Error::other(format!(
++                            "qemu-nbd exited before accepting clients ({status}): {error}; {log}"
++                        )));
++                    }
++                    std::thread::sleep(Duration::from_millis(10));
++                }
++                Err(error) => {
++                    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
++                    let _ = server.kill();
++                    let _ = server.wait();
++                    let _ = std::fs::remove_dir_all(&socket_dir);
++                    return Err(io::Error::other(format!(
++                        "connect to qemu-nbd: {error}; {log}"
++                    )));
++                }
++            }
++        };
++        Ok(Self {
++            disk,
++            server,
++            socket_dir,
++            closed: false,
++        })
++    }
++
++    pub(crate) fn close(&mut self) -> io::Result<()> {
++        if self.closed {
++            return Ok(());
++        }
++        let flush = self.disk.close();
++        let stop = stop_server(&mut self.server);
++        let cleanup = std::fs::remove_dir_all(&self.socket_dir);
++        self.closed = true;
++        flush.and(stop).and(cleanup)
++    }
++}
++
++fn tool_path(name: &str, default: &str) -> std::ffi::OsString {
++    std::env::var_os(name)
++        .filter(|path| !path.is_empty())
++        .unwrap_or_else(|| default.into())
++}
++
++fn private_socket_dir() -> io::Result<std::path::PathBuf> {
++    for _ in 0..32 {
++        let id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
++        let path = std::env::temp_dir().join(format!("macemu-nbd-{}-{id:x}", std::process::id()));
++        match std::fs::create_dir(&path) {
++            Ok(()) => {
++                if let Err(error) =
++                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
++                {
++                    let _ = std::fs::remove_dir_all(&path);
++                    return Err(error);
++                }
++                return Ok(path);
++            }
++            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
++            Err(error) => return Err(error),
++        }
++    }
++    Err(io::Error::new(
++        io::ErrorKind::AlreadyExists,
++        "could not allocate a unique NBD socket directory",
++    ))
++}
++
++fn stop_server(server: &mut Child) -> io::Result<()> {
++    if let Some(status) = server.try_wait()? {
++        return if status.success() {
++            Ok(())
++        } else {
++            Err(io::Error::other(format!("qemu-nbd exited with {status}")))
++        };
++    }
++    // SAFETY: the child process ID is live and owned by this object.
++    unsafe {
++        libc::kill(server.id() as i32, libc::SIGINT);
++    }
++    let deadline = Instant::now() + Duration::from_secs(5);
++    loop {
++        if let Some(status) = server.try_wait()? {
++            return if status.success() {
++                Ok(())
++            } else {
++                Err(io::Error::other(format!("qemu-nbd exited with {status}")))
++            };
++        }
++        if Instant::now() >= deadline {
++            let _ = server.kill();
++            let _ = server.wait();
++            return Err(io::Error::new(
++                io::ErrorKind::TimedOut,
++                "qemu-nbd did not stop",
++            ));
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++}
++
++impl Read for Export {
++    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++        self.disk.read(buf)
++    }
++}
++
++impl Write for Export {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        self.disk.write(buf)
++    }
++    fn flush(&mut self) -> io::Result<()> {
++        self.disk.sync()
++    }
++}
++
++impl Seek for Export {
++    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
++        self.disk.seek(pos)
++    }
++}
++
++impl FileExt for Export {
++    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
++        FileExt::read_at(&self.disk, buf, offset)
++    }
++    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<usize> {
++        FileExt::write_at(&self.disk, buf, offset)
++    }
++}
++
++impl reims_apfs::dev::Source for Export {
++    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
++        reims_apfs::dev::Source::read_at(&self.disk, offset, buf)
++    }
++    fn len(&self) -> u64 {
++        self.disk.size()
++    }
++}
++
++impl Drop for Export {
++    fn drop(&mut self) {
++        let _ = self.close();
++    }
++}
++
+@@ -472 +775 @@
+-    use std::process::{Child, Command, Stdio};
++    use std::process::Command;
+@@ -475 +777,0 @@
+-    use std::time::Instant;
+@@ -731,4 +1033 @@
+-        let (Some(qemu_img), Some(qemu_nbd)) = (
+-            std::env::var_os("MACEMU_QEMU_IMG"),
+-            std::env::var_os("MACEMU_QEMU_NBD"),
+-        ) else {
++        let Some(qemu_img) = std::env::var_os("MACEMU_QEMU_IMG") else {
+@@ -737,0 +1037,4 @@
++        if std::env::var_os("MACEMU_QEMU_NBD").is_none() {
++            eprintln!("skipping QEMU NBD integration; set MACEMU_QEMU_IMG and MACEMU_QEMU_NBD");
++            return;
++        }
+@@ -748,53 +1051,2 @@
+-        let create = Command::new(&qemu_img)
+-            .args([
+-                "create",
+-                "-f",
+-                "qcow2",
+-                "-o",
+-                "cluster_size=4096,compression_type=zstd",
+-            ])
+-            .arg(&image)
+-            .arg(export_size.to_string())
+-            .output()
+-            .unwrap();
+-        assert!(
+-            create.status.success(),
+-            "qemu-img create failed: {}",
+-            String::from_utf8_lossy(&create.stderr)
+-        );
+-
+-        let socket = directory.join("nbd.sock");
+-        let image_options = format!(
+-            "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename={}",
+-            image.display()
+-        );
+-        let mut server = ChildCleanup(
+-            Command::new(qemu_nbd)
+-                .args([
+-                    "--persistent",
+-                    "--discard=unmap",
+-                    "--socket",
+-                    socket.to_str().unwrap(),
+-                    "--shared=1",
+-                    "--image-opts",
+-                    &image_options,
+-                ])
+-                .stdout(Stdio::null())
+-                .stderr(Stdio::piped())
+-                .spawn()
+-                .unwrap(),
+-        );
+-
+-        let deadline = Instant::now() + Duration::from_secs(5);
+-        let disk = loop {
+-            match Disk::connect(&socket, export_size, 4096, 4) {
+-                Ok(disk) => break disk,
+-                Err(error) if Instant::now() < deadline => {
+-                    if let Some(status) = server.try_wait().unwrap() {
+-                        panic!("qemu-nbd exited before accepting clients ({status}): {error}");
+-                    }
+-                    thread::sleep(Duration::from_millis(10));
+-                }
+-                Err(error) => panic!("connect to qemu-nbd: {error}"),
+-            }
+-        };
++        Export::create_image(&image, export_size).unwrap();
++        let mut export = Export::open(&image, export_size, false).unwrap();
+@@ -804 +1056 @@
+-            FileExt::write_at(&disk, &payload, 0).unwrap(),
++            FileExt::write_at(&export, &payload, 0).unwrap(),
+@@ -807 +1059 @@
+-        disk.sync().unwrap();
++        export.disk.sync().unwrap();
+@@ -810 +1062 @@
+-            FileExt::read_at(&disk, &mut readback, 0).unwrap(),
++            FileExt::read_at(&export, &mut readback, 0).unwrap(),
+@@ -818 +1070 @@
+-            FileExt::write_at(&disk, &tail, tail_offset).unwrap(),
++            FileExt::write_at(&export, &tail, tail_offset).unwrap(),
+@@ -821 +1073 @@
+-        disk.sync().unwrap();
++        export.disk.sync().unwrap();
+@@ -824 +1076 @@
+-            FileExt::read_at(&disk, &mut tail_readback, export_size - 4096).unwrap(),
++            FileExt::read_at(&export, &mut tail_readback, export_size - 4096).unwrap(),
+@@ -830,9 +1082,16 @@
+-        disk.close().unwrap();
+-
+-        unsafe {
+-            libc::kill(server.id() as i32, libc::SIGINT);
+-        }
+-        let status = server.wait().unwrap();
+-        assert!(status.success(), "qemu-nbd did not stop cleanly: {status}");
+-
+-        let check = Command::new(&qemu_img)
++        export.close().unwrap();
++
++        let mut read_only = Export::open(&image, export_size, true).unwrap();
++        let mut check_tail = vec![0; 4096];
++        assert_eq!(
++            FileExt::read_at(&read_only, &mut check_tail, export_size - 4096).unwrap(),
++            4096
++        );
++        assert_eq!(&check_tail[2048..3072], &tail);
++        assert_eq!(
++            FileExt::write_at(&read_only, &[1], 0).unwrap_err().kind(),
++            io::ErrorKind::PermissionDenied
++        );
++        read_only.close().unwrap();
++
++        let check = Command::new(qemu_img)
+@@ -871,26 +1130 @@
+-
+-    struct ChildCleanup(Child);
+-
+-    impl std::ops::Deref for ChildCleanup {
+-        type Target = Child;
+-
+-        fn deref(&self) -> &Self::Target {
+-            &self.0
+-        }
+-    }
+-
+-    impl std::ops::DerefMut for ChildCleanup {
+-        fn deref_mut(&mut self) -> &mut Self::Target {
+-            &mut self.0
+-        }
+-    }
+-
+-    impl Drop for ChildCleanup {
+-        fn drop(&mut self) {
+-            if self.0.try_wait().ok().flatten().is_none() {
+-                let _ = self.0.kill();
+-                let _ = self.0.wait();
+-            }
+-        }
+-    }
+-}
++}

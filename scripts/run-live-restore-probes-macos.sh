@@ -17,6 +17,12 @@ expected_range_patch_sha256="1c08667213917f4fe0694eafc66c8267df11d901a671907a967
 tss_patch_file="${repo_root}/patches/reims-restore-extra-tss-ca.patch"
 tss_patch_sha256="$(shasum -a 256 "${tss_patch_file}" | awk '{print $1}')"
 expected_tss_patch_sha256="a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87"
+nbd_patch_file="${repo_root}/patches/reims-restore-qcow2-nbd.patch"
+nbd_patch_sha256="$(shasum -a 256 "${nbd_patch_file}" | awk '{print $1}')"
+expected_nbd_patch_sha256="e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b"
+output_patch_file="${repo_root}/patches/reims-restore-qcow2-output.patch"
+output_patch_sha256="$(shasum -a 256 "${output_patch_file}" | awk '{print $1}')"
+expected_output_patch_sha256="8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   echo "Run this diagnostic on an Apple Silicon Mac (Darwin arm64)." >&2
@@ -39,6 +45,14 @@ if [[ "${range_patch_sha256}" != "${expected_range_patch_sha256}" ]]; then
 fi
 if [[ "${tss_patch_sha256}" != "${expected_tss_patch_sha256}" ]]; then
   echo "The tracked TSS trust patch does not match the tested digest." >&2
+  exit 2
+fi
+if [[ "${nbd_patch_sha256}" != "${expected_nbd_patch_sha256}" ]]; then
+  echo "The tracked QCOW2 NBD adapter patch does not match the tested digest." >&2
+  exit 2
+fi
+if [[ "${output_patch_sha256}" != "${expected_output_patch_sha256}" ]]; then
+  echo "The tracked QCOW2 restore output patch does not match the tested digest." >&2
   exit 2
 fi
 
@@ -65,6 +79,8 @@ tar -xzf "${archive}" -C "${tmp}"
 source_dir="${tmp}/reims-vgpu-${source_commit}"
 patch --batch --forward -p1 -d "${source_dir}" < "${range_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${tss_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${nbd_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${output_patch_file}"
 export CARGO_TARGET_DIR="${tmp}/target"
 cargo +nightly-2026-11-03 test \
   --manifest-path "${source_dir}/crates/reims-restore/Cargo.toml" \
