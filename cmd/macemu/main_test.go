@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
@@ -243,8 +244,9 @@ func testCLIState(t *testing.T, finished bool) (supervisor.DaemonConfig, string,
 		t.Fatal(err)
 	}
 	config := supervisor.DaemonConfig{
-		Version:           4,
+		Version:           5,
 		RunID:             "cli-test-run-001",
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
 		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeDisabled},
 		Storage: supervisor.StoragePreflightConfig{

@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC \u00a75.3 component"
+        "known upper bound for every SPEC §5.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -4689,6 +4689,62 @@
     "evidence_note": "../macemu-private/evidence/mv006-single-vm-lock-2026-12-11-01.md",
     "private_logs": [
       "../macemu-private/evidence/mv006-single-vm-lock-2026-12-11-01.log"
+    ]
+  },
+  "mv006_host_capacity_admission": {
+    "run_id": "mv006-host-capacity-admission-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-057",
+    "evidence": "reproduced",
+    "scope": "admit explicit daemon CPU and guest-memory requests against current host capacity before QEMU startup",
+    "source_sha256": {
+      "internal/runtimeconfig/host.go": "14c754cb7cf1b68a03a9586bb696a2a39c8f3e722f628c93af7b0b6540e51bad",
+      "internal/runtimeconfig/host_test.go": "c349d74ad159d0848511e18c4e49783f3994e151193d2dcf80db0e830c08a378",
+      "internal/runtimeconfig/runtime.go": "79c6d4db3462c033aa8f5fd495c7ee149d473ddabd666d5229e71bb9bce1c69e",
+      "internal/supervisor/daemon_config.go": "5b9c3e198025f7571e56da53e8545fb034a6937423c58182ba29fcf06e037427",
+      "internal/supervisor/daemon.go": "f8e9eefd704491303798637b79e3fca23d5a47442ab30720d7867661c1206041",
+      "internal/supervisor/daemon_config_test.go": "7d3670d692554d6a0c5a96900bd0bad0ba7c9311f38b2d80d676befcf0e695f6",
+      "internal/supervisor/daemon_test.go": "cc5bf236ccf5de16ecb5a4db53c060739e048c9a64417a5a8f60d420933d129e",
+      "internal/supervisor/pinned_qemu_test.go": "060bda86d6ce5a5d41678f4f406e924bcdab9f533dc11fdb69c8781e9c1005d0",
+      "internal/supervisor/vmapple_disks_integration_test.go": "11bb8a5f82edcc2e67d0acaebde4cb75cf63e4d9769facc54f499f3807465de5",
+      "internal/job/archive_test.go": "b08a23bc54ae1863919f574ff5edf3c2d6ffe35ddbd03997875f48644efba315",
+      "cmd/macemu/main_test.go": "c7c904e1460967e22172ef6763e352698346069ea5385224230650b1e79bfe21"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/runtimeconfig ./internal/supervisor -run 'Test(ValidateHostResources|QEMUResourceArgsAreBoundedAndManaged|RunDaemonBlocksOnHostResourceCapacityBeforeQEMU)$' -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 go test -c -o /tmp/supervisor-darwin.test ./internal/supervisor",
+      "darwin_arm64_runtimeconfig_test_compile": "GOOS=darwin GOARCH=arm64 go test -c -o /tmp/runtimeconfig-darwin.test ./internal/runtimeconfig",
+      "gofmt_check": "gofmt -d internal/job internal/runtimeconfig internal/supervisor cmd/macemu",
+      "diff_check": "git diff --check",
+      "live_host_probe": "runtimeconfig.ReadHostLimits() from the pinned Linux/amd64 build"
+    },
+    "result": {
+      "focused_race_tests": "passed three repetitions",
+      "full_race_tests": "passed all Go packages; internal/supervisor completed in 52.361s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "darwin_arm64_runtimeconfig_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "live_host_probe": "4 effective vCPUs and 6,220,300,288 available bytes; the SPEC example request of 12,884,901,888 bytes including headroom was insufficient and must be blocked"
+    },
+    "qualification_boundary": "Admission failure tests use a deterministic QMP shim and injected host-limit snapshots, and verify no QMP socket or QEMU launch. The live Cloud host probe is a time-varying snapshot. No actual QEMU or macOS guest was launched; Darwin validation was compile-only. No conclusion about Apple license compliance was made.",
+    "evidence_note": "../macemu-private/evidence/mv006-host-capacity-admission-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-host-capacity-admission-2026-12-11-01.log"
     ]
   }
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -38,7 +39,7 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) == 3 && os.Args[1] == "--config" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := RunDaemon(ctx, os.Args[2])
+		err := runDaemonForTest(ctx, os.Args[2])
 		stop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -56,7 +57,7 @@ func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
 	if err := WriteDaemonConfig(configPath, config); err != nil {
 		t.Fatalf("WriteDaemonConfig: %v", err)
 	}
-	err := RunDaemon(context.Background(), configPath)
+	err := runDaemonForTest(context.Background(), configPath)
 	if !errors.Is(err, storage.ErrInsufficientSpace) {
 		t.Fatalf("RunDaemon error=%v, want storage shortfall", err)
 	}
@@ -71,6 +72,56 @@ func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("QEMU resource %q exists or is uninspectable after blocked preflight: %v", path, err)
 		}
+	}
+}
+
+func TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		resources runtimeconfig.Resources
+		limits    runtimeconfig.HostLimits
+		probeErr  error
+		wantCode  string
+	}{
+		{
+			name:      "CPU quota shortfall",
+			resources: runtimeconfig.Resources{VCPUs: 2, GuestMemoryMiB: 512},
+			limits:    runtimeconfig.HostLimits{EffectiveVCPUs: 1, AvailableMemoryBytes: 8 << 30, Source: "fixture"},
+			wantCode:  "HOST_CAPACITY_INSUFFICIENT",
+		},
+		{
+			name:      "memory headroom shortfall",
+			resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 2048},
+			limits:    runtimeconfig.HostLimits{EffectiveVCPUs: 4, AvailableMemoryBytes: (6 << 30) - 1, Source: "fixture"},
+			wantCode:  "HOST_CAPACITY_INSUFFICIENT",
+		},
+		{
+			name:      "host probe unavailable",
+			resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
+			probeErr:  errors.New("cgroup unavailable"),
+			wantCode:  "HOST_CAPACITY_UNAVAILABLE",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config, configPath := launchTestDaemonConfig(t, "graceful")
+			config.Resources = test.resources
+			if err := WriteDaemonConfig(configPath, config); err != nil {
+				t.Fatal(err)
+			}
+			limitsProbe := func() (runtimeconfig.HostLimits, error) { return test.limits, test.probeErr }
+			err := runDaemonWithPreflightProbes(context.Background(), configPath, time.Second, storage.AvailableBytes, limitsProbe)
+			if err == nil {
+				t.Fatal("RunDaemon passed a host capacity failure")
+			}
+			blocked, journalErr := ReadJournal(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal"), config.RunID)
+			if journalErr != nil || blocked.State != StateFinished || blocked.Outcome != OutcomeBlocked ||
+				blocked.Finalization != "complete" || blocked.Result == nil || blocked.Result.PrimaryReasonCode != test.wantCode {
+				t.Fatalf("host-capacity journal=%+v error=%v, want finalized BLOCKED result %s", blocked, journalErr, test.wantCode)
+			}
+			if _, err := os.Lstat(config.QEMU.QMPPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("QMP resource %q exists after host capacity block: %v", config.QEMU.QMPPath, err)
+			}
+		})
 	}
 }
 
@@ -107,7 +158,7 @@ func TestRunDaemonStopsQEMUWhenStorageReserveIsLost(t *testing.T) {
 			if err := WriteDaemonConfig(configPath, config); err != nil {
 				t.Fatal(err)
 			}
-			err := runDaemonWithStorageMonitor(context.Background(), configPath, 10*time.Millisecond, test.available)
+			err := runDaemonWithPreflightProbes(context.Background(), configPath, 10*time.Millisecond, test.available, supervisorTestHostLimitsProbe)
 			if !errors.Is(err, test.wantError) {
 				t.Fatalf("RunDaemon error=%v, want %v", err, test.wantError)
 			}
@@ -275,7 +326,7 @@ func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
 				time.AfterFunc(100*time.Millisecond, cancel)
 			}
 			defer cancel()
-			if err := RunDaemon(ctx, configPath); err == nil || !strings.Contains(err.Error(), test.wantReason) {
+			if err := runDaemonForTest(ctx, configPath); err == nil || !strings.Contains(err.Error(), test.wantReason) {
 				t.Fatalf("RunDaemon error=%v, want %q", err, test.wantReason)
 			}
 
@@ -307,7 +358,7 @@ func TestRunDaemonPersistsRunDeadlineAndCleanupOutcome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- RunDaemon(ctx, configPath) }()
+	go func() { done <- runDaemonForTest(ctx, configPath) }()
 
 	deadline := time.Now().Add(time.Second)
 	for {
@@ -356,7 +407,7 @@ func TestRunDaemonSerializesControlStopWithCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	daemonDone := make(chan error, 1)
-	go func() { daemonDone <- RunDaemon(ctx, configPath) }()
+	go func() { daemonDone <- runDaemonForTest(ctx, configPath) }()
 	daemonCompleted := false
 	defer func() {
 		cancel()
@@ -449,7 +500,7 @@ func TestRunDaemonEnforcesOneActiveVMPerRunRoot(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	daemonDone := make(chan error, 1)
-	go func() { daemonDone <- RunDaemon(ctx, firstConfigPath) }()
+	go func() { daemonDone <- runDaemonForTest(ctx, firstConfigPath) }()
 	daemonCompleted := false
 	defer func() {
 		cancel()
@@ -478,7 +529,7 @@ func TestRunDaemonEnforcesOneActiveVMPerRunRoot(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	secondErr := RunDaemon(context.Background(), secondConfigPath)
+	secondErr := runDaemonForTest(context.Background(), secondConfigPath)
 	if !errors.Is(secondErr, ErrVMAlreadyActive) {
 		t.Fatalf("second RunDaemon error=%v, want ErrVMAlreadyActive", secondErr)
 	}
@@ -537,6 +588,14 @@ func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
 	return launchTestDaemonConfigAtRoot(t, shortTempDir(t), "run-launch-001", mode)
 }
 
+func runDaemonForTest(ctx context.Context, configPath string) error {
+	return runDaemonWithPreflightProbes(ctx, configPath, daemonStoragePollInterval, storage.AvailableBytes, supervisorTestHostLimitsProbe)
+}
+
+func supervisorTestHostLimitsProbe() (runtimeconfig.HostLimits, error) {
+	return runtimeconfig.HostLimits{EffectiveVCPUs: 4, AvailableMemoryBytes: 16 << 30, Source: "supervisor test fixture"}, nil
+}
+
 func shortTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "me-")
@@ -561,6 +620,7 @@ func launchTestDaemonConfigAtRoot(t *testing.T, root, runID, mode string) (Daemo
 	config := DaemonConfig{
 		Version:           daemonConfigVersion,
 		RunID:             runID,
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
 		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{

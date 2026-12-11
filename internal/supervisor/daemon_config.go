@@ -8,26 +8,29 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 4
+const daemonConfigVersion = 5
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 
 // DaemonConfig contains the private inputs for one standalone supervisor
 // process. Keep it in a mode-0600 file under a mode-0700 run directory.
 type DaemonConfig struct {
-	Version           int                    `json:"version"`
-	RunID             string                 `json:"run_id"`
-	ControlSocketPath string                 `json:"control_socket_path"`
-	QEMU              Config                 `json:"qemu"`
-	Network           NetworkConfig          `json:"network"`
-	VMappleDisks      *VMappleDiskConfig     `json:"vmapple_disks,omitempty"`
-	Storage           StoragePreflightConfig `json:"storage"`
+	Version           int                     `json:"version"`
+	RunID             string                  `json:"run_id"`
+	Resources         runtimeconfig.Resources `json:"resources"`
+	ControlSocketPath string                  `json:"control_socket_path"`
+	QEMU              Config                  `json:"qemu"`
+	Network           NetworkConfig           `json:"network"`
+	VMappleDisks      *VMappleDiskConfig      `json:"vmapple_disks,omitempty"`
+	Storage           StoragePreflightConfig  `json:"storage"`
 }
 
 // VMappleDiskConfig selects one verified private image tuple and the pinned
@@ -160,6 +163,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 	if !validRunID(config.RunID) {
 		return errors.New("supervisor config: invalid run ID")
 	}
+	if err := runtimeconfig.ValidateResources(config.Resources); err != nil {
+		return fmt.Errorf("supervisor config: resources: %w", err)
+	}
 	if !filepath.IsAbs(config.ControlSocketPath) || !filepath.IsAbs(config.QEMU.QMPPath) {
 		return errors.New("supervisor config: control and QMP socket paths must be absolute")
 	}
@@ -180,6 +186,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return errors.New("supervisor config: QEMU program path must be absolute")
 	}
 	if err := validateNetworkConfig(config.Network); err != nil {
+		return err
+	}
+	if err := validateManagedResourceArgs(config.QEMU.Args); err != nil {
 		return err
 	}
 	if err := validateNoQEMUUserNetwork(config.QEMU.Args); err != nil {
@@ -244,4 +253,20 @@ func validateDaemonConfig(config DaemonConfig) error {
 		seen[clean] = struct{}{}
 	}
 	return nil
+}
+
+func validateManagedResourceArgs(args []string) error {
+	for _, arg := range args {
+		if arg == "-m" || arg == "-smp" || strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "-smp=") {
+			return fmt.Errorf("supervisor config: %s is managed by the explicit resources field", arg)
+		}
+	}
+	return nil
+}
+
+func qemuResourceArgs(resources runtimeconfig.Resources) []string {
+	return []string{
+		"-smp", strconv.Itoa(resources.VCPUs),
+		"-m", strconv.Itoa(resources.GuestMemoryMiB) + "M",
+	}
 }

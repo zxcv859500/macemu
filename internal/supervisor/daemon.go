@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -21,17 +22,22 @@ const daemonStoragePollInterval = time.Second
 // Context cancellation initiates bounded shutdown. Returning successfully only
 // means that the owned QEMU process exited; it does not mean that a guest booted.
 func RunDaemon(ctx context.Context, configPath string) (retErr error) {
-	return runDaemonWithStorageMonitor(ctx, configPath, daemonStoragePollInterval, storage.AvailableBytes)
+	return runDaemonWithPreflightProbes(ctx, configPath, daemonStoragePollInterval, storage.AvailableBytes, runtimeconfig.ReadHostLimits)
 }
 
 type storageAvailableProbe func(string) (uint64, error)
+type hostLimitsProbe func() (runtimeconfig.HostLimits, error)
 
 func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe) (retErr error) {
+	return runDaemonWithPreflightProbes(ctx, configPath, pollInterval, available, runtimeconfig.ReadHostLimits)
+}
+
+func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe) (retErr error) {
 	if ctx == nil {
 		return errors.New("supervisor daemon: nil context")
 	}
-	if pollInterval <= 0 || available == nil {
-		return errors.New("supervisor daemon: storage monitor interval and capacity probe are required")
+	if pollInterval <= 0 || available == nil || readHostLimits == nil {
+		return errors.New("supervisor daemon: storage and host capacity probes are required")
 	}
 	config, err := ReadDaemonConfig(configPath)
 	if err != nil {
@@ -78,6 +84,28 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: release active VM lock: %w", err))
 		}
 	}()
+	hostLimits, hostProbeErr := readHostLimits()
+	var hostCapacityErr error
+	if hostProbeErr != nil {
+		hostCapacityErr = fmt.Errorf("measure host resources: %w", hostProbeErr)
+	} else {
+		hostCapacityErr = runtimeconfig.ValidateHostResources(config.Resources, hostLimits)
+	}
+	if hostCapacityErr != nil {
+		reasonCode := "HOST_CAPACITY_INSUFFICIENT"
+		if hostProbeErr != nil {
+			reasonCode = "HOST_CAPACITY_UNAVAILABLE"
+		}
+		reason := fmt.Sprintf("host resource preflight failed (%s): %v", reasonCode, hostCapacityErr)
+		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", hostCapacityErr), fmt.Errorf("journal preflight: %w", transitionErr))
+		}
+		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+		evidence.PrimaryReasonCode = reasonCode
+		evidence.Limitations = append(evidence.Limitations, "QEMU was not started because requested guest CPU and memory could not be admitted against current host capacity.")
+		journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+		return errors.Join(fmt.Errorf("supervisor daemon: %w", hostCapacityErr), journalErr)
+	}
 	var process *Process
 	var overlay *qcow2overlay.Overlay
 	defer func() {
@@ -109,7 +137,8 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 		journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 		return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 	}
-	preflightReason := fmt.Sprintf("private daemon configuration validated; storage preflight passed: planned peak %d bytes, available %d bytes, retained margin %d bytes",
+	preflightReason := fmt.Sprintf("private daemon configuration and host resource preflight passed: requested %d vCPUs and %d MiB, effective limit %d vCPUs and %d bytes currently available (%s); storage preflight passed: planned peak %d bytes, available %d bytes, retained margin %d bytes",
+		config.Resources.VCPUs, config.Resources.GuestMemoryMiB, hostLimits.EffectiveVCPUs, hostLimits.AvailableMemoryBytes, hostLimits.Source,
 		storageEstimate.PlannedPeakBytes, storageEstimate.AvailableFreeBytes, storageEstimate.RetainedFreeSpaceBytes)
 	if err := journal.Transition(StatePreflight, preflightReason); err != nil {
 		return fmt.Errorf("supervisor daemon: journal storage preflight: %w", err)
@@ -161,6 +190,7 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 		}
 		qemuConfig.Args = preparedArgs
 	}
+	qemuConfig.Args = append(qemuResourceArgs(config.Resources), qemuConfig.Args...)
 	qemuConfig.Args = append(qemuConfig.Args, managedNetworkArgs...)
 	process, err = startWithPhaseObserver(ctx, qemuConfig, phaseRecorder.record)
 	if err != nil {

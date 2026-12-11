@@ -148,11 +148,8 @@ func (config Runtime) Validate() error {
 	if !validIdentifier(config.BackendID) || !validIdentifier(config.ImageID) {
 		return errors.New("runtime config: backend_id and image_id must be path-safe identifiers")
 	}
-	if config.Resources.VCPUs < 1 || config.Resources.VCPUs > maxVCPUs {
-		return fmt.Errorf("runtime config: vcpus must be between 1 and %d", maxVCPUs)
-	}
-	if config.Resources.GuestMemoryMiB < 1 || config.Resources.GuestMemoryMiB > maxGuestMemoryMiB {
-		return fmt.Errorf("runtime config: guest_memory_mib must be between 1 and %d", maxGuestMemoryMiB)
+	if err := ValidateResources(config.Resources); err != nil {
+		return err
 	}
 	if config.Graphics != "none" {
 		return errors.New("runtime config: graphics must be none in V1")

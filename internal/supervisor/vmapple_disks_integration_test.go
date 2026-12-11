@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -41,6 +42,13 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	dataDir := os.Getenv("MACEMU_QEMU_DATA_DIR")
 	if qemu == "" || qemuImg == "" || qemuIO == "" || firmware == "" || dataDir == "" {
 		t.Skip("set pinned QEMU, qemu-img, qemu-io, Ambrosia firmware, and QEMU data directory variables")
+	}
+	limits, err := runtimeconfig.ReadHostLimits()
+	if err != nil {
+		t.Skipf("current host limits cannot be measured: %v", err)
+	}
+	if err := runtimeconfig.ValidateHostResources(runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024}, limits); err != nil {
+		t.Skipf("current host cannot admit the 1 GiB QEMU probe: %v", err)
 	}
 	for _, path := range []string{qemu, qemuImg, qemuIO, firmware, dataDir} {
 		if !filepath.IsAbs(path) {
@@ -140,6 +148,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	config := DaemonConfig{
 		Version:           daemonConfigVersion,
 		RunID:             fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
 		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
 		VMappleDisks: &VMappleDiskConfig{
@@ -151,7 +160,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 			Args: []string{
 				"-L", dataDir,
 				"-machine", "vmapple,graphics=off",
-				"-accel", "tcg", "-m", "1G", "-smp", "1",
+				"-accel", "tcg",
 				"-bios", firmware, "-display", "none", "-monitor", "none", "-S",
 				"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
 			},

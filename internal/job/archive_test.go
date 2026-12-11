@@ -310,7 +310,7 @@ func TestExtractSourceArchiveWithMonitorCompletesAllocatedStoragePhase(t *testin
 	}
 	monitor := archiveTestStorageMonitor(t, root, 1<<20)
 	destination := filepath.Join(root, "out")
-	result, err := ExtractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), monitor)
+	result, err := extractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), archiveTestSpaceProbe, monitor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestExtractSourceArchiveWithMonitorRejectsOverBoundAllocationAndResetsAfter
 	}
 	monitor := archiveTestStorageMonitor(t, root, 0)
 	destination := filepath.Join(root, "out")
-	_, err := ExtractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), monitor)
+	_, err := extractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), archiveTestSpaceProbe, monitor)
 	if !errors.Is(err, storage.ErrResourceEstimateRequired) {
 		t.Fatalf("extraction error=%v, want over-bound storage error", err)
 	}
@@ -461,8 +461,12 @@ func extractTestArchive(t *testing.T, archive []byte, expected *string, policy P
 		digest = *expected
 	}
 	destination := filepath.Join(root, "extracted")
-	result, err := ExtractSourceArchive(context.Background(), root, destination, archiveTestSpec(t, digest), policy)
+	result, err := extractSourceArchive(context.Background(), root, destination, archiveTestSpec(t, digest), policy, archiveTestSpaceProbe)
 	return result, destination, err
+}
+
+func archiveTestSpaceProbe(string) (filesystemCapacity, error) {
+	return filesystemCapacity{availableBytes: 4 << 30, blockSizeBytes: 4096}, nil
 }
 
 func archiveTestSpec(t *testing.T, digest string) Spec {

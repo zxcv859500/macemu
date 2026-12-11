@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 )
 
 // This opt-in integration starts the pinned QEMU with blank flash and -S. It
@@ -31,6 +33,13 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	expectedFirmware := os.Getenv("MACEMU_AMBROSIA_EXPECTED_SHA256")
 	if qemu == "" || firmware == "" || dataDir == "" || supervisorBinary == "" || expectedQEMU == "" || expectedFirmware == "" {
 		t.Skip("set the pinned QEMU, Ambrosia, supervisor binary, data-dir, and expected SHA-256 variables for this no-guest probe")
+	}
+	limits, err := runtimeconfig.ReadHostLimits()
+	if err != nil {
+		t.Skipf("current host limits cannot be measured: %v", err)
+	}
+	if err := runtimeconfig.ValidateHostResources(runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024}, limits); err != nil {
+		t.Skipf("current host cannot admit the 1 GiB QEMU probe: %v", err)
 	}
 	for _, path := range []string{qemu, firmware, dataDir, supervisorBinary} {
 		if !filepath.IsAbs(path) {
@@ -77,8 +86,6 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		"-L", dataDir,
 		"-machine", "vmapple,uuid=1,graphics=off",
 		"-accel", "tcg",
-		"-m", "1G",
-		"-smp", "1",
 		"-bios", firmware,
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", auxPath),
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", rootPath),
@@ -90,6 +97,7 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	config := DaemonConfig{
 		Version:           daemonConfigVersion,
 		RunID:             fmt.Sprintf("run-pinned-qemu-%d", os.Getpid()),
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
 		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{

@@ -28,16 +28,37 @@ func (config Runtime) ValidateHost(limits HostLimits) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
+	return ValidateHostResources(config.Resources, limits)
+}
+
+// ValidateResources checks a request against the V1 resource policy without
+// needing the rest of a runtime document.
+func ValidateResources(resources Resources) error {
+	if resources.VCPUs < 1 || resources.VCPUs > maxVCPUs {
+		return fmt.Errorf("runtime config: vcpus must be between 1 and %d", maxVCPUs)
+	}
+	if resources.GuestMemoryMiB < 1 || resources.GuestMemoryMiB > maxGuestMemoryMiB {
+		return fmt.Errorf("runtime config: guest_memory_mib must be between 1 and %d", maxGuestMemoryMiB)
+	}
+	return nil
+}
+
+// ValidateHostResources checks requested guest resources against measured host
+// capacity and keeps the SPEC's 4 GiB runtime headroom available.
+func ValidateHostResources(resources Resources, limits HostLimits) error {
+	if err := ValidateResources(resources); err != nil {
+		return err
+	}
 	if limits.EffectiveVCPUs < 1 || limits.AvailableMemoryBytes == 0 || limits.Source == "" {
 		return errors.New("runtime config: host resource limits are incomplete")
 	}
-	if config.Resources.VCPUs > limits.EffectiveVCPUs {
-		return fmt.Errorf("runtime config: requested %d vCPUs exceed effective host quota %d", config.Resources.VCPUs, limits.EffectiveVCPUs)
+	if resources.VCPUs > limits.EffectiveVCPUs {
+		return fmt.Errorf("runtime config: requested %d vCPUs exceed effective host quota %d", resources.VCPUs, limits.EffectiveVCPUs)
 	}
-	if uint64(config.Resources.GuestMemoryMiB) > math.MaxUint64/(1024*1024) {
+	if uint64(resources.GuestMemoryMiB) > math.MaxUint64/(1024*1024) {
 		return errors.New("runtime config: guest memory conversion overflows")
 	}
-	requested := uint64(config.Resources.GuestMemoryMiB) * 1024 * 1024
+	requested := uint64(resources.GuestMemoryMiB) * 1024 * 1024
 	if math.MaxUint64-requested < minimumRuntimeHeadroomBytes {
 		return errors.New("runtime config: guest memory plus runtime headroom overflows")
 	}
