@@ -350,6 +350,34 @@ func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
 	}
 }
 
+func TestQEMUStartupConsumesGuestReadinessDeadline(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	runDir := filepath.Dir(configPath)
+	delayedQEMU := filepath.Join(runDir, "qemu-delayed-start")
+	script := "#!/bin/sh\nsleep 2\nexec " + shellQuote(config.QEMU.Program) + "\n"
+	if err := os.WriteFile(delayedQEMU, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.Program = delayedQEMU
+	config.QEMU.ConnectTimeout = 5 * time.Second
+	process, bootCtx, cancelBoot, err := startQEMUWithReadinessDeadline(context.Background(), &GuestReadinessConfig{TimeoutSeconds: 1}, config.QEMU, nil)
+	if cancelBoot != nil {
+		defer cancelBoot()
+	}
+	if process != nil {
+		process.Stop(context.Background())
+	}
+	if err == nil {
+		t.Fatal("QEMU reached QMP after exceeding the guest readiness deadline")
+	}
+	if bootCtx == nil {
+		t.Fatal("startQEMUWithReadinessDeadline returned a nil boot context")
+	}
+	if got := bootCtx.Err(); got != context.DeadlineExceeded {
+		t.Fatalf("boot context error=%v, want deadline exceeded during QMP startup", got)
+	}
+}
+
 func TestRunDaemonPersistsRunDeadlineAndCleanupOutcome(t *testing.T) {
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	if err := WriteDaemonConfig(configPath, config); err != nil {

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-006 (enforce supervisor-owned offline-validation networking)
+**Active work item:** MV-006 (synchronous `vm start` wiring and readiness wait)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
 
@@ -247,6 +247,14 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 `internal/secretrefs` now resolves the exact credential and host-key refs in a qualified image manifest through a strict mode-0600 index under a private secret root. It rejects unresolved refs, duplicate/unknown fields, traversal, symlinks, and insecure files. Guest host verification uses a stable `HostKeyAlias` derived from the manifest enrollment ref, so a randomly selected loopback port does not weaken pinned-key checking. See [D-061](DECISIONS.md#d-061--resolve-private-ssh-references-and-pin-a-stable-host-key-alias), [the local secret-reference format](secret-reference-store.md), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.md`.
 
 **Boundary:** the resolver tests use synthetic private files and pinned-key fixtures. `vm start` does not yet call it, no external secret manager is integrated, and no real SSH or macOS guest execution occurred.
+
+### D-062 · Synchronous `vm start` orchestration
+
+`macemu vm start --config runtime.json --json` now parses the SPEC runtime policy, reads a bounded private backend profile, verifies the selected image tuple and its hashes, resolves private SSH references, reserves a loopback port, creates the daemon config, launches the detached supervisor, and waits for the durable `OS_READY` journal record or a terminal result. Responses retain the run ID, supervisor PID, process state, readiness observation, final result, and SPEC exit-code mapping. Backend profile, image store, run root, and secret index are explicit environment paths. The command reports `native-smoke` as unavailable until `VALIDATION_READY` is implemented. The boot deadline starts with QEMU startup and includes process/QMP setup as well as guest readiness.
+
+**Verification:** the focused race suite passed for supervisor, vmstart, runconfig, and CLI packages. The full `go test -race ./...` suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 test compilation for the changed packages all passed. Gofmt and `git diff --check` passed. Darwin checks are compile-only. Coverage includes strict private backend JSON, CLI responses, authenticated journal readiness, early finalized `BLOCKED` journal recovery, terminal failure reporting, cancellation, wait timeout, safe run IDs, and delayed QMP startup bounded by the configured boot deadline. See [D-062](DECISIONS.md#d-062--wire-synchronous-vm-start-to-os_ready), [vm start operation](vm-start.md), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-synchronous-vm-start-2026-12-11-01.md`.
+
+**Boundary:** the Cloud private image store has no qualified guest tuple, so `vm start` was not run end-to-end and no guest was launched or connected over SSH. Unit/race tests use synthetic profiles, journals, and QMP shims. This work does not implement `native-smoke`, a production secret manager, or backend build/discovery. Cloud host identity and Apple-specific authorization remain unverified; no compliance or violation conclusion is made.
 
 ### Standalone supervisor and detached launcher — partial implementation
 

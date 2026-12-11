@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC \u00a75.3 component"
+        "known upper bound for every SPEC §5.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -4982,6 +4982,64 @@
     "evidence_note": "../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.md",
     "private_logs": [
       "../macemu-private/evidence/mv006-secret-reference-resolution-2026-12-11-01.log"
+    ]
+  },
+  "mv006_synchronous_vm_start": {
+    "run_id": "mv006-synchronous-vm-start-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-062",
+    "evidence": "reproduced",
+    "scope": "wire synchronous vm start through strict runtime/backend/image/secret resolution, detached supervisor launch, and durable OS_READY wait; include QEMU/QMP startup in boot deadline",
+    "source_sha256": {
+      "TODO.md": "1c76a5aa4f81d549fc0c8093d937ff28ce32351f9e2f9a42cbd7b4632f3c03ad",
+      "docs/DECISIONS.md": "4d22e7765b4c062b8fd54954a629f37057d065cc481c538b0935de09ab5e8239",
+      "docs/PROGRESS.md": "ce77c17d590caddb160bba181d4b4de24531986e57569c1a713a771e5487f91b",
+      "docs/vm-start.md": "70c3dd2dd85f361fe57c056220e0fe04bcf6942be9a1746b11e255d6cd2035d5",
+      "cmd/macemu/main.go": "7b1749dbeca5616791a3af83406495fc2cdff9ecfc052b88036bb3a0800cf521",
+      "cmd/macemu/main_test.go": "925bdb7f7fd7ed1ac2a5f9ce4766ad10d7f071ba355d026fd55f9018f0bfdd67",
+      "internal/runconfig/resolve.go": "cb6d249a57bbb91548c8ef10ab9e545d95f3e9802016c9cbd1b042752385486a",
+      "internal/runconfig/resolve_test.go": "73f64d00dd8288787eba4205cdddfee6d069fba699f7f2fa8d5fbfb9072e7d0b",
+      "internal/supervisor/daemon.go": "71bd5c1edca21fd0475685c3c283d1f0ee2baca320f0e11b8b8917f488727a5a",
+      "internal/supervisor/daemon_test.go": "8a9f44af1326ad51ac7f64b99ebd4b16e3cc5fbc0d7f9a25e140941deccf0049",
+      "internal/vmstart/start.go": "e06a7ce0989008893a07373f9b3104ea0f57e40d62e53c1be985c2bb54e1d3e3",
+      "internal/vmstart/start_test.go": "d957e3bf5ee653a10dfe066391d2dba088f840c314621d72e38c78cadcd58877"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor ./internal/vmstart ./internal/runconfig ./cmd/macemu",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/supervisor-darwin-arm64.test ./internal/supervisor",
+      "darwin_arm64_runconfig_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/runconfig-darwin-arm64.test ./internal/runconfig",
+      "darwin_arm64_vmstart_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/vmstart-darwin-arm64.test ./internal/vmstart",
+      "darwin_arm64_cli_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/macemu-darwin-arm64.test ./cmd/macemu",
+      "gofmt_check": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed all four packages",
+      "full_race_tests": "passed all packages; supervisor 53.233s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for supervisor, runconfig, vmstart, and cmd/macemu; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed on the host checkout",
+      "launch_failure_recovery": "passed; preserved finalized BLOCKED journal and exit code 3",
+      "boot_deadline": "passed; delayed QMP startup was bounded by the configured OS_READY deadline"
+    },
+    "qualification_boundary": "The inspected private workspace contains no image manifest. The complete vm start path was not run; no real QEMU macOS boot, guest SSH, OS_READY observation, native compilation, or Apple Silicon execution occurred. Tests use synthetic profiles/journals and local QMP shims. Environment metadata does not establish Apple host identity or authorization; no license-compliance or violation conclusion is made.",
+    "evidence_note": "../macemu-private/evidence/mv006-synchronous-vm-start-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-synchronous-vm-start-2026-12-11-01.log"
     ]
   }
 }

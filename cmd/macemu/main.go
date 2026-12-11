@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/zxcv859500/macemu/internal/supervisor"
+	"github.com/zxcv859500/macemu/internal/vmstart"
 )
 
 const cliSchemaVersion = 1
@@ -23,6 +24,7 @@ type cliResponse struct {
 	OperationStatus string                      `json:"operation_status"`
 	RunID           string                      `json:"run_id,omitempty"`
 	ProcessRunning  *bool                       `json:"process_running,omitempty"`
+	SupervisorPID   int                         `json:"supervisor_pid,omitempty"`
 	QEMUStatus      *supervisor.Status          `json:"qemu_status,omitempty"`
 	StopResult      *supervisor.StopResult      `json:"stop_result,omitempty"`
 	OSReady         *supervisor.OSReadyEvidence `json:"os_ready,omitempty"`
@@ -59,6 +61,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	if err != nil {
 		response.Error = err.Error()
 		return encodeResponse(stdout, response, 2)
+	}
+	if parsed.operation == "start" {
+		return runVMStart(ctx, parsed, stdout)
 	}
 
 	configPath := parsed.config
@@ -127,14 +132,47 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	return encodeResponse(stdout, response, 0)
 }
 
+func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
+	response := cliResponse{
+		SchemaVersion: cliSchemaVersion, Operation: "start", OperationStatus: "failed",
+	}
+	result, err := vmstart.Start(ctx, vmstart.Inputs{
+		RuntimePath:        parsed.config,
+		BackendProfilePath: os.Getenv("MACEMU_BACKEND_PROFILE"),
+		ImageStoreDir:      os.Getenv("MACEMU_IMAGE_STORE"),
+		RunRoot:            os.Getenv("MACEMU_RUN_ROOT"),
+		SecretRoot:         os.Getenv("MACEMU_SECRET_ROOT"),
+		SecretIndexPath:    os.Getenv("MACEMU_SECRET_INDEX"),
+		SupervisorProgram:  os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
+	})
+	if result.RunID != "" {
+		response.RunID = result.RunID
+	}
+	response.SupervisorPID = result.SupervisorPID
+	response.ProcessRunning = boolPointer(result.ProcessRunning)
+	if result.Recovered != nil {
+		applyRecoveredRun(&response, *result.Recovered)
+	}
+	if err != nil {
+		response.Error = err.Error()
+		var startErr *vmstart.StartError
+		if errors.As(err, &startErr) {
+			return encodeResponse(stdout, response, startErr.ExitCode)
+		}
+		return encodeResponse(stdout, response, 4)
+	}
+	response.OperationStatus = "succeeded"
+	return encodeResponse(stdout, response, 0)
+}
+
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {status|resume|stop} (--run RUN_ID | --config /private/run/daemon.json) --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "status", "resume", "stop":
+	case "start", "status", "resume", "stop":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -165,11 +203,14 @@ func parseArgs(args []string) (controlArgs, error) {
 	if !jsonRequested {
 		return parsed, errors.New("--json is required")
 	}
+	if parsed.operation == "start" && parsed.runID != "" {
+		return parsed, errors.New("vm start requires --config with a runtime config")
+	}
 	if parsed.config == "" && parsed.runID == "" {
 		return parsed, errors.New("exactly one of --run or --config is required")
 	}
 	if parsed.config != "" && !filepath.IsAbs(parsed.config) {
-		return parsed, errors.New("--config must name an absolute private daemon config path")
+		return parsed, errors.New("--config must name an absolute config path")
 	}
 	if parsed.runID != "" && !validRunID(parsed.runID) {
 		return parsed, errors.New("--run must be a path-safe run ID")

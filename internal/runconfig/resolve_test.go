@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -18,6 +19,61 @@ import (
 )
 
 const testBackendID = "ambrosia-vmapple-tcg-candidate"
+
+func TestReadBackendFileStrictPrivateAndDuplicateFree(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	data, err := json.Marshal(fixture.request.Backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(t.TempDir(), "backend.json")
+	if err := os.WriteFile(filename, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadBackendFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != fixture.request.Backend {
+		t.Fatalf("profile=%+v, want %+v", got, fixture.request.Backend)
+	}
+	for name, mutate := range map[string]func([]byte) []byte{
+		"unknown field": func(value []byte) []byte {
+			return []byte(strings.Replace(string(value), `"id":`, `"extra":true,"id":`, 1))
+		},
+		"duplicate field": func(value []byte) []byte {
+			return []byte(strings.Replace(string(value), `"id":`, `"id":"ignored","id":`, 1))
+		},
+		"trailing JSON": func(value []byte) []byte { return append(value, []byte("{}")...) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "backend.json")
+			if err := os.WriteFile(path, mutate(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadBackendFile(path); err == nil {
+				t.Fatal("ReadBackendFile accepted invalid JSON")
+			}
+		})
+	}
+	t.Run("group readable", func(t *testing.T) {
+		if err := os.Chmod(filename, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadBackendFile(filename); err == nil {
+			t.Fatal("ReadBackendFile accepted a non-private profile")
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "backend-link.json")
+		if err := os.Symlink(filename, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadBackendFile(link); err == nil {
+			t.Fatal("ReadBackendFile accepted a symlink")
+		}
+	})
+}
 
 func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")

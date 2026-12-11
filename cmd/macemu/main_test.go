@@ -180,6 +180,86 @@ func TestRunRejectsInvalidArgumentsWithJSON(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.operation != "start" || args.config != "/private/runtime.json" || args.runID != "" {
+		t.Fatalf("parsed args=%+v", args)
+	}
+	if _, err := parseArgs([]string{"vm", "start", "--run", "run-001", "--json"}); err == nil {
+		t.Fatal("vm start accepted --run without a runtime config")
+	}
+}
+
+func TestRunVMStartReportsMissingPrivateInputsAsPrerequisite(t *testing.T) {
+	t.Setenv("MACEMU_BACKEND_PROFILE", "")
+	t.Setenv("MACEMU_IMAGE_STORE", "")
+	t.Setenv("MACEMU_RUN_ROOT", "")
+	t.Setenv("MACEMU_SECRET_ROOT", "")
+	t.Setenv("MACEMU_SECRET_INDEX", "")
+	path := writeRuntimeConfig(t, "os-probe")
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"vm", "start", "--config", path, "--json"}, &stdout)
+	if code != 3 {
+		t.Fatalf("run exit=%d, want unmet-prerequisite code 3: %s", code, stdout.String())
+	}
+	if got := strings.Count(stdout.String(), "\n"); got != 1 {
+		t.Fatalf("stdout has %d lines, want one JSON object: %q", got, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Operation != "start" || response.OperationStatus != "failed" || response.RunID != "" || response.Error == "" {
+		t.Fatalf("response=%+v, want structured prerequisite error", response)
+	}
+}
+
+func TestRunVMStartRejectsReadinessTargetItCannotReach(t *testing.T) {
+	t.Setenv("MACEMU_BACKEND_PROFILE", "")
+	t.Setenv("MACEMU_IMAGE_STORE", "")
+	t.Setenv("MACEMU_RUN_ROOT", "")
+	t.Setenv("MACEMU_SECRET_ROOT", "")
+	t.Setenv("MACEMU_SECRET_INDEX", "")
+	path := writeRuntimeConfig(t, "native-smoke")
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"vm", "start", "--config", path, "--json"}, &stdout)
+	if code != 3 {
+		t.Fatalf("run exit=%d, want unavailable-capability code 3: %s", code, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(response.Error, "VALIDATION_READY") {
+		t.Fatalf("response=%+v, want explicit VALIDATION_READY limitation", response)
+	}
+}
+
+func writeRuntimeConfig(t *testing.T, readiness string) string {
+	t.Helper()
+	config := runtimeconfig.Runtime{
+		SchemaVersion: runtimeconfig.SchemaVersion,
+		BackendID:     "ambrosia-vmapple-tcg-candidate", ImageID: "image-test-001",
+		Resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024}, Graphics: "none",
+		Network:   runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+		Storage:   runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default"},
+		Readiness: runtimeconfig.Readiness{Profile: readiness, Version: 1},
+		Timeouts:  runtimeconfig.Timeouts{Boot: 10, Readiness: 10, Idle: 10, Shutdown: 10},
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "runtime.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestRunRejectsMissingOrNonPrivateRunRoot(t *testing.T) {
 	config, path, _ := testCLIState(t, false)
 	for _, test := range []struct {

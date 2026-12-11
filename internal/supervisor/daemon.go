@@ -193,31 +193,38 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	qemuConfig.Args = append(qemuResourceArgs(config.Resources), qemuConfig.Args...)
 	qemuConfig.Args = append(qemuConfig.Args, managedNetworkArgs...)
-	process, err = startWithPhaseObserver(ctx, qemuConfig, phaseRecorder.record)
+	process, readinessCtx, readinessCancel, err := startQEMUWithReadinessDeadline(ctx, config.GuestReadiness, qemuConfig, phaseRecorder.record)
 	if err != nil {
+		if readinessCancel != nil {
+			readinessCancel()
+		}
 		startErr := fmt.Errorf("supervisor daemon: start QEMU: %w", err)
 		if ctx.Err() != nil {
 			startErr = errors.Join(startErr, ctx.Err())
 		}
 		outcome := OutcomeInfrastructureError
 		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
-		switch ctx.Err() {
-		case context.Canceled:
+		if ctx.Err() == context.Canceled {
 			outcome = OutcomeCancelled
 			evidence.CancellationPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
-		case context.DeadlineExceeded:
+		} else if ctx.Err() == context.DeadlineExceeded {
 			outcome = OutcomeTimedOut
 			evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
-		default:
-			if errors.Is(err, context.DeadlineExceeded) {
-				outcome = OutcomeTimedOut
-				evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
-			}
+		} else if readinessCtx.Err() == context.DeadlineExceeded {
+			outcome = OutcomeTimedOut
+			evidence.PrimaryReasonCode = "OS_READY_TIMEOUT"
+			evidence.TimeoutPhase = stringPointer("guest_os_ready")
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			outcome = OutcomeTimedOut
+			evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
 		}
 		journalErr := finishDaemonJournal(journal, outcome, startErr.Error(), evidence)
 		return errors.Join(startErr, journalErr)
 	}
 	if err := journal.Transition(StateBooting, "owned QEMU process and QMP control channel established"); err != nil {
+		if readinessCancel != nil {
+			readinessCancel()
+		}
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
 			<-process.done
@@ -233,11 +240,6 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	var stopMu sync.Mutex
 	var readyEvidence *OSReadyEvidence
 	var guestIdentity RunGuestIdentity
-	var readinessCtx context.Context
-	var readinessCancel context.CancelFunc
-	if config.GuestReadiness != nil {
-		readinessCtx, readinessCancel = context.WithTimeout(ctx, time.Duration(config.GuestReadiness.TimeoutSeconds)*time.Second)
-	}
 	recordOSReady := func(evidence OSReadyEvidence) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -490,6 +492,24 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		return errors.Join(fmt.Errorf("supervisor daemon: storage capacity monitor: %w", storageCapacityError), shutdownErr, stopResultError(result))
 	}
 	return nil
+}
+
+func startQEMUWithReadinessDeadline(
+	ctx context.Context,
+	readiness *GuestReadinessConfig,
+	qemuConfig Config,
+	observe func(string, time.Time, time.Duration),
+) (*Process, context.Context, context.CancelFunc, error) {
+	bootCtx := ctx
+	var cancel context.CancelFunc
+	if readiness != nil {
+		if readiness.TimeoutSeconds <= 0 {
+			return nil, nil, nil, errors.New("supervisor daemon: guest OS_READY timeout must be positive")
+		}
+		bootCtx, cancel = context.WithTimeout(ctx, time.Duration(readiness.TimeoutSeconds)*time.Second)
+	}
+	process, err := startWithPhaseObserver(bootCtx, qemuConfig, observe)
+	return process, bootCtx, cancel, err
 }
 
 func storageReasonCode(err error) string {

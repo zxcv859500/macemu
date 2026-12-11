@@ -3,6 +3,7 @@
 package runconfig
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -70,6 +71,116 @@ type Resolution struct {
 	BootTimeout          time.Duration
 	ReadinessTimeout     time.Duration
 	IdleTimeout          time.Duration
+}
+
+// ReadBackendFile reads a bounded, private, duplicate-free backend profile.
+// The profile contains paths and digests only; Resolve still verifies every
+// referenced executable, firmware file, and QEMU data-directory tree.
+func ReadBackendFile(filename string) (Backend, error) {
+	if !filepath.IsAbs(filename) {
+		return Backend{}, errors.New("backend profile: path must be absolute")
+	}
+	before, err := os.Lstat(filename)
+	if err != nil {
+		return Backend{}, fmt.Errorf("backend profile: inspect file: %w", err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 || before.Size() <= 0 || before.Size() > 64<<10 {
+		return Backend{}, errors.New("backend profile: file must be non-empty, regular, private, non-symlink, and at most 64 KiB")
+	}
+	file, err := os.Open(filename)
+	if err != nil {
+		return Backend{}, fmt.Errorf("backend profile: open file: %w", err)
+	}
+	defer file.Close()
+	after, err := file.Stat()
+	if err != nil {
+		return Backend{}, fmt.Errorf("backend profile: stat opened file: %w", err)
+	}
+	if !os.SameFile(before, after) || !after.Mode().IsRegular() || after.Mode().Perm()&0o077 != 0 {
+		return Backend{}, errors.New("backend profile: file changed while opening or is not private")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, (64<<10)+1))
+	if err != nil {
+		return Backend{}, fmt.Errorf("backend profile: read file: %w", err)
+	}
+	if len(data) > 64<<10 {
+		return Backend{}, errors.New("backend profile: file exceeds 64 KiB")
+	}
+	if err := rejectDuplicateJSONKeys(data); err != nil {
+		return Backend{}, fmt.Errorf("backend profile: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var backend Backend
+	if err := decoder.Decode(&backend); err != nil {
+		return Backend{}, fmt.Errorf("backend profile: decode: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Backend{}, errors.New("backend profile: trailing JSON data")
+	}
+	if !validRunID(backend.ID) || backend.QEMUProgram == "" || backend.QEMUProgramSHA256 == "" ||
+		backend.QEMUImg == "" || backend.QEMUImgSHA256 == "" || backend.QEMUDataDir == "" ||
+		backend.QEMUDataDirSHA256 == "" || backend.Firmware == "" || backend.FirmwareSHA256 == "" {
+		return Backend{}, errors.New("backend profile: all identifiers, paths, and SHA-256 digests are required")
+	}
+	return backend, nil
+}
+
+func rejectDuplicateJSONKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var walk func() error
+	walk = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				token, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := token.(string)
+				if !ok {
+					return errors.New("invalid JSON object key")
+				}
+				if _, ok := seen[key]; ok {
+					return fmt.Errorf("duplicate object key %q", key)
+				}
+				seen[key] = struct{}{}
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		case '[':
+			for decoder.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	}
+	if err := walk(); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("trailing JSON data")
+	}
+	return nil
 }
 
 // Resolve validates file identity and hashes before creating any daemon
