@@ -37,7 +37,15 @@
 
 `CanonicalIdentity` emits versioned deterministic JSON, sorts environment map keys through Go's JSON encoder, normalizes the source digest hex to lowercase, and hashes a domain-separated representation. Tests confirm that whitespace, object-field order, environment-key order, and digest hex case do not change the identity. Full Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed; evidence is in `sources.lock.json` and private note `../macemu-private/evidence/mv007-job-spec-2026-12-11-01.md`.
 
-**Boundary:** `source.sha256` is schema-checked but this package does not open or hash archive bytes. Safe archive extraction, symlink/hardlink checks, actual secret resolution, one-job-per-run enforcement, guest command dispatch and monotonic timeout execution, artifact collection/tamper verification, and final result JSON remain unimplemented. Parsing and dedup identity checks are not job execution evidence.
+**Boundary:** archive hashing and safe extraction are covered in the following MV-007 section. `ValidateResolvedSecretRefs` checks reference names only and does not retrieve secret values. One-job-per-run enforcement, guest command dispatch and monotonic timeout execution, artifact collection/tamper verification, and final result JSON remain unimplemented. Parsing and dedup identity checks are not job execution evidence.
+
+### MV-007 · Source archive verification and extraction — partial implementation
+
+[`internal/job/archive.go`](../internal/job/archive.go) now opens the request's archive beneath a private source root, checks the actual byte count against policy, streams SHA-256 over the raw tar or gzip-tar bytes, and compares it to `source.sha256`. It extracts into a new mode-0700 destination using rooted filesystem operations. V1 policy caps the archive at 4 GiB, expanded tar stream at 8 GiB, and entries at 100,000. Regular files are created privately, directories are private, executable bits are reduced to owner-only, and source permissions/ownership are not applied.
+
+Absolute and parent-traversal paths, duplicate/conflicting entries, device/FIFO/unsupported types, escaping symlinks, hardlinks without an in-archive regular-file source, and links used as an ancestor of another entry are rejected. Safe in-root symlinks and hardlinks are applied only after regular entries have been extracted. Digest mismatch, cancellation, malformed streams, and extraction errors remove the new destination; existing destinations are preserved. Race tests cover raw and gzip archives, digest and size limits, path/link cases, cleanup, private modes, and duplicate/conflicting paths. The pinned full Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. Exact hashes, commands, and logs are recorded in `sources.lock.json` and private note `../macemu-private/evidence/mv007-source-archive-2026-12-11-01.md`.
+
+**Boundary:** accepted formats are tar and a single gzip-compressed tar member. No host free-space preflight is wired to the run supervisor. Source transfer into a guest, job dispatch, one-job-per-run enforcement, monotonic command deadlines, artifact collection/tamper checks, and final JSON results remain unimplemented. Archive extraction alone is not guest execution evidence.
 
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 

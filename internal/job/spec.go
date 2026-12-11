@@ -30,6 +30,8 @@ const (
 	maxCommandTimeoutSecondsHard = 1800
 	maxArtifactLimitMiBHard      = 512
 	maxArchiveBytesHard          = int64(4) << 30
+	maxExpandedBytesHard         = int64(8) << 30
+	maxArchiveEntriesHard        = 100_000
 )
 
 // Policy bounds resource-consuming fields that a syntactically valid request may set.
@@ -46,6 +48,8 @@ type Policy struct {
 	MaxCommandTimeoutSeconds int
 	MaxArtifactLimitMiB      int
 	MaxArchiveBytes          int64
+	MaxExpandedBytes         int64
+	MaxArchiveEntries        int
 }
 
 // DefaultPolicy is the fixed V1 upper bound. Deployments may construct a stricter policy.
@@ -57,6 +61,7 @@ func DefaultPolicy() Policy {
 		MaxSecretReferences: maxSecretReferencesHard, MaxArtifacts: maxArtifactsHard,
 		MaxJobTimeoutSeconds: maxJobTimeoutSecondsHard, MaxCommandTimeoutSeconds: maxCommandTimeoutSecondsHard,
 		MaxArtifactLimitMiB: maxArtifactLimitMiBHard, MaxArchiveBytes: maxArchiveBytesHard,
+		MaxExpandedBytes: maxExpandedBytesHard, MaxArchiveEntries: maxArchiveEntriesHard,
 	}
 }
 
@@ -266,7 +271,7 @@ func ValidateArchiveSize(size int64, policy Policy) error {
 		return err
 	}
 	if size <= 0 || size > policy.MaxArchiveBytes {
-		return fmt.Errorf("job spec: source archive size %d is outside (0,%d] bytes", size, policy.MaxArchiveBytes)
+		return fmt.Errorf("%w: source archive size %d is outside (0,%d] bytes", ErrArchiveSizeLimit, size, policy.MaxArchiveBytes)
 	}
 	return nil
 }
@@ -339,6 +344,12 @@ func validatePolicy(policy Policy) error {
 	}
 	if policy.MaxArchiveBytes <= 0 || policy.MaxArchiveBytes > maxArchiveBytesHard {
 		return fmt.Errorf("job spec: policy max archive bytes must be in [1,%d]", maxArchiveBytesHard)
+	}
+	if policy.MaxExpandedBytes <= 0 || policy.MaxExpandedBytes > maxExpandedBytesHard {
+		return fmt.Errorf("job spec: policy max expanded bytes must be in [1,%d]", maxExpandedBytesHard)
+	}
+	if policy.MaxArchiveEntries <= 0 || policy.MaxArchiveEntries > maxArchiveEntriesHard {
+		return fmt.Errorf("job spec: policy max archive entries must be in [1,%d]", maxArchiveEntriesHard)
 	}
 	return nil
 }
