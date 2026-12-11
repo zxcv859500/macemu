@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-001
+**Active work item:** MV-006
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a TSS TLS failure before Apple responds, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
 
@@ -60,7 +60,7 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 
 **Next action:** continue emulator and restore-protocol work, and use the local Apple Silicon script to retry live TSS and range-backed image probes on a direct Apple-trusted network. Investigate bounded storage alternatives against the measured 21.97 GB preflight and preserve the current Cloud failure evidence. Separately qualify EACS recovery and a no-host-GPU path through Setup Assistant and account/SSH bootstrap. The actual restore and guest run remain separate from the current technical work until their environment and use conditions are established.
 
-## MV-006 · QMP transport layer — partial implementation
+## MV-006 · QMP transport and process supervision — partial implementation
 
 **Required gate:** M2. **Status:** in progress; the dependency is not met and no supervisor acceptance is claimed.
 
@@ -68,4 +68,14 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 
 **Verification:** pinned image `golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f`, linux/amd64, reported `go1.26.5`. `gofmt`, `go test -race ./internal/qmp`, `go vet ./internal/qmp`, and a static test-binary build succeeded. Unit tests cover greeting/capabilities, event delivery around a reply, fail-closed event-queue overflow, QMP errors, late replies after timeout, cancellation during a blocked write, immediate connection close after `quit`, and greeting deadlines. A separate optional integration run (`mv-006-qmp-qemu-process-2026-12-10-05`) launched the pinned QEMU 11.1.50/Ambrosia build in a pinned Python 3.12 runtime with the locked QEMU shared libraries. The QMP client completed capabilities, observed `query-status={status:"prelaunch",running:false}`, sent `quit`, received its reply, and observed QEMU exit 0.
 
-**Acceptance boundary:** unit tests use `net.Pipe`; the separate integration connects to a real QEMU process but starts it with blank pflash files and `-S`, before guest instructions. It proves the client can handshake, query QEMU's held prelaunch state, and request process exit. No guest image or macOS boot is attempted. Run-owned process supervision, socket permissions/policy, lifecycle journal, monotonic phase deadlines, event-to-lifecycle handling, job cancellation, guest shutdown, cleanup, and recovery remain unimplemented or unverified. This result is not M2 evidence.
+**Acceptance boundary:** QMP transport unit tests use `net.Pipe`; the separate integration connects to real QEMU but starts it with blank pflash files and `-S`, before guest instructions. New supervisor tests use a local protocol shim, not a guest. The controller is not an independently surviving run supervisor: no private management socket, process adoption/restart, full monotonic phase deadlines, job API, guest-runner cancellation, result collection, or storage recovery exists. The journal supports durable recording and read-only recovery inspection, but is not wired to a run process or startup recovery. Serial capture is configurable but its file remains unbounded and no real QEMU serial output was verified. macOS process-group behavior and real QEMU graceful shutdown remain unverified. This result is not M2 evidence.
+
+### QEMU process controller — in progress
+
+**Implemented:** [`internal/supervisor`](../internal/supervisor/qemu.go) starts one child in a dedicated process group, requires a private QMP socket directory, and creates exclusive mode-0600 stdout/stderr and QMP JSONL logs. Stdout/stderr share a 64 MiB default cap; QMP JSONL has a 64 MiB default cap and writes a final truncation record with discarded-record byte count. Both limits are configurable. The controller records the QMP greeting, commands, replies, and events, can configure a private serial file, and provides a `query-status` probe. `Stop` is idempotent after process exit and follows guest `system_powerdown`, QMP `quit` (5-second default), TERM (10-second default), then KILL (3-second default). Before TERM/KILL it checks that the child still has the expected PID-matching process group. It only marks a guest-shutdown signal when a QMP `SHUTDOWN` event contains both `guest=true` and `reason="guest-shutdown"`; QMP quit or an unconfirmed reason is not counted. A cancelled stop still runs bounded cleanup.
+
+**Verification:** supervisor tests launch a separate copy of the test binary as a local QMP protocol shim. They cover private process-group setup and log mode, status query, guest/host/unconfirmed shutdown reasons, idempotent stop, QMP quit, TERM/KILL escalation, cancelled-stop cleanup, bounded stdout/stderr, bounded QMP logs with truncation marker, existing socket rejection, private socket-directory enforcement, and QMP startup-timeout cleanup. This checks process control only. The Apple Silicon script [`scripts/run-supervisor-probes-macos.sh`](../scripts/run-supervisor-probes-macos.sh) runs race tests and `go vet` on Darwin/arm64; it has not been run because this Cloud executor is Linux.
+
+### Lifecycle journal — partial implementation
+
+[`internal/supervisor/journal.go`](../internal/supervisor/journal.go) creates exclusive mode-0600 per-run JSONL journals under mode-0700 directories, validates lifecycle transitions, and fsyncs each append. `Finish` writes `result.json` through a private temporary file, fsync, and atomic rename before appending a FINISHED record with the result digest. `ReadJournal` validates sequence, transitions, monotonic elapsed offsets, private file modes, final-result hash, missing/uncommitted results, and incomplete trailing records. It does not reopen a run for mutation, locate/adopt a QEMU process, or resume deadlines after an executor restart. Journal tests exercise full and blocked lifecycles, invalid transitions/IDs, atomic finalization, missing and uncommitted results, and truncated tails; these tests do not represent a VM run.

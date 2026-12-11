@@ -1833,5 +1833,61 @@
       "private_log": "../macemu-private/evidence/mv001-restore-preflight-integration-2026-12-11-01.log"
     }
   },
-  "execution_allowed_reason": "No macOS guest attempt has been made. Host/use terms are unverified and the current storage/TSS preflight does not pass. This operational status is not a conclusion of license violation and does not block independent technical work."
+  "execution_allowed_reason": "No macOS guest attempt has been made. Host/use terms are unverified and the current storage/TSS preflight does not pass. This operational status is not a conclusion of license violation and does not block independent technical work.",
+  "mv006_supervisor_controller_journal_unit": {
+    "run_id": "mv-006-supervisor-controller-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "Linux bounded QEMU process-control policy and lifecycle-journal serialization only; no guest boot or macOS execution",
+    "workspace_free_bytes_after_verification": 14945771520,
+    "restore_preflight_minimum_bytes": 21965008714,
+    "restore_preflight_shortfall_bytes": 7019237194,
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "internal/supervisor/qemu.go": "8a94247647cf19c472d6dd47abb39d450dfc7b65ded1a276b5ba7a2f54157cc8",
+      "internal/supervisor/qemu_test.go": "a0a4b4debc04529f36a63c72d0f97904ad6d94d9e796b8dece2d7ff4187331d5",
+      "internal/supervisor/capture.go": "4516cbc821d2b22711b5c27561de97a1591ba70c2c994fc5ff56acf62f721ebd",
+      "internal/supervisor/journal.go": "b6f5032e3846a132c9019483f4b007ffbb846eb1b3dda2c320056bedf425a578",
+      "internal/supervisor/journal_test.go": "72c3d66d1bec6684fae3406b7db54da43dc8ea0d8f6ba3a68b51f2d42d85c48e",
+      "scripts/run-supervisor-probes-macos.sh": "a8d2a88fbbec9081690adb453f204ff2fb3468b578a87ade108c7bc5fc8cb065"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal)\"",
+      "race_tests": "go test -race ./...",
+      "static_analysis": "go vet ./...",
+      "static_test_binary": "CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor.test ./internal/supervisor",
+      "macos_qualification_script_guard": "scripts/run-supervisor-probes-macos.sh (expected exit 2 on Linux)"
+    },
+    "result": {
+      "exit_code": 0,
+      "format_check": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "static_test_binary": "passed",
+      "shell_syntax": "passed",
+      "macos_script_platform_guard": "passed; Darwin/arm64 tests were not run"
+    },
+    "process_control_tests": [
+      "dedicated process group and private logs",
+      "QMP query-status and structured command/event log",
+      "observed and unconfirmed shutdown event distinction",
+      "idempotent powerdown, forced QMP quit, TERM/KILL escalation, and cancelled stop",
+      "bounded combined stdout/stderr and QMP JSONL with discarded-byte accounting",
+      "private QMP socket directory and startup timeout cleanup"
+    ],
+    "journal_tests": [
+      "legal lifecycle transitions and BLOCKED preflight finalization",
+      "atomic result finalization and hash validation",
+      "changed, missing, symlinked, and uncommitted result detection",
+      "truncated journal tail and invalid transition rejection"
+    ],
+    "guest_instructions_executed": false,
+    "macos_booted": false,
+    "darwin_arm64_qualification": "not_run_in_cloud",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-controller-2026-12-11-01.md"
+  }
 }

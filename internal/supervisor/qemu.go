@@ -1,0 +1,663 @@
+// Package supervisor owns a QEMU process group and its QMP connection. It
+// reports observed guest shutdown separately from forced process termination.
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/qmp"
+)
+
+// Config describes one owned QEMU process. QMPPath must be unique to this run.
+type Config struct {
+	Program string
+	Args    []string
+	Dir     string
+	Env     []string
+	QMPPath string
+	Stdout  string
+	Stderr  string
+	// QMPLogPath receives private JSONL request, reply, greeting, and event records.
+	QMPLogPath string
+	// SerialPath optionally adds a QEMU serial port backed by a private file.
+	SerialPath string
+	// QEMUOutputMaxBytes bounds stdout and stderr capture together.
+	QEMUOutputMaxBytes int64
+	// QMPLogMaxBytes bounds the structured QMP JSONL capture.
+	QMPLogMaxBytes int64
+
+	ConnectTimeout      time.Duration
+	CommandTimeout      time.Duration
+	GracefulStopTimeout time.Duration
+	QMPQuitTimeout      time.Duration
+	TERMTimeout         time.Duration
+	KILLTimeout         time.Duration
+}
+
+// Status is QEMU's query-status response.
+type Status struct {
+	Status     string `json:"status"`
+	Running    bool   `json:"running"`
+	Singlestep bool   `json:"singlestep"`
+}
+
+// StopResult distinguishes an observed guest shutdown from QMP quit or OS
+// process-group signals. QMP quit is always reported as forced termination.
+type StopResult struct {
+	PID                  int
+	ProcessGroup         int
+	ExitCode             int
+	ProcessExited        bool
+	GuestShutdown        bool
+	Forced               bool
+	Method               string
+	Reason               string
+	ControlLogError      string
+	OutputLogError       string
+	OutputStdoutBytes    int64
+	OutputStderrBytes    int64
+	OutputDiscardedBytes int64
+	OutputTruncated      bool
+	QMPLogDiscardedBytes int64
+	QMPLogTruncated      bool
+}
+
+// Process owns one QEMU child, its process group, and its QMP connection.
+type Process struct {
+	cmd             *exec.Cmd
+	qmp             *qmp.Client
+	conf            Config
+	pgid            int
+	qmpLog          *os.File
+	output          *outputCapture
+	qmpLogLimit     int64
+	qmpLogBytes     int64
+	qmpLogDiscarded int64
+	qmpLogTruncated bool
+
+	done      chan struct{}
+	eventDone chan struct{}
+	waitMu    sync.Mutex
+	waitErr   error
+	logMu     sync.Mutex
+	logErr    error
+	commandMu sync.Mutex
+
+	eventMu       sync.Mutex
+	guestShutdown bool
+
+	stopMu  sync.Mutex
+	stopped bool
+	result  StopResult
+}
+
+// Start launches QEMU with private stdout/stderr logs, creates a dedicated
+// process group, and waits for QMP greeting and capabilities negotiation.
+// Returning successfully proves a live QEMU control endpoint, not guest boot.
+func Start(ctx context.Context, conf Config) (*Process, error) {
+	if ctx == nil {
+		return nil, errors.New("supervisor: nil context")
+	}
+	if conf.Program == "" || conf.QMPPath == "" || conf.Stdout == "" || conf.Stderr == "" || conf.QMPLogPath == "" {
+		return nil, errors.New("supervisor: program, QMP path, stdout, stderr and QMP log paths are required")
+	}
+	conf = defaults(conf)
+	if conf.QMPLogMaxBytes < 1024 {
+		return nil, errors.New("supervisor: QMP log limit must be at least 1024 bytes")
+	}
+	if err := os.MkdirAll(filepath.Dir(conf.QMPPath), 0o700); err != nil {
+		return nil, fmt.Errorf("make QMP socket directory: %w", err)
+	}
+	if err := requirePrivateDirectory(filepath.Dir(conf.QMPPath)); err != nil {
+		return nil, err
+	}
+	if err := validateDistinctPaths(conf); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(conf.QMPPath); err == nil {
+		return nil, fmt.Errorf("QMP path already exists: %s", conf.QMPPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect QMP path: %w", err)
+	}
+	stdout, err := createLog(conf.Stdout)
+	if err != nil {
+		return nil, fmt.Errorf("create stdout log: %w", err)
+	}
+	stderr, err := createLog(conf.Stderr)
+	if err != nil {
+		_ = stdout.Close()
+		return nil, fmt.Errorf("create stderr log: %w", err)
+	}
+	qmpLog, err := createLog(conf.QMPLogPath)
+	if err != nil {
+		_ = stdout.Close()
+		_ = stderr.Close()
+		return nil, fmt.Errorf("create QMP log: %w", err)
+	}
+	output := newOutputCapture(stdout, stderr, conf.QEMUOutputMaxBytes)
+	if conf.SerialPath != "" {
+		serial, err := createLog(conf.SerialPath)
+		if err != nil {
+			_ = output.close()
+			_ = qmpLog.Close()
+			return nil, fmt.Errorf("create serial log: %w", err)
+		}
+		_ = serial.Close()
+		conf.Args = append(append([]string(nil), conf.Args...), "-serial", "file:"+conf.SerialPath)
+	}
+
+	cmd := exec.Command(conf.Program, conf.Args...)
+	cmd.Dir = conf.Dir
+	cmd.Env = append(os.Environ(), conf.Env...)
+	cmd.Stdout, cmd.Stderr = output.writers()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		_ = output.close()
+		_ = qmpLog.Close()
+		return nil, fmt.Errorf("start QEMU: %w", err)
+	}
+
+	p := &Process{
+		cmd:         cmd,
+		conf:        conf,
+		qmpLog:      qmpLog,
+		output:      output,
+		qmpLogLimit: conf.QMPLogMaxBytes,
+		pgid:        cmd.Process.Pid,
+		done:        make(chan struct{}),
+		eventDone:   make(chan struct{}),
+	}
+	go p.wait()
+	client, err := dialUntilReady(ctx, conf.QMPPath, conf.ConnectTimeout, p.done)
+	if err != nil {
+		p.terminateOwned()
+		_ = qmpLog.Close()
+		return nil, fmt.Errorf("connect to QEMU QMP: %w", err)
+	}
+	p.qmp = client
+	p.writeQMPLog("session", map[string]any{"state": "connected", "greeting": client.Greeting()})
+	if logErr := p.controlLogError(); logErr != nil {
+		_ = client.Close()
+		p.terminateOwned()
+		p.closeQMPLog()
+		return nil, fmt.Errorf("establish QMP capture: %w", logErr)
+	}
+	go p.readEvents()
+	if p.exited() {
+		_ = client.Close()
+		<-p.eventDone
+		p.closeQMPLog()
+		return nil, fmt.Errorf("QEMU exited during QMP startup: %w", p.waitError())
+	}
+	return p, nil
+}
+
+func requirePrivateDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect QMP socket directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("directory must be a non-symlink private directory (mode 0700 or stricter), got %s: %s", info.Mode(), path)
+	}
+	return nil
+}
+
+func validateDistinctPaths(c Config) error {
+	paths := []string{c.QMPPath, c.Stdout, c.Stderr, c.QMPLogPath}
+	if c.SerialPath != "" {
+		paths = append(paths, c.SerialPath)
+	}
+	seen := make(map[string]string, len(paths))
+	for _, path := range paths {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve output path %q: %w", path, err)
+		}
+		absolute = filepath.Clean(absolute)
+		if previous, ok := seen[absolute]; ok {
+			return fmt.Errorf("output paths %q and %q must be distinct", previous, path)
+		}
+		seen[absolute] = path
+	}
+	return nil
+}
+
+func defaults(c Config) Config {
+	if c.ConnectTimeout <= 0 {
+		c.ConnectTimeout = 10 * time.Second
+	}
+	if c.CommandTimeout <= 0 {
+		c.CommandTimeout = 3 * time.Second
+	}
+	if c.GracefulStopTimeout <= 0 {
+		c.GracefulStopTimeout = 30 * time.Second
+	}
+	if c.QMPQuitTimeout <= 0 {
+		c.QMPQuitTimeout = 5 * time.Second
+	}
+	if c.TERMTimeout <= 0 {
+		c.TERMTimeout = 10 * time.Second
+	}
+	if c.KILLTimeout <= 0 {
+		c.KILLTimeout = 3 * time.Second
+	}
+	if c.QEMUOutputMaxBytes <= 0 {
+		c.QEMUOutputMaxBytes = 64 << 20
+	}
+	if c.QMPLogMaxBytes <= 0 {
+		c.QMPLogMaxBytes = 64 << 20
+	}
+	return c
+}
+
+func createLog(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+}
+
+func dialUntilReady(ctx context.Context, socket string, timeout time.Duration, exited <-chan struct{}) (*qmp.Client, error) {
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	timer := time.NewTicker(25 * time.Millisecond)
+	defer timer.Stop()
+	var last error
+	for {
+		client, err := qmp.Dial(deadline, socket)
+		if err == nil {
+			return client, nil
+		}
+		last = err
+		select {
+		case <-exited:
+			return nil, fmt.Errorf("process exited before QMP became ready: %w", last)
+		case <-deadline.Done():
+			return nil, fmt.Errorf("QMP did not become ready before deadline: %w", last)
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *Process) wait() {
+	err := p.cmd.Wait()
+	_ = p.output.close()
+	p.waitMu.Lock()
+	p.waitErr = err
+	p.waitMu.Unlock()
+	close(p.done)
+}
+
+func (p *Process) waitError() error {
+	p.waitMu.Lock()
+	defer p.waitMu.Unlock()
+	return p.waitErr
+}
+
+// PID is the owned QEMU process ID.
+func (p *Process) PID() int { return p.cmd.Process.Pid }
+
+// ProcessGroupID is the dedicated process-group ID created for this QEMU run.
+func (p *Process) ProcessGroupID() int { return p.pgid }
+
+// Status queries QEMU; process creation alone is not a readiness claim.
+func (p *Process) Status(ctx context.Context) (Status, error) {
+	if ctx == nil {
+		return Status{}, errors.New("supervisor: nil context")
+	}
+	var status Status
+	data, err := p.execute(ctx, "query-status", nil)
+	if err != nil {
+		return Status{}, err
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return Status{}, fmt.Errorf("decode QMP status: %w", err)
+	}
+	return status, nil
+}
+
+func (p *Process) readEvents() {
+	defer close(p.eventDone)
+	for {
+		select {
+		case event := <-p.qmp.Events():
+			p.recordEvent(event)
+		case <-p.qmp.Done():
+			p.drainEvents()
+			return
+		case <-p.done:
+			// QEMU closes its QMP connection on process exit. Wait for the
+			// transport reader to publish all preceding events before deciding
+			// whether SHUTDOWN(guest=true) was observed.
+			<-p.qmp.Done()
+			p.drainEvents()
+			return
+		}
+	}
+}
+
+func (p *Process) drainEvents() {
+	for {
+		select {
+		case event := <-p.qmp.Events():
+			p.recordEvent(event)
+		default:
+			return
+		}
+	}
+}
+
+func (p *Process) recordEvent(event qmp.Event) {
+	if event.Name != "SHUTDOWN" {
+		return
+	}
+	var data struct {
+		Guest  bool   `json:"guest"`
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(event.Data, &data) == nil && data.Guest && data.Reason == "guest-shutdown" {
+		p.eventMu.Lock()
+		p.guestShutdown = true
+		p.eventMu.Unlock()
+	}
+	p.writeQMPLog("event", map[string]any{"name": event.Name, "data": event.Data, "timestamp": event.Timestamp})
+}
+
+// Stop is idempotent. It requests guest powerdown, then escalates through QMP
+// quit, TERM, and KILL for this run's process group within bounded intervals.
+// A QMP quit or signal never counts as a clean guest shutdown.
+func (p *Process) Stop(ctx context.Context) StopResult {
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	if p.stopped {
+		return p.result
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	result := StopResult{PID: p.PID(), ProcessGroup: p.pgid, ExitCode: -1}
+	if !p.exited() {
+		commandCtx, cancel := context.WithTimeout(ctx, p.conf.CommandTimeout)
+		_, powerErr := p.execute(commandCtx, "system_powerdown", nil)
+		cancel()
+		if powerErr != nil {
+			result.Reason = "guest powerdown request failed: " + powerErr.Error()
+		}
+		gracefulExit := powerErr == nil && p.waitFor(ctx, p.conf.GracefulStopTimeout)
+		if gracefulExit {
+			result.Method = "powerdown-exit-unconfirmed"
+		} else if p.exited() {
+			result.Method = "exited-during-stop"
+		} else {
+			result.Forced = true
+			if ctx.Err() != nil && result.Reason == "" {
+				result.Reason = "stop context ended before graceful shutdown: " + ctx.Err().Error()
+			}
+			quitCtx, quitCancel := context.WithTimeout(context.Background(), p.conf.CommandTimeout)
+			_, quitErr := p.execute(quitCtx, "quit", nil)
+			quitCancel()
+			if quitErr != nil && result.Reason == "" {
+				result.Reason = "QMP quit request failed: " + quitErr.Error()
+			}
+			if p.waitFor(context.Background(), p.conf.QMPQuitTimeout) {
+				if quitErr == nil {
+					result.Method = "qmp-quit"
+				} else {
+					result.Method = "qmp-quit-unconfirmed"
+				}
+			} else {
+				result.Method = "process-term"
+				if err := p.signalOwnedGroup(syscall.SIGTERM); err != nil {
+					result.Reason = joinReason(result.Reason, "TERM process-group signal failed: "+err.Error())
+				}
+				if !p.waitFor(context.Background(), p.conf.TERMTimeout) {
+					result.Method = "process-kill"
+					if err := p.signalOwnedGroup(syscall.SIGKILL); err != nil {
+						result.Reason = joinReason(result.Reason, "KILL process-group signal failed: "+err.Error())
+					}
+					if !p.waitFor(context.Background(), p.conf.KILLTimeout) {
+						result.Reason = joinReason(result.Reason, "owned QEMU process remained alive after KILL deadline")
+					}
+				}
+			}
+		}
+	} else {
+		result.Method = "already-exited"
+	}
+
+	// Process exit closes QMP. Give the reader time to drain final events so
+	// the result does not lose a guest shutdown that raced with process exit.
+	if p.exited() {
+		select {
+		case <-p.eventDone:
+		case <-time.After(p.conf.CommandTimeout):
+			_ = p.qmp.Close()
+			<-p.eventDone
+		}
+		_ = p.qmp.Close()
+		p.finalizeQMPLog()
+		p.closeQMPLog()
+	}
+	if state := p.cmd.ProcessState; state != nil {
+		result.ExitCode = state.ExitCode()
+	}
+	p.eventMu.Lock()
+	result.GuestShutdown = p.guestShutdown
+	p.eventMu.Unlock()
+	result.ProcessExited = p.exited()
+	outputStats := p.output.stats()
+	result.OutputStdoutBytes = outputStats.StdoutBytes
+	result.OutputStderrBytes = outputStats.StderrBytes
+	result.OutputDiscardedBytes = outputStats.DiscardedBytes
+	result.OutputTruncated = outputStats.Truncated
+	if outputStats.Error != nil {
+		result.OutputLogError = outputStats.Error.Error()
+		result.Reason = joinReason(result.Reason, "QEMU output capture failed: "+outputStats.Error.Error())
+	}
+	if result.Method == "powerdown-exit-unconfirmed" {
+		if result.GuestShutdown {
+			result.Method = "guest-powerdown"
+		} else {
+			result.Reason = joinReason(result.Reason, "QEMU exited without an observed SHUTDOWN guest=true event")
+		}
+	}
+	p.logMu.Lock()
+	result.QMPLogTruncated = p.qmpLogTruncated
+	result.QMPLogDiscardedBytes = p.qmpLogDiscarded
+	if p.logErr != nil {
+		result.ControlLogError = p.logErr.Error()
+		result.Reason = joinReason(result.Reason, "QMP control log failed: "+p.logErr.Error())
+	}
+	p.logMu.Unlock()
+	p.result, p.stopped = result, result.ProcessExited
+	return result
+}
+
+func (p *Process) execute(ctx context.Context, command string, arguments any) (json.RawMessage, error) {
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	p.writeQMPLog("request", map[string]any{"execute": command, "arguments": arguments})
+	response, err := p.qmp.Execute(ctx, command, arguments)
+	entry := map[string]any{"execute": command, "return": response}
+	if err != nil {
+		entry["error"] = err.Error()
+	}
+	p.writeQMPLog("response", entry)
+	return response, err
+}
+
+func (p *Process) writeQMPLog(kind string, payload any) {
+	entry := map[string]any{"observed_at": time.Now().UTC().Format(time.RFC3339Nano), "kind": kind, "record": payload}
+	encoded, err := json.Marshal(entry)
+	if err == nil {
+		encoded = append(encoded, '\n')
+		p.logMu.Lock()
+		defer p.logMu.Unlock()
+		if p.logErr == nil {
+			if p.qmpLog == nil {
+				p.logErr = errors.New("QMP log is closed")
+				return
+			}
+			if p.qmpLogTruncated {
+				p.qmpLogDiscarded += int64(len(encoded))
+				return
+			}
+			const truncationReserve = 512
+			if p.qmpLogBytes+int64(len(encoded))+truncationReserve > p.qmpLogLimit {
+				p.qmpLogTruncated = true
+				p.qmpLogDiscarded += int64(len(encoded))
+				return
+			}
+			var written int
+			written, err = p.qmpLog.Write(encoded)
+			if err == nil {
+				if written != len(encoded) {
+					err = errors.New("short QMP log write")
+				} else {
+					err = p.qmpLog.Sync()
+				}
+			}
+			p.logErr = err
+			if err == nil {
+				p.qmpLogBytes += int64(written)
+			}
+		}
+		return
+	}
+	p.logMu.Lock()
+	if p.logErr == nil {
+		p.logErr = err
+	}
+	p.logMu.Unlock()
+}
+
+func (p *Process) finalizeQMPLog() {
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	if !p.qmpLogTruncated || p.logErr != nil || p.qmpLog == nil {
+		return
+	}
+	entry := map[string]any{
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"kind":        "truncated",
+		"record":      map[string]any{"discarded_record_bytes": p.qmpLogDiscarded},
+	}
+	encoded, err := json.Marshal(entry)
+	if err != nil {
+		p.logErr = err
+		return
+	}
+	encoded = append(encoded, '\n')
+	if p.qmpLogBytes+int64(len(encoded)) > p.qmpLogLimit {
+		p.logErr = errors.New("QMP truncation marker exceeds configured log limit")
+		return
+	}
+	n, err := p.qmpLog.Write(encoded)
+	if err == nil && n != len(encoded) {
+		err = errors.New("short QMP truncation-marker write")
+	}
+	if err == nil {
+		err = p.qmpLog.Sync()
+	}
+	if err != nil {
+		p.logErr = err
+		return
+	}
+	p.qmpLogBytes += int64(n)
+}
+
+func (p *Process) closeQMPLog() {
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	if p.qmpLog == nil {
+		return
+	}
+	if err := p.qmpLog.Sync(); err != nil && p.logErr == nil {
+		p.logErr = err
+	}
+	if err := p.qmpLog.Close(); err != nil && p.logErr == nil {
+		p.logErr = err
+	}
+	p.qmpLog = nil
+}
+
+func (p *Process) controlLogError() error {
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	return p.logErr
+}
+
+func joinReason(existing, next string) string {
+	if existing == "" {
+		return next
+	}
+	return existing + "; " + next
+}
+
+func (p *Process) signalOwnedGroup(signal syscall.Signal) error {
+	if p.exited() {
+		return errors.New("owned QEMU process has already exited")
+	}
+	pgid, err := syscall.Getpgid(p.PID())
+	if err != nil {
+		return fmt.Errorf("verify owned process group: %w", err)
+	}
+	if pgid != p.pgid || pgid != p.PID() {
+		return fmt.Errorf("refusing to signal unexpected process group %d (expected %d)", pgid, p.pgid)
+	}
+	if err := syscall.Kill(-p.pgid, signal); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Process) exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *Process) waitFor(ctx context.Context, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return true
+	case <-ctx.Done():
+		return p.exited()
+	case <-timer.C:
+		return p.exited()
+	}
+}
+
+func (p *Process) terminateOwned() {
+	if p.exited() {
+		return
+	}
+	if err := p.signalOwnedGroup(syscall.SIGTERM); err != nil {
+		_ = p.cmd.Process.Kill()
+	}
+	if !p.waitFor(context.Background(), p.conf.TERMTimeout) {
+		if err := p.signalOwnedGroup(syscall.SIGKILL); err != nil {
+			_ = p.cmd.Process.Kill()
+		}
+		_ = p.waitFor(context.Background(), p.conf.KILLTimeout)
+	}
+}

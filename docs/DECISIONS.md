@@ -68,7 +68,7 @@ This file records consequential implementation choices. Each decision lists its 
 ## D-008 · Keep the initial QMP client narrow and dependency-free
 
 - **Date:** 2026-12-10
-- **Status:** protocol unit implemented; QEMU process exchange reproduced; supervisor integration pending
+- **Status:** protocol unit implemented; QEMU process exchange reproduced; run lifecycle integration pending
 - **Decision:** implement QMP greeting, capability handshake, request correlation, event delivery, errors, deadlines, and cancellation-aware writes in a standard-library Go package before adding process supervision.
 - **Reason:** SPEC §4.2 proposes Go for the host CLI/supervisor to combine process control, timeouts, JSON, SSH, and QMP in one executable. The Go standard library supplies the QMP-side JSON, Unix sockets, contexts, and concurrency without third-party dependencies. A bounded event queue closes the transport on overflow so an unconsumed lifecycle event is never silently treated as absent. Unit tests can verify protocol handling without representing a Linux fake guest as M2 evidence.
 - **Scope:** this package implements only the QMP transport. It does not implement the host CLI, full supervisor, or guest runner. SPEC §4.2's proposed Go guest runner remains unverified; M3 must confirm that a guest executable actually runs on macOS.
@@ -93,3 +93,21 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** the current Cloud environment status reports provider and network readiness but no physical hardware identity or Apple lease/authorization. This is not enough to establish compliance or noncompliance. Actual image materialization and guest execution remain separately unverified; their status does not suspend independent technical work.
 - **Affected contracts:** SPEC §§3, 5–7, 19–20; MV-001 through MV-006.
 - **Evidence:** live range-backed APFS opening, pinned TSS failure, license-source inspection, and current Cloud status are recorded in `../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md`.
+
+## D-011 · Give each QEMU run an owned process group and control log
+
+- **Date:** 2026-12-11
+- **Status:** partial implementation; platform and run-lifecycle qualification pending
+- **Decision:** the supervisor controller starts QEMU in a PID-matching process group, uses a private QMP socket directory and exclusive mode-0600 output logs, records structured QMP requests/replies/events, and escalates stop requests through guest powerdown, QMP quit, TERM, and KILL with bounded timeouts.
+- **Reason:** the SPEC requires explicit process ownership, QMP/serial capture, bounded shutdown, and a clear distinction between a guest shutdown event and forced termination. Before signaling a process group, the controller checks that its PID is still the expected group leader. A QMP quit is recorded as forced and is not treated as a guest shutdown. Local protocol-shim tests check the controller's state decisions without claiming that a guest ran.
+- **Affected contracts:** SPEC §§8, 10, 14; MV-006.
+- **Open evidence:** a bound and truncation accounting for the optional serial file; Darwin/arm64 process-group behavior; actual QEMU serial capture and graceful/forced shutdown; independent supervisor/control socket; process adoption/recovery; phase deadlines; lifecycle/job integration; and M2 guest execution. The local Apple Silicon test script is `scripts/run-supervisor-probes-macos.sh`.
+
+## D-012 · Journal lifecycle changes before exposing a run result
+
+- **Date:** 2026-12-11
+- **Status:** partial implementation; integration and restart recovery pending
+- **Decision:** write each run's lifecycle changes to an exclusive mode-0600 JSONL log under a private mode-0700 directory, fsync each record, and atomically rename the final result before committing a FINISHED record that includes its digest.
+- **Reason:** the SPEC requires results and indexes to be atomically finalized and a durable journal to distinguish a crash during finalization. `ReadJournal` checks state sequence, legal transitions, monotonic elapsed offsets, file privacy, final-result hashes, missing/uncommitted results, and incomplete trailing records. The journal does not claim that an actual QEMU run reached any lifecycle state.
+- **Affected contracts:** SPEC §§8, 10, 14; MV-006, MV-007.
+- **Open evidence:** connect the journal to a run-owned supervisor and control socket, verify restart-time process ownership and interruption handling, preserve deadline policy through recovery, and test the real Cloud executor lifecycle. Current unit tests validate serialization/recovery classification only.
