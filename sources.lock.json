@@ -3818,5 +3818,81 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-qcow2-compress-filter-2026-12-11-01.md",
     "qualification_boundary": "Synthetic repeated-byte data only. reims-restore still writes raw files; the target output compression ratio, cluster-cache peak, interrupted writes, EACS, guest pflash writes, restore peak, and boot remain unverified."
+  },
+  "mv001_qcow2_nbd_stream_writer": {
+    "run_id": "mv001-qcow2-nbd-stream-writer-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-043",
+    "evidence": "reproduced",
+    "scope": "bounded Go fixed-newstyle Unix NBD client for complete-cluster replacement through QEMU compressed QCOW2",
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+    },
+    "configuration": {
+      "compression_type": "zstd",
+      "cluster_size_bytes": 4096,
+      "export_size_bytes": 67112960,
+      "cache_budget_bytes": 67108864,
+      "transport": "Unix domain socket; NBD fixed-newstyle",
+      "max_cached_clusters": 8192
+    },
+    "implementation_sha256": {
+      "internal/qcow2stream/nbd.go": "999615b62876c57433949dfb2539d0aabbe3aa152259b22685f1c3321b38797f",
+      "internal/qcow2stream/nbd_test.go": "f6cfd26e3afef6cc1f812a925cea84c2fa46b64c3f42dd8072bd190f05d4a12f",
+      "internal/qcow2stream/qemu_integration_test.go": "87841341b021158407b489199e0b796f7d9e301596c5d0605ca7b44894b5508f"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "runtime_container": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "user": "1000:1000",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": []
+    },
+    "commands": {
+      "focused_fake_nbd_tests": "go test -race ./internal/qcow2stream -count=1",
+      "qemu_integration": "go test -race -c -o /out/qcow2stream.test ./internal/qcow2stream; execute /out/qcow2stream.test -test.v -test.run ^TestQEMUNBDCompressedStreamIntegration$ with MACEMU_QEMU_IMG=/qemu/qemu-img and MACEMU_QEMU_NBD=/qemu/qemu-nbd in the runtime container",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "format_check": "test -z \"$(gofmt -l internal cmd)\""
+    },
+    "initial_failure_and_correction": {
+      "failed_configuration": "64 KiB QCOW2 cluster with 67112960-byte export",
+      "error": "qemu-nbd rejected the graph because the image size is not a multiple of request alignment",
+      "source_observation": "pinned block/filter-compress.c sets request_alignment from the underlying QCOW2 cluster size",
+      "correction": "validate size alignment before connecting; integration uses 4 KiB clusters and 67112960-byte aligned export"
+    },
+    "result": {
+      "focused_fake_nbd_tests": "passed; includes cache data budget and maximum entry count rejection",
+      "qemu_integration": "passed; 16 MiB repeated-byte write/readback and a 1 KiB partial update in the final aligned cluster succeeded; qemu-img check reported compressed clusters and zero errors; image remained below 1 MiB",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "format_check": "passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-qcow2-nbd-stream-writer-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-qcow2-nbd-stream-writer-2026-12-11-01.md",
+    "qualification_boundary": "The Go writer is not wired into Rust reims-restore. Payload was synthetic; target restore length alignment, macOS compression ratio, final storage peak, interrupted-write recovery, EACS, pflash guest writes, and guest boot remain unverified. No storage shortfall reduction is claimed.",
+    "workspace_storage_after_cleanup": {
+      "available_bytes": 13000318976,
+      "restore_minimum_bytes": 21965008714,
+      "shortfall_bytes": 8964689738
+    }
   }
 }
