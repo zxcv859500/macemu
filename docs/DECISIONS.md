@@ -199,3 +199,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.1–6.5, 16; MV-001, MV-003.
 - **Verification:** race tests cover sparse fixture allocation and hashes, original/normalized aux outputs, uint64 ECID, read-only payload modes, already-normalized idempotency, ambiguous input classification, existing-ID refusal, and failure cleanup. Full pinned Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. Run logs and implementation hashes are recorded in `sources.lock.json` and `../macemu-private/evidence/mv003-image-importer-2026-12-11-01.md`.
 - **Open evidence:** apply to actual restore outputs; prove source IPSW digest linkage, compare against the pinned Rust plist writer's real output, establish use conditions, and qualify the complete tuple and guest. Synthetic output import is not M2 evidence.
+
+## D-021 · Lock native-smoke v1 source and readiness assertions
+
+- **Date:** 2026-12-11
+- **Status:** fixed source, command builder, and evaluator implemented; Swift compilation and guest execution not yet reproduced
+- **Decision:** check in one Swift source file for native-smoke v1 and lock its SHA-256, ARM64/macOS deployment target, and exact success token. The program must exclusively create, write, sync, read, verify, and remove a file in its run-owned directory before it emits that token. The evaluator requires recorded compiler/SDK and guest identity, the exact source digest and target, an ARM64 executable digest, normal zero exits, exact stdout, and empty stderr. It accepts no user-defined expressions. A local Apple Silicon script compiles and runs the same source.
+- **Reason:** meet SPEC §12.1's versioned fixed-program contract while keeping missing capabilities and failed assertions visible instead of granting readiness from an arbitrary zero exit.
+- **Affected contracts:** SPEC §§8.2, 12.1–12.2, 13; MV-005.
+- **Verification:** race tests check source immutability/digest, fixed commands, and all thirteen assertions, including signal exit, wrong target/architecture, source mismatch, nonzero status, output drift, and stderr. The full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and local-probe shell syntax check passed. Source hashes and logs are in `sources.lock.json` and `../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md`.
+- **Open evidence:** run the local script on Apple Silicon and compile/execute the profile inside an actual macOS guest; collect real compiler, SDK, guest build, binary, stdout/stderr, and file-I/O evidence. Current Linux Cloud lacks `swiftc`; no native-readiness or M3 claim is made.

@@ -23,6 +23,14 @@
 
 **Boundary:** importer inputs remain synthetic fixtures, not Apple's actual restore output or the pinned Rust writer's output. No IPSW was acquired or hashed; the importer intentionally leaves `source.digest` null because it does not prove a digest-to-output relationship. Image-use conditions, a qualified root/aux/ECID tuple, SSH bootstrap, native macOS runtime, and guest boot remain unverified. These metadata and fixture checks are not M2 evidence. MV-001's storage, TSS, bootstrap, source digest, and use-condition gates remain open.
 
+## MV-005 · Fixed native-smoke v1 profile — partial preparation
+
+[`internal/readiness/native_smoke_v1.swift`](../internal/readiness/native_smoke_v1.swift) is the checked-in fixed Swift program. It creates a run-directory file exclusively, writes and syncs bytes, reads and verifies them, removes the file, and only then prints `MACEMU_NATIVE_SMOKE_V1_OK\n`. Its source digest is locked in the profile package. [`internal/readiness/native_smoke_v1.go`](../internal/readiness/native_smoke_v1.go) returns the fixed ARM64/macOS compile and run commands and evaluates compiler/SDK metadata, guest identity, source and executable digests, normal exit status, exact output, and empty stderr. The evaluator has no user-defined assertions.
+
+[`scripts/run-native-smoke-macos.sh`](../scripts/run-native-smoke-macos.sh) is a local Apple Silicon probe for digest, compile target, Mach-O architecture, execution output, and file cleanup. Pinned Linux Go race tests, vet, Linux and Darwin/arm64 cross-builds, and shell syntax validation passed. Evidence and source hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md`.
+
+**Boundary:** this Cloud executor is Linux and has no `swiftc`; the local Apple Silicon script was not run. The Swift source has not been compiled or executed here, and no guest exists to produce readiness results. Source, command, and evaluator checks do not qualify native readiness or M3. Actual guest bootstrap and toolchain availability remain blocked on MV-004/M0.
+
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 
 **Scope:** build the pinned QEMU TCG/vmapple backend and Ambrosia firmware on Linux, then check machine initialization without host KVM or GPU devices. A build and machine initialization are distinct from guest boot.

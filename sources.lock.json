@@ -2661,5 +2661,55 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv003-image-importer-2026-12-11-01.md",
     "qualification_boundary": "No actual restore output or IPSW was imported or hashed; source digest linkage, use conditions, actual Rust plist output, tuple qualification, native execution, and guest boot remain unverified."
+  },
+  "mv005_native_smoke_profile": {
+    "run_id": "mv-005-native-smoke-profile-2026-12-11-01",
+    "work_item": "MV-005",
+    "evidence": "reproduced",
+    "scope": "fixed native-smoke v1 source, ARM64 command builder, and result evaluator; no Swift compile or guest run",
+    "profile": {
+      "id": "native-smoke",
+      "version": 1,
+      "target": "arm64-apple-macosx14.0",
+      "source_sha256": "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3",
+      "success_stdout": "MACEMU_NATIVE_SMOKE_V1_OK\\n"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/readiness/native_smoke_v1.swift": "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3",
+      "internal/readiness/native_smoke_v1.go": "9d32ae46be2518b7e6bf8e606003e2cbd5616b37a8b9436ca96a02f532d39d60",
+      "internal/readiness/native_smoke_v1_test.go": "1d49f337d15255f9320c50f575e30811c47dccc2715ac0b935fa0b7cc36cbdc1",
+      "scripts/run-native-smoke-macos.sh": "c8a67a0c55a91f7d716de14d716b3f60359706e948aa39ddffdd55ece5729182"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "local_probe_shell_syntax": "bash -n scripts/run-native-smoke-macos.sh"
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only",
+      "shell_syntax": "passed",
+      "profile_source_digest": "passed",
+      "fixed_command_and_assertion_tests": "passed; thirteen assertions",
+      "swift_compile_and_execution": "not run; Cloud executor is Linux without swiftc",
+      "apple_silicon_local_probe": "not run"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.log",
+      "../macemu-private/evidence/mv005-native-smoke-2026-12-11-02.log",
+      "../macemu-private/evidence/mv005-native-smoke-2026-12-11-03.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md",
+    "qualification_boundary": "Swift source was not compiled or executed; no Apple Silicon local run, actual macOS guest readiness, native execution, or M3 qualification."
   }
 }
