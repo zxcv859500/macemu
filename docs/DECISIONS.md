@@ -45,16 +45,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Decision:** investigate `steelbrain/reims-vgpu`'s `reims-restore` source as a possible no-Mac route for producing the target root disk, aux image, and ECID from an Apple IPSW on Linux.
 - **Reason:** the pinned Ambrosia README reports 14.6.1 (23G93) TCG support, while the restore design says it performs file I/O and HTTPS without running a VM or Apple's restore code. The 0.1.0 release utility built from its pinned archive and Cargo.lock. This confirms the tool build, not the image route's terms, use, restore, or boot.
 - **Affected contracts:** SPEC §§3.3, 6, 7, 19–20; R-001, R-002, R-005; M0/M2.
-- **Open evidence:** applicable Apple host/service authorization; functional TSS/key-service access; exact IPSW digest; resulting tuple and storage peak; headless completion of EACS/Setup Assistant and account/SSH bootstrap; actual TCG boot. The restore's documented output reaches Setup Assistant. HEAD requests to the legal PDF and IPSW return 200, but no IPSW body was downloaded. The overlay supports sparse files, but the pinned restore preflight needs `system + images + 2 GiB + 64 MiB` after the IPSW; the current free-space observation would leave only 40,432,707 bytes for `system + images`. Those target payload sizes are unmeasured.
+- **Open evidence:** applicable host/use terms for actual image use; a live TSS ticket response; exact IPSW digest; resulting tuple and storage peak; headless completion of EACS/Setup Assistant and account/SSH bootstrap; actual TCG boot. The range-backed probe opened the 14.6.1 restore OS/APFS path and measured 10,233,856,000 allocated System bytes. The current minimum preflight is 21,965,008,714 bytes; the prior clean workspace observation is short by 4,919,537,482 bytes. Five live TSS requests failed before an Apple response with `UnknownIssuer`; the Cryptex1,SystemOS and restore OS members do not use AEA. See private evidence `../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md`.
 
-## D-006 · Require an authorized Apple host/use route before image restore
+## D-006 · Gate actual image use on verified use conditions
 
 - **Date:** 2026-12-10
-- **Status:** blocking; authorization not established
-- **Decision:** do not restore or boot a macOS image until the host and service use are supported by applicable Apple permission.
-- **Reason:** Apple's official macOS Sonoma Software License Agreement is titled “For use on Apple-branded Systems.” Sections 2A, 2B(iii), and 2J contain Apple-branded hardware restrictions; Section 3 describes a permitted developer-service lease subject to specific conditions. The Cloud physical host identity is unavailable, and no lease or separate written permission has been provided. This records the source requirements without determining whether the current deployment qualifies.
+- **Status:** actual image-use/guest-execution gate unresolved; technical work proceeds
+- **Decision:** keep actual macOS image materialization and guest execution separate from emulator, QEMU, IPSW-analysis, and restore-protocol development.
+- **Reason:** Apple's official macOS Sonoma Software License Agreement is titled “For use on Apple-branded Systems.” Sections 2A, 2B(iii), and 2J address Apple-branded hardware; Section 3 describes a developer-service lease under specific conditions. Current Cloud status and inspected DMI data do not expose the physical host identity or applicable lease/authorization. This establishes neither compliance nor a violation. Per the user's direction, the unresolved host/use question does not block independent technical work.
 - **Affected contracts:** SPEC §§3.3, 6, 19–20; R-001, R-005; M0/M2.
-- **Open evidence:** the Cloud host's physical hardware identity and the applicable ownership/control, Section 3 lease, or separate written authorization; user acceptance of applicable terms; storage and functional personalization route.
+- **Open evidence:** physical host identity and any applicable ownership/control, Section 3 lease, or separate written authorization; user acceptance of applicable terms. The separate technical gates include TSS response, storage, and bootstrap.
 
 ## D-007 · Treat terminal Setup Assistant viewing as an unqualified bootstrap candidate
 
@@ -74,3 +74,22 @@ This file records consequential implementation choices. Each decision lists its 
 - **Scope:** this package implements only the QMP transport. It does not implement the host CLI, full supervisor, or guest runner. SPEC §4.2's proposed Go guest runner remains unverified; M3 must confirm that a guest executable actually runs on macOS.
 - **Affected contracts:** SPEC §§4, 8, 10, 14, 18–19; MV-006.
 - **Open evidence:** process ownership and lifetime across CLI exit, socket permissions/policy, journal/recovery, monotonic deadlines, event-driven lifecycle, supervisor/job cancellation, clean guest shutdown, forced termination, cleanup, M2 dependency, and M3 guest-runner execution. The optional QEMU-process probe verifies QMP exchange and process exit only; it does not run guest instructions.
+
+## D-009 · Evaluate a range-backed IPSW and QCOW2 EACS base
+
+- **Date:** 2026-12-11
+- **Status:** ranged IPSW source implemented; restore OS/APFS opened; storage preflight fails in current Cloud workspace
+- **Decision:** evaluate reading the pinned Apple IPSW by conditional HTTP ranges and replacing `disk.pre-eacs`'s full raw disk copy with an immutable raw base plus disposable QCOW2 root overlays. Keep pflash raw unless its own path is qualified.
+- **Reason:** the Apple CDN returned matching `If-Match`/ETag range responses at three offsets. A live Rust probe opened the 14.6.1 restore OS/APFS path without saving the IPSW or image body; the APFS System allocation is 10,233,856,000 bytes and copied images total 9,516,560,202 bytes. With fixed overhead, the preflight requires 21,965,008,714 free bytes, more than the previous clean observation by 4,919,537,482 bytes. QEMU 11.1.50 separately initialized a paused `vmapple` with raw pflash and a QCOW2 root overlay; a 4 KiB QEMU I/O probe left the raw backing unchanged.
+- **Affected contracts:** SPEC §§3, 6, 7, 9, 19–20; R-001, R-002, R-005; MV-001, MV-003, MV-004, MV-006.
+- **Evidence:** the tracked patch at `patches/reims-restore-conditional-range.patch` wires conditional ranges into the pinned restore/inspect source. It requires the pinned positive length and strong ETag, sends `If-Match` on every request, verifies returned ETag and `Content-Range`, uses a bounded 1 MiB block cache, and configures ureq to use the platform verifier without disabling TLS checks. A `--locked --release` build and read-only `inspect` identified macOS 14.6.1 (23G93); details and hashes are in `sources.lock.json` and the private run log.
+- **Open evidence:** verify actual image-use conditions independently; obtain a TSS ticket response on a directly trusted network; find enough storage; qualify EACS rollback/reset with the exact firmware/device path; measure writable growth; finish Setup Assistant/bootstrap. The actual restore and guest boot have not run; no IPSW archive or restore tuple was saved, and the paused QEMU probe did not execute guest instructions or test EACS.
+
+## D-010 · Separate license status from technical feasibility
+
+- **Date:** 2026-12-11
+- **Status:** active working rule per explicit user instruction
+- **Decision:** continue emulator implementation, QEMU and virtual-hardware work, IPSW analysis, and restore-protocol testing while the actual macOS image-use question is unresolved. Report the Cloud host/use status as unknown unless provider evidence establishes it; do not infer a license violation from missing facts.
+- **Reason:** the current Cloud environment status reports provider and network readiness but no physical hardware identity or Apple lease/authorization. This is not enough to establish compliance or noncompliance. Actual image materialization and guest execution remain separately unverified; their status does not suspend independent technical work.
+- **Affected contracts:** SPEC §§3, 5–7, 19–20; MV-001 through MV-006.
+- **Evidence:** live range-backed APFS opening, pinned TSS failure, license-source inspection, and current Cloud status are recorded in `../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md`.

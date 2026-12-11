@@ -1,0 +1,954 @@
+--- a/crates/reims-restore/Cargo.toml
++++ b/crates/reims-restore/Cargo.toml
+@@ -57,7 +57,7 @@
+ serde_json = "1.0.154"
+ sha2 = "0.11.1"
+ # HTTPS to Apple's TSS, key service and CDN, with rustls.
+-ureq = "3.5.1"
++ureq = { version = "3.5.1", features = ["platform-verifier"] }
+ uuid = { version = "1.29.2", features = ["v4"] }
+ # The IPSW is a zip (ipsw.rs).
+ zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2"] }
+--- a/crates/reims-restore/Cargo.lock
++++ b/crates/reims-restore/Cargo.lock
+@@ -310,6 +310,16 @@
+ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
+ 
+ [[package]]
++name = "combine"
++version = "4.6.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
++dependencies = [
++ "bytes",
++ "memchr",
++]
++
++[[package]]
+ name = "const-oid"
+ version = "0.10.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -323,6 +333,22 @@
+ dependencies = [
+  "rustversion",
+ ]
++
++[[package]]
++name = "core-foundation"
++version = "0.10.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
++dependencies = [
++ "core-foundation-sys",
++ "libc",
++]
++
++[[package]]
++name = "core-foundation-sys"
++version = "0.8.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+ 
+ [[package]]
+ name = "cpubits"
+@@ -878,6 +904,55 @@
+ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+ 
+ [[package]]
++name = "jni"
++version = "0.22.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
++dependencies = [
++ "cfg-if",
++ "combine",
++ "jni-macros",
++ "jni-sys",
++ "log",
++ "simd_cesu8",
++ "thiserror",
++ "walkdir",
++ "windows-link",
++]
++
++[[package]]
++name = "jni-macros"
++version = "0.22.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "rustc_version",
++ "simd_cesu8",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "jni-sys"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
++dependencies = [
++ "jni-sys-macros",
++]
++
++[[package]]
++name = "jni-sys-macros"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
++dependencies = [
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
+ name = "js-sys"
+ version = "0.3.107"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -991,6 +1066,12 @@
+ version = "1.70.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
++
++[[package]]
++name = "openssl-probe"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+ 
+ [[package]]
+ name = "p256"
+@@ -1226,6 +1307,15 @@
+ ]
+ 
+ [[package]]
++name = "rustc_version"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
++dependencies = [
++ "semver",
++]
++
++[[package]]
+ name = "rustix"
+ version = "1.1.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1254,6 +1344,18 @@
+ ]
+ 
+ [[package]]
++name = "rustls-native-certs"
++version = "0.8.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4a073f5dc7469f984c52ad2752b63b0807745133b6de880b7b64c1ac4c48aec4"
++dependencies = [
++ "openssl-probe",
++ "rustls-pki-types",
++ "schannel",
++ "security-framework",
++]
++
++[[package]]
+ name = "rustls-pki-types"
+ version = "1.16.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1261,6 +1363,33 @@
+ dependencies = [
+  "zeroize",
+ ]
++
++[[package]]
++name = "rustls-platform-verifier"
++version = "0.7.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1167586491e2b18b8bfbb293e8180ec17c201c4f076d7cb3070ca964e7598f98"
++dependencies = [
++ "core-foundation",
++ "core-foundation-sys",
++ "jni",
++ "log",
++ "once_cell",
++ "rustls",
++ "rustls-native-certs",
++ "rustls-platform-verifier-android",
++ "rustls-webpki",
++ "security-framework",
++ "security-framework-sys",
++ "webpki-root-certs",
++ "windows-sys 0.52.0",
++]
++
++[[package]]
++name = "rustls-platform-verifier-android"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
+ 
+ [[package]]
+ name = "rustls-webpki"
+@@ -1278,6 +1407,21 @@
+ version = "1.0.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
++
++[[package]]
++name = "same-file"
++version = "1.0.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
++dependencies = [
++ "winapi-util",
++]
++
++[[package]]
++name = "schannel"
++version = "0.1.31"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+ 
+ [[package]]
+ name = "sec1"
+@@ -1294,6 +1438,35 @@
+ ]
+ 
+ [[package]]
++name = "security-framework"
++version = "3.7.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
++dependencies = [
++ "bitflags",
++ "core-foundation",
++ "core-foundation-sys",
++ "libc",
++ "security-framework-sys",
++]
++
++[[package]]
++name = "security-framework-sys"
++version = "2.17.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
++dependencies = [
++ "core-foundation-sys",
++ "libc",
++]
++
++[[package]]
++name = "semver"
++version = "1.0.28"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
++
++[[package]]
+ name = "serde"
+ version = "1.0.229"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1399,6 +1572,21 @@
+ version = "0.3.10"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
++
++[[package]]
++name = "simd_cesu8"
++version = "1.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
++dependencies = [
++ "simdutf8",
++]
++
++[[package]]
++name = "simdutf8"
++version = "0.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+ 
+ [[package]]
+ name = "slab"
+@@ -1556,6 +1744,7 @@
+  "percent-encoding",
+  "rustls",
+  "rustls-pki-types",
++ "rustls-platform-verifier",
+  "ureq-proto",
+  "utf8-zero",
+  "webpki-roots",
+@@ -1601,6 +1790,16 @@
+ version = "0.9.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
++
++[[package]]
++name = "walkdir"
++version = "2.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
++dependencies = [
++ "same-file",
++ "winapi-util",
++]
+ 
+ [[package]]
+ name = "wasi"
+@@ -1653,12 +1852,30 @@
+ ]
+ 
+ [[package]]
++name = "webpki-root-certs"
++version = "1.0.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
++dependencies = [
++ "rustls-pki-types",
++]
++
++[[package]]
+ name = "webpki-roots"
+ version = "1.0.12"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+ dependencies = [
+  "rustls-pki-types",
++]
++
++[[package]]
++name = "winapi-util"
++version = "0.1.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
++dependencies = [
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+--- a/crates/reims-restore/src/aea.rs
++++ b/crates/reims-restore/src/aea.rs
+@@ -372,6 +372,80 @@
+ mod tests {
+     use super::*;
+     use p256::pkcs8::EncodePrivateKey as _;
++
++    /// Live: exercise the restore's OS/APFS/key-service opening path, then inspect the
++    /// Cryptex1,SystemOS prefix by pinned ranges. Never writes the IPSW.
++    #[test]
++    #[ignore = "reads Apple's IPSW by pinned ranges: REIMS_RESTORE_LIVE_URL, REIMS_RESTORE_LIVE_LENGTH and REIMS_RESTORE_LIVE_ETAG must identify it"]
++    fn live_restore_image_inputs() {
++        let url = std::env::var("REIMS_RESTORE_LIVE_URL").expect("REIMS_RESTORE_LIVE_URL");
++        let len = std::env::var("REIMS_RESTORE_LIVE_LENGTH")
++            .expect("REIMS_RESTORE_LIVE_LENGTH")
++            .parse::<u64>()
++            .expect("REIMS_RESTORE_LIVE_LENGTH is a positive integer");
++        let etag = std::env::var("REIMS_RESTORE_LIVE_ETAG").expect("REIMS_RESTORE_LIVE_ETAG");
++        let src: std::sync::Arc<dyn crate::source::ReadAt> =
++            std::sync::Arc::new(crate::http::HttpRange::open_pinned(&url, len, &etag).unwrap());
++        let ipsw = crate::ipsw::Ipsw::from_source(src, std::path::Path::new(&url)).unwrap();
++        let manifest =
++            crate::manifest::BuildManifest::parse(&ipsw.read("BuildManifest.plist").unwrap())
++                .unwrap();
++        assert_eq!(manifest.product_version().unwrap(), "14.6.1");
++        assert_eq!(manifest.build_version().unwrap(), "23G93");
++        let install = manifest
++            .vma2_identity(crate::manifest::VARIANT_INSTALL)
++            .unwrap();
++        let os_name = install.component("OS").unwrap().path().unwrap();
++        let os_range = ipsw
++            .range(os_name)
++            .unwrap()
++            .expect("restore OS is range-readable");
++        let mut os_prefix = [0; 4];
++        os_range.read_exact_at(0, &mut os_prefix).unwrap();
++        println!(
++            "restore OS {os_name}: AEA={}, prefix {:02x?}",
++            is_aea(&os_prefix),
++            os_prefix
++        );
++        let container =
++            crate::image::open_container(&ipsw, os_name, &AppleKeyService::default()).unwrap();
++        let system = container.system_volume().unwrap();
++        let system_bytes = system.sb.alloc_count * u64::from(container.block_size());
++        println!(
++            "{} {}: opened restore OS {os_name}; APFS system allocation {system_bytes} bytes",
++            manifest.product_version().unwrap(),
++            manifest.build_version().unwrap()
++        );
++
++        let name = install
++            .component("Cryptex1,SystemOS")
++            .unwrap()
++            .path()
++            .unwrap();
++        let member_info = ipsw.member(name).unwrap();
++        // 14.6.1 stores SystemOS deflated in the IPSW ZIP. Read only its leading bytes. The
++        // range source fetches pinned blocks and does not save the member or whole IPSW.
++        use std::io::Read as _;
++        let mut member = ipsw.reader(name).unwrap();
++        let mut prefix = [0; 12];
++        member.read_exact(&mut prefix).unwrap();
++        assert!(
++            !is_aea(&prefix),
++            "{} ({} bytes, {:?}) unexpectedly begins with AEA1: {:02x?}",
++            name,
++            member_info.size,
++            member_info.method,
++            prefix
++        );
++        println!(
++            "{} {}: {name} is {} bytes, {:?}, prefix {:02x?}; no AEA key request is needed",
++            manifest.product_version().unwrap(),
++            manifest.build_version().unwrap(),
++            member_info.size,
++            member_info.method,
++            prefix
++        );
++    }
+ 
+     #[test]
+     fn the_key_service_is_sent_only_the_pinned_headers() {
+--- a/crates/reims-restore/src/http.rs
++++ b/crates/reims-restore/src/http.rs
+@@ -33,6 +33,7 @@
+     client: Client,
+     url: String,
+     len: u64,
++    etag: Option<String>,
+     cache: Mutex<Cache>,
+ }
+ 
+@@ -81,7 +82,11 @@
+ 
+     fn with(allow: fn(&str) -> Result<()>, https_only: bool) -> Client {
+         let minute = Some(Duration::from_secs(60));
++        let tls = ureq::tls::TlsConfig::builder()
++            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
++            .build();
+         let agent = ureq::Agent::config_builder()
++            .tls_config(tls)
+             .user_agent(crate::USER_AGENT)
+             .https_only(https_only)
+             .max_redirects(0)
+@@ -102,12 +107,25 @@
+         url: &str,
+         range: Option<&str>,
+     ) -> Result<(String, ureq::http::Response<ureq::Body>)> {
++        self.get_if_match(url, range, None)
++    }
++
++    /// GETs a resource with `If-Match`, preserving the validator across redirects.
++    fn get_if_match(
++        &self,
++        url: &str,
++        range: Option<&str>,
++        etag: Option<&str>,
++    ) -> Result<(String, ureq::http::Response<ureq::Body>)> {
+         let mut url = url.to_owned();
+         for _ in 0..=REDIRECTS {
+             (self.allow)(&url)?;
+             let mut req = self.agent.get(&url);
+             if let Some(r) = range {
+                 req = req.header("Range", r);
++            }
++            if let Some(tag) = etag {
++                req = req.header("If-Match", tag);
+             }
+             let resp = req.call().with_context(|| format!("GET {url}"))?;
+             if !resp.status().is_redirection() {
+@@ -153,15 +171,53 @@
+         Self::open_with(url, Client::apple())
+     }
+ 
++    /// Opens a pinned Apple IPSW source. Every range request uses `If-Match` and must return the
++    /// same strong ETag and length. The ETag is an opaque object validator, not a content digest.
++    pub fn open_pinned(url: &str, expected_len: u64, etag: &str) -> Result<Self> {
++        check_strong_etag(etag)?;
++        ensure!(
++            expected_len > 0,
++            "the pinned IPSW length must be greater than zero"
++        );
++        Self::open_pinned_with(url, Client::apple(), expected_len, etag.to_owned())
++    }
++
+     fn open_with(url: &str, client: Client) -> Result<Self> {
++        Self::open_with_pin(url, client, None, None)
++    }
++
++    fn open_pinned_with(
++        url: &str,
++        client: Client,
++        expected_len: u64,
++        etag: String,
++    ) -> Result<Self> {
++        Self::open_with_pin(url, client, Some(expected_len), Some(etag))
++    }
++
++    fn open_with_pin(
++        url: &str,
++        client: Client,
++        expected_len: Option<u64>,
++        etag: Option<String>,
++    ) -> Result<Self> {
+         (client.allow)(url)?;
+         let mut s = Self {
+             client,
+             url: url.to_owned(),
+             len: 0,
++            etag,
+             cache: Mutex::default(),
+         };
+         let (_, total) = s.get(0, 0).with_context(|| format!("reach {url}"))?;
++        if let Some(expected) = expected_len {
++            ensure!(
++                total == expected,
++                "Apple's CDN reports {} bytes for {}, expected {expected}",
++                total,
++                url
++            );
++        }
+         s.len = total;
+         Ok(s)
+     }
+@@ -173,7 +229,11 @@
+             if attempt > 0 {
+                 std::thread::sleep(Duration::from_secs(1 << attempt));
+             }
+-            let mut r = match self.client.get(&self.url, Some(&format!("bytes={a}-{b}"))) {
++            let mut r = match self.client.get_if_match(
++                &self.url,
++                Some(&format!("bytes={a}-{b}")),
++                self.etag.as_deref(),
++            ) {
+                 Ok((_, r)) if (400..500).contains(&r.status().as_u16()) => {
+                     bail!("Apple's CDN refused {} ({})", self.url, r.status())
+                 }
+@@ -192,6 +252,14 @@
+                 "Apple's CDN answered {} to a ranged request",
+                 r.status()
+             );
++            if let Some(expected) = &self.etag {
++                let actual = r.headers().get("etag").and_then(|v| v.to_str().ok());
++                ensure!(
++                    actual == Some(expected.as_str()),
++                    "Apple's CDN returned a different ETag for {}",
++                    self.url
++                );
++            }
+             let cr = r
+                 .headers()
+                 .get("content-range")
+@@ -206,6 +274,11 @@
+                 cr.0,
+                 cr.1
+             );
++            ensure!(
++                self.len == 0 || cr.2 == self.len,
++                "Apple's CDN reports a different total length for {}",
++                self.url
++            );
+             // ureq's limit refuses a read once it is reached, so a body of exactly the limit
+             // fails (measured, ureq 3.5.1): one byte more, and the length is checked below.
+             match r.body_mut().with_config().limit(b - a + 2).read_to_vec() {
+@@ -252,6 +325,20 @@
+         c.blocks.insert(index, (tick, data.clone()));
+         Ok(data)
+     }
++}
++
++fn check_strong_etag(etag: &str) -> Result<()> {
++    let bytes = etag.as_bytes();
++    ensure!(
++        bytes.len() >= 2
++            && bytes.first() == Some(&b'"')
++            && bytes.last() == Some(&b'"')
++            && bytes[1..bytes.len() - 1]
++                .iter()
++                .all(|b| *b == 0x21 || (0x23..=0x7e).contains(b)),
++        "the IPSW ETag must be a quoted strong validator"
++    );
++    Ok(())
+ }
+ 
+ impl ReadAt for HttpRange {
+@@ -360,6 +447,106 @@
+     }
+ 
+     #[test]
++    fn pinned_ranges_send_if_match_and_keep_it_across_redirects() {
++        use crate::test_server::Server;
++
++        const ETAG: &str = "\"stable-object\"";
++        let s = Server::start(|path, req| {
++            if req.header("if-match") != Some(ETAG) {
++                return (412, vec![], vec![]);
++            }
++            match path {
++                "/start" => (302, vec![("Location".into(), "/ranged".into())], vec![]),
++                "/ranged" => {
++                    let range = req.header("range").unwrap();
++                    let (a, b) = range
++                        .strip_prefix("bytes=")
++                        .unwrap()
++                        .split_once('-')
++                        .unwrap();
++                    let (a, b) = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap());
++                    let data = b"abcd";
++                    (
++                        206,
++                        vec![
++                            ("Content-Range".into(), format!("bytes {a}-{b}/4")),
++                            ("ETag".into(), ETAG.into()),
++                        ],
++                        data[a..=b].to_vec(),
++                    )
++                }
++                _ => (404, vec![], vec![]),
++            }
++        });
++
++        let source =
++            HttpRange::open_pinned_with(&s.url("/start"), Client::local(), 4, ETAG.into()).unwrap();
++        let mut bytes = [0; 2];
++        assert_eq!(source.read_at(1, &mut bytes).unwrap(), 2);
++        assert_eq!(&bytes, b"bc");
++        let requests = s.requests();
++        assert_eq!(
++            requests.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
++            ["/start", "/ranged", "/start", "/ranged"]
++        );
++        assert!(requests.iter().all(|r| r.header("if-match") == Some(ETAG)));
++        assert_eq!(
++            requests
++                .iter()
++                .map(|r| r.header("range").unwrap())
++                .collect::<Vec<_>>(),
++            ["bytes=0-0", "bytes=0-0", "bytes=0-3", "bytes=0-3"]
++        );
++    }
++
++    #[test]
++    fn pinned_source_rejects_an_etag_or_length_mismatch() {
++        use crate::test_server::Server;
++
++        let s = Server::start(|path, _| {
++            let etag = if path == "/wrong-etag" {
++                "\"changed-object\""
++            } else {
++                "\"stable-object\""
++            };
++            let total = if path == "/wrong-length" { 5 } else { 4 };
++            (
++                206,
++                vec![
++                    ("Content-Range".into(), format!("bytes 0-0/{total}")),
++                    ("ETag".into(), etag.into()),
++                ],
++                vec![b'x'],
++            )
++        });
++
++        for (path, expected_error) in [
++            ("/wrong-etag", "Apple's CDN returned a different ETag"),
++            ("/wrong-length", "expected 4"),
++        ] {
++            let result = HttpRange::open_pinned_with(
++                &s.url(path),
++                Client::local(),
++                4,
++                "\"stable-object\"".into(),
++            );
++            let error = match result {
++                Ok(_) => panic!("{path} unexpectedly matched the source pin"),
++                Err(error) => format!("{error:#}"),
++            };
++            assert!(error.contains(expected_error), "{error}");
++        }
++    }
++
++    #[test]
++    fn pinned_source_requires_a_strong_quoted_etag() {
++        for tag in ["", "tag", "W/\"weak\"", "\"bad\nvalue\""] {
++            assert!(check_strong_etag(tag).is_err(), "accepted {tag:?}");
++        }
++        assert!(check_strong_etag("\"opaque-multipart-tag-123\"").is_ok());
++    }
++
++    #[test]
+     fn a_redirect_keeps_the_scheme_and_host() {
+         assert_eq!(
+             redirect_target("https://mesu.apple.com/a/b.xml", "/c.xml").unwrap(),
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -3,11 +3,12 @@
+ use std::fs::File;
+ use std::io::Write as _;
+ use std::path::PathBuf;
+-
+-use anyhow::{Context, Result};
++use std::sync::Arc;
++
++use anyhow::{Context, Result, bail};
+ use clap::{Parser, Subcommand};
+ use reims_restore::aea::AppleKeyService;
+-use reims_restore::http::Client;
++use reims_restore::http::{Client, HttpRange};
+ use reims_restore::image;
+ use reims_restore::ipsw::Ipsw;
+ use reims_restore::manifest::{self, BuildManifest};
+@@ -29,8 +30,14 @@
+ enum Command {
+     /// Show an IPSW's build, its virtual Mac identities and how its images are stored.
+     Inspect {
+-        /// The IPSW.
++        /// The IPSW path, or an Apple CDN URL when both range pin flags are given.
+         ipsw: PathBuf,
++        /// Expected IPSW byte length for a ranged source; required with --ipsw-etag.
++        #[arg(long, value_name = "BYTES")]
++        ipsw_length: Option<u64>,
++        /// Expected strong ETag for a ranged source; required with --ipsw-length.
++        #[arg(long, value_name = "ETAG")]
++        ipsw_etag: Option<String>,
+     },
+     /// Write one of an IPSW's images out as a raw, sparse file: decrypted, unpacked, and with
+     /// `--apfs` only its APFS container.
+@@ -49,7 +56,7 @@
+     /// machine-identifier.bin and config.cpio, Ambrosia's bundle of the patches that swap the
+     /// guest's LocalPolicy anchors for the project's, for QEMU's vmapple machine on Ambrosia.
+     Restore {
+-        /// The IPSW: a UniversalMac IPSW of macOS 14 or later.
++        /// The IPSW path, or an Apple CDN URL when both range pin flags are given.
+         ipsw: PathBuf,
+         /// The VM's directory, made if missing; it must not hold a restore's files.
+         dir: PathBuf,
+@@ -59,6 +66,12 @@
+         /// The VM's ECID, in hex; random by default.
+         #[arg(long, value_parser = parse_hex)]
+         ecid: Option<u64>,
++        /// Expected IPSW byte length; when set, read the URL in bounded ranges without saving it.
++        #[arg(long, value_name = "BYTES")]
++        ipsw_length: Option<u64>,
++        /// Expected strong ETag; sent with If-Match on every ranged request.
++        #[arg(long, value_name = "ETAG")]
++        ipsw_etag: Option<String>,
+     },
+     /// After a VM's first boot: macOS makes its Data volume at that boot and resets the VM, which
+     /// then doesn't start; this makes it bootable again, for Setup Assistant, or, where that boot
+@@ -88,7 +101,11 @@
+ 
+ fn main() -> Result<()> {
+     match Cli::parse().command {
+-        Command::Inspect { ipsw } => inspect(&ipsw),
++        Command::Inspect {
++            ipsw,
++            ipsw_length,
++            ipsw_etag,
++        } => inspect(&ipsw, range_pin(ipsw_length, ipsw_etag)?),
+         Command::Extract {
+             ipsw,
+             component,
+@@ -100,7 +117,15 @@
+             dir,
+             disk_gib,
+             ecid,
+-        } => restore(ipsw, dir, disk_gib, ecid),
++            ipsw_length,
++            ipsw_etag,
++        } => restore(
++            ipsw,
++            dir,
++            disk_gib,
++            ecid,
++            range_pin(ipsw_length, ipsw_etag)?,
++        ),
+         Command::FinishEacs { dir } => {
+             reims_restore::pipeline::finish_eacs(&dir)?;
+             println!(
+@@ -118,7 +143,21 @@
+     u64::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
+ }
+ 
+-fn restore(ipsw: PathBuf, dir: PathBuf, disk_gib: u64, ecid: Option<u64>) -> Result<()> {
++fn range_pin(length: Option<u64>, etag: Option<String>) -> Result<Option<(u64, String)>> {
++    match (length, etag) {
++        (Some(length), Some(etag)) => Ok(Some((length, etag))),
++        (None, None) => Ok(None),
++        _ => bail!("--ipsw-length and --ipsw-etag must be supplied together"),
++    }
++}
++
++fn restore(
++    ipsw: PathBuf,
++    dir: PathBuf,
++    disk_gib: u64,
++    ecid: Option<u64>,
++    range_pin: Option<(u64, String)>,
++) -> Result<()> {
+     use reims_restore::pipeline::{self, Event};
+ 
+     let disk_size = disk_gib
+@@ -133,21 +172,24 @@
+     };
+     on_interrupt_cancel();
+     let mut last = (String::new(), u64::MAX);
+-    let done = pipeline::run(
+-        &job,
+-        &mut |e| match e {
+-            Event::Step(s) => eprintln!("{s}"),
+-            Event::Note(s) => eprintln!("  {s}"),
+-            Event::Progress { what, done, total } => {
+-                let pct = (done * 100).checked_div(total).unwrap_or(0);
+-                if last.0 != what || last.1 / 10 != pct / 10 {
+-                    eprintln!("  {what}: {pct}%");
+-                    last = (what, pct);
+-                }
++    let mut event = |e| match e {
++        Event::Step(s) => eprintln!("{s}"),
++        Event::Note(s) => eprintln!("  {s}"),
++        Event::Progress { what, done, total } => {
++            let pct = (done * 100).checked_div(total).unwrap_or(0);
++            if last.0 != what || last.1 / 10 != pct / 10 {
++                eprintln!("  {what}: {pct}%");
++                last = (what, pct);
+             }
+-        },
+-        &CANCEL,
+-    )?;
++        }
++    };
++    let done = match range_pin {
++        Some((length, etag)) => {
++            let url = job.ipsw.to_string_lossy().into_owned();
++            pipeline::run_from_apple_ranges(&job, &url, length, &etag, &mut event, &CANCEL)?
++        }
++        None => pipeline::run(&job, &mut event, &CANCEL)?,
++    };
+     println!(
+         "Restored macOS {} ({}) into {}, ECID {:#x}",
+         done.version,
+@@ -291,8 +333,15 @@
+     }
+ }
+ 
+-fn inspect(path: &std::path::Path) -> Result<()> {
+-    let ipsw = Ipsw::open(path)?;
++fn inspect(path: &std::path::Path, range_pin: Option<(u64, String)>) -> Result<()> {
++    let ipsw = match range_pin {
++        Some((length, etag)) => {
++            let url = path.to_string_lossy();
++            let src: Arc<dyn ReadAt> = Arc::new(HttpRange::open_pinned(&url, length, &etag)?);
++            Ipsw::from_source(src, path)?
++        }
++        None => Ipsw::open(path)?,
++    };
+     let bm = BuildManifest::parse(&ipsw.read("BuildManifest.plist")?)?;
+     println!("macOS {} ({})", bm.product_version()?, bm.build_version()?);
+     for variant in [manifest::VARIANT_INSTALL, manifest::VARIANT_ERASE] {
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -18,8 +18,10 @@
+ use crate::aea::AppleKeyService;
+ use crate::aux::{self, Nvram};
+ use crate::gpt::Table;
++use crate::http::HttpRange;
+ use crate::ipsw::Ipsw;
+ use crate::manifest::{BuildManifest, VARIANT_ERASE, VARIANT_INSTALL};
++use crate::source::{FileRange, ReadAt};
+ use crate::tss::{self, ApNonces, ApTicket, TssClient};
+ use crate::{anchors, containers, image, img4, kernelcache, plan, policy, policy_nonce};
+ 
+@@ -116,9 +118,41 @@
+     let step = |events: &mut dyn FnMut(Event), s: &str| events(Event::Step(s.to_owned()));
+ 
+     step(events, "Reading the IPSW");
+-    let ipsw = Ipsw::open(&r.ipsw)?;
++    let file = File::open(&r.ipsw).with_context(|| format!("open {}", r.ipsw.display()))?;
++    let src: Arc<dyn ReadAt> =
++        Arc::new(FileRange::whole(file).with_context(|| format!("size {}", r.ipsw.display()))?);
++    run_with_source(r, src, &r.ipsw, events, cancel)
++}
++
++/// Runs a restore from an Apple IPSW read in bounded HTTP ranges. `expected_len` and `etag` must
++/// come from the pinned source record; the ETag is not a content digest.
++pub fn run_from_apple_ranges(
++    r: &Restore,
++    url: &str,
++    expected_len: u64,
++    etag: &str,
++    events: &mut dyn FnMut(Event),
++    cancel: &AtomicBool,
++) -> Result<Restored> {
++    let step = |events: &mut dyn FnMut(Event), s: &str| events(Event::Step(s.to_owned()));
++
++    step(events, "Reading the IPSW");
++    let src: Arc<dyn ReadAt> = Arc::new(HttpRange::open_pinned(url, expected_len, etag)?);
++    run_with_source(r, src, Path::new(url), events, cancel)
++}
++
++fn run_with_source(
++    r: &Restore,
++    src: Arc<dyn ReadAt>,
++    source_name: &Path,
++    events: &mut dyn FnMut(Event),
++    cancel: &AtomicBool,
++) -> Result<Restored> {
++    let step = |events: &mut dyn FnMut(Event), s: &str| events(Event::Step(s.to_owned()));
++
++    let ipsw = Ipsw::from_source(src, source_name)?;
+     let bm = BuildManifest::parse(&ipsw.read("BuildManifest.plist")?)
+-        .with_context(|| format!("read {}'s BuildManifest.plist", r.ipsw.display()))?;
++        .with_context(|| format!("read {}'s BuildManifest.plist", source_name.display()))?;
+     let version = bm.product_version()?.to_owned();
+     let build = bm.build_version()?.to_owned();
+     let (install, erase) = match (
+@@ -129,7 +163,7 @@
+         _ => bail!(
+             "{} (macOS {version}, {build}) has no virtual Mac build identity: a restore needs a \
+              UniversalMac IPSW of macOS 14 or later",
+-            r.ipsw.display()
++            source_name.display()
+         ),
+     };
+     events(Event::Note(format!("macOS {version} ({build})")));
+--- a/crates/reims-restore/src/tss.rs
++++ b/crates/reims-restore/src/tss.rs
+@@ -1695,19 +1695,34 @@
+     /// same MANP keys, the same objects with the same properties, and the same values but for
+     /// those bound to the ECID, the nonces, the time and the restore OS's arguments.
+     #[test]
+-    #[ignore = "asks Apple's TSS: REIMS_RESTORE_LIVE_MANIFEST=<BuildManifest.plist> or REIMS_RESTORE_LIVE_IPSW=<ipsw>, \
++    #[ignore = "asks Apple's TSS: REIMS_RESTORE_LIVE_MANIFEST=<BuildManifest.plist>, \
++                REIMS_RESTORE_LIVE_IPSW=<ipsw>, or the pinned REIMS_RESTORE_LIVE_URL, \
++                REIMS_RESTORE_LIVE_LENGTH and REIMS_RESTORE_LIVE_ETAG; \
+                 [REIMS_RESTORE_LIVE_OUT=<dir>] [REIMS_RESTORE_LIVE_REF=<dir>]"]
+     fn live_tickets() {
+-        let manifest = match std::env::var("REIMS_RESTORE_LIVE_MANIFEST") {
+-            Ok(path) => std::fs::read(path).unwrap(),
+-            Err(_) => crate::ipsw::Ipsw::open(
++        let manifest = if let Ok(path) = std::env::var("REIMS_RESTORE_LIVE_MANIFEST") {
++            std::fs::read(path).unwrap()
++        } else if let Ok(url) = std::env::var("REIMS_RESTORE_LIVE_URL") {
++            let len = std::env::var("REIMS_RESTORE_LIVE_LENGTH")
++                .expect("REIMS_RESTORE_LIVE_LENGTH")
++                .parse::<u64>()
++                .expect("REIMS_RESTORE_LIVE_LENGTH is a positive integer");
++            let etag = std::env::var("REIMS_RESTORE_LIVE_ETAG").expect("REIMS_RESTORE_LIVE_ETAG");
++            let src: std::sync::Arc<dyn crate::source::ReadAt> =
++                std::sync::Arc::new(crate::http::HttpRange::open_pinned(&url, len, &etag).unwrap());
++            crate::ipsw::Ipsw::from_source(src, std::path::Path::new(&url))
++                .unwrap()
++                .read("BuildManifest.plist")
++                .unwrap()
++        } else {
++            crate::ipsw::Ipsw::open(
+                 std::env::var("REIMS_RESTORE_LIVE_IPSW")
+                     .expect("REIMS_RESTORE_LIVE_IPSW")
+                     .as_ref(),
+             )
+             .unwrap()
+             .read("BuildManifest.plist")
+-            .unwrap(),
++            .unwrap()
+         };
+         let bm = BuildManifest::parse(&manifest).unwrap();
+         let install = bm.vma2_identity(VARIANT_INSTALL).unwrap();

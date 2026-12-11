@@ -1228,7 +1228,20 @@
           "selected_backend_fit": "not_available_in_current_build",
           "reason": "M1 QEMU was configured with --disable-reims-vgpu; the vmapple probe used graphics=off and QMP showed no display controller.",
           "cpu_only_display_path_qualified": false,
-          "guest_setup_reproduced": false
+          "guest_setup_reproduced": false,
+          "interactive_only": true,
+          "documented_host_requirements": [
+            "KVM (/dev/kvm)",
+            "Vulkan driver",
+            "accessible /dev/udmabuf for guest memory"
+          ],
+          "selected_environment_status": {
+            "kvm_available": false,
+            "cpu_vulkan_candidate_available": true,
+            "udmabuf_available": false,
+            "display_device_in_selected_m1_build": false
+          },
+          "unattended_setup_or_account_provisioning_found": false
         }
       },
       "storage_estimate": {
@@ -1338,7 +1351,14 @@
         "/dev/udmabuf": false
       }
     },
-    "private_log": "../macemu-private/evidence/m0-environment-and-bootstrap-inspection-2026-12-10-03.log"
+    "private_log": "../macemu-private/evidence/m0-environment-and-bootstrap-inspection-2026-12-10-03.log",
+    "follow_up_status": {
+      "provider": "cloud",
+      "connectivity": "connected",
+      "network_policy": "unrestricted_enforced",
+      "physical_host_identity_exposed": false,
+      "license_conclusion": "undetermined"
+    }
   },
   "cpu_vulkan_probe": {
     "run_id": "m0-lavapipe-probe-2026-12-10-01",
@@ -1614,5 +1634,204 @@
     },
     "qualification_boundary": "The probe reproduces sparse-file behavior only. It does not reproduce the actual IPSW body or digest, target system/image allocation, TSS/key-service flow, restore, bootstrap, or macOS boot. No IPSW content was downloaded; no M0 gate is accepted.",
     "private_log": "../macemu-private/evidence/m0-sparse-filesystem-probe-2026-12-10-01.log"
-  }
+  },
+  "m0_storage_alternatives": {
+    "run_id": "m0-storage-alternatives-2026-12-10-01",
+    "evidence": "reproduced",
+    "private_log": "../macemu-private/evidence/m0-storage-alternatives-2026-12-10-01.md",
+    "ipsw_range_metadata_probe": {
+      "source": "the pinned macOS 14.6.1 (23G93) Apple CDN URL in image_supply_candidates",
+      "content_length_bytes": 14790601661,
+      "etag": "matches the pinned opaque ETag on each conditional response; not a content digest",
+      "single_byte_probe_offsets": [
+        0,
+        1048576,
+        14790601660
+      ],
+      "single_byte_probe_status": 206,
+      "single_byte_response_bytes_total": 3,
+      "metadata_reader": "temporary host-side Python ZIP range reader",
+      "range_block_bytes": 1048576,
+      "cache_block_limit": 16,
+      "metadata_response_bytes": 2534333,
+      "metadata_range_requests": 3,
+      "identified_version": "14.6.1",
+      "identified_build": "23G93",
+      "full_ipsw_downloaded": false,
+      "image_bodies_fetched": false
+    },
+    "restore_copied_images": [
+      {
+        "name": "022-17071-094.dmg",
+        "copies": 2,
+        "uncompressed_bytes_each": 2149423013
+      },
+      {
+        "name": "090-91768-091.dmg",
+        "copies": 1,
+        "uncompressed_bytes_each": 5194645504
+      },
+      {
+        "name": "090-91823-094.dmg",
+        "copies": 1,
+        "uncompressed_bytes_each": 23068672
+      }
+    ],
+    "copied_images_total_uncompressed_bytes": 9516560202,
+    "latest_free_bytes_at_calculation": 17045471232,
+    "restore_fixed_overhead_bytes": 2214592512,
+    "remaining_for_unknown_system_bytes": 5314318518,
+    "system_allocated_bytes": 10233856000,
+    "rust_http_client": {
+      "status": "range_metadata_inspect_reproduced",
+      "tls_verifier": "ureq 3.5.1 platform verifier using the system trust store; certificate verification remains enabled",
+      "result": "Read-only inspect identified macOS 14.6.1 (23G93) from conditional HTTP range requests",
+      "full_ipsw_saved": false,
+      "restore_attempted": false
+    },
+    "qemu_qcow2_overlay_probe": {
+      "qemu_version": "11.1.50",
+      "paused_vmapple_qmp_status": "prelaunch",
+      "root_overlay_over_raw_base_initialized": true,
+      "raw_base_unchanged": true,
+      "separate_4k_overlay_read_write_probe_passed": true,
+      "guest_instructions_executed": false,
+      "eacs_tested": false,
+      "pflash_overlay_qualified": false
+    },
+    "restore_attempted": false,
+    "m0_accepted": false,
+    "range_reader_implementation": {
+      "source_repository": "https://github.com/steelbrain/reims-vgpu",
+      "source_commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "source_archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch": "patches/reims-restore-conditional-range.patch",
+      "patch_sha256": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "patched_cargo_lock_sha256": "26141b258806d33d2be72a7a175eefa9f4c038a11d6effbe77d43029b3b387f2",
+      "build": {
+        "status": "reproduced",
+        "toolchain": "Rust 1.99.1",
+        "command": "cargo fmt --manifest-path crates/reims-restore/Cargo.toml; cargo build --manifest-path crates/reims-restore/Cargo.toml --locked --release",
+        "binary_sha256": "fe8970f0f418b2c735f46880caf0132c0a3b7ef75aa21c4647b101ef88a1a23a",
+        "output": "/private/build/reims-restore/release/reims-restore"
+      },
+      "http_range": {
+        "required_source_pin": [
+          "content length",
+          "strong ETag"
+        ],
+        "conditional_header": "If-Match on each GET, preserved across redirects",
+        "response_validation": [
+          "HTTP 206",
+          "exact Content-Range start/end/total",
+          "exact ETag"
+        ],
+        "block_bytes": 1048576,
+        "cache_block_limit": 64
+      },
+      "inspect": {
+        "status": "passed",
+        "command": "reims-restore inspect <pinned-Apple-IPSW-URL> --ipsw-length 14790601661 --ipsw-etag \"\\\"4a28235d44e83fb53c986b9f8d2383af-1764\\\"\"",
+        "identified_version": "14.6.1",
+        "identified_build": "23G93",
+        "metadata_body_saved": false,
+        "full_ipsw_saved": false,
+        "fetched_byte_count": "not instrumented for this invocation"
+      },
+      "evidence_log": "../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md"
+    },
+    "system_allocation_evidence": {
+      "evidence": "reproduced",
+      "run_id": "mv001-ranged-restore-probe-2026-12-11-01",
+      "source_member": "090-91706-091.dmg",
+      "source_member_prefix_hex": "62 76 78 6e",
+      "aea1_header": false,
+      "apfs_system_allocated_bytes": 10233856000,
+      "cryptex1_system_member": "090-91768-091.dmg",
+      "cryptex1_system_uncompressed_bytes": 5194645504,
+      "cryptex1_system_zip_method": "Deflated",
+      "cryptex1_system_prefix_hex": "3c 72 cd 51 40 83 cc 59 01 00 00 00",
+      "cryptex1_system_aea1_header": false,
+      "key_service_needed_for_inspected_14_6_1_paths": false,
+      "full_ipsw_saved": false,
+      "restore_attempted": false,
+      "guest_instructions_executed": false,
+      "private_log": "../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md"
+    },
+    "actual_preflight_measurement": {
+      "system_allocated_bytes": 10233856000,
+      "copied_image_bytes": 9516560202,
+      "fixed_overhead_bytes": 2214592512,
+      "minimum_free_bytes": 21965008714,
+      "prior_clean_free_bytes": 17045471232,
+      "prior_clean_shortfall_bytes": 4919537482,
+      "current_free_with_development_test_artifacts_bytes": 14945869824,
+      "current_shortfall_with_test_artifacts_bytes": 7019113890,
+      "output_growth_measured": false,
+      "restore_attempted": false
+    },
+    "restore_cli_preflight": {
+      "command": "reims-restore restore <pinned Apple URL> <fresh empty directory> --ipsw-length 14790601661 --ipsw-etag \"\\\"4a28235d44e83fb53c986b9f8d2383af-1764\\\"\"",
+      "exit_code": 1,
+      "result": "stopped at space preflight: about 20.5 GiB required, 13.9 GiB available",
+      "output_files_created": false,
+      "tss_requests_made": false,
+      "temporary_directory_removed": true,
+      "private_log": "../macemu-private/evidence/mv001-restore-preflight-integration-2026-12-11-01.log"
+    }
+  },
+  "m0_technical_followup": {
+    "run_id": "mv001-ranged-restore-probe-2026-12-11-01",
+    "evidence": "reproduced",
+    "cloud_environment": {
+      "provider": "cloud",
+      "connectivity": "connected",
+      "network_policy": "unrestricted_enforced",
+      "physical_host_identity_exposed": false,
+      "license_compliance_or_violation_conclusion": "undetermined"
+    },
+    "live_tss": {
+      "endpoint": "gs.apple.com/TSS/controller?action=2",
+      "ticket_requests_attempted": 5,
+      "apple_application_responses_received": 0,
+      "failure": "TLS invalid peer certificate: UnknownIssuer",
+      "tls_verifier_weakened": false,
+      "direct_no_proxy_check": {
+        "command": "curl --noproxy '*' --head --connect-timeout 5 --max-time 12 'https://gs.apple.com/TSS/controller?action=2' -w '\\nhttp=%{http_code}\\n'",
+        "exit_code": 28,
+        "result": "DNS resolution timed out after 5000 milliseconds; HTTP 000"
+      },
+      "private_log": "../macemu-private/evidence/m0-live-tss-ranged-2026-12-11-01.log"
+    },
+    "live_restore_input_probe": {
+      "command": "cargo test --locked --lib aea::tests::live_restore_image_inputs -- --ignored --nocapture",
+      "result": "passed; opened restore OS/APFS from pinned HTTP ranges",
+      "full_ipsw_saved": false,
+      "restore_attempted": false,
+      "private_log": "../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md"
+    },
+    "rust_unit_tests": {
+      "command": "cargo test --locked --lib",
+      "passed": 137,
+      "failed": 0,
+      "ignored": 2
+    },
+    "local_apple_silicon_probe_script": {
+      "path": "scripts/run-live-restore-probes-macos.sh",
+      "sha256_pinned_patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "bash_syntax": "passed",
+      "darwin_arm64_execution": "not_run_in_cloud"
+    },
+    "restore_cli_preflight": {
+      "evidence": "reproduced",
+      "result": "refused before TSS and output creation because available storage is below source preflight",
+      "required_free_bytes": 21965008714,
+      "current_free_bytes": 14945869824,
+      "current_shortfall_bytes": 7019113890,
+      "output_files_created": false,
+      "tss_requests_made": false,
+      "private_log": "../macemu-private/evidence/mv001-restore-preflight-integration-2026-12-11-01.log"
+    }
+  },
+  "execution_allowed_reason": "No macOS guest attempt has been made. Host/use terms are unverified and the current storage/TSS preflight does not pass. This operational status is not a conclusion of license violation and does not block independent technical work."
 }
