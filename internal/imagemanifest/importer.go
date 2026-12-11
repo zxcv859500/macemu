@@ -1,0 +1,438 @@
+package imagemanifest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/zxcv859500/macemu/internal/auxnormalize"
+)
+
+const (
+	maxRestoreRootBytes          = int64(256) << 30
+	maxMachineIdentifierFileSize = 1 << 20
+	importCopyChunk              = 1 << 20
+)
+
+// ErrImageFormatAmbiguous is returned when the aux bytes do not match a supported layout.
+var ErrImageFormatAmbiguous = errors.New("IMAGE_FORMAT_AMBIGUOUS")
+
+// ImportRequest identifies a private reims-restore output and metadata that can be
+// stated without qualifying the resulting image for execution.
+type ImportRequest struct {
+	RestoreOutputDir string
+	ImageStoreDir    string
+	ImageID          string
+	SourceURI        *string
+	UsageReviewRef   *string
+	GuestVersion     string
+	GuestBuild       *string
+}
+
+// ImportResult identifies a create-only image tuple. The tuple remains unverified;
+// this operation does not prove that a source IPSW produced these files.
+type ImportResult struct {
+	Directory    string
+	ManifestPath string
+	Manifest     Manifest
+}
+
+// ImportRestoreOutput imports fixed output names from the pinned restore adapter,
+// preserves the original aux image, and writes a separately validated normalized aux
+// image. The root disk is copied sparsely with bounded memory. The importer records
+// output hashes and the ECID found in machine-identifier.bin, but does not claim an
+// IPSW digest-to-output link or image qualification.
+func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResult, error) {
+	if ctx == nil {
+		return ImportResult{}, errors.New("image importer: nil context")
+	}
+	if err := ctx.Err(); err != nil {
+		return ImportResult{}, err
+	}
+	if !filepath.IsAbs(request.RestoreOutputDir) || !filepath.IsAbs(request.ImageStoreDir) ||
+		!validIdentifier(request.ImageID, maxImageIDBytes) {
+		return ImportResult{}, errors.New("image importer: restore output and image store paths must be absolute and image ID path-safe")
+	}
+	if strings.TrimSpace(request.GuestVersion) == "" ||
+		(request.GuestBuild != nil && strings.TrimSpace(*request.GuestBuild) == "") {
+		return ImportResult{}, errors.New("image importer: guest version is required and guest build must be non-empty or null")
+	}
+	sourceDir, err := filepath.Abs(request.RestoreOutputDir)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: resolve restore output: %w", err)
+	}
+	storeDir, err := filepath.Abs(request.ImageStoreDir)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: resolve image store: %w", err)
+	}
+	if pathsOverlap(sourceDir, storeDir) {
+		return ImportResult{}, errors.New("image importer: restore output and private image store must not overlap")
+	}
+	if err := requirePrivateDirectory(sourceDir); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: %w", err)
+	}
+	source, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: open restore output: %w", err)
+	}
+	defer source.Close()
+
+	if err := os.MkdirAll(storeDir, 0o700); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: create private image store: %w", err)
+	}
+	if err := requirePrivateDirectory(storeDir); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: %w", err)
+	}
+	imageDir := filepath.Join(storeDir, request.ImageID)
+	if err := os.Mkdir(imageDir, 0o700); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: create immutable image directory: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(imageDir)
+		}
+	}()
+
+	rootFile, rootInfo, err := openRegular(source, "disk.img", "restore root disk")
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer rootFile.Close()
+	if rootInfo.Size() <= 0 || rootInfo.Size() > maxRestoreRootBytes {
+		return ImportResult{}, fmt.Errorf("image importer: root disk size %d is outside (0,%d] bytes", rootInfo.Size(), maxRestoreRootBytes)
+	}
+	rootHash, err := copySparseCreate(ctx, rootFile, rootInfo, filepath.Join(imageDir, "disk.raw"))
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: copy root disk: %w", err)
+	}
+
+	auxFile, auxInfo, err := openRegular(source, "aux.img", "restore aux image")
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer auxFile.Close()
+	if _, err := copyCreate(ctx, auxFile, auxInfo, filepath.Join(imageDir, "aux.img")); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: preserve original aux image: %w", err)
+	}
+	storedAux, storedAuxInfo, err := openPathRegular(filepath.Join(imageDir, "aux.img"), "preserved aux image")
+	if err != nil {
+		return ImportResult{}, err
+	}
+	trimmedPath := filepath.Join(imageDir, "aux.img.trimmed")
+	trimmedFile, err := os.OpenFile(trimmedPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = storedAux.Close()
+		return ImportResult{}, fmt.Errorf("image importer: create normalized aux image: %w", err)
+	}
+	auxResult, normalizeErr := auxnormalize.Normalize(ctx, storedAux, storedAuxInfo.Size(), trimmedFile)
+	closeStoredErr := storedAux.Close()
+	if normalizeErr != nil {
+		_ = trimmedFile.Close()
+		if errors.Is(normalizeErr, auxnormalize.ErrUnsupportedLayout) {
+			return ImportResult{}, fmt.Errorf("image importer: %w: %w", ErrImageFormatAmbiguous, normalizeErr)
+		}
+		return ImportResult{}, fmt.Errorf("image importer: normalize aux image: %w", normalizeErr)
+	}
+	if closeStoredErr != nil {
+		_ = trimmedFile.Close()
+		return ImportResult{}, fmt.Errorf("image importer: close preserved aux image: %w", closeStoredErr)
+	}
+	if err := trimmedFile.Sync(); err != nil {
+		_ = trimmedFile.Close()
+		return ImportResult{}, fmt.Errorf("image importer: sync normalized aux image: %w", err)
+	}
+	if err := trimmedFile.Close(); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: close normalized aux image: %w", err)
+	}
+	if err := os.Chmod(trimmedPath, 0o400); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: make normalized aux image read-only: %w", err)
+	}
+	if err := os.Chmod(filepath.Join(imageDir, "aux.img"), 0o400); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: make original aux image read-only: %w", err)
+	}
+
+	identifierFile, identifierInfo, err := openRegular(source, "machine-identifier.bin", "machine identifier")
+	if err != nil {
+		return ImportResult{}, err
+	}
+	identifierBytes, readErr := io.ReadAll(io.LimitReader(identifierFile, maxMachineIdentifierFileSize+1))
+	closeIdentifierErr := identifierFile.Close()
+	if readErr != nil {
+		return ImportResult{}, fmt.Errorf("image importer: read machine identifier: %w", readErr)
+	}
+	if closeIdentifierErr != nil {
+		return ImportResult{}, fmt.Errorf("image importer: close machine identifier: %w", closeIdentifierErr)
+	}
+	if identifierInfo.Size() > maxMachineIdentifierFileSize || int64(len(identifierBytes)) != identifierInfo.Size() {
+		return ImportResult{}, fmt.Errorf("image importer: machine identifier size %d is invalid or changed while reading", identifierInfo.Size())
+	}
+	ecID, err := DecodeMachineIdentifierECID(identifierBytes)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	if err := writeCreate(filepath.Join(imageDir, "machine-identifier.bin"), identifierBytes); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: preserve machine identifier: %w", err)
+	}
+
+	manifest := Manifest{
+		SchemaVersion: SchemaVersion,
+		ImageID:       request.ImageID,
+		Status:        "unverified",
+		Source: Source{
+			URI:            copyOptionalString(request.SourceURI),
+			Digest:         nil,
+			UsageReviewRef: copyOptionalString(request.UsageReviewRef),
+		},
+		Guest: Guest{OS: "macos", Version: request.GuestVersion, Build: copyOptionalString(request.GuestBuild), Arch: "arm64"},
+		Root:  Root{Path: "disk.raw", Format: "raw", SHA256: &rootHash},
+		Aux: Aux{
+			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxResult.NormalizedSHA256,
+			SourceSHA256: &auxResult.SourceSHA256, HeaderRemovedBytes: &auxResult.HeaderRemovedBytes,
+			NormalizerVersion: &auxResult.NormalizerVersion,
+		},
+		Machine:      Machine{ECIDDecimal: &ecID, CompatibleBackendIDs: []string{}},
+		Bootstrap:    Bootstrap{SSHEnabled: nil, CredentialRef: nil, HostKeyEnrollment: nil},
+		Capabilities: Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	manifestPath, err := writeManifestLast(imageDir, manifest)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	if err := syncDirectory(imageDir); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: sync image directory: %w", err)
+	}
+	if err := syncDirectory(storeDir); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: sync private image store: %w", err)
+	}
+	committed = true
+	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest}, nil
+}
+
+func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, target string) (string, error) {
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = file.Close()
+		}
+	}()
+	hash := sha256.New()
+	buf := make([]byte, importCopyChunk)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, readErr := source.Read(buf)
+		if n > 0 {
+			if _, err := hash.Write(buf[:n]); err != nil {
+				return "", err
+			}
+			if allZeroBytes(buf[:n]) {
+				if _, err := file.Seek(int64(n), io.SeekCurrent); err != nil {
+					return "", fmt.Errorf("seek over zero block: %w", err)
+				}
+			} else if written, err := file.Write(buf[:n]); err != nil {
+				return "", err
+			} else if written != n {
+				return "", io.ErrShortWrite
+			}
+			total += int64(n)
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return "", readErr
+		}
+		if n == 0 {
+			return "", io.ErrNoProgress
+		}
+	}
+	if total != before.Size() {
+		return "", fmt.Errorf("source length changed: copied %d bytes, expected %d", total, before.Size())
+	}
+	after, err := source.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return "", errors.New("source root disk changed during copy")
+	}
+	if err := file.Truncate(total); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		closed = true
+		return "", err
+	}
+	closed = true
+	if err := os.Chmod(target, 0o400); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func copyCreate(ctx context.Context, source *os.File, before os.FileInfo, target string) (string, error) {
+	size := before.Size()
+	if size < 0 {
+		return "", errors.New("negative source size")
+	}
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	reader := contextReader{ctx: ctx, r: io.LimitReader(source, size)}
+	count, copyErr := io.CopyBuffer(io.MultiWriter(file, hash), reader, make([]byte, importCopyChunk))
+	if copyErr == nil && count != size {
+		copyErr = fmt.Errorf("copied %d bytes, expected %d", count, size)
+	}
+	if copyErr == nil {
+		var one [1]byte
+		if n, readErr := source.Read(one[:]); n != 0 || !errors.Is(readErr, io.EOF) {
+			copyErr = errors.New("source aux image changed size during copy")
+		}
+	}
+	if copyErr == nil {
+		after, statErr := source.Stat()
+		if statErr != nil {
+			copyErr = statErr
+		} else if !os.SameFile(before, after) || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+			copyErr = errors.New("source aux image changed during copy")
+		}
+	}
+	if copyErr == nil {
+		copyErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if err := os.Chmod(target, 0o400); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func writeCreate(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o400)
+}
+
+func writeManifestLast(imageDir string, manifest Manifest) (string, error) {
+	data, err := manifest.Encode()
+	if err != nil {
+		return "", err
+	}
+	manifestPath := filepath.Join(imageDir, "manifest.json")
+	file, err := os.OpenFile(manifestPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("image importer: create manifest: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("image importer: write manifest: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("image importer: sync manifest: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("image importer: close manifest: %w", err)
+	}
+	return manifestPath, nil
+}
+
+func openPathRegular(path, label string) (*os.File, os.FileInfo, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("image importer: inspect %s: %w", label, err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("image importer: %s must be a regular non-symlink file", label)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("image importer: open %s: %w", label, err)
+	}
+	after, err := file.Stat()
+	if err != nil || !os.SameFile(before, after) || !after.Mode().IsRegular() {
+		_ = file.Close()
+		if err != nil {
+			return nil, nil, fmt.Errorf("image importer: stat %s: %w", label, err)
+		}
+		return nil, nil, fmt.Errorf("image importer: %s changed while opening or is not regular", label)
+	}
+	return file, after, nil
+}
+
+func copyOptionalString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
+func pathsOverlap(first, second string) bool {
+	first = filepath.Clean(first)
+	second = filepath.Clean(second)
+	return isPathWithin(first, second) || isPathWithin(second, first)
+}
+
+func isPathWithin(parent, candidate string) bool {
+	relative, err := filepath.Rel(parent, candidate)
+	if err != nil {
+		return false
+	}
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}

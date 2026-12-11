@@ -35,6 +35,24 @@ func TestNormalizeValidPinnedRestoreAux(t *testing.T) {
 	}
 }
 
+func TestNormalizeAlreadyNormalizedPayloadIsIdempotent(t *testing.T) {
+	wrapped := fixture()
+	source := wrapped[headerBytes:]
+	var output bytes.Buffer
+	result, err := Normalize(context.Background(), bytes.NewReader(source), int64(len(source)), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(output.Bytes(), source) {
+		t.Fatal("already-normalized aux payload changed")
+	}
+	wantHash := sha256.Sum256(source)
+	if result.SourceSHA256 != hex.EncodeToString(wantHash[:]) || result.NormalizedSHA256 != hex.EncodeToString(wantHash[:]) ||
+		result.SourceBytes != payloadBytes || result.NormalizedBytes != payloadBytes || result.HeaderRemovedBytes != 0 {
+		t.Fatalf("already-normalized result=%+v", result)
+	}
+}
+
 func TestNormalizeRejectsUnknownOrCorruptLayoutsWithoutWriting(t *testing.T) {
 	for _, test := range []struct {
 		name   string

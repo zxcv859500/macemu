@@ -37,6 +37,9 @@ const (
 
 var vzMagic = [...]byte{0xa5, 0xd5, 0xb3, 0xfe, 0x97, 0xad, 0x1d, 0x27}
 
+// ErrUnsupportedLayout classifies an input that does not match either pinned aux layout.
+var ErrUnsupportedLayout = errors.New("aux normalizer: unsupported image layout")
+
 // Result records the exact input/output digests and adapter normalization.
 type Result struct {
 	SourceSHA256       string
@@ -47,9 +50,10 @@ type Result struct {
 	NormalizerVersion  string
 }
 
-// Normalize validates a reims-restore Virtualization.framework aux image, removes its
-// documented 16 KiB wrapper, and streams the 32 MiB QEMU payload to dst. Structural validation
-// is tied to reims-restore commit a096219de829868f33d649270a6c69d62907efa1: exact VZ header,
+// Normalize validates a reims-restore Virtualization.framework aux image and streams the
+// normalized 32 MiB QEMU payload to dst. It accepts either the documented 16 KiB VZ wrapper
+// plus payload, or an already-normalized payload. Structural validation is tied to
+// reims-restore commit a096219de829868f33d649270a6c69d62907efa1: exact VZ header when present,
 // fresh CHRP NVRAM banks and checksums, and the restore's EAN aptk slot and CRCs. It rejects
 // unknown layouts instead of guessing a header offset. If Normalize returns an error after
 // writing starts, the caller must discard any bytes written to dst.
@@ -63,31 +67,45 @@ func Normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) 
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if size != sourceBytes {
-		return Result{}, fmt.Errorf("aux normalizer: source size is %d bytes, want %d for the pinned adapter", size, sourceBytes)
+	headerSize := int64(headerBytes)
+	if size == payloadBytes {
+		headerSize = 0
+	} else if size != sourceBytes {
+		return Result{}, fmt.Errorf("%w: source size is %d bytes, want %d (normalized) or %d (wrapped) for the pinned adapter", ErrUnsupportedLayout, size, payloadBytes, sourceBytes)
 	}
-	expectedSourceHash, err := digestRange(ctx, src, 0, sourceBytes)
+	expectedSourceHash, err := digestRange(ctx, src, 0, size)
 	if err != nil {
 		return Result{}, fmt.Errorf("aux normalizer: hash source before validation: %w", err)
 	}
-	header, err := readAt(ctx, src, 0, headerBytes)
-	if err != nil {
-		return Result{}, fmt.Errorf("aux normalizer: read VZ header: %w", err)
+	if headerSize != 0 {
+		header, err := readAt(ctx, src, 0, headerBytes)
+		if err != nil {
+			return Result{}, fmt.Errorf("aux normalizer: read VZ header: %w", err)
+		}
+		if err := validateVZHeader(header); err != nil {
+			return Result{}, fmt.Errorf("%w: %w", ErrUnsupportedLayout, err)
+		}
 	}
-	if err := validateVZHeader(header); err != nil {
-		return Result{}, err
-	}
-	if err := validatePayload(ctx, src); err != nil {
-		return Result{}, err
+	if err := validatePayload(ctx, src, headerSize); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return Result{}, err
+		}
+		return Result{}, fmt.Errorf("%w: %w", ErrUnsupportedLayout, err)
 	}
 
 	sourceHash := sha256.New()
-	if _, err := sourceHash.Write(header); err != nil {
-		return Result{}, fmt.Errorf("aux normalizer: hash VZ header: %w", err)
+	if headerSize != 0 {
+		header, err := readAt(ctx, src, 0, headerBytes)
+		if err != nil {
+			return Result{}, fmt.Errorf("aux normalizer: read VZ header for digest: %w", err)
+		}
+		if _, err := sourceHash.Write(header); err != nil {
+			return Result{}, fmt.Errorf("aux normalizer: hash VZ header: %w", err)
+		}
 	}
 	normalizedHash := sha256.New()
 	copyTo := io.MultiWriter(dst, normalizedHash, sourceHash)
-	section := io.NewSectionReader(src, headerBytes, payloadBytes)
+	section := io.NewSectionReader(src, headerSize, payloadBytes)
 	copied, err := io.CopyBuffer(copyTo, contextReader{ctx: ctx, r: section}, make([]byte, copyChunk))
 	if err != nil {
 		return Result{}, fmt.Errorf("aux normalizer: copy normalized payload: %w", err)
@@ -101,9 +119,9 @@ func Normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) 
 	return Result{
 		SourceSHA256:       hex.EncodeToString(sourceHash.Sum(nil)),
 		NormalizedSHA256:   hex.EncodeToString(normalizedHash.Sum(nil)),
-		SourceBytes:        sourceBytes,
+		SourceBytes:        size,
 		NormalizedBytes:    payloadBytes,
-		HeaderRemovedBytes: headerBytes,
+		HeaderRemovedBytes: uint64(headerSize),
 		NormalizerVersion:  Version,
 	}, nil
 }
@@ -125,7 +143,7 @@ func validateVZHeader(header []byte) error {
 	return nil
 }
 
-func validatePayload(ctx context.Context, src io.ReaderAt) error {
+func validatePayload(ctx context.Context, src io.ReaderAt, sourceOffset int64) error {
 	for _, region := range []struct {
 		start int64
 		end   int64
@@ -134,7 +152,7 @@ func validatePayload(ctx context.Context, src io.ReaderAt) error {
 		{nvramOffset + 2*nvramBank, eanOffset},
 		{eanOffset + eanBytes, payloadBytes},
 	} {
-		if err := requireZero(ctx, src, headerBytes+region.start, region.end-region.start); err != nil {
+		if err := requireZero(ctx, src, sourceOffset+region.start, region.end-region.start); err != nil {
 			return fmt.Errorf("aux normalizer: unexpected data in reserved payload range [%#x,%#x): %w", region.start, region.end, err)
 		}
 	}
@@ -143,7 +161,7 @@ func validatePayload(ctx context.Context, src io.ReaderAt) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		at := int64(headerBytes + nvramOffset + int64(index)*nvramBank)
+		at := sourceOffset + int64(nvramOffset) + int64(index)*nvramBank
 		bank, err := readAt(ctx, src, at, int(nvramBank))
 		if err != nil {
 			return fmt.Errorf("aux normalizer: read NVRAM bank %d: %w", index, err)
@@ -157,7 +175,7 @@ func validatePayload(ctx context.Context, src io.ReaderAt) error {
 			return errors.New("aux normalizer: fresh-restore NVRAM banks contain different state")
 		}
 	}
-	if err := validateEAN(ctx, src); err != nil {
+	if err := validateEAN(ctx, src, sourceOffset); err != nil {
 		return fmt.Errorf("aux normalizer: EAN storage: %w", err)
 	}
 	return nil
@@ -290,8 +308,8 @@ func requireKeys(keys map[string]struct{}, required ...string) error {
 	return nil
 }
 
-func validateEAN(ctx context.Context, src io.ReaderAt) error {
-	base := int64(headerBytes + eanOffset)
+func validateEAN(ctx context.Context, src io.ReaderAt, sourceOffset int64) error {
+	base := sourceOffset + int64(eanOffset)
 	header, err := readAt(ctx, src, base, eanPage)
 	if err != nil {
 		return fmt.Errorf("read EAN header: %w", err)

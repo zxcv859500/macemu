@@ -2608,5 +2608,58 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv003-machine-identifier-2026-12-11-01.md",
     "qualification_boundary": "No actual machine-identifier.bin, IPSW, root disk, or aux restore output was read; no ECID source provenance, image qualification, authorization, bootstrap, native runtime, or guest boot evidence."
+  },
+  "mv003_restore_output_importer": {
+    "run_id": "mv-003-restore-output-importer-2026-12-11-01",
+    "work_item": "MV-003",
+    "evidence": "reproduced",
+    "scope": "synthetic restore-output import into an unverified create-only tuple; no actual restore files",
+    "upstream_contract": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "output_files": [
+        "disk.img",
+        "aux.img",
+        "machine-identifier.bin"
+      ]
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/imagemanifest/importer.go": "f85883253e82091618fe21b0633b97cf983ec57de6a5f3e61c011a5d2b2dd4bf",
+      "internal/imagemanifest/importer_test.go": "9ff81ee3abb70aecded8e622770c20cc89beeb0866822ed2da84cde7af0cc27f",
+      "internal/auxnormalize/normalize.go": "86318dc42cf10106f9718c2711d37f2b558d4da217d8b09d338504dd855d3ebb",
+      "internal/auxnormalize/normalize_test.go": "849d37e5f8a52efa4477f958ef7670460789ada3adc2ca5fffa5850356ace9b5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "targeted_race_suite": "go test -race ./internal/auxnormalize ./internal/imagemanifest -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "targeted_race_suite": "passed; generated synthetic restore-shaped data",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only, no native Darwin execution",
+      "normalized_aux_idempotency": "passed; validated normalized input copied byte-for-byte",
+      "ambiguous_aux_classification": "passed; IMAGE_FORMAT_AMBIGUOUS",
+      "create_only_cleanup": "passed; existing IDs rejected and partial tuple removed on failure"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv003-importer-2026-12-11-01.log",
+      "../macemu-private/evidence/mv003-importer-2026-12-11-02.log",
+      "../macemu-private/evidence/mv003-importer-2026-12-11-03.log",
+      "../macemu-private/evidence/mv003-importer-2026-12-11-04.log",
+      "../macemu-private/evidence/mv003-importer-2026-12-11-05.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv003-image-importer-2026-12-11-01.md",
+    "qualification_boundary": "No actual restore output or IPSW was imported or hashed; source digest linkage, use conditions, actual Rust plist output, tuple qualification, native execution, and guest boot remain unverified."
   }
 }

@@ -1,0 +1,318 @@
+package imagemanifest
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"hash/adler32"
+	"hash/crc32"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/zxcv859500/macemu/internal/auxnormalize"
+)
+
+func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(restoreDir, "disk.img")
+	root, err := os.OpenFile(rootPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rootSize = int64(12 << 20)
+	if err := root.Truncate(rootSize); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.WriteAt([]byte("root-start"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.WriteAt([]byte("root-end"), rootSize-8); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	aux := importerAuxFixture(true)
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), aux, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identifier := machineIdentifierPlist(0xfedcba9876543210, 16)
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), identifier, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceURI := "file:///restore/14.6.1"
+	usageRef := "research-review-2026-01"
+	build := "23G93"
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "restore-candidate",
+		SourceURI: &sourceURI, UsageReviewRef: &usageRef, GuestVersion: "14.6.1", GuestBuild: &build,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := result.Manifest
+	if manifest.Status != "unverified" || manifest.Source.Digest != nil || manifest.Guest.Build == nil || *manifest.Guest.Build != build {
+		t.Fatalf("importer overstated source or guest evidence: %+v", manifest)
+	}
+	if manifest.Machine.ECIDDecimal == nil || *manifest.Machine.ECIDDecimal != "18364758544493064720" || len(manifest.Machine.CompatibleBackendIDs) != 0 {
+		t.Fatalf("machine tuple=%+v", manifest.Machine)
+	}
+	if manifest.Aux.HeaderRemovedBytes == nil || *manifest.Aux.HeaderRemovedBytes != 16<<10 ||
+		manifest.Aux.NormalizerVersion == nil || *manifest.Aux.NormalizerVersion != auxnormalize.Version {
+		t.Fatalf("aux normalization provenance=%+v", manifest.Aux)
+	}
+	verified, err := VerifyFiles(context.Background(), result.Directory, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.RootBytes != rootSize || verified.AuxBytes != 32<<20 || verified.RootSHA256 != *manifest.Root.SHA256 || verified.AuxSHA256 != *manifest.Aux.SHA256 {
+		t.Fatalf("verified files=%+v", verified)
+	}
+	outRoot, err := os.ReadFile(filepath.Join(result.Directory, "disk.raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(outRoot)) != rootSize || string(outRoot[:10]) != "root-start" || string(outRoot[rootSize-8:]) != "root-end" || !allZeroBytes(outRoot[10:rootSize-8]) {
+		t.Fatal("sparse root copy does not preserve the logical disk bytes")
+	}
+	rootInfo, err := os.Stat(filepath.Join(result.Directory, "disk.raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated, ok := allocatedDiskBytes(rootInfo); ok && allocated >= rootSize {
+		t.Fatalf("root output allocated %d bytes for a sparse %d-byte fixture", allocated, rootSize)
+	}
+	originalAux, err := os.ReadFile(filepath.Join(result.Directory, "aux.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(originalAux, aux) {
+		t.Fatal("original aux image was not preserved unchanged")
+	}
+	identifierOut, err := os.ReadFile(filepath.Join(result.Directory, "machine-identifier.bin"))
+	if err != nil || !bytes.Equal(identifierOut, identifier) {
+		t.Fatalf("machine identifier was not preserved: err=%v", err)
+	}
+	for _, name := range []string{"disk.raw", "aux.img", "aux.img.trimmed", "machine-identifier.bin"} {
+		info, err := os.Stat(filepath.Join(result.Directory, name))
+		if err != nil || info.Mode().Perm() != 0o400 {
+			t.Errorf("%s mode=%v err=%v, want 0400", name, info, err)
+		}
+	}
+	manifestInfo, err := os.Stat(result.ManifestPath)
+	if err != nil || manifestInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("manifest mode=%v err=%v, want 0600", manifestInfo, err)
+	}
+	directoryInfo, err := os.Stat(result.Directory)
+	if err != nil || directoryInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("tuple directory mode=%v err=%v, want 0700", directoryInfo, err)
+	}
+	loaded, err := LoadPrivate(storeDir, manifest.ImageID)
+	if err != nil || loaded.ImageID != manifest.ImageID {
+		t.Fatalf("LoadPrivate result=%+v err=%v", loaded, err)
+	}
+}
+
+func TestImportRestoreOutputIsIdempotentForNormalizedAux(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), []byte("root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := importerAuxFixture(true)
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), wrapped[16<<10:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(12, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: filepath.Join(base, "store"), ImageID: "normalized-candidate", GuestVersion: "14.6.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Manifest.Aux.HeaderRemovedBytes == nil || *result.Manifest.Aux.HeaderRemovedBytes != 0 {
+		t.Fatalf("already-normalized aux provenance=%+v", result.Manifest.Aux)
+	}
+	original, err := os.ReadFile(filepath.Join(result.Directory, "aux.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := os.ReadFile(filepath.Join(result.Directory, "aux.img.trimmed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, normalized) {
+		t.Fatal("importing an already-normalized aux image changed its bytes")
+	}
+	if *result.Manifest.Aux.SHA256 != *result.Manifest.Aux.SourceSHA256 {
+		t.Fatal("already-normalized source and output digest differ")
+	}
+}
+
+func TestImportRestoreOutputRejectsBadInputAndCleansPartialTuple(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		identifier []byte
+		aux        []byte
+		want       string
+	}{
+		{name: "invalid machine identifier", identifier: []byte("not a plist"), aux: importerAuxFixture(true), want: "binary plist"},
+		{name: "ambiguous aux data", identifier: machineIdentifierPlist(1, 1), aux: []byte("unknown aux"), want: "source size"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base := t.TempDir()
+			restoreDir := filepath.Join(base, "restore")
+			storeDir := filepath.Join(base, "store")
+			if err := os.Mkdir(restoreDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), []byte("root"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), test.aux, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), test.identifier, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ImportRestoreOutput(context.Background(), ImportRequest{
+				RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "failed-candidate", GuestVersion: "14.6.1",
+			})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("import error=%v, want substring %q", err, test.want)
+			}
+			if test.name == "ambiguous aux data" && !errors.Is(err, ErrImageFormatAmbiguous) {
+				t.Fatalf("ambiguous aux error=%v does not expose IMAGE_FORMAT_AMBIGUOUS", err)
+			}
+			if _, statErr := os.Stat(filepath.Join(storeDir, "failed-candidate")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("partial image tuple remains after failure: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestImportRestoreOutputDoesNotReplaceExistingImageID(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(storeDir, "immutable-candidate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "immutable-candidate", GuestVersion: "14.6.1",
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("existing ID error=%v, want os.ErrExist", err)
+	}
+}
+
+func importerAuxFixture(wrapped bool) []byte {
+	const (
+		headerBytes = 16 << 10
+		payloadSize = 32 << 20
+		bankSize    = 512 << 10
+		nvramOffset = 0x00a00000
+		eanOffset   = 0x01a00000
+		eanBytes    = 0x00600000
+		eanPage     = 0x1000
+		eanCRCAt    = 0x0ffc
+	)
+	base := make([]byte, payloadSize)
+	writeBank := func(bank []byte, generation uint32) {
+		writeImporterCHRPHeader(bank[:16], 0x5a, 0x20, "nvram")
+		writeImporterCHRPPartition(bank[0x20:0x60000], 0x71, "common", "restore-perform-shutdown=SHUTDOWN", "restore-outcome=initial_engine_success")
+		writeImporterCHRPPartition(bank[0x60000:], 0x70, "system", "auto-boot=true", "boop-storage-nonces=12345678901234567890123456789012", "boop-storage-misc=111", "boot-volume=type:container:group", "boot-args=", "bootdelay=0")
+		binary.LittleEndian.PutUint32(bank[0x14:0x18], generation)
+		binary.LittleEndian.PutUint32(bank[0x10:0x14], adler32.Checksum(bank[0x14:]))
+	}
+	writeBank(base[nvramOffset:nvramOffset+bankSize], 2)
+	writeBank(base[nvramOffset+bankSize:nvramOffset+2*bankSize], 1)
+	ean := base[eanOffset : eanOffset+eanBytes]
+	manifest := []byte("synthetic-localpolicy-manifest")
+	slotBytes := eanPage
+	copy(ean[eanPage:eanPage+len(manifest)], manifest)
+	binary.LittleEndian.PutUint32(ean[0:4], 1)
+	binary.LittleEndian.PutUint32(ean[4:8], 0xeaea_eaea)
+	binary.LittleEndian.PutUint32(ean[8:12], 1)
+	binary.LittleEndian.PutUint32(ean[0x0c:0x10], eanBytes)
+	binary.LittleEndian.PutUint32(ean[0x10:0x14], uint32(eanPage+slotBytes))
+	copy(ean[0x1ec:0x1f0], "ktpa")
+	binary.LittleEndian.PutUint32(ean[0x1f0:0x1f4], eanPage)
+	binary.LittleEndian.PutUint32(ean[0x1f4:0x1f8], uint32(slotBytes))
+	binary.LittleEndian.PutUint32(ean[0x1f8:0x1fc], 1)
+	binary.LittleEndian.PutUint32(ean[0x1fc:0x200], crc32.ChecksumIEEE(ean[eanPage:eanPage+slotBytes]))
+	binary.LittleEndian.PutUint32(ean[eanCRCAt:eanCRCAt+4], crc32.ChecksumIEEE(ean[:eanCRCAt]))
+	if !wrapped {
+		return base
+	}
+	result := make([]byte, headerBytes+payloadSize)
+	copy(result[:8], []byte{0xa5, 0xd5, 0xb3, 0xfe, 0x97, 0xad, 0x1d, 0x27})
+	binary.LittleEndian.PutUint32(result[8:12], 2)
+	binary.LittleEndian.PutUint32(result[0x10:0x14], 1)
+	copy(result[headerBytes:], base)
+	return result
+}
+
+func writeImporterCHRPPartition(partition []byte, signature byte, name string, entries ...string) {
+	writeImporterCHRPHeader(partition[:16], signature, len(partition), name)
+	position := 16
+	for _, entry := range entries {
+		copy(partition[position:], entry)
+		position += len(entry)
+		partition[position] = 0
+		position++
+	}
+}
+
+func writeImporterCHRPHeader(header []byte, signature byte, length int, name string) {
+	clear(header)
+	header[0] = signature
+	binary.LittleEndian.PutUint16(header[2:4], uint16(length/16))
+	copy(header[4:16], name)
+	sum := uint32(header[0])
+	for _, value := range header[2:16] {
+		sum += uint32(value)
+		sum = (sum & 0xff) + (sum >> 8)
+	}
+	header[1] = byte(sum)
+}
+
+func allocatedDiskBytes(info os.FileInfo) (int64, bool) {
+	value := reflect.ValueOf(info.Sys())
+	if value.Kind() == reflect.Pointer {
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return 0, false
+	}
+	blocks := value.FieldByName("Blocks")
+	if !blocks.IsValid() {
+		return 0, false
+	}
+	switch blocks.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return blocks.Int() * 512, true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return int64(blocks.Uint() * 512), true
+	default:
+		return 0, false
+	}
+}
