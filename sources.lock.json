@@ -4047,5 +4047,80 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-rust-qcow2-restore-output-2026-12-11-02.md",
     "qualification_boundary": "All disk payloads were synthetic. No Apple IPSW restore or digest-to-output relation was verified. Real-data compression ratio and peak allocation are unknown; the measured conservative storage shortfall remains. Restore output is opt-in and raw remains the default. MacEmu guest launch, QEMU pflash writes, interrupted restore recovery, Apple TSS ticket responses, actual macOS boot, and host license status remain unresolved."
+  },
+  "mv001_qcow2_image_import": {
+    "run_id": "mv001-qcow2-image-import-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-046",
+    "evidence": "reproduced",
+    "scope": "format-aware root image import and verification for raw and QCOW2 restore outputs",
+    "implementation_sha256": {
+      "internal/imagemanifest/importer.go": "cf66e9122a39148381c882954f35363327546b99fa939933c25c8a728a2ae5cd",
+      "internal/imagemanifest/manifest.go": "03dccb8b3aa5f7454df26ef85fb180c0c99a37e209c16a851ef281bb392cca39",
+      "internal/imagemanifest/root.go": "b368d4891b50d808a8797acd4e5eacb6815aba059f4e10cf9de0958d4d378080",
+      "internal/imagemanifest/root_test.go": "a502eecb60f84e18d54970cdb3e5712c6cc2448a33907dcf42f8ca04ae6effe4",
+      "internal/imagemanifest/importer_test.go": "5374d2dbc5d3c685bc248a9cabb0d0e13816436a96590359c19e3441c02d0ee5",
+      "internal/imagemanifest/qcow2_integration_test.go": "d8899b508b9c1e4392d41874f242ca5214e716820b398b510085ee2ecb298c44"
+    },
+    "root_format": {
+      "raw": "stored as disk.raw with root.format=raw",
+      "qcow2": "stored as disk.qcow2 with root.format=qcow2",
+      "detection": "QCOW2 magic and version 2 or 3 header",
+      "cluster_bits_range": [
+        9,
+        21
+      ],
+      "virtual_size": "nonzero, 4096-byte aligned, at most 256 GiB",
+      "container_size": "at most 256 GiB",
+      "verification": "declared manifest format must match inspected file format; hash and file byte count remain over the full container",
+      "file_verification_reports": [
+        "root_format",
+        "root_bytes",
+        "root_virtual_bytes"
+      ]
+    },
+    "import_behavior": {
+      "raw_contract": "unchanged",
+      "copy_mode": "sparse bounded copy preserves full QCOW2 container bytes",
+      "consume_mode": "same-filesystem move preserves QCOW2 container bytes; cross-filesystem path uses copy",
+      "allocation_monitor": "tracks either disk.raw or disk.qcow2; missing filename contributes zero",
+      "stored_permissions": "root image remains mode 0400 in immutable tuple"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "qemu_test_build": "go test -c -o /out/imagemanifest.test ./internal/imagemanifest",
+      "qemu_integration": "MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_IO=/qemu/qemu-io /test -test.v -test.run ^TestImportRestoreOutputPreservesCompressedQCOW2WithQEMU$ -test.count=1"
+    },
+    "result": {
+      "full_race_tests": "passed all Go packages; QEMU-only integration is separately run with configured tool paths",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "qemu_integration": "passed; generated a 64 MiB QCOW2, wrote 16 MiB of repeated bytes through QEMU compress filter, imported by same-filesystem consume, qemu-img check reported zero check-errors and corruptions, and qemu-io read all 16 MiB from the imported file",
+      "immutable_base_write": "direct qemu-io write against the imported mode-0400 root returned Permission denied as expected; read-only QEMU verification passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-qcow2-image-import-2026-12-11-01.md"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-qcow2-image-import-2026-12-11-01.md",
+    "qualification_boundary": "The QEMU image and NVRAM/machine-identifier inputs are synthetic. Header validation and test-only qemu-img checking do not qualify any Apple disk for execution. No Apple restore output or IPSW digest-to-output relationship was verified. Guest writes require a disposable per-run overlay and a matching QEMU block graph; guest boot, storage ratio, restore peak, and Apple-use authorization remain unresolved."
   }
 }

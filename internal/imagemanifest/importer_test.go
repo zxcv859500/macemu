@@ -124,6 +124,67 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	}
 }
 
+func TestImportRestoreOutputPreservesQCOW2RootFormat(t *testing.T) {
+	for _, consume := range []bool{false, true} {
+		name := "copy"
+		if consume {
+			name = "consume"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			restoreDir := filepath.Join(base, "restore")
+			storeDir := filepath.Join(base, "store")
+			if err := os.Mkdir(restoreDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			rootBytes := qcow2RootFixture(64 << 20)
+			if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), rootBytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(77, 1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+				RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "qcow2-" + name,
+				GuestVersion: "14.6.1", ConsumeRestoreOutput: consume,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Manifest.Root.Format != "qcow2" || result.Manifest.Root.Path != "disk.qcow2" {
+				t.Fatalf("root manifest=%+v, want QCOW2 disk path and format", result.Manifest.Root)
+			}
+			storedRoot, err := os.ReadFile(filepath.Join(result.Directory, result.Manifest.Root.Path))
+			if err != nil || !bytes.Equal(storedRoot, rootBytes) {
+				t.Fatalf("stored QCOW2 root changed: err=%v", err)
+			}
+			verified, err := VerifyFiles(context.Background(), result.Directory, result.Manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if verified.RootFormat != "qcow2" || verified.RootBytes != int64(len(rootBytes)) ||
+				verified.RootVirtualBytes != 64<<20 || verified.RootSHA256 != *result.Manifest.Root.SHA256 {
+				t.Fatalf("QCOW2 verification=%+v", verified)
+			}
+			wrongFormat := result.Manifest
+			wrongFormat.Root.Format = "raw"
+			if _, err := VerifyFiles(context.Background(), result.Directory, wrongFormat); err == nil || !strings.Contains(err.Error(), "does not match file format") {
+				t.Fatalf("mismatched raw manifest verification error=%v", err)
+			}
+			_, sourceErr := os.Lstat(filepath.Join(restoreDir, "disk.img"))
+			if consume && !errors.Is(sourceErr, os.ErrNotExist) {
+				t.Fatalf("consumed source QCOW2 remains: %v", sourceErr)
+			}
+			if !consume && sourceErr != nil {
+				t.Fatalf("copy import removed source QCOW2: %v", sourceErr)
+			}
+		})
+	}
+}
+
 func TestImportRestoreOutputIsIdempotentForNormalizedAux(t *testing.T) {
 	base := t.TempDir()
 	restoreDir := filepath.Join(base, "restore")

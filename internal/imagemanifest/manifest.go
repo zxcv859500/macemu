@@ -91,12 +91,15 @@ type Capabilities struct {
 	GUISession      string `json:"gui_session"`
 }
 
-// FileVerification is the measured result of hashing both files in an image tuple.
+// FileVerification reports the root container and virtual sizes plus the hashes and
+// physical byte lengths of both files in an image tuple.
 type FileVerification struct {
-	RootSHA256 string
-	RootBytes  int64
-	AuxSHA256  string
-	AuxBytes   int64
+	RootFormat       string
+	RootSHA256       string
+	RootBytes        int64
+	RootVirtualBytes int64
+	AuxSHA256        string
+	AuxBytes         int64
 }
 
 // Decode parses a bounded, strict version-1 manifest and validates its fields.
@@ -291,6 +294,13 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 	if os.SameFile(rootInfo, auxInfo) {
 		return FileVerification{}, errors.New("image manifest: root and aux paths resolve to the same file")
 	}
+	rootFormat, rootVirtualBytes, err := inspectRootImage(rootFile, rootInfo.Size())
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: inspect root disk format: %w", err)
+	}
+	if rootFormat != manifest.Root.Format {
+		return FileVerification{}, fmt.Errorf("image manifest: root.format %q does not match file format %q", manifest.Root.Format, rootFormat)
+	}
 
 	rootHash, rootBytes, err := hashFile(ctx, rootFile)
 	if err != nil {
@@ -307,7 +317,7 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 		return FileVerification{}, errors.New("image manifest: aux disk SHA-256 mismatch")
 	}
 	return FileVerification{
-		RootSHA256: rootHash, RootBytes: rootBytes,
+		RootFormat: rootFormat, RootSHA256: rootHash, RootBytes: rootBytes, RootVirtualBytes: rootVirtualBytes,
 		AuxSHA256: auxHash, AuxBytes: auxBytes,
 	}, nil
 }

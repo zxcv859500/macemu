@@ -129,7 +129,18 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if rootInfo.Size() <= 0 || rootInfo.Size() > maxRestoreRootBytes {
 		return ImportResult{}, fmt.Errorf("image importer: root disk size %d is outside (0,%d] bytes", rootInfo.Size(), maxRestoreRootBytes)
 	}
-	rootTarget := filepath.Join(imageDir, "disk.raw")
+	rootFormat, rootVirtualBytes, err := inspectRootImage(rootFile, rootInfo.Size())
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: inspect root disk format: %w", err)
+	}
+	if rootVirtualBytes <= 0 || rootVirtualBytes > maxRestoreRootBytes {
+		return ImportResult{}, fmt.Errorf("image importer: root virtual size %d is outside (0,%d] bytes", rootVirtualBytes, maxRestoreRootBytes)
+	}
+	rootFilename := "disk.raw"
+	if rootFormat == "qcow2" {
+		rootFilename = "disk.qcow2"
+	}
+	rootTarget := filepath.Join(imageDir, rootFilename)
 	movedRoot, err := moveRestoreOutput(sourceDir, "disk.img", rootTarget, rootInfo, request.ConsumeRestoreOutput, &movedOutputs)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: move root disk: %w", err)
@@ -243,7 +254,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			UsageReviewRef: copyOptionalString(request.UsageReviewRef),
 		},
 		Guest: Guest{OS: "macos", Version: request.GuestVersion, Build: copyOptionalString(request.GuestBuild), Arch: "arm64"},
-		Root:  Root{Path: "disk.raw", Format: "raw", SHA256: &rootHash},
+		Root:  Root{Path: rootFilename, Format: rootFormat, SHA256: &rootHash},
 		Aux: Aux{
 			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxResult.NormalizedSHA256,
 			SourceSHA256: &auxResult.SourceSHA256, HeaderRemovedBytes: &auxResult.HeaderRemovedBytes,
@@ -289,6 +300,7 @@ func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *imp
 		monitor: monitor,
 		files: []string{
 			filepath.Join(imageDir, "disk.raw"),
+			filepath.Join(imageDir, "disk.qcow2"),
 			filepath.Join(imageDir, "aux.img"),
 			filepath.Join(imageDir, "aux.img.trimmed"),
 			filepath.Join(imageDir, "machine-identifier.bin"),
