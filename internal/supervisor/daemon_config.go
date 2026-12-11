@@ -1,0 +1,197 @@
+package supervisor
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const daemonConfigVersion = 1
+const maxDaemonConfigBytes = 1 << 20
+const maxDaemonPhaseTimeout = 10 * time.Minute
+
+// DaemonConfig contains the private inputs for one standalone supervisor
+// process. Keep it in a mode-0600 file under a mode-0700 run directory.
+type DaemonConfig struct {
+	Version           int    `json:"version"`
+	RunID             string `json:"run_id"`
+	ControlSocketPath string `json:"control_socket_path"`
+	QEMU              Config `json:"qemu"`
+}
+
+// WriteDaemonConfig creates an exclusive private config file for one run.
+func WriteDaemonConfig(path string, config DaemonConfig) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("supervisor config: path must be absolute")
+	}
+	if err := validateDaemonConfig(config); err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if filepath.Clean(dir) != filepath.Clean(filepath.Dir(config.QEMU.QMPPath)) {
+		return errors.New("supervisor config: file must be in the private run directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("supervisor config: create directory: %w", err)
+	}
+	if err := requirePrivateDirectory(dir); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return fmt.Errorf("supervisor config: encode: %w", err)
+	}
+	data = append(data, '\n')
+	if len(data) > maxDaemonConfigBytes {
+		return errors.New("supervisor config: encoded file exceeds size limit")
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("supervisor config: create file: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("supervisor config: write file: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("supervisor config: sync file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("supervisor config: close file: %w", err)
+	}
+	if err := syncDirectory(dir); err != nil {
+		return fmt.Errorf("supervisor config: sync directory: %w", err)
+	}
+	return nil
+}
+
+// ReadDaemonConfig checks path privacy, file size, JSON schema, and run identity.
+func ReadDaemonConfig(path string) (DaemonConfig, error) {
+	if !filepath.IsAbs(path) {
+		return DaemonConfig{}, errors.New("supervisor config: path must be absolute")
+	}
+	dir := filepath.Dir(path)
+	if err := requirePrivateDirectory(dir); err != nil {
+		return DaemonConfig{}, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: inspect file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: file must be regular and private: %s", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: open file: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: stat opened file: %w", err)
+	}
+	if !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o077 != 0 || openedInfo.Size() > maxDaemonConfigBytes {
+		return DaemonConfig{}, errors.New("supervisor config: opened file is not private, regular, or within size limit")
+	}
+	if !os.SameFile(info, openedInfo) {
+		return DaemonConfig{}, errors.New("supervisor config: file changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxDaemonConfigBytes+1))
+	if err != nil {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: read file: %w", err)
+	}
+	if len(data) > maxDaemonConfigBytes {
+		return DaemonConfig{}, errors.New("supervisor config: file exceeds size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var config DaemonConfig
+	if err := decoder.Decode(&config); err != nil {
+		return DaemonConfig{}, fmt.Errorf("supervisor config: decode JSON: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return DaemonConfig{}, errors.New("supervisor config: trailing JSON value")
+		}
+		return DaemonConfig{}, fmt.Errorf("supervisor config: trailing data: %w", err)
+	}
+	if err := validateDaemonConfig(config); err != nil {
+		return DaemonConfig{}, err
+	}
+	if filepath.Clean(filepath.Dir(path)) != filepath.Clean(filepath.Dir(config.QEMU.QMPPath)) {
+		return DaemonConfig{}, errors.New("supervisor config: file must be in the private run directory")
+	}
+	return config, nil
+}
+
+func validateDaemonConfig(config DaemonConfig) error {
+	if config.Version != daemonConfigVersion {
+		return fmt.Errorf("supervisor config: version must be %d", daemonConfigVersion)
+	}
+	if !validRunID(config.RunID) {
+		return errors.New("supervisor config: invalid run ID")
+	}
+	if !filepath.IsAbs(config.ControlSocketPath) || !filepath.IsAbs(config.QEMU.QMPPath) {
+		return errors.New("supervisor config: control and QMP socket paths must be absolute")
+	}
+	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
+	if filepath.Clean(filepath.Dir(config.ControlSocketPath)) != runDir {
+		return errors.New("supervisor config: control and QMP sockets must share the private run directory")
+	}
+	if config.QEMU.Program == "" || !filepath.IsAbs(config.QEMU.Program) {
+		return errors.New("supervisor config: QEMU program path must be absolute")
+	}
+	for name, timeout := range map[string]time.Duration{
+		"connect": config.QEMU.ConnectTimeout, "command": config.QEMU.CommandTimeout,
+		"graceful stop": config.QEMU.GracefulStopTimeout, "QMP quit": config.QEMU.QMPQuitTimeout,
+		"TERM": config.QEMU.TERMTimeout, "KILL": config.QEMU.KILLTimeout,
+	} {
+		if timeout > maxDaemonPhaseTimeout {
+			return fmt.Errorf("supervisor config: %s timeout exceeds %s", name, maxDaemonPhaseTimeout)
+		}
+	}
+	for _, entry := range []struct{ name, path string }{
+		{name: "stdout", path: config.QEMU.Stdout},
+		{name: "stderr", path: config.QEMU.Stderr},
+		{name: "QMP log", path: config.QEMU.QMPLogPath},
+		{name: "serial log", path: config.QEMU.SerialPath},
+	} {
+		name, path := entry.name, entry.path
+		if path == "" && name == "serial log" {
+			continue
+		}
+		if !filepath.IsAbs(path) || filepath.Clean(filepath.Dir(path)) != runDir {
+			return fmt.Errorf("supervisor config: %s must be directly in the private run directory", name)
+		}
+	}
+	if config.QEMU.Dir != "" {
+		if !filepath.IsAbs(config.QEMU.Dir) {
+			return errors.New("supervisor config: QEMU working directory must be absolute")
+		}
+		relative, err := filepath.Rel(runDir, filepath.Clean(config.QEMU.Dir))
+		if err != nil || relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return errors.New("supervisor config: QEMU working directory must stay inside the private run directory")
+		}
+	}
+	paths := []string{config.ControlSocketPath, config.QEMU.QMPPath, config.QEMU.Stdout, config.QEMU.Stderr, config.QEMU.QMPLogPath}
+	if config.QEMU.SerialPath != "" {
+		paths = append(paths, config.QEMU.SerialPath, serialSocketPath(config.QEMU.QMPPath))
+	}
+	seen := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		clean := filepath.Clean(path)
+		if _, ok := seen[clean]; ok {
+			return fmt.Errorf("supervisor config: paths must be distinct: %s", path)
+		}
+		seen[clean] = struct{}{}
+	}
+	return nil
+}

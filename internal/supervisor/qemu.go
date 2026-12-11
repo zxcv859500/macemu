@@ -235,6 +235,9 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	client, err := dialUntilReady(ctx, conf.QMPPath, conf.ConnectTimeout, p.done)
 	if err != nil {
 		p.terminateOwned()
+		if !p.exited() {
+			<-p.done
+		}
 		_ = qmpLog.Close()
 		return nil, fmt.Errorf("connect to QEMU QMP: %w", err)
 	}
@@ -243,6 +246,9 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	if logErr := p.controlLogError(); logErr != nil {
 		_ = client.Close()
 		p.terminateOwned()
+		if !p.exited() {
+			<-p.done
+		}
 		p.closeQMPLog()
 		return nil, fmt.Errorf("establish QMP capture: %w", logErr)
 	}

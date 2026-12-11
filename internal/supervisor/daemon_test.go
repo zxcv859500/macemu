@@ -1,0 +1,186 @@
+package supervisor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// The test binary doubles as the detached supervisor for launcher integration
+// tests. QEMU remains a local QMP protocol shim, not a guest.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == "--launch-and-exit" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		result, err := Launch(ctx, LaunchConfig{
+			Program: os.Args[0], ConfigPath: os.Args[2], LogPath: os.Args[3],
+			StartupTimeout: 8 * time.Second, CleanupTimeout: 5 * time.Second,
+		})
+		cancel()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, result.PID)
+		os.Exit(0)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--config" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := RunDaemon(ctx, os.Args[2])
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	logPath := filepath.Join(filepath.Dir(configPath), "supervisor.log")
+	var output bytes.Buffer
+	launcher := exec.Command(os.Args[0], "--launch-and-exit", configPath, logPath)
+	launcher.Stdout = &output
+	launcher.Stderr = &output
+	err := launcher.Run()
+	if err != nil {
+		t.Fatalf("launcher process: %v; output: %s; daemon log: %s", err, output.String(), readFile(logPath))
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(output.String()))
+	if err != nil || pid <= 0 {
+		t.Fatalf("launcher output=%q, parse PID error=%v", output.String(), err)
+	}
+	daemon, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = daemon.Signal(syscall.SIGTERM)
+		waitProcessGone(pid, 5*time.Second)
+	}()
+	if got, err := syscall.Getpgid(pid); err != nil || got != pid {
+		t.Fatalf("daemon process group=%d error=%v, want detached session group %d", got, err, pid)
+	}
+	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("launcher log info=%v error=%v, want mode 600", info, err)
+	}
+
+	status, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "status",
+	})
+	if err != nil || status.OperationStatus != "succeeded" || status.QEMUStatus == nil || !status.ProcessRunning {
+		t.Fatalf("status after caller cancellation response=%+v error=%v", status, err)
+	}
+	stopped, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
+	})
+	if err != nil || stopped.OperationStatus != "succeeded" || stopped.StopResult == nil || !stopped.StopResult.GuestShutdown {
+		t.Fatalf("stop response=%+v error=%v", stopped, err)
+	}
+	second, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
+	})
+	if err != nil || second.StopResult == nil || *second.StopResult != *stopped.StopResult {
+		t.Fatalf("idempotent stop response=%+v error=%v", second, err)
+	}
+	if err := daemon.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("signal supervisor shutdown: %v", err)
+	}
+	if err := waitProcessGone(pid, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(config.ControlSocketPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("control socket still exists after daemon exit: %v", err)
+	}
+}
+
+func TestLaunchReportsEarlyDaemonFailure(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "qmp-quit")
+	failingQEMU := filepath.Join(filepath.Dir(configPath), "qemu-fail")
+	if err := os.WriteFile(failingQEMU, []byte("#!/bin/sh\nexit 41\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.Program = failingQEMU
+	config.QEMU.ConnectTimeout = 3 * time.Second
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	logPath := filepath.Join(filepath.Dir(configPath), "supervisor.log")
+	_, err := Launch(context.Background(), LaunchConfig{
+		Program: os.Args[0], ConfigPath: configPath, LogPath: logPath,
+		StartupTimeout: 5 * time.Second, CleanupTimeout: 5 * time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "daemon exited before readiness") {
+		t.Fatalf("Launch error=%v, want early daemon exit", err)
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("launcher did not retain daemon log: %v", err)
+	}
+}
+
+func TestLaunchRejectsConflictingLogPath(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Launch(context.Background(), LaunchConfig{
+		Program: os.Args[0], ConfigPath: configPath, LogPath: config.QEMU.Stdout,
+	})
+	if err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("Launch error=%v, want conflicting path rejection", err)
+	}
+}
+
+func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qmpPath := filepath.Join(dir, "qmp.sock")
+	program := writeQEMUHelperProgram(t, dir, qmpPath, mode, "", "")
+	config := DaemonConfig{
+		Version:           daemonConfigVersion,
+		RunID:             "run-launch-001",
+		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		QEMU: Config{
+			Program:             program,
+			QMPPath:             qmpPath,
+			Stdout:              filepath.Join(dir, "qemu.stdout"),
+			Stderr:              filepath.Join(dir, "qemu.stderr"),
+			QMPLogPath:          filepath.Join(dir, "qemu.qmp.jsonl"),
+			ConnectTimeout:      2 * time.Second,
+			CommandTimeout:      500 * time.Millisecond,
+			GracefulStopTimeout: time.Second,
+			QMPQuitTimeout:      time.Second,
+			TERMTimeout:         time.Second,
+			KILLTimeout:         time.Second,
+		},
+	}
+	return config, filepath.Join(dir, "daemon.json")
+}
+
+func waitProcessGone(pid int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("process %d did not exit within %s", pid, timeout)
+}

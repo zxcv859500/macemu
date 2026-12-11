@@ -2017,5 +2017,63 @@
     "pinned_qemu_executed_with_allowlist": false,
     "macos_qualification": "not_run",
     "private_log": "../macemu-private/evidence/mv006-qemu-environment-2026-12-11-01.md"
+  },
+  "mv006_standalone_supervisor_launcher_unit": {
+    "run_id": "mv-006-standalone-supervisor-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "standalone supervisor config, detached launch, and local caller-exit lifecycle using a QMP protocol shim; no pinned QEMU or guest",
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "cmd/macemu-supervisor/main.go": "65aadebdbec7ce0b9c3fb047039a5a947e89378473dc1321b8a1b74e845c6a9f",
+      "internal/supervisor/control.go": "8cc5b4f5d7e59af1cb81449343c32db2144b3b702848ae6648d0438ce93d2fcb",
+      "internal/supervisor/daemon.go": "470fadf7ff6aa8dff3801b62916d7b57ac2a53e1c0f8ff25aba12c9777017ff1",
+      "internal/supervisor/daemon_config.go": "b01d65d9b55202c264cb7e7aa7c7d2c942ffb96b53f4794b699442d0cb65d1c4",
+      "internal/supervisor/daemon_config_test.go": "407746aa9e74334eaf00201a90b0fa5a5c58315cfda0735e63a725d1957d928a",
+      "internal/supervisor/daemon_test.go": "c58a138e86e69ec00d9fb440d7629126a23a740cbdd979a48a59f97a59e64773",
+      "internal/supervisor/launcher.go": "8e851811bc035e236e3877c23e7bec32981a3896e909ccbee3e37450bd0123bf",
+      "internal/supervisor/qemu.go": "01e4977350e0073905af265d4fe0b28cd1c1b48bdf7f32e37d5d5a401447851e"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "race_tests": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_supervisor_build": "go build -o /tmp/macemu-supervisor ./cmd/macemu-supervisor",
+      "static_test_binary": "CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor.test ./internal/supervisor",
+      "darwin_arm64_test_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor-darwin.test ./internal/supervisor",
+      "darwin_arm64_supervisor_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/macemu-supervisor-darwin ./cmd/macemu-supervisor"
+    },
+    "result": {
+      "exit_code": 0,
+      "format_check": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "linux_supervisor_build": "passed",
+      "static_test_binary": "passed",
+      "darwin_arm64_cross_builds": "passed; compile evidence only"
+    },
+    "config_tests": [
+      "mode-0600 exclusive config creation and round trip",
+      "invalid version/run ID, relative executable, path mismatch, output collision, and external work directory rejected",
+      "group-readable file, symlink, unknown field, and trailing JSON rejected"
+    ],
+    "launcher_tests": [
+      "a separate launcher caller exited after starting the supervisor; the run socket remained reachable",
+      "QMP query-status succeeded, repeated stop returned the same result, and SIGTERM cleanup removed the socket",
+      "supervisor ran in a separate process group and launcher log was mode 0600",
+      "early QEMU-helper exit surfaced as startup failure and conflicting log path was rejected"
+    ],
+    "integration_daemon_executable": "Go test binary TestMain harness invoking production RunDaemon; cmd/macemu-supervisor was built but not launched in this integration",
+    "qemu_helper": "local QMP protocol shim; not the pinned QEMU binary",
+    "cloud_executor_interruption_qualified": false,
+    "pinned_qemu_environment_and_serial_qualified": false,
+    "darwin_runtime_qualified": false,
+    "guest_instructions_executed": false,
+    "macos_booted": false,
+    "private_log": "../macemu-private/evidence/mv006-standalone-supervisor-2026-12-11-01.md"
   }
 }

@@ -102,6 +102,9 @@ func NewControlServer(parent context.Context, runID, socketPath string, process 
 // SocketPath returns the management socket path.
 func (s *ControlServer) SocketPath() string { return s.path }
 
+// Done is closed after the control loop has stopped and process cleanup ended.
+func (s *ControlServer) Done() <-chan struct{} { return s.done }
+
 // Close stops accepting clients, waits for handlers, then stops the owned QEMU
 // process. A short caller deadline does not cancel the bounded cleanup itself.
 func (s *ControlServer) Close(ctx context.Context) error {

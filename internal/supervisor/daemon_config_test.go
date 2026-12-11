@@ -1,0 +1,145 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testDaemonConfig(t *testing.T) (DaemonConfig, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{
+		Version:           daemonConfigVersion,
+		RunID:             "run-daemon-config-001",
+		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		QEMU: Config{
+			Program:        "/usr/bin/qemu-system-aarch64",
+			Args:           []string{"-S"},
+			QMPPath:        filepath.Join(dir, "qmp.sock"),
+			Stdout:         filepath.Join(dir, "stdout.log"),
+			Stderr:         filepath.Join(dir, "stderr.log"),
+			QMPLogPath:     filepath.Join(dir, "qmp.jsonl"),
+			ConnectTimeout: time.Second,
+		},
+	}
+	return config, filepath.Join(dir, "daemon.json")
+}
+
+func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
+	config, path := testDaemonConfig(t)
+	if err := WriteDaemonConfig(path, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("config file info=%v error=%v, want mode 600", info, err)
+	}
+	got, err := ReadDaemonConfig(path)
+	if err != nil {
+		t.Fatalf("ReadDaemonConfig: %v", err)
+	}
+	if got.Version != config.Version || got.RunID != config.RunID || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
+		t.Fatalf("read config=%+v, want %+v", got, config)
+	}
+	if err := WriteDaemonConfig(path, config); err == nil || !strings.Contains(err.Error(), "file exists") {
+		t.Fatalf("second WriteDaemonConfig error=%v, want exclusive-create error", err)
+	}
+}
+
+func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
+	config, path := testDaemonConfig(t)
+	cases := map[string]func(*DaemonConfig){
+		"unknown version":  func(c *DaemonConfig) { c.Version++ },
+		"invalid run ID":   func(c *DaemonConfig) { c.RunID = "../outside" },
+		"relative program": func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
+		"socket directory": func(c *DaemonConfig) {
+			c.ControlSocketPath = filepath.Join(filepath.Dir(c.QEMU.QMPPath), "sub", "control.sock")
+		},
+		"external output": func(c *DaemonConfig) {
+			c.QEMU.Stdout = filepath.Join(filepath.Dir(filepath.Dir(c.QEMU.QMPPath)), "stdout.log")
+		},
+		"duplicate output":  func(c *DaemonConfig) { c.QEMU.Stderr = c.QEMU.Stdout },
+		"external work dir": func(c *DaemonConfig) { c.QEMU.Dir = filepath.Dir(filepath.Dir(c.QEMU.QMPPath)) },
+		"unbounded timeout": func(c *DaemonConfig) { c.QEMU.KILLTimeout = maxDaemonPhaseTimeout + time.Second },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			invalid := config
+			mutate(&invalid)
+			if err := WriteDaemonConfig(path, invalid); err == nil {
+				t.Fatal("WriteDaemonConfig accepted invalid config")
+			}
+		})
+	}
+	if err := WriteDaemonConfig("relative.json", config); err == nil {
+		t.Fatal("WriteDaemonConfig accepted relative path")
+	}
+}
+
+func TestQEMUStopBoundIncludesEscalationWindows(t *testing.T) {
+	got := qemuStopBound(Config{})
+	want := 3*3*time.Second + 30*time.Second + 5*time.Second + 10*time.Second + 3*time.Second + daemonShutdownMargin
+	if got != want {
+		t.Fatalf("qemuStopBound=%s, want %s", got, want)
+	}
+	config := Config{CommandTimeout: 2 * time.Second, GracefulStopTimeout: 4 * time.Second}
+	if got := qemuStopBound(config); got <= config.GracefulStopTimeout {
+		t.Fatalf("custom qemuStopBound=%s, want all configured escalation windows", got)
+	}
+}
+
+func TestDaemonConfigRejectsUntrustedFileForms(t *testing.T) {
+	t.Run("group-readable", func(t *testing.T) {
+		config, path := testDaemonConfig(t)
+		if err := WriteDaemonConfig(path, config); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadDaemonConfig(path); err == nil || !strings.Contains(err.Error(), "private") {
+			t.Fatalf("ReadDaemonConfig error=%v, want privacy error", err)
+		}
+	})
+
+	t.Run("symlink", func(t *testing.T) {
+		config, path := testDaemonConfig(t)
+		target := filepath.Join(filepath.Dir(path), "target.json")
+		data, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadDaemonConfig(path); err == nil || !strings.Contains(err.Error(), "regular and private") {
+			t.Fatalf("ReadDaemonConfig error=%v, want symlink rejection", err)
+		}
+	})
+
+	for name, data := range map[string]string{
+		"unknown field":  `{"version":1,"run_id":"run-daemon-config-001","control_socket_path":"/tmp/control.sock","qemu":{},"extra":true}`,
+		"trailing value": `{} {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config, path := testDaemonConfig(t)
+			_ = config
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadDaemonConfig(path); err == nil {
+				t.Fatal("ReadDaemonConfig accepted invalid JSON document")
+			}
+		})
+	}
+}
