@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 type testTarEntry struct {
@@ -296,6 +298,83 @@ func TestExtractSourceArchiveSpacePreflightBlocksBeforeCreatingOutput(t *testing
 		t.Fatalf("invalid space estimate: %+v", preflight.Estimate)
 	}
 	assertDestinationAbsent(t, destination)
+}
+
+func TestExtractSourceArchiveWithMonitorCompletesAllocatedStoragePhase(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{{
+		header: tar.Header{Name: "payload", Typeflag: tar.TypeReg, Mode: 0o600}, body: []byte("monitored payload"),
+	}}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	monitor := archiveTestStorageMonitor(t, root, 1<<20)
+	destination := filepath.Join(root, "out")
+	result, err := ExtractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Files != 1 {
+		t.Fatalf("extracted files=%d, want 1", result.Files)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceExtracted, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("storage phase remains writable after successful extraction: %v", err)
+	}
+}
+
+func TestExtractSourceArchiveWithMonitorRejectsOverBoundAllocationAndResetsAfterCleanup(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{{
+		header: tar.Header{Name: "payload", Typeflag: tar.TypeReg, Mode: 0o600}, body: []byte("allocation exceeds a zero-byte bound"),
+	}}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	monitor := archiveTestStorageMonitor(t, root, 0)
+	destination := filepath.Join(root, "out")
+	_, err := ExtractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), monitor)
+	if !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("extraction error=%v, want over-bound storage error", err)
+	}
+	assertDestinationAbsent(t, destination)
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceExtracted, 0); err != nil {
+		t.Fatalf("storage phase was not reset after cleanup: %v", err)
+	}
+}
+
+func TestExtractSourceArchiveWithMonitorRequiresMatchingDestinationParent(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{{
+		header: tar.Header{Name: "payload", Typeflag: tar.TypeReg, Mode: 0o600}, body: []byte("payload"),
+	}}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := privateTempDir(t)
+	monitor := archiveTestStorageMonitor(t, other, 1<<20)
+	destination := filepath.Join(root, "out")
+	_, err := ExtractSourceArchiveWithMonitor(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), monitor)
+	if err == nil || !strings.Contains(err.Error(), "exact private destination parent") {
+		t.Fatalf("mismatched monitor error=%v", err)
+	}
+	assertDestinationAbsent(t, destination)
+}
+
+func archiveTestStorageMonitor(t *testing.T, directory string, extractedBound uint64) *storage.Monitor {
+	t.Helper()
+	knownZero := storage.Bound{Known: true}
+	inputs := storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
+		JobSourceExtractedBytes: storage.Bound{Bytes: extractedBound, Known: true},
+		JobArtifactBytes:        knownZero, RetainedFreeSpaceBytes: knownZero,
+	}
+	monitor, _, err := storage.NewMonitor(directory, inputs)
+	if err != nil {
+		t.Fatalf("create storage monitor: %v", err)
+	}
+	return monitor
 }
 
 func TestExtractSourceArchiveRequiresKnownFilesystemCapacity(t *testing.T) {

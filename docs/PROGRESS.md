@@ -218,7 +218,7 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 
 **Verification (D-033):** focused package race tests and the full pinned Go 1.26.5 repository race suite passed, as did vet, static Linux build, and Darwin/arm64 cross-build. Tests verify each budget component, unknown bounds, overflow, exact capacity, structured shortfall, sparse observations, and filesystem preflight. The Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-storage-budget-2026-12-11-01.md`.
 
-**Boundary:** this is a reusable calculator and preflight API, not a completed Cloud workspace estimate. No authoritative bounds exist yet for all restore output growth, cached versus newly required build/toolchain bytes, clone strategy, run writes, and simultaneous job artifacts. The phase monitor API is now available, but no restore/download/build/supervisor/job caller reports progress through it yet. Safe interruption and cleanup on monitor errors remain open.
+**Boundary:** this is a reusable calculator and preflight API, not a completed Cloud workspace estimate. No authoritative bounds exist yet for all restore output growth, cached versus newly required build/toolchain bytes, clone strategy, run writes, and simultaneous job artifacts. The phase monitor now has callers for image import and job-source archive extraction. Restore/download/build/clone/QEMU and artifact phases still do not report high-water progress, and no production budget builder supplies qualified workspace-specific values.
 
 ### MV-007 · Storage phase monitor — partial implementation
 
@@ -226,7 +226,15 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 
 **Verification (D-034):** storage race tests and the full repository race suite passed with pinned Go 1.26.5; vet, static Linux build, and Darwin/arm64 cross-build passed. Coverage includes initial preflight shortage, progress capacity accounting, cleanup that reduces a phase's final footprint, external capacity loss, invalid phase reports, and post-completion writes. The Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md`.
 
-**Boundary:** the monitor is not yet wired to restore, download, build, clone, QEMU, or job phases. Callers must supply actual allocated high-water measurements and stop or clean up safely when the monitor returns an error.
+**Boundary:** the monitor is not yet wired to restore, download, build, clone, QEMU, or artifact phases. Import and archive extraction report their regular-file block allocations; callers must still stop or clean up safely when the monitor returns an error.
+
+### MV-007 · Job-source archive storage monitoring — partial implementation
+
+`ExtractSourceArchiveWithMonitor` optionally reports the cumulative physical blocks used by extracted regular files to `ComponentJobSourceExtracted`, periodically during large writes and after file completion. The monitor must name the exact private destination parent. The phase completes only after source-size and digest checks pass. If extraction fails or exceeds its bound, the partial directory is removed and progress resets to zero for a safe retry.
+
+**Verification (D-039):** tests cover successful phase completion, actual-allocation over-bound rejection and cleanup, retry reset, and monitor-directory mismatch. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and source hashes are recorded in `sources.lock.json` and private note `../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md`.
+
+**Boundary:** file-block measurement was exercised on Linux only. Directory and link metadata remain protected by the archive's conservative filesystem-space preflight but are not included in the monitor reports. No production job orchestrator calls the monitored API yet.
 
 ### MV-006/MV-007 · RunDaemon storage preflight — partial implementation
 

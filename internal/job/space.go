@@ -10,6 +10,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func estimateArchiveSpace(plan ArchiveResult, capacity filesystemCapacity, retained uint64) (SpaceEstimate, error) {
@@ -52,14 +54,62 @@ func estimateArchiveSpace(plan ArchiveResult, capacity filesystemCapacity, retai
 	}, nil
 }
 
-func (g *archiveSpaceGuard) beginFile(size int64) error {
+func (g *archiveSpaceGuard) beginFile(size int64, name string) error {
 	if size < 0 || g.payloadWritten > g.planned.FilePayloadBytes || g.completedFiles >= g.planned.RegularFiles || uint64(size) > g.planned.FilePayloadBytes-g.payloadWritten {
 		return ErrArchiveSourceChanged
+	}
+	if g.monitor != nil {
+		g.currentFilePath = filepath.Join(g.outputDirectory, filepath.FromSlash(name))
 	}
 	return g.check()
 }
 
-func (g *archiveSpaceGuard) fileCompleted() { g.completedFiles++ }
+func (g *archiveSpaceGuard) fileCompleted() error {
+	g.completedFiles++
+	if g.monitor == nil {
+		return nil
+	}
+	if g.currentFilePath == "" {
+		return fmt.Errorf("%w: current extracted file path is unavailable", ErrResourceEstimateRequired)
+	}
+	allocated, err := storage.AllocatedBytes(g.currentFilePath)
+	if err != nil {
+		return err
+	}
+	combined, ok := checkedAdd(g.completedAllocatedBytes, allocated)
+	if !ok {
+		return fmt.Errorf("%w: extracted-file allocation overflowed", ErrResourceEstimateRequired)
+	}
+	g.completedAllocatedBytes = combined
+	g.currentFilePath = ""
+	return g.reportStorageProgress(false)
+}
+
+func (g *archiveSpaceGuard) reportStorageProgress(force bool) error {
+	if g.monitor == nil {
+		return nil
+	}
+	if !force && g.payloadWritten-g.lastReportedStoragePayload < archiveSpaceRecheckInterval {
+		return nil
+	}
+	allocated := g.completedAllocatedBytes
+	if g.currentFilePath != "" {
+		current, err := storage.AllocatedBytes(g.currentFilePath)
+		if err != nil {
+			return err
+		}
+		var ok bool
+		allocated, ok = checkedAdd(allocated, current)
+		if !ok {
+			return fmt.Errorf("%w: extracted-file allocation overflowed", ErrResourceEstimateRequired)
+		}
+	}
+	if _, err := g.monitor.ReportAllocated(storage.ComponentJobSourceExtracted, allocated); err != nil {
+		return err
+	}
+	g.lastReportedStoragePayload = g.payloadWritten
+	return nil
+}
 
 func (g *archiveSpaceGuard) metadataEntryCreated() { g.createdMetadataEntries++ }
 
@@ -120,6 +170,11 @@ type guardedArchiveWriter struct {
 }
 
 func (w guardedArchiveWriter) Write(data []byte) (int, error) {
+	if w.guard.payloadWritten-w.guard.lastReportedStoragePayload >= archiveSpaceRecheckInterval {
+		if err := w.guard.reportStorageProgress(false); err != nil {
+			return 0, err
+		}
+	}
 	if w.guard.payloadWritten-w.guard.lastCheckedPayload >= archiveSpaceRecheckInterval {
 		if err := w.guard.check(); err != nil {
 			return 0, err

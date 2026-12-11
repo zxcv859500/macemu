@@ -379,3 +379,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6.2–6.3, 13; MV-001, MV-003; T03–T04.
 - **Verification:** Linux tests measure allocated blocks, verify the importer completes a monitored consume-mode tuple, reject an over-bound write before publishing a tuple, and verify failed-import cleanup resets base-image progress. Full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; the Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv003-import-storage-monitor-2026-12-11-01.md`.
 - **Open evidence:** runtime allocation measurement was exercised on Linux only. The Darwin implementation was cross-compiled but not run on a Mac. The monitor must be initialized on the exact image-store path, and actual Apple restore output and production budget values remain unavailable.
+
+## D-039 · Monitor job-source extraction allocation
+
+- **Date:** 2026-12-11
+- **Status:** archive extraction can report allocated regular-file bytes to the job-source-extraction storage phase
+- **Decision:** add an opt-in `ExtractSourceArchiveWithMonitor` entry point. Require the monitor to target the exact private extraction parent, measure physical allocation for completed files and during large-file writes, complete the component only after archive integrity checks, and reset its progress after ordinary partial-output cleanup.
+- **Reason:** archive extraction already had a conservative preflight and free-space guard, but did not decrement the shared SPEC §5.3 component budget as files were written.
+- **Affected contracts:** SPEC §§5.3, 8, 10–11, 13; MV-007; T02.
+- **Verification:** synthetic archive tests prove successful phase completion, rejection and cleanup when actual file allocation exceeds the configured component bound, retry progress reset, and refusal when the monitor targets another directory. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md`.
+- **Open evidence:** physical file allocation was exercised on Linux only. The monitor counts regular-file blocks; directory and link metadata remain bounded by the archive preflight guard but are not included in phase reports. Darwin is compile-only, and no production job orchestrator calls this API yet.

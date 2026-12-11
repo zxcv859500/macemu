@@ -3617,5 +3617,53 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv003-import-storage-monitor-2026-12-11-01.md",
     "qualification_boundary": "Linux allocation measurement only. Darwin is compile-only; no actual restore tuple or qualified production storage budget was available."
+  },
+  "mv007_archive_storage_monitor": {
+    "run_id": "mv007-archive-storage-monitor-2026-12-11-01",
+    "work_item": "MV-007",
+    "decision": "D-039",
+    "evidence": "reproduced",
+    "scope": "connect job-source archive extraction allocation progress to storage.Monitor",
+    "behavior": {
+      "api": "ExtractSourceArchiveWithMonitor",
+      "filesystem_binding": "monitor directory must exactly match the private extraction destination parent",
+      "allocation_measurement": "cumulative regular-file physical blocks from st_blocks in 512-byte units on Linux and Darwin",
+      "reporting": "report every 64 MiB of payload and after completed files; complete only after source size and digest validation",
+      "failure": "remove partial output and reset ComponentJobSourceExtracted to zero after successful cleanup"
+    },
+    "implementation_sha256": {
+      "internal/job/archive.go": "a3e262e0dc60e696437d08756c7c21d41e460af3ef70917ae49c3cf68d622797",
+      "internal/job/archive_test.go": "78a0fb34fe1c1d54b21ae137a30fb27ba61f84d998ff98703731f23db480915b",
+      "internal/job/space.go": "d466264bb1bbb72d7e88cc2d4cabdd66dc80f28572027f0e6864da941d808ee9"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "focused_tests": "go test ./internal/job ./internal/storage -run 'TestExtractSourceArchive' -count=1",
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "focused_tests": "passed",
+      "format_check": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "success_case": "monitored extraction completed ComponentJobSourceExtracted after digest validation",
+      "over_bound_case": "actual regular-file allocation was rejected and partial output cleanup reset progress",
+      "path_mismatch_case": "monitor targeting another directory was rejected before output creation"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md",
+    "qualification_boundary": "Linux allocation measurement only. Directory and link metadata are preflight-bounded but not reported to the monitor. The API is not yet called by a production job orchestrator."
   }
 }

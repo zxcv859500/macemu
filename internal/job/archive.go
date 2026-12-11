@@ -15,6 +15,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 var (
@@ -82,13 +84,18 @@ type filesystemCapacity struct {
 type spaceProbe func(path string) (filesystemCapacity, error)
 
 type archiveSpaceGuard struct {
-	probe                  spaceProbe
-	path                   string
-	planned                SpaceEstimate
-	createdMetadataEntries uint64
-	payloadWritten         uint64
-	completedFiles         uint64
-	lastCheckedPayload     uint64
+	probe                      spaceProbe
+	path                       string
+	planned                    SpaceEstimate
+	monitor                    *storage.Monitor
+	outputDirectory            string
+	createdMetadataEntries     uint64
+	payloadWritten             uint64
+	completedFiles             uint64
+	completedAllocatedBytes    uint64
+	currentFilePath            string
+	lastReportedStoragePayload uint64
+	lastCheckedPayload         uint64
 }
 
 type archiveLink struct {
@@ -110,10 +117,21 @@ const (
 // path traversal, links that escape the extraction root, and all partial-output publication.
 // Existing destinations are never replaced.
 func ExtractSourceArchive(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy) (result ArchiveResult, err error) {
-	return extractSourceArchive(ctx, archiveRoot, destination, spec, policy, filesystemSpace)
+	return extractSourceArchiveWithMonitor(ctx, archiveRoot, destination, spec, policy, filesystemSpace, nil)
 }
 
 func extractSourceArchive(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy, probe spaceProbe) (result ArchiveResult, err error) {
+	return extractSourceArchiveWithMonitor(ctx, archiveRoot, destination, spec, policy, probe, nil)
+}
+
+// ExtractSourceArchiveWithMonitor reports physical allocation for regular extracted files to
+// the SPEC §5.3 job-source-extraction phase. The monitor must target the exact private
+// destination parent directory used by this extraction.
+func ExtractSourceArchiveWithMonitor(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy, monitor *storage.Monitor) (result ArchiveResult, err error) {
+	return extractSourceArchiveWithMonitor(ctx, archiveRoot, destination, spec, policy, filesystemSpace, monitor)
+}
+
+func extractSourceArchiveWithMonitor(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy, probe spaceProbe, monitor *storage.Monitor) (result ArchiveResult, err error) {
 	if ctx == nil {
 		return ArchiveResult{}, errors.New("job archive: context is required")
 	}
@@ -169,6 +187,9 @@ func extractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 		return ArchiveResult{}, errors.New("job archive: destination must name a new directory")
 	}
 	destinationParent := filepath.Dir(destinationAbs)
+	if monitor != nil && filepath.Clean(monitor.Directory()) != destinationParent {
+		return ArchiveResult{}, errors.New("job archive: storage monitor must target the exact private destination parent")
+	}
 	parentRoot, err := openPrivateDirectory(destinationParent)
 	if err != nil {
 		return ArchiveResult{}, fmt.Errorf("job archive: open private destination parent: %w", err)
@@ -213,12 +234,20 @@ func extractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 	defer func() {
 		_ = outputRoot.Close()
 		if !published {
-			_ = parentRoot.RemoveAll(destinationBase)
+			cleanupErr := parentRoot.RemoveAll(destinationBase)
+			if cleanupErr == nil && monitor != nil {
+				if _, resetErr := monitor.ResetPhaseAfterCleanup(storage.ComponentJobSourceExtracted, 0); resetErr != nil {
+					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reset storage progress after cleanup: %w", resetErr))
+				}
+			}
+			if cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("job archive: remove partial output or reset storage progress: %w", cleanupErr))
+			}
 		}
 	}()
 
 	guard := &archiveSpaceGuard{
-		probe: probe, path: destinationParent, planned: estimate,
+		probe: probe, path: destinationParent, planned: estimate, monitor: monitor, outputDirectory: destinationAbs,
 		createdMetadataEntries: 1, // The private extraction root itself now exists.
 	}
 	if err := guard.check(); err != nil {
@@ -237,6 +266,14 @@ func extractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 	}
 	if finalInfo.Size() != info.Size() || !finalInfo.ModTime().Equal(openedInfo.ModTime()) {
 		return ArchiveResult{}, ErrArchiveSourceChanged
+	}
+	if monitor != nil {
+		if err := guard.reportStorageProgress(true); err != nil {
+			return ArchiveResult{}, fmt.Errorf("job archive: report final storage progress: %w", err)
+		}
+		if _, err := monitor.CompletePhase(storage.ComponentJobSourceExtracted, guard.completedAllocatedBytes); err != nil {
+			return ArchiveResult{}, fmt.Errorf("job archive: complete storage phase: %w", err)
+		}
 	}
 	result.SpaceEstimate = estimate
 	published = true
@@ -333,7 +370,7 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 				return ArchiveResult{}, fmt.Errorf("%w: file payloads exceed %d bytes", ErrArchiveSizeLimit, policy.MaxExpandedBytes)
 			}
 			if guard != nil {
-				if err := guard.beginFile(header.Size); err != nil {
+				if err := guard.beginFile(header.Size, name); err != nil {
 					return ArchiveResult{}, err
 				}
 			}
@@ -382,7 +419,9 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 			result.Files++
 			result.FileBytes += copied
 			if guard != nil {
-				guard.fileCompleted()
+				if err := guard.fileCompleted(); err != nil {
+					return ArchiveResult{}, fmt.Errorf("job archive: report extracted-file allocation: %w", err)
+				}
 			}
 		case tar.TypeSymlink:
 			if name == "." || header.Size != 0 {
