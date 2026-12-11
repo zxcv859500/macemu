@@ -47,6 +47,14 @@ Absolute and parent-traversal paths, duplicate/conflicting entries, device/FIFO/
 
 **Boundary:** accepted formats are tar and a single gzip-compressed tar member. No host free-space preflight is wired to the run supervisor. Source transfer into a guest, job dispatch, one-job-per-run enforcement, monotonic command deadlines, artifact collection/tamper checks, and final JSON results remain unimplemented. Archive extraction alone is not guest execution evidence.
 
+### MV-007 · Durable one-job-per-run store — partial implementation
+
+[`internal/job/store.go`](../internal/job/store.go) adds a private, run-scoped durable record with a lifetime `flock` so only one supervisor process owns a run's user-job slot. `Accept` stores the canonical spec and digest before dispatch; a retry with the same `(run_id, request_id, digest)` returns the original job ID, nonce, state, and result. Reusing the request ID with another digest returns `REQUEST_CONFLICT`; a second request ID returns the one-job-per-run conflict.
+
+`BeginDispatch` fsyncs a start-intent record and its containing directory before returning a dispatch ticket. The ticket binds run ID, job ID, request ID, canonical spec digest, and a 256-bit nonce. `Acknowledge` requires matching job ID and nonce. `Complete` writes a bounded canonical JSON result and SHA-256; `MarkUnknown` durably records uncertain completion. A reopened `dispatching` or `running` store refuses another dispatch; callers can query the guest identity, mark uncertainty, or reconcile late acknowledgment/result evidence. Updates use mode-0600 temporary files, fsync, and atomic rename. Tests cover concurrent same-request submissions, second-store lock conflict, request conflicts, single-slot behavior, dispatch ordering, nonce matching, idempotent acknowledgments/results, restart reads, unknown-result recovery, and record/result tampering. Pinned full Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed.
+
+**Boundary:** this store is not yet connected to `RunDaemon`, the management socket, a CLI, or an authenticated guest runner. A caller that owns the store is trusted to deliver guest acknowledgments/results only after transport authentication. Command execution, monotonic deadlines, artifacts, final SPEC result schema, VM cleanup integration, and actual macOS execution remain open. See decision D-024 and private evidence `../macemu-private/evidence/mv007-job-store-2026-12-11-01.md`.
+
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 
 **Scope:** build the pinned QEMU TCG/vmapple backend and Ambrosia firmware on Linux, then check machine initialization without host KVM or GPU devices. A build and machine initialization are distinct from guest boot.

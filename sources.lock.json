@@ -2799,5 +2799,52 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-source-archive-2026-12-11-01.md",
     "qualification_boundary": "No live free-space preflight or run-level storage budget; no guest source transfer, dispatch, deadlines, artifact collection/tamper verification, final JSON result, or guest execution."
+  },
+  "mv007_durable_job_store": {
+    "run_id": "mv-007-job-store-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "durable one-job-per-run acceptance, canonical deduplication, dispatch intent, nonce acknowledgment, and terminal record storage; no guest dispatch",
+    "record": {
+      "schema_version": 1,
+      "path": "job.json",
+      "maximum_bytes": 2097152,
+      "mode": "0600",
+      "lock_path": "job.lock",
+      "lock_mode": "0600",
+      "nonce_bits": 256,
+      "result_maximum_bytes": 1048576
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/job/store.go": "e0abf48504888646e2e72ba8591cb703b7d7f552d62b1a50d742c6b940c78387",
+      "internal/job/store_test.go": "205e79ddeb3f768f1975ddd2a88e840c5e24d1b5c8538b971a02bd952eb5f8ef"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only, no native Darwin execution",
+      "single_slot_and_idempotency": "passed",
+      "dispatch_intent_and_nonce": "passed",
+      "restart_and_unknown_state": "passed; dispatch intent was not replayed",
+      "tamper_and_private_record_checks": "passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-store-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-job-store-2026-12-11-01.md",
+    "qualification_boundary": "No RunDaemon/control-socket/CLI/guest-runner integration, authenticated runner, command execution/deadline, artifact collection, full SPEC result schema, cleanup integration, or actual macOS guest."
   }
 }
