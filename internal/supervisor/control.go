@@ -253,6 +253,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 			response.Error = "owned process exit was not confirmed"
 		}
 		return response
+	case "resume":
+		ctx, cancel := context.WithTimeout(s.ctx, s.process.conf.CommandTimeout)
+		defer cancel()
+		status, err := s.process.Resume(ctx)
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = !s.process.exited()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = true
+		response.QEMUStatus = &status
+		return response
 	default:
 		response.OperationStatus = "failed"
 		response.Error = "unsupported control operation"

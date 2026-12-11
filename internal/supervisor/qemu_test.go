@@ -85,6 +85,7 @@ func TestQEMUHelperProcess(t *testing.T) {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM)
 	defer signal.Stop(signals)
+	running := false
 	for {
 		select {
 		case <-signals: // Deliberately ignore TERM in the kill-escalation case.
@@ -95,9 +96,12 @@ func TestQEMUHelperProcess(t *testing.T) {
 			return
 		}
 		switch request.Execute {
-		case "qmp_capabilities", "system_powerdown", "quit":
+		case "qmp_capabilities", "system_powerdown", "quit", "cont":
 			if err := encoder.Encode(map[string]any{"return": map[string]any{}, "id": request.ID}); err != nil {
 				return
+			}
+			if request.Execute == "cont" {
+				running = true
 			}
 			mode := os.Getenv("MACEMU_QEMU_HELPER_MODE")
 			if request.Execute == "qmp_capabilities" && mode == "qmp-event-spam" {
@@ -122,12 +126,32 @@ func TestQEMUHelperProcess(t *testing.T) {
 				return
 			}
 		case "query-status":
-			if err := encoder.Encode(map[string]any{"return": map[string]any{"status": "prelaunch", "running": false}, "id": request.ID}); err != nil {
+			status, isRunning := "prelaunch", false
+			if os.Getenv("MACEMU_QEMU_HELPER_MODE") == "shutdown-state" {
+				status = "shutdown"
+			}
+			if running {
+				status, isRunning = "running", true
+			}
+			if err := encoder.Encode(map[string]any{"return": map[string]any{"status": status, "running": isRunning}, "id": request.ID}); err != nil {
 				return
 			}
 		default:
 			_ = encoder.Encode(map[string]any{"error": map[string]string{"class": "CommandNotFound", "desc": "unsupported"}, "id": request.ID})
 		}
+	}
+}
+
+func TestProcessResumeRejectsNonResumableState(t *testing.T) {
+	process := newHelperProcess(t, "shutdown-state")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	status, err := process.Resume(ctx)
+	if err == nil || status.Status != "shutdown" {
+		t.Fatalf("Resume status=%+v error=%v, want shutdown state rejection", status, err)
+	}
+	if strings.Contains(readFile(process.conf.QMPLogPath), `"execute":"cont"`) {
+		t.Fatal("Resume sent cont for a QEMU shutdown state")
 	}
 }
 

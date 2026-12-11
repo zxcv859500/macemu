@@ -400,11 +400,59 @@ func (p *Process) Status(ctx context.Context) (Status, error) {
 	if ctx == nil {
 		return Status{}, errors.New("supervisor: nil context")
 	}
-	var status Status
 	data, err := p.execute(ctx, "query-status", nil)
 	if err != nil {
 		return Status{}, err
 	}
+	return decodeQEMUStatus(data)
+}
+
+// Resume continues a paused guest. It is idempotent while QEMU is running and
+// serialized against stop so a resume cannot race process shutdown.
+func (p *Process) Resume(ctx context.Context) (Status, error) {
+	if ctx == nil {
+		return Status{}, errors.New("supervisor: nil context")
+	}
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	if p.stopped || p.exited() {
+		return Status{}, errors.New("supervisor: cannot resume a stopped or exited QEMU process")
+	}
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	status, err := p.statusLocked(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if status.Running {
+		return status, nil
+	}
+	if status.Status != "prelaunch" && status.Status != "paused" {
+		return status, fmt.Errorf("supervisor: cannot resume QEMU from status %q", status.Status)
+	}
+	if _, err := p.executeLocked(ctx, "cont", nil); err != nil {
+		return Status{}, err
+	}
+	status, err = p.statusLocked(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if !status.Running {
+		return status, errors.New("supervisor: QEMU accepted cont but remains paused")
+	}
+	return status, nil
+}
+
+func (p *Process) statusLocked(ctx context.Context) (Status, error) {
+	data, err := p.executeLocked(ctx, "query-status", nil)
+	if err != nil {
+		return Status{}, err
+	}
+	return decodeQEMUStatus(data)
+}
+
+func decodeQEMUStatus(data json.RawMessage) (Status, error) {
+	var status Status
 	if err := json.Unmarshal(data, &status); err != nil {
 		return Status{}, fmt.Errorf("decode QMP status: %w", err)
 	}
@@ -594,6 +642,10 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 func (p *Process) execute(ctx context.Context, command string, arguments any) (json.RawMessage, error) {
 	p.commandMu.Lock()
 	defer p.commandMu.Unlock()
+	return p.executeLocked(ctx, command, arguments)
+}
+
+func (p *Process) executeLocked(ctx context.Context, command string, arguments any) (json.RawMessage, error) {
 	p.writeQMPLog("request", map[string]any{"execute": command, "arguments": arguments})
 	response, err := p.qmp.Execute(ctx, command, arguments)
 	entry := map[string]any{"execute": command, "return": response}

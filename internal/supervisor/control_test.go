@@ -65,6 +65,70 @@ func TestControlServerStatusDisconnectAndIdempotentStop(t *testing.T) {
 	}
 }
 
+func TestControlServerResumeAndIdempotentResume(t *testing.T) {
+	server, process := newControlServer(t, "qmp-quit")
+	request := ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "resume"}
+
+	response, err := Control(context.Background(), server.SocketPath(), request)
+	if err != nil || response.OperationStatus != "succeeded" || !response.ProcessRunning || response.QEMUStatus == nil || !response.QEMUStatus.Running || response.QEMUStatus.Status != "running" {
+		t.Fatalf("resume response=%+v error=%v", response, err)
+	}
+
+	second, err := Control(context.Background(), server.SocketPath(), request)
+	if err != nil || second.OperationStatus != "succeeded" || second.QEMUStatus == nil || !second.QEMUStatus.Running {
+		t.Fatalf("second resume response=%+v error=%v, want idempotent success", second, err)
+	}
+	if process.exited() {
+		t.Fatal("resume stopped the owned process")
+	}
+
+	stop, err := Control(context.Background(), server.SocketPath(), ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "stop"})
+	if err != nil || stop.OperationStatus != "succeeded" || stop.ProcessRunning {
+		t.Fatalf("stop after resume response=%+v error=%v", stop, err)
+	}
+	failed, err := Control(context.Background(), server.SocketPath(), request)
+	if err != nil || failed.OperationStatus != "failed" || !strings.Contains(failed.Error, "cannot resume") {
+		t.Fatalf("resume after stop response=%+v error=%v, want a controlled failure", failed, err)
+	}
+}
+
+func TestControlServerSerializesResumeWithStop(t *testing.T) {
+	server, process := newControlServer(t, "qmp-quit")
+	process.conf.GracefulStopTimeout = 20 * time.Millisecond
+	start := make(chan struct{})
+	resumeCh := make(chan ControlResponse, 1)
+	resumeErrCh := make(chan error, 1)
+	stopCh := make(chan ControlResponse, 1)
+	stopErrCh := make(chan error, 1)
+	go func() {
+		<-start
+		response, err := Control(context.Background(), server.SocketPath(), ControlRequest{
+			Version: controlProtocolVersion, RunID: "run-control-001", Operation: "resume",
+		})
+		resumeCh <- response
+		resumeErrCh <- err
+	}()
+	go func() {
+		<-start
+		response, err := Control(context.Background(), server.SocketPath(), ControlRequest{
+			Version: controlProtocolVersion, RunID: "run-control-001", Operation: "stop",
+		})
+		stopCh <- response
+		stopErrCh <- err
+	}()
+	close(start)
+
+	resume, resumeErr := <-resumeCh, <-resumeErrCh
+	stop, stopErr := <-stopCh, <-stopErrCh
+	if stopErr != nil || stop.OperationStatus != "succeeded" || stop.ProcessRunning || !process.exited() {
+		t.Fatalf("stop response=%+v error=%v, process exited=%v", stop, stopErr, process.exited())
+	}
+	if resumeErr != nil || (resume.OperationStatus != "succeeded" &&
+		(resume.OperationStatus != "failed" || !strings.Contains(resume.Error, "cannot resume"))) {
+		t.Fatalf("resume response=%+v error=%v, want success before stop or controlled rejection after stop", resume, resumeErr)
+	}
+}
+
 func TestControlServerRejectsInvalidOperationAndRunIdentity(t *testing.T) {
 	server, process := newControlServer(t, "qmp-quit")
 	response, err := Control(context.Background(), server.SocketPath(), ControlRequest{

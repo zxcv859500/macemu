@@ -224,6 +224,102 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	}
 }
 
+// This optional probe confirms QMP resume with the pinned QEMU while only a
+// blank flash and firmware are present; it does not run a macOS guest.
+func TestPinnedQEMUControlResumeFromPrelaunch(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("pinned Cloud QEMU probe is Linux-only")
+	}
+	qemu := os.Getenv("MACEMU_QEMU_BINARY")
+	firmware := os.Getenv("MACEMU_AMBROSIA_FIRMWARE")
+	dataDir := os.Getenv("MACEMU_QEMU_DATA_DIR")
+	expectedQEMU := os.Getenv("MACEMU_QEMU_EXPECTED_SHA256")
+	expectedFirmware := os.Getenv("MACEMU_AMBROSIA_EXPECTED_SHA256")
+	if qemu == "" || firmware == "" || dataDir == "" || expectedQEMU == "" || expectedFirmware == "" {
+		t.Skip("set pinned QEMU, Ambrosia, data-dir, and expected SHA-256 variables for this blank-flash resume probe")
+	}
+	for _, path := range []string{qemu, firmware, dataDir} {
+		if !filepath.IsAbs(path) {
+			t.Fatalf("integration path must be absolute: %s", path)
+		}
+	}
+	qemuHash, err := fileSHA256(qemu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qemuHash != expectedQEMU {
+		t.Fatalf("QEMU SHA-256=%s, expected %s", qemuHash, expectedQEMU)
+	}
+	firmwareHash, err := fileSHA256(firmware)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firmwareHash != expectedFirmware {
+		t.Fatalf("Ambrosia firmware SHA-256=%s, expected %s", firmwareHash, expectedFirmware)
+	}
+
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	auxPath := filepath.Join(runDir, "aux.raw")
+	rootPath := filepath.Join(runDir, "root.raw")
+	createSupervisorBlankPflash(t, auxPath)
+	createSupervisorBlankPflash(t, rootPath)
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	processCtx, cancelProcess := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelProcess()
+	process, err := Start(processCtx, Config{
+		Program: qemu,
+		Args: []string{
+			"-L", dataDir,
+			"-machine", "vmapple,uuid=1,graphics=off",
+			"-accel", "tcg", "-m", "1G", "-smp", "1", "-nic", "none",
+			"-bios", firmware,
+			"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", auxPath),
+			"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", rootPath),
+			"-display", "none", "-monitor", "none", "-S",
+			"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
+		},
+		QMPPath: qmpPath, Stdout: filepath.Join(runDir, "qemu.stdout"),
+		Stderr: filepath.Join(runDir, "qemu.stderr"), QMPLogPath: filepath.Join(runDir, "qmp.jsonl"),
+		ConnectTimeout: 15 * time.Second, CommandTimeout: 2 * time.Second,
+		GracefulStopTimeout: 100 * time.Millisecond, QMPQuitTimeout: time.Second,
+		TERMTimeout: time.Second, KILLTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Start pinned QEMU: %v; stdout=%s; stderr=%s", err,
+			readFile(filepath.Join(runDir, "qemu.stdout")), readFile(filepath.Join(runDir, "qemu.stderr")))
+	}
+	server, err := NewControlServer(processCtx, "run-pinned-resume-001", filepath.Join(runDir, "control.sock"), process)
+	if err != nil {
+		process.Stop(context.Background())
+		t.Fatalf("NewControlServer: %v", err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		if err := server.Close(cleanupCtx); err != nil {
+			t.Errorf("close pinned QEMU control server: %v", err)
+		}
+	}()
+
+	resume, err := Control(processCtx, server.SocketPath(), ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-pinned-resume-001", Operation: "resume",
+	})
+	if err != nil || resume.OperationStatus != "succeeded" || resume.QEMUStatus == nil || !resume.QEMUStatus.Running {
+		t.Fatalf("pinned QEMU resume=%+v error=%v, want running status", resume, err)
+	}
+	t.Logf("pinned QEMU resumed from prelaunch: status=%s running=%t", resume.QEMUStatus.Status, resume.QEMUStatus.Running)
+
+	stop, err := Control(processCtx, server.SocketPath(), ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-pinned-resume-001", Operation: "stop",
+	})
+	if err != nil || stop.OperationStatus != "succeeded" || stop.StopResult == nil || !stop.StopResult.ProcessExited {
+		t.Fatalf("pinned QEMU stop after resume=%+v error=%v, want confirmed process exit", stop, err)
+	}
+}
+
 func createSupervisorBlankPflash(t *testing.T, path string) {
 	t.Helper()
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)

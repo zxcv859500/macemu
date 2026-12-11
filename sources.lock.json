@@ -4329,5 +4329,66 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-vmapple-ecid-binding-2026-12-11-01.md",
     "qualification_boundary": "Synthetic image tuple and ECID only. No Apple restore provenance, activation, guest I/O, macOS boot, Apple-use conditions, or host authorization."
+  },
+  "mv006_qmp_resume": {
+    "run_id": "mv006-qmp-resume-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-050",
+    "evidence": "reproduced",
+    "scope": "add a run-scoped, state-checked QMP cont operation serialized with process stop",
+    "source_sha256": {
+      "internal/supervisor/qemu.go": "3b7b8bdbf6361d0e0a5b9aa7c20b54549057a69f7bf3b980b243cbad41d86aad",
+      "internal/supervisor/qemu_test.go": "7ac8230df124379e4c5bdf30149c2330f79d255d34ed2b7337b69000724816fd",
+      "internal/supervisor/control.go": "86051952abc31042b10f90cd89714ca4eb36efb7293af9be1dfe06b4ec085c46",
+      "internal/supervisor/control_test.go": "aa0054482a4d1a304e8d195895b6360a0f9c2c1c117081c8b4ca3bd6be880e79",
+      "internal/supervisor/pinned_qemu_test.go": "26870741ec4796604d86bdcb66e2eb2ee791a2f120252b0b8a31dfcd43606dbd"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run 'Test(ProcessResumeRejectsNonResumableState|ControlServer(ResumeAndIdempotentResume|SerializesResumeWithStop))$' -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "format": "gofmt -w internal/supervisor/qemu.go internal/supervisor/qemu_test.go internal/supervisor/control.go internal/supervisor/control_test.go internal/supervisor/pinned_qemu_test.go",
+      "diff_check": "git diff --check",
+      "integration_test_build": "go test -c -o /out/supervisor.test ./internal/supervisor",
+      "pinned_qemu_resume_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin MACEMU_QEMU_EXPECTED_SHA256=0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08 MACEMU_AMBROSIA_EXPECTED_SHA256=247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef /test/supervisor.test -test.run '^TestPinnedQEMUControlResumeFromPrelaunch$' -test.v"
+    },
+    "result": {
+      "focused_race_tests": "passed three repetitions",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "control_behavior": "prelaunch resume, idempotent running response, resume/stop serialization, post-stop rejection, and shutdown-state rejection without cont passed",
+      "pinned_qemu_resume_integration": "passed; QMP resumed from prelaunch and reported running=true; stop confirmed process exit",
+      "macos_guest_execution": "none; only blank pflash and Ambrosia firmware were present"
+    },
+    "qualification_boundary": "Pinned QEMU executed its firmware briefly over blank pflash. No macOS image or macOS OS was present. Guest OS boot/I/O, activation, Apple-use condition, and Cloud host authorization remain unverified.",
+    "evidence_note": "../macemu-private/evidence/mv006-qmp-resume-2026-12-11-01.md",
+    "artifacts": {
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "test_binary_sha256": "27a7304d7f750b5f5e56f4a1cfb0d1839fca1a2ccb7927caa2ea620f7d1c7ffe"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000",
+      "machine": "vmapple TCG, -S, synthetic blank pflash, no disk image"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv006-qmp-resume-2026-12-11-01.log"
+    ]
   }
 }

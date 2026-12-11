@@ -489,3 +489,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.3, 7.4, 14; MV-001, MV-004; T02, T05.
 - **Verification:** unit tests cover missing-value injection, matching short/equal forms, `uint64`-maximum ECID, mismatches, duplicate properties/options, other machine types, and caller-argument immutability. The pinned daemon/QEMU integration omitted `uuid` from its configured machine string; QEMU opened the generated graph at `prelaunch` and `/proc` confirmed `uuid=1` came from the synthetic manifest ECID. The full Go race suite, `go vet ./...`, and Darwin/arm64 cross-build passed. Hashes and commands are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-vmapple-ecid-binding-2026-12-11-01.md`.
 - **Open evidence:** all values and disk data were synthetic and QEMU stayed paused with `-S`. This checks argument binding, not ECID provenance from an Apple restore output, guest activation, macOS boot, Apple-use conditions, or host authorization.
+
+## D-050 · Add run-scoped QMP resume control
+
+- **Date:** 2026-12-11
+- **Status:** the private supervisor control socket can safely continue a paused QEMU guest
+- **Decision:** add the versioned `resume` operation. `Process.Resume` serializes with stop, queries QMP before acting, returns success without another command if QEMU is already running, sends `cont` only from `prelaunch` or `paused`, and verifies `running=true` afterward. Calls after stop or process exit, and QEMU states such as `shutdown`, fail without sending `cont`.
+- **Reason:** the pinned QEMU launch path is held with `-S` for prelaunch inspection. The run-scoped control API had status and stop but no operation to authorize progression from that checkpoint.
+- **Affected contracts:** SPEC §§7.4, 8, 14; MV-004, MV-006.
+- **Verification:** fake-QMP tests cover prelaunch resume, idempotent resume, stop/resume serialization, rejection after stop, and rejection of a non-resumable QEMU state. A pinned-QEMU test resumed the blank-flash vmapple process, observed `running=true`, then confirmed process exit after stop. The focused race tests passed repeatedly; the full Go 1.26.5 repository race suite, `go vet ./...`, and Darwin/arm64 cross-build passed, with the latter compile-only. Source hashes and commands are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qmp-resume-2026-12-11-01.md`.
+- **Open evidence:** the pinned integration uses only blank pflash and firmware; no macOS image or macOS OS was present. It does not establish macOS boot, guest I/O, activation, host authorization, or Apple-use status.
