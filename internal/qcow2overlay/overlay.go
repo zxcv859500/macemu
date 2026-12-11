@@ -45,6 +45,7 @@ type Request struct {
 // must use Path through QEMU's compress filter.
 type Overlay struct {
 	ImageID      string
+	ECIDDecimal  string
 	Path         string
 	AuxPath      string
 	BasePath     string
@@ -177,7 +178,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 	cleanupOnError = false
 	return Overlay{
-		ImageID: request.ImageID, Path: path, AuxPath: auxPath, BasePath: basePath, BaseFormat: manifest.Root.Format,
+		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal, Path: path, AuxPath: auxPath, BasePath: basePath, BaseFormat: manifest.Root.Format,
 		BaseSHA256: verification.RootSHA256, VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
 	}, nil
 }

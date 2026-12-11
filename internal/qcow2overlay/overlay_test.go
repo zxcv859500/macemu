@@ -26,7 +26,7 @@ func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 || !info.Mode().IsRegular() {
 		t.Fatalf("overlay info=%v error=%v, want private regular file", info, err)
 	}
-	if overlay.BasePath != rootPath || overlay.BaseFormat != "raw" || overlay.VirtualBytes != 64<<10 || overlay.BaseSHA256 != before {
+	if overlay.ECIDDecimal != "1" || overlay.BasePath != rootPath || overlay.BaseFormat != "raw" || overlay.VirtualBytes != 64<<10 || overlay.BaseSHA256 != before {
 		t.Fatalf("overlay metadata=%+v", overlay)
 	}
 	auxInfo, err := os.Stat(overlay.AuxPath)

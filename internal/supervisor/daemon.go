@@ -92,8 +92,8 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 	}
 	qemuConfig := config.QEMU
 	if config.VMappleDisks != nil {
-		var diskArgs []string
-		overlay, diskArgs, err = prepareVMappleDisks(ctx, config)
+		var preparedArgs []string
+		overlay, preparedArgs, err = prepareVMappleDisks(ctx, config)
 		if err != nil {
 			prepareErr := fmt.Errorf("supervisor daemon: prepare vmapple disks: %w", err)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
@@ -132,7 +132,7 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
-		qemuConfig.Args = append(append([]string(nil), qemuConfig.Args...), diskArgs...)
+		qemuConfig.Args = preparedArgs
 	}
 	process, err = startWithPhaseObserver(ctx, qemuConfig, phaseRecorder.record)
 	if err != nil {

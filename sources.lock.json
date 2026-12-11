@@ -4267,5 +4267,67 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-vmapple-daemon-wiring-2026-12-11-01.md",
     "qualification_boundary": "Synthetic root, AUX, and qualified manifest only. No guest I/O, Apple restore output, target-data compression ratio, actual workspace budget qualification, macOS boot, Apple Silicon local run, or Cloud host authorization. Licensing status is undetermined."
+  },
+  "mv001_vmapple_ecid_binding": {
+    "run_id": "mv001-vmapple-ecid-binding-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-049",
+    "evidence": "reproduced",
+    "scope": "bind the verified image tuple ECID to the vmapple machine UUID argument",
+    "implementation_sha256": {
+      "internal/qcow2overlay/overlay.go": "ba7258930445592b72e20c09aad8bf5160032c9ccd5d6fb44f43c9b6b984e394",
+      "internal/qcow2overlay/overlay_test.go": "612a3bf3ac37385338f600850fcef154a061e0dce0aff08ee2329e01ef8816bf",
+      "internal/supervisor/daemon.go": "2816290938231111344851b9ea31670fd25eafc35fc622490b6e475e646dc7fc",
+      "internal/supervisor/vmapple_disks.go": "7153518c9ece5a5eae449a116b50746ff47dac659d3985c71854810d7dd6bec1",
+      "internal/supervisor/vmapple_disks_test.go": "0c1ea6b6001695863d2bff3e56075db5775013f070a7eff1267b72dc686da18d",
+      "internal/supervisor/vmapple_disks_integration_test.go": "29266b78602b67bf3fbf3cf31c6466f6ea5cbf25a99007739256a361392ef48e",
+      "internal/vmapple/machine.go": "cbbd6e8dd29fd94bdf213b8b03d0a1851df4fa1b2c5109c8c9fb86ca35f383d9",
+      "internal/vmapple/machine_test.go": "8aa1d728f65f7eeb80479b5df06923c1cdcb844a9b69d92bfd05d78ed0a210d7"
+    },
+    "identity_contract": {
+      "source": "machine.ecid_decimal from the verified private image manifest",
+      "argument": "-machine vmapple,...,uuid=<manifest ECID>",
+      "missing_uuid": "insert the decimal manifest ECID",
+      "provided_uuid": "must exactly match the manifest ECID",
+      "duplicates": "duplicate machine, uuid property, and global -uuid options rejected"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000"
+    },
+    "commands": {
+      "focused_tests": "go test ./internal/qcow2overlay ./internal/supervisor ./internal/vmapple",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "qemu_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_IO=/qemu/qemu-io MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin /test/supervisor.test -test.v -test.run '^TestRunDaemonWithPreparedVMappleDisks$' -test.count=1",
+      "integration_test_build": "go test -c -o /out/supervisor.test ./internal/supervisor"
+    },
+    "result": {
+      "focused_tests": "passed qcow2overlay, supervisor, and vmapple packages",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "qemu_integration": "passed; manifest ECID was inserted into vmapple,graphics=off,uuid=1 and QMP reported prelaunch/running=false with -S",
+      "cleanup": "QEMU exit confirmed, both run disks removed, immutable base hash unchanged",
+      "guest_execution": "none"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-vmapple-ecid-binding-2026-12-11-01.md"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-vmapple-ecid-binding-2026-12-11-01.md",
+    "qualification_boundary": "Synthetic image tuple and ECID only. No Apple restore provenance, activation, guest I/O, macOS boot, Apple-use conditions, or host authorization."
   }
 }

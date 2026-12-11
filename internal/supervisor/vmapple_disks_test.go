@@ -21,6 +21,7 @@ func TestValidateVMappleDiskArgs(t *testing.T) {
 		{name: "duplicate machine", args: []string{"-machine", "vmapple", "-M", "vmapple"}, wantErr: "exactly one"},
 		{name: "existing drive", args: []string{"-machine", "vmapple", "-drive", "file=disk.img"}, wantErr: "conflicts"},
 		{name: "existing blockdev", args: []string{"-machine", "vmapple", "-blockdev=node-name=disk"}, wantErr: "conflicts"},
+		{name: "external UUID", args: []string{"-machine", "vmapple", "-uuid", "00000000-0000-0000-0000-000000000001"}, wantErr: "conflicts"},
 		{name: "existing managed device", args: []string{"-machine", "vmapple", "-device", "vmapple-virtio-blk-pci,variant=root"}, wantErr: "managed vmapple disk devices"},
 		{name: "missing machine value", args: []string{"-machine"}, wantErr: "requires a value"},
 	}

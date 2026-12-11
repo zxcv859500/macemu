@@ -174,6 +174,12 @@ The paused machine probe did not consume or boot a guest. It establishes the sof
 
 **Boundary:** this did not execute guest instructions or test guest I/O, macOS boot, Apple restore output, real compression, or Cloud host authorization. The runtime accepts explicit storage budgets, but no production builder provides qualified workspace values yet.
 
+**D-049 · Tuple-bound machine identity:** `qcow2overlay.Overlay` now carries the validated manifest's decimal ECID. `vmapple.BindMachineECID` inserts it as the `uuid` property on the only accepted `vmapple` machine argument, preserves a matching value, and rejects mismatched or duplicate identity values. The supervisor also rejects QEMU's separate global `-uuid` option so there is one source of machine identity.
+
+**Verification:** tests cover injection, matching short and equals forms, uint64 maximum, mismatch, duplicate properties, malformed ECID, and input-slice immutability. The pinned daemon/QEMU integration omitted the machine UUID in config; the built graph reached QMP `prelaunch` and QEMU's command line showed the synthetic manifest ECID bound as `uuid=1`. Full Go race tests, vet, and Darwin/arm64 compile-only build passed. See [D-049](DECISIONS.md#d-049--bind-vmapple-machine-identity-to-tuple-ecid), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv001-vmapple-ecid-binding-2026-12-11-01.md`.
+
+**Boundary:** this confirms source binding in the launch arguments only. The synthetic ECID and disk tuple do not establish Apple restore provenance, activation, guest I/O, macOS boot, or license/host authorization.
+
 ## MV-006 · QMP transport and process supervision — partial implementation
 
 **Required gate:** M2. **Status:** in progress; the dependency is not met and no supervisor acceptance is claimed.

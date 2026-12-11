@@ -49,7 +49,7 @@ func validateVMappleDiskArgs(args []string) error {
 	storageOptions := map[string]bool{
 		"-drive": true, "-blockdev": true, "-pflash": true,
 		"-hda": true, "-hdb": true, "-hdc": true, "-hdd": true,
-		"-cdrom": true, "-mtdblock": true,
+		"-cdrom": true, "-mtdblock": true, "-uuid": true,
 	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -109,6 +109,11 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig) (*qcow2overla
 	if err != nil {
 		return nil, nil, err
 	}
+	machineArgs, err := vmapple.BindMachineECID(config.QEMU.Args, overlay.ECIDDecimal)
+	if err != nil {
+		cleanupErr := overlay.RemoveAfterQEMUExit()
+		return nil, nil, errors.Join(err, cleanupErr)
+	}
 	args, err := vmapple.DiskArgs(vmapple.DiskConfig{
 		AuxPath: overlay.AuxPath, RootBasePath: overlay.BasePath,
 		RootBaseFormat: overlay.BaseFormat, RootOverlayPath: overlay.Path,
@@ -117,5 +122,5 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig) (*qcow2overla
 		cleanupErr := overlay.RemoveAfterQEMUExit()
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
-	return &overlay, args, nil
+	return &overlay, append(machineArgs, args...), nil
 }

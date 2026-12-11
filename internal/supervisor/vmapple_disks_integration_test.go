@@ -147,7 +147,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 			Program: qemu,
 			Args: []string{
 				"-L", dataDir,
-				"-machine", "vmapple,uuid=1,graphics=off",
+				"-machine", "vmapple,graphics=off",
 				"-accel", "tcg", "-m", "1G", "-smp", "1", "-nic", "none",
 				"-bios", firmware, "-display", "none", "-monitor", "none", "-S",
 				"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
@@ -184,6 +184,9 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	}
 	if strings.Contains(string(commandLine), auxPath) {
 		t.Errorf("QEMU command line references immutable source AUX instead of its run copy: %q", commandLine)
+	}
+	if !strings.Contains(string(commandLine), "vmapple,graphics=off,uuid=1") {
+		t.Errorf("QEMU machine UUID was not bound to the image ECID: %q", commandLine)
 	}
 	stop, err := Control(ctx, config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
