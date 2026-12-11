@@ -1,0 +1,342 @@
+package imagemanifest
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const exampleManifest = `{
+  "schema_version": 1,
+  "image_id": "macos-14.6.1-arm64-candidate",
+  "status": "unverified",
+  "source": {"uri": null, "digest": null, "usage_review_ref": null},
+  "guest": {"os": "macos", "version": "14.6.1", "build": null, "arch": "arm64"},
+  "root": {"path": "disk.raw", "format": "raw", "sha256": null},
+  "aux": {
+    "path": "aux.img.trimmed",
+    "format": "normalized-chrp-nvram",
+    "sha256": null,
+    "source_sha256": null,
+    "header_removed_bytes": null,
+    "normalizer_version": null
+  },
+  "machine": {"ecid_decimal": null, "compatible_backend_ids": []},
+  "bootstrap": {"ssh_enabled": null, "credential_ref": null, "host_key_enrollment": null},
+  "capabilities": {"native_toolchain": "unknown", "gui_session": "unknown"}
+}`
+
+func TestDecodeSpecExampleAndRoundTrip(t *testing.T) {
+	manifest, err := Decode([]byte(exampleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.ImageID != "macos-14.6.1-arm64-candidate" || manifest.Status != "unverified" ||
+		manifest.Guest.Build != nil || manifest.Root.SHA256 != nil || manifest.Machine.ECIDDecimal != nil {
+		t.Fatalf("decoded manifest=%+v", manifest)
+	}
+	encoded, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ImageID != manifest.ImageID || decoded.Aux.Format != manifest.Aux.Format {
+		t.Fatalf("round-tripped manifest=%+v", decoded)
+	}
+}
+
+func TestDecodeRejectsMissingUnknownAndUnsupportedFields(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{
+			name: "missing required field",
+			data: strings.Replace(exampleManifest, `, "arch": "arm64"`, "", 1),
+			want: `missing required field "arch"`,
+		},
+		{
+			name: "unknown field",
+			data: strings.Replace(exampleManifest, `"status": "unverified",`, `"status": "unverified", "unexpected": true,`, 1),
+			want: "unknown field",
+		},
+		{
+			name: "unknown nested field",
+			data: strings.Replace(exampleManifest, `"gui_session": "unknown"`, `"gui_session": "unknown", "window_server": "unknown"`, 1),
+			want: "unknown field",
+		},
+		{
+			name: "duplicate field",
+			data: strings.Replace(exampleManifest, `"status": "unverified",`, `"status": "unverified", "status": "qualified",`, 1),
+			want: `duplicate object key "status"`,
+		},
+		{
+			name: "duplicate nested field",
+			data: strings.Replace(exampleManifest, `"path": "disk.raw"`, `"path": "disk.raw", "path": "other.raw"`, 1),
+			want: `duplicate object key "path"`,
+		},
+		{
+			name: "null object",
+			data: strings.Replace(exampleManifest, `"source": {"uri": null, "digest": null, "usage_review_ref": null}`, `"source": null`, 1),
+			want: `field "source" must be a JSON object`,
+		},
+		{
+			name: "null required array",
+			data: strings.Replace(exampleManifest, `"compatible_backend_ids": []`, `"compatible_backend_ids": null`, 1),
+			want: `field "compatible_backend_ids" must be a JSON array`,
+		},
+		{
+			name: "unsupported major version",
+			data: strings.Replace(exampleManifest, `"schema_version": 1`, `"schema_version": 2`, 1),
+			want: "schema_version must be 1",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Decode([]byte(test.data))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Decode error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsUnsafeTupleMetadata(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*Manifest)
+		want   string
+	}{
+		{
+			name:   "absolute path",
+			mutate: func(m *Manifest) { m.Root.Path = "/tmp/disk.raw" },
+			want:   "normalized relative path",
+		},
+		{
+			name:   "parent traversal",
+			mutate: func(m *Manifest) { m.Root.Path = "images/../disk.raw" },
+			want:   "normalized relative path",
+		},
+		{
+			name:   "root aux alias",
+			mutate: func(m *Manifest) { m.Aux.Path = m.Root.Path },
+			want:   "must be distinct",
+		},
+		{
+			name: "ambiguous aux offset",
+			mutate: func(m *Manifest) {
+				count := uint64(4096)
+				m.Aux.HeaderRemovedBytes = &count
+			},
+			want: "must be 0 or 16384",
+		},
+		{
+			name: "embedded source credentials",
+			mutate: func(m *Manifest) {
+				uri := "https://user:password@example.test/image.ipsw"
+				m.Source.URI = &uri
+			},
+			want: "must not contain credentials",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m, err := Decode([]byte(exampleManifest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.mutate(&m)
+			if err := m.Validate(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Validate error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateECIDIsLosslessUint64Decimal(t *testing.T) {
+	if err := ValidateECID("18446744073709551615"); err != nil {
+		t.Fatalf("max uint64 ECID: %v", err)
+	}
+	for _, value := range []string{"", "+1", "-1", "18446744073709551616", "1.0", "0x10"} {
+		if err := ValidateECID(value); err == nil {
+			t.Errorf("ValidateECID(%q) unexpectedly succeeded", value)
+		}
+	}
+}
+
+func TestQualifiedManifestMustContainTheCompleteTupleAndBootstrap(t *testing.T) {
+	manifest, err := Decode([]byte(exampleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Status = "qualified"
+	if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "requires pinned source") {
+		t.Fatalf("incomplete qualified manifest error=%v", err)
+	}
+
+	manifest = qualifiedManifest()
+	if err := CheckUsable(manifest, "ambrosia-vmapple-tcg"); err != nil {
+		t.Fatalf("matching backend: %v", err)
+	}
+	if err := CheckUsable(manifest, "other-backend"); err == nil || !strings.Contains(err.Error(), "not qualified for backend") {
+		t.Fatalf("mismatched backend error=%v", err)
+	}
+}
+
+func TestPrivateManifestStoreIsPrivateAndImmutable(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "images")
+	manifest := example()
+	manifestPath, err := SavePrivate(root, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(manifestPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("manifest mode info=%v error=%v, want 0600", info, err)
+	}
+	imageInfo, err := os.Stat(filepath.Dir(manifestPath))
+	if err != nil || imageInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("image directory mode info=%v error=%v, want 0700", imageInfo, err)
+	}
+	loaded, err := LoadPrivate(root, manifest.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := loaded.Encode()
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("loaded manifest=%s error=%v, want %s", got, err, want)
+	}
+	if _, err := SavePrivate(root, manifest); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second SavePrivate error=%v, want os.ErrExist", err)
+	}
+}
+
+func TestVerifyFilesHashesRootAndAuxAndRejectsEscape(t *testing.T) {
+	dir := t.TempDir()
+	rootData := []byte("root tuple bytes")
+	auxData := []byte("normalized aux bytes")
+	if err := os.WriteFile(filepath.Join(dir, "disk.raw"), rootData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aux.img.trimmed"), auxData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := example()
+	rootHash := sha256Hex(rootData)
+	auxHash := sha256Hex(auxData)
+	sourceHash := sha256Hex([]byte("source aux bytes"))
+	removed := uint64(0)
+	normalizer := "chrp-v1"
+	ecid := "18446744073709551615"
+	manifest.Root.SHA256 = &rootHash
+	manifest.Aux.SHA256 = &auxHash
+	manifest.Aux.SourceSHA256 = &sourceHash
+	manifest.Aux.HeaderRemovedBytes = &removed
+	manifest.Aux.NormalizerVersion = &normalizer
+	manifest.Machine.ECIDDecimal = &ecid
+	verified, err := VerifyFiles(context.Background(), dir, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.RootSHA256 != rootHash || verified.AuxSHA256 != auxHash ||
+		verified.RootBytes != int64(len(rootData)) || verified.AuxBytes != int64(len(auxData)) {
+		t.Fatalf("verification=%+v", verified)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "disk.raw"), []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyFiles(context.Background(), dir, manifest); err == nil || !strings.Contains(err.Error(), "root disk SHA-256 mismatch") {
+		t.Fatalf("tampered tuple error=%v", err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.raw")
+	if err := os.WriteFile(outside, rootData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "disk.raw")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "disk.raw")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyFiles(context.Background(), dir, manifest); err == nil {
+		t.Fatal("VerifyFiles accepted a symlink escaping the tuple directory")
+	}
+}
+
+func TestVerifyFilesHonorsCancellation(t *testing.T) {
+	dir := t.TempDir()
+	rootData := bytes.Repeat([]byte("x"), 1<<20)
+	auxData := []byte("aux")
+	if err := os.WriteFile(filepath.Join(dir, "disk.raw"), rootData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aux.img.trimmed"), auxData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := qualifiedManifest()
+	rootHash := sha256Hex(rootData)
+	auxHash := sha256Hex(auxData)
+	manifest.Root.SHA256 = &rootHash
+	manifest.Aux.SHA256 = &auxHash
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := VerifyFiles(ctx, dir, manifest); !errors.Is(err, context.Canceled) {
+		t.Fatalf("VerifyFiles error=%v, want context.Canceled", err)
+	}
+}
+
+func example() Manifest {
+	manifest, err := Decode([]byte(exampleManifest))
+	if err != nil {
+		panic(err)
+	}
+	return manifest
+}
+
+func qualifiedManifest() Manifest {
+	manifest := example()
+	sourceDigest := "sha256:" + strings.Repeat("a", 64)
+	guestBuild := "23G93"
+	rootHash := strings.Repeat("b", 64)
+	auxHash := strings.Repeat("c", 64)
+	sourceAuxHash := strings.Repeat("d", 64)
+	headerRemoved := uint64(16 << 10)
+	normalizer := "chrp-v1"
+	ecid := "123456789"
+	sshEnabled := true
+	credentialRef := "secret://macemu/bootstrap"
+	hostKey := "hostkey://macemu/baseline"
+	manifest.Status = "qualified"
+	manifest.Source.Digest = &sourceDigest
+	manifest.Guest.Build = &guestBuild
+	manifest.Root.SHA256 = &rootHash
+	manifest.Aux.SHA256 = &auxHash
+	manifest.Aux.SourceSHA256 = &sourceAuxHash
+	manifest.Aux.HeaderRemovedBytes = &headerRemoved
+	manifest.Aux.NormalizerVersion = &normalizer
+	manifest.Machine.ECIDDecimal = &ecid
+	manifest.Machine.CompatibleBackendIDs = []string{"ambrosia-vmapple-tcg"}
+	manifest.Bootstrap.SSHEnabled = &sshEnabled
+	manifest.Bootstrap.CredentialRef = &credentialRef
+	manifest.Bootstrap.HostKeyEnrollment = &hostKey
+	return manifest
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}

@@ -27,8 +27,9 @@
   - QEMU `11.1.50` and Ambrosia firmware built from the locked sources; binary and firmware hashes are recorded in [sources.lock.json](sources.lock.json).
   - QEMU exposes TCG only; the pinned `vmapple` machine initialized with graphics disabled in an unprivileged container with no KVM/GPU devices. QMP reported `prelaunch`; guest instructions were not executed. See [implementation progress](docs/PROGRESS.md).
   - M1 acceptance does not close M0, M2, or actual macOS execution.
-- [ ] **MV-003 · Image importer, aux normalization, tuple manifest** · `대기`
+- [ ] **MV-003 · Image importer, aux normalization, tuple manifest** · `진행 중`
   - Depends on MV-001. Requires importer, immutability, and normalization-provenance evidence.
+  - Partial implementation: `internal/imagemanifest` validates the SPEC v1 manifest shape, rejects unknown/missing/duplicate fields and unsafe paths, validates decimal uint64 ECIDs and aux normalization provenance, stores create-only manifests with private modes, verifies root/aux hashes beneath the tuple directory, and requires explicit qualification/backend match before use. Go race tests pass. This is metadata/file-integrity validation only; no image importer, aux byte normalizer, source digest, qualified tuple, or guest boot has been produced. See [implementation progress](docs/PROGRESS.md), decision D-017, and private evidence `../macemu-private/evidence/mv003-image-manifest-2026-12-11-01.md`.
 - [ ] **MV-004 · Actual macOS P0 boot** · `외부 환경 필요`
   - Depends on MV-002 and MV-003. Requires serial logs, authenticated SSH, OS build/architecture, and guest file-I/O evidence.
 - [ ] **MV-005 · Guest bootstrap, toolchain, native smoke** · `외부 환경 필요`

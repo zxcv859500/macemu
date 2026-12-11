@@ -2446,5 +2446,44 @@
       "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-03.log"
     ],
     "evidence_note": "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-01.md"
+  },
+  "mv003_image_manifest_validation": {
+    "run_id": "mv-003-image-manifest-2026-12-11-01",
+    "work_item": "MV-003",
+    "evidence": "reproduced",
+    "scope": "strict SPEC v1 tuple-manifest validation, private create-only metadata storage, and root/aux file-integrity checks; partial work only",
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "internal/imagemanifest/manifest.go": "11e3e6027b068e7462819fa146dd46523ef983992a2f569c6a030fc053d04c01",
+      "internal/imagemanifest/manifest_test.go": "8b4f7eb4dbde8fe733a964e5a119c8991904fda69dadb6ca37c90a3b2c968682"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "source_hashes": "sha256sum internal/imagemanifest/manifest.go internal/imagemanifest/manifest_test.go"
+    },
+    "result": {
+      "format": "passed",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; not native runtime qualification",
+      "manifest_regressions": "passed after correcting null-object decode handling"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv003-image-manifest-2026-12-11-01.log",
+      "../macemu-private/evidence/mv003-image-manifest-2026-12-11-02.log",
+      "../macemu-private/evidence/mv003-image-manifest-2026-12-11-03.log",
+      "../macemu-private/evidence/mv003-image-manifest-2026-12-11-04.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv003-image-manifest-2026-12-11-01.md",
+    "qualification_boundary": "No image import, aux-byte normalization, source/use qualification, qualified tuple, SSH bootstrap, native macOS runtime, or guest boot evidence."
   }
 }

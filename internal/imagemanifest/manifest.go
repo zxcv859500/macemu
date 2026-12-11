@@ -1,0 +1,760 @@
+// Package imagemanifest validates private, versioned macOS image tuple manifests.
+package imagemanifest
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const (
+	SchemaVersion    = 1
+	maxManifestBytes = 1 << 20
+	maxImageIDBytes  = 128
+	auxHeaderBytes   = 16 << 10
+)
+
+// Manifest binds one root disk, normalized aux image, ECID, and their provenance.
+// It records metadata only; validating it does not qualify the image for boot.
+type Manifest struct {
+	SchemaVersion int          `json:"schema_version"`
+	ImageID       string       `json:"image_id"`
+	Status        string       `json:"status"`
+	Source        Source       `json:"source"`
+	Guest         Guest        `json:"guest"`
+	Root          Root         `json:"root"`
+	Aux           Aux          `json:"aux"`
+	Machine       Machine      `json:"machine"`
+	Bootstrap     Bootstrap    `json:"bootstrap"`
+	Capabilities  Capabilities `json:"capabilities"`
+}
+
+// Source describes the acquired image source. Digest uses the form sha256:<hex>.
+type Source struct {
+	URI            *string `json:"uri"`
+	Digest         *string `json:"digest"`
+	UsageReviewRef *string `json:"usage_review_ref"`
+}
+
+// Guest identifies the operating system represented by the image tuple.
+type Guest struct {
+	OS      string  `json:"os"`
+	Version string  `json:"version"`
+	Build   *string `json:"build"`
+	Arch    string  `json:"arch"`
+}
+
+// Root identifies the main virtual disk.
+type Root struct {
+	Path   string  `json:"path"`
+	Format string  `json:"format"`
+	SHA256 *string `json:"sha256"`
+}
+
+// Aux identifies the normalized CHRP NVRAM disk and its normalization lineage.
+type Aux struct {
+	Path               string  `json:"path"`
+	Format             string  `json:"format"`
+	SHA256             *string `json:"sha256"`
+	SourceSHA256       *string `json:"source_sha256"`
+	HeaderRemovedBytes *uint64 `json:"header_removed_bytes"`
+	NormalizerVersion  *string `json:"normalizer_version"`
+}
+
+// Machine identifies the ECID and candidate backend contracts for this tuple.
+type Machine struct {
+	ECIDDecimal          *string  `json:"ecid_decimal"`
+	CompatibleBackendIDs []string `json:"compatible_backend_ids"`
+}
+
+// Bootstrap records guest access state and secret references, never credentials.
+type Bootstrap struct {
+	SSHEnabled        *bool   `json:"ssh_enabled"`
+	CredentialRef     *string `json:"credential_ref"`
+	HostKeyEnrollment *string `json:"host_key_enrollment"`
+}
+
+// Capabilities records image-level capability knowledge without inferring it from metadata.
+type Capabilities struct {
+	NativeToolchain string `json:"native_toolchain"`
+	GUISession      string `json:"gui_session"`
+}
+
+// FileVerification is the measured result of hashing both files in an image tuple.
+type FileVerification struct {
+	RootSHA256 string
+	RootBytes  int64
+	AuxSHA256  string
+	AuxBytes   int64
+}
+
+// Decode parses a bounded, strict version-1 manifest and validates its fields.
+func Decode(data []byte) (Manifest, error) {
+	if len(data) > maxManifestBytes {
+		return Manifest{}, fmt.Errorf("image manifest: exceeds %d bytes", maxManifestBytes)
+	}
+	if err := rejectDuplicateKeys(data); err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: %w", err)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: decode JSON: %w", err)
+	}
+	if err := manifest.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
+// Encode returns canonical indented JSON after validation.
+func (m Manifest) Encode() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("image manifest: encode JSON: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+// Validate checks the versioned schema, path safety, tuple metadata, and provenance shape.
+func (m Manifest) Validate() error {
+	if m.SchemaVersion != SchemaVersion {
+		return fmt.Errorf("image manifest: schema_version must be %d", SchemaVersion)
+	}
+	if !validIdentifier(m.ImageID, maxImageIDBytes) {
+		return errors.New("image manifest: image_id is not a bounded path-safe identifier")
+	}
+	if m.Status != "unverified" && m.Status != "qualified" {
+		return fmt.Errorf("image manifest: unsupported status %q", m.Status)
+	}
+	if m.Source.URI != nil {
+		if err := validateReference(*m.Source.URI, "source.uri"); err != nil {
+			return err
+		}
+		parsed, err := url.Parse(*m.Source.URI)
+		if err != nil {
+			return fmt.Errorf("image manifest: invalid source.uri: %w", err)
+		}
+		if parsed.User != nil {
+			return errors.New("image manifest: source.uri must not contain credentials")
+		}
+	}
+	if m.Source.Digest != nil {
+		prefix, value, ok := strings.Cut(*m.Source.Digest, ":")
+		if !ok || prefix != "sha256" || !validSHA256(value) {
+			return errors.New("image manifest: source.digest must be sha256:<64 hexadecimal characters>")
+		}
+	}
+	if m.Source.UsageReviewRef != nil {
+		if err := validateReference(*m.Source.UsageReviewRef, "source.usage_review_ref"); err != nil {
+			return err
+		}
+	}
+	if m.Guest.OS != "macos" || m.Guest.Arch != "arm64" || strings.TrimSpace(m.Guest.Version) == "" {
+		return errors.New("image manifest: guest must identify macos, a version, and arm64")
+	}
+	if m.Guest.Build != nil && strings.TrimSpace(*m.Guest.Build) == "" {
+		return errors.New("image manifest: guest.build must be non-empty or null")
+	}
+	if err := validateRelativePath(m.Root.Path, "root.path"); err != nil {
+		return err
+	}
+	if m.Root.Format != "raw" && m.Root.Format != "qcow2" {
+		return fmt.Errorf("image manifest: unsupported root.format %q", m.Root.Format)
+	}
+	if err := validateOptionalSHA256(m.Root.SHA256, "root.sha256"); err != nil {
+		return err
+	}
+	if err := validateRelativePath(m.Aux.Path, "aux.path"); err != nil {
+		return err
+	}
+	if m.Root.Path == m.Aux.Path {
+		return errors.New("image manifest: root.path and aux.path must be distinct")
+	}
+	if m.Aux.Format != "normalized-chrp-nvram" {
+		return fmt.Errorf("image manifest: unsupported aux.format %q", m.Aux.Format)
+	}
+	if err := validateOptionalSHA256(m.Aux.SHA256, "aux.sha256"); err != nil {
+		return err
+	}
+	if err := validateOptionalSHA256(m.Aux.SourceSHA256, "aux.source_sha256"); err != nil {
+		return err
+	}
+	if m.Aux.NormalizerVersion != nil && strings.TrimSpace(*m.Aux.NormalizerVersion) == "" {
+		return errors.New("image manifest: aux.normalizer_version must be non-empty or null")
+	}
+	if m.Aux.HeaderRemovedBytes != nil && *m.Aux.HeaderRemovedBytes != 0 && *m.Aux.HeaderRemovedBytes != auxHeaderBytes {
+		return fmt.Errorf("image manifest: aux.header_removed_bytes must be 0 or %d for the supported CHRP adapter", auxHeaderBytes)
+	}
+	if m.Aux.SHA256 != nil && (m.Aux.SourceSHA256 == nil || m.Aux.HeaderRemovedBytes == nil || m.Aux.NormalizerVersion == nil) {
+		return errors.New("image manifest: normalized aux digest requires source digest, removed-byte count, and normalizer version")
+	}
+	if m.Machine.ECIDDecimal != nil {
+		if err := ValidateECID(*m.Machine.ECIDDecimal); err != nil {
+			return err
+		}
+	}
+	seenBackends := make(map[string]struct{}, len(m.Machine.CompatibleBackendIDs))
+	for _, backendID := range m.Machine.CompatibleBackendIDs {
+		if !validIdentifier(backendID, maxImageIDBytes) {
+			return fmt.Errorf("image manifest: invalid compatible backend ID %q", backendID)
+		}
+		if _, exists := seenBackends[backendID]; exists {
+			return fmt.Errorf("image manifest: duplicate compatible backend ID %q", backendID)
+		}
+		seenBackends[backendID] = struct{}{}
+	}
+	if m.Bootstrap.CredentialRef != nil {
+		if err := validateReference(*m.Bootstrap.CredentialRef, "bootstrap.credential_ref"); err != nil {
+			return err
+		}
+	}
+	if m.Bootstrap.HostKeyEnrollment != nil {
+		if err := validateReference(*m.Bootstrap.HostKeyEnrollment, "bootstrap.host_key_enrollment"); err != nil {
+			return err
+		}
+	}
+	if m.Bootstrap.SSHEnabled != nil && *m.Bootstrap.SSHEnabled &&
+		(m.Bootstrap.CredentialRef == nil || m.Bootstrap.HostKeyEnrollment == nil) {
+		return errors.New("image manifest: enabled SSH requires credential and host-key references")
+	}
+	if strings.TrimSpace(m.Capabilities.NativeToolchain) == "" || strings.TrimSpace(m.Capabilities.GUISession) == "" {
+		return errors.New("image manifest: capability states must be explicit")
+	}
+	if m.Status == "qualified" {
+		if m.Source.Digest == nil || m.Guest.Build == nil || m.Root.SHA256 == nil || m.Aux.SHA256 == nil ||
+			m.Machine.ECIDDecimal == nil || len(m.Machine.CompatibleBackendIDs) == 0 ||
+			m.Bootstrap.SSHEnabled == nil || !*m.Bootstrap.SSHEnabled {
+			return errors.New("image manifest: qualified status requires pinned source, complete tuple, backend, and SSH bootstrap metadata")
+		}
+	}
+	return nil
+}
+
+// ValidateECID accepts a lossless unsigned 64-bit decimal string.
+func ValidateECID(ecid string) error {
+	if ecid == "" || len(ecid) > 20 {
+		return errors.New("image manifest: machine.ecid_decimal must be an unsigned 64-bit decimal string")
+	}
+	for _, digit := range ecid {
+		if digit < '0' || digit > '9' {
+			return errors.New("image manifest: machine.ecid_decimal must contain decimal digits only")
+		}
+	}
+	if _, err := strconv.ParseUint(ecid, 10, 64); err != nil {
+		return fmt.Errorf("image manifest: invalid machine.ecid_decimal: %w", err)
+	}
+	return nil
+}
+
+// VerifyFiles hashes the root and aux files beneath imageDir and compares them with the manifest.
+// It does not establish guest bootability, backend qualification, or ECID provenance.
+func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileVerification, error) {
+	if ctx == nil {
+		return FileVerification{}, errors.New("image manifest: nil verification context")
+	}
+	if err := manifest.Validate(); err != nil {
+		return FileVerification{}, err
+	}
+	if manifest.Root.SHA256 == nil || manifest.Aux.SHA256 == nil || manifest.Machine.ECIDDecimal == nil {
+		return FileVerification{}, errors.New("image manifest: tuple verification requires root/aux digests and ECID")
+	}
+	root, err := os.OpenRoot(imageDir)
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: open tuple directory: %w", err)
+	}
+	defer root.Close()
+
+	rootFile, rootInfo, err := openRegular(root, manifest.Root.Path, "root disk")
+	if err != nil {
+		return FileVerification{}, err
+	}
+	defer rootFile.Close()
+	auxFile, auxInfo, err := openRegular(root, manifest.Aux.Path, "aux disk")
+	if err != nil {
+		return FileVerification{}, err
+	}
+	defer auxFile.Close()
+	if os.SameFile(rootInfo, auxInfo) {
+		return FileVerification{}, errors.New("image manifest: root and aux paths resolve to the same file")
+	}
+
+	rootHash, rootBytes, err := hashFile(ctx, rootFile)
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: hash root disk: %w", err)
+	}
+	if !strings.EqualFold(rootHash, *manifest.Root.SHA256) {
+		return FileVerification{}, errors.New("image manifest: root disk SHA-256 mismatch")
+	}
+	auxHash, auxBytes, err := hashFile(ctx, auxFile)
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: hash aux disk: %w", err)
+	}
+	if !strings.EqualFold(auxHash, *manifest.Aux.SHA256) {
+		return FileVerification{}, errors.New("image manifest: aux disk SHA-256 mismatch")
+	}
+	return FileVerification{
+		RootSHA256: rootHash, RootBytes: rootBytes,
+		AuxSHA256: auxHash, AuxBytes: auxBytes,
+	}, nil
+}
+
+func openRegular(root *os.Root, relativePath, label string) (*os.File, os.FileInfo, error) {
+	name := filepath.FromSlash(relativePath)
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("image manifest: inspect %s: %w", label, err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("image manifest: %s must be a regular non-symlink file", label)
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("image manifest: open %s: %w", label, err)
+	}
+	after, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, fmt.Errorf("image manifest: stat opened %s: %w", label, err)
+	}
+	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		_ = file.Close()
+		return nil, nil, fmt.Errorf("image manifest: %s changed while opening or is not regular", label)
+	}
+	return file, after, nil
+}
+
+// CheckUsable requires a technically qualified image and an explicitly compatible backend ID.
+// Call VerifyFiles separately when the tuple's current on-disk contents must also be checked.
+func CheckUsable(manifest Manifest, backendID string) error {
+	if err := manifest.Validate(); err != nil {
+		return err
+	}
+	if manifest.Status != "qualified" {
+		return errors.New("image manifest: image is not qualified")
+	}
+	for _, compatible := range manifest.Machine.CompatibleBackendIDs {
+		if compatible == backendID {
+			return nil
+		}
+	}
+	return fmt.Errorf("image manifest: image is not qualified for backend %q", backendID)
+}
+
+// SavePrivate creates an immutable mode-0600 manifest under a mode-0700 image directory.
+func SavePrivate(rootDir string, manifest Manifest) (string, error) {
+	if !filepath.IsAbs(rootDir) {
+		return "", errors.New("image manifest: private store path must be absolute")
+	}
+	if err := manifest.Validate(); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(rootDir, 0o700); err != nil {
+		return "", fmt.Errorf("image manifest: create private store: %w", err)
+	}
+	if err := requirePrivateDirectory(rootDir); err != nil {
+		return "", err
+	}
+	imageDir := filepath.Join(rootDir, manifest.ImageID)
+	if err := os.Mkdir(imageDir, 0o700); err != nil {
+		return "", fmt.Errorf("image manifest: create immutable image directory: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(imageDir)
+		}
+	}()
+	data, err := manifest.Encode()
+	if err != nil {
+		return "", err
+	}
+	manifestPath := filepath.Join(imageDir, "manifest.json")
+	file, err := os.OpenFile(manifestPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("image manifest: create manifest: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("image manifest: write manifest: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("image manifest: sync manifest: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("image manifest: close manifest: %w", err)
+	}
+	if err := syncDirectory(imageDir); err != nil {
+		return "", fmt.Errorf("image manifest: sync image directory: %w", err)
+	}
+	if err := syncDirectory(rootDir); err != nil {
+		return "", fmt.Errorf("image manifest: sync private store: %w", err)
+	}
+	committed = true
+	return manifestPath, nil
+}
+
+// LoadPrivate opens and validates an immutable manifest from its private image directory.
+func LoadPrivate(rootDir, imageID string) (Manifest, error) {
+	if !filepath.IsAbs(rootDir) || !validIdentifier(imageID, maxImageIDBytes) {
+		return Manifest{}, errors.New("image manifest: invalid private store or image ID")
+	}
+	if err := requirePrivateDirectory(rootDir); err != nil {
+		return Manifest{}, err
+	}
+	imageDir := filepath.Join(rootDir, imageID)
+	if err := requirePrivateDirectory(imageDir); err != nil {
+		return Manifest{}, err
+	}
+	manifestPath := filepath.Join(imageDir, "manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: inspect manifest: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > maxManifestBytes {
+		return Manifest{}, errors.New("image manifest: manifest must be a private regular file within the size limit")
+	}
+	file, err := os.Open(manifestPath)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: open manifest: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: stat opened manifest: %w", err)
+	}
+	if !os.SameFile(info, openedInfo) || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o077 != 0 {
+		return Manifest{}, errors.New("image manifest: manifest changed while opening or is not private")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	if err != nil {
+		return Manifest{}, fmt.Errorf("image manifest: read manifest: %w", err)
+	}
+	manifest, err := Decode(data)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if manifest.ImageID != imageID {
+		return Manifest{}, errors.New("image manifest: directory image ID does not match manifest")
+	}
+	return manifest, nil
+}
+
+func (m *Manifest) UnmarshalJSON(data []byte) error {
+	type wire Manifest
+	var value wire
+	if err := requireObjectValues(data, "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"); err != nil {
+		return err
+	}
+	if err := decodeStrictObject(data, &value,
+		"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"); err != nil {
+		return err
+	}
+	*m = Manifest(value)
+	return nil
+}
+
+func (s *Source) UnmarshalJSON(data []byte) error {
+	type wire Source
+	var value wire
+	if err := decodeStrictObject(data, &value, "uri", "digest", "usage_review_ref"); err != nil {
+		return err
+	}
+	*s = Source(value)
+	return nil
+}
+
+func (g *Guest) UnmarshalJSON(data []byte) error {
+	type wire Guest
+	var value wire
+	if err := decodeStrictObject(data, &value, "os", "version", "build", "arch"); err != nil {
+		return err
+	}
+	*g = Guest(value)
+	return nil
+}
+
+func (r *Root) UnmarshalJSON(data []byte) error {
+	type wire Root
+	var value wire
+	if err := decodeStrictObject(data, &value, "path", "format", "sha256"); err != nil {
+		return err
+	}
+	*r = Root(value)
+	return nil
+}
+
+func (a *Aux) UnmarshalJSON(data []byte) error {
+	type wire Aux
+	var value wire
+	if err := decodeStrictObject(data, &value, "path", "format", "sha256", "source_sha256", "header_removed_bytes", "normalizer_version"); err != nil {
+		return err
+	}
+	*a = Aux(value)
+	return nil
+}
+
+func (m *Machine) UnmarshalJSON(data []byte) error {
+	type wire Machine
+	var value wire
+	if err := decodeStrictObject(data, &value, "ecid_decimal", "compatible_backend_ids"); err != nil {
+		return err
+	}
+	if err := requireArrayValues(data, "compatible_backend_ids"); err != nil {
+		return err
+	}
+	*m = Machine(value)
+	return nil
+}
+
+func (b *Bootstrap) UnmarshalJSON(data []byte) error {
+	type wire Bootstrap
+	var value wire
+	if err := decodeStrictObject(data, &value, "ssh_enabled", "credential_ref", "host_key_enrollment"); err != nil {
+		return err
+	}
+	*b = Bootstrap(value)
+	return nil
+}
+
+func (c *Capabilities) UnmarshalJSON(data []byte) error {
+	type wire Capabilities
+	var value wire
+	if err := decodeStrictObject(data, &value, "native_toolchain", "gui_session"); err != nil {
+		return err
+	}
+	*c = Capabilities(value)
+	return nil
+}
+
+func decodeStrictObject(data []byte, dst any, required ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return errors.New("expected JSON object")
+	}
+	for _, field := range required {
+		if _, ok := fields[field]; !ok {
+			return fmt.Errorf("missing required field %q", field)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("trailing JSON value")
+		}
+		return fmt.Errorf("trailing JSON data: %w", err)
+	}
+	return nil
+}
+
+func requireObjectValues(data []byte, names ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if bytes.Equal(bytes.TrimSpace(fields[name]), []byte("null")) {
+			return fmt.Errorf("field %q must be a JSON object, not null", name)
+		}
+	}
+	return nil
+}
+
+func requireArrayValues(data []byte, names ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range names {
+		value := bytes.TrimSpace(fields[name])
+		if len(value) == 0 || value[0] != '[' {
+			return fmt.Errorf("field %q must be a JSON array", name)
+		}
+	}
+	return nil
+}
+
+func rejectDuplicateKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var value func() error
+	value = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, isDelim := token.(json.Delim)
+		if !isDelim {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return errors.New("invalid JSON object key")
+				}
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("duplicate object key %q", key)
+				}
+				seen[key] = struct{}{}
+				if err := value(); err != nil {
+					return err
+				}
+			}
+			closing, err := decoder.Token()
+			if err != nil || closing != json.Delim('}') {
+				return errors.New("invalid JSON object")
+			}
+		case '[':
+			for decoder.More() {
+				if err := value(); err != nil {
+					return err
+				}
+			}
+			closing, err := decoder.Token()
+			if err != nil || closing != json.Delim(']') {
+				return errors.New("invalid JSON array")
+			}
+		default:
+			return fmt.Errorf("unexpected JSON delimiter %q", delim)
+		}
+		return nil
+	}
+	if err := value(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("trailing JSON value")
+		}
+		return fmt.Errorf("trailing JSON data: %w", err)
+	}
+	return nil
+}
+
+func validateRelativePath(value, field string) error {
+	if value == "" || strings.Contains(value, "\\") || path.IsAbs(value) || path.Clean(value) != value {
+		return fmt.Errorf("image manifest: %s must be a normalized relative path", field)
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == "" || part == "." || part == ".." {
+			return fmt.Errorf("image manifest: %s contains an unsafe path component", field)
+		}
+	}
+	return nil
+}
+
+func validIdentifier(value string, limit int) bool {
+	if value == "" || len(value) > limit || value == "." || value == ".." {
+		return false
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' || char == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validateReference(value, field string) error {
+	if value == "" || len(value) > 2048 || strings.ContainsAny(value, "\x00\r\n") {
+		return fmt.Errorf("image manifest: %s must be a non-empty bounded reference", field)
+	}
+	return nil
+}
+
+func validateOptionalSHA256(value *string, field string) error {
+	if value != nil && !validSHA256(*value) {
+		return fmt.Errorf("image manifest: %s must contain 64 hexadecimal characters or null", field)
+	}
+	return nil
+}
+
+func validSHA256(value string) bool {
+	if len(value) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func hashFile(ctx context.Context, file *os.File) (string, int64, error) {
+	hash := sha256.New()
+	buf := make([]byte, 1<<20)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", total, err
+		}
+		n, err := file.Read(buf)
+		if n > 0 {
+			written, writeErr := hash.Write(buf[:n])
+			if writeErr != nil {
+				return "", total, writeErr
+			}
+			if written != n {
+				return "", total, io.ErrShortWrite
+			}
+			total += int64(n)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", total, err
+		}
+		if n == 0 {
+			return "", total, io.ErrNoProgress
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), total, nil
+}
+
+func requirePrivateDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("image manifest: inspect private directory %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("image manifest: directory must be private and not a symlink: %s", path)
+	}
+	return nil
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}

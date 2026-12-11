@@ -1,9 +1,19 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-006
+**Active work item:** MV-003 (manifest-contract slice)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a TSS TLS failure before Apple responds, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
+
+## MV-003 · Versioned image tuple manifest — partial implementation
+
+**Status:** in progress. No image payload or executable tuple has been imported.
+
+`internal/imagemanifest` implements the SPEC's schema-version-1 manifest fields. The parser rejects unsupported versions, unknown or missing fields, duplicate JSON keys, null objects, unsafe identifiers and relative paths, invalid digest forms, lossy/non-decimal ECIDs, unsupported aux header-removal sizes, and credential-bearing source URLs. Create-only manifest storage uses a private image directory and mode-0600 JSON file. `VerifyFiles` hashes the root and normalized aux files beneath a directory-confined `os.Root`, compares both declared SHA-256 values, and supports cancellation. `CheckUsable` separately requires a `qualified` status and an explicit backend match.
+
+**Verification:** the spec example round-trips; malformed metadata, path traversal, credential URLs, uint64 ECID bounds, immutable store behavior, digest mismatch, escaping symlink, and cancellation tests pass in the pinned Go 1.26.5 race build. Detailed commands and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-image-manifest-2026-12-11-01.md`.
+
+**Boundary:** this code does not acquire or hash an IPSW, import a restore output, inspect or normalize aux bytes, establish source provenance or usage authorization, qualify a backend/image tuple, enable SSH, or prove guest boot. Manifest and hash checks are not M2 evidence. MV-001's storage, TSS, bootstrap, source digest, and use-condition gates remain open.
 
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 
