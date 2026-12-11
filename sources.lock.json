@@ -3512,5 +3512,51 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv006-storage-watchdog-2026-12-11-01.md",
     "qualification_boundary": "Emergency retained-margin guard only; no per-component progress or remaining phase budget is monitored, and no production builder supplies qualified workspace-specific bounds."
+  },
+  "mv003_consume_restore_output": {
+    "run_id": "mv003-consume-restore-output-2026-12-11-01",
+    "work_item": "MV-003",
+    "decision": "D-037",
+    "evidence": "reproduced",
+    "scope": "avoid a duplicate root-disk allocation during image import by optionally consuming same-filesystem restore outputs",
+    "behavior": {
+      "default": "copy-preserving behavior remains unchanged",
+      "opt_in": "ImportRequest.ConsumeRestoreOutput",
+      "same_filesystem": "rename root and original aux into the immutable tuple; hash moved root and preserve original aux bytes",
+      "cross_filesystem": "EXDEV falls back to sparse root copy and bounded aux copy",
+      "ordinary_failure": "restore moved source files and permission bits before removing partial tuple"
+    },
+    "implementation_sha256": {
+      "internal/imagemanifest/importer.go": "bbf3d749ea862abb316ee99a894295fa94d60a61048a764e9d0279f9d24b7e6b",
+      "internal/imagemanifest/importer_test.go": "bb0e5f83797d5961a697f471a33337b1ee867342fcf266eecc4b4e0fea3d8b3a"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_race_tests": "go test -race ./internal/imagemanifest ./internal/auxnormalize -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_race_tests": "passed after final same-file identity assertions",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "same_filesystem_moves": "source and imported root/aux have identical bytes and os.SameFile identity",
+      "ordinary_failure_rollback": "source root and aux restored with original permissions; partial tuple removed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv003-consume-restore-output-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv003-consume-restore-output-2026-12-11-01.md",
+    "qualification_boundary": "Synthetic fixtures only. Cross-filesystem fallback is not exercised on a mounted second filesystem. The option is not yet selected by a production restore orchestrator. Process interruption during moves has no automatic recovery record; files remain in a private partial image directory for manual recovery."
   }
 }

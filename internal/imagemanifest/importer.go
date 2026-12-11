@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
 )
@@ -28,11 +29,15 @@ var ErrImageFormatAmbiguous = errors.New("IMAGE_FORMAT_AMBIGUOUS")
 type ImportRequest struct {
 	RestoreOutputDir string
 	ImageStoreDir    string
-	ImageID          string
-	SourceURI        *string
-	UsageReviewRef   *string
-	GuestVersion     string
-	GuestBuild       *string
+	// ConsumeRestoreOutput moves root and aux files into the immutable tuple when both
+	// directories share a filesystem. Successful imports consume these source files; ordinary
+	// failures roll them back. Cross-filesystem moves fall back to sparse/copy imports.
+	ConsumeRestoreOutput bool
+	ImageID              string
+	SourceURI            *string
+	UsageReviewRef       *string
+	GuestVersion         string
+	GuestBuild           *string
 }
 
 // ImportResult identifies a create-only image tuple. The tuple remains unverified;
@@ -48,7 +53,7 @@ type ImportResult struct {
 // image. The root disk is copied sparsely with bounded memory. The importer records
 // output hashes and the ECID found in machine-identifier.bin, but does not claim an
 // IPSW digest-to-output link or image qualification.
-func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResult, error) {
+func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result ImportResult, retErr error) {
 	if ctx == nil {
 		return ImportResult{}, errors.New("image importer: nil context")
 	}
@@ -94,9 +99,17 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResu
 		return ImportResult{}, fmt.Errorf("image importer: create immutable image directory: %w", err)
 	}
 	committed := false
+	var movedOutputs []movedRestoreOutput
 	defer func() {
 		if !committed {
-			_ = os.RemoveAll(imageDir)
+			rollbackErr := rollbackRestoreOutputs(movedOutputs)
+			if rollbackErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("image importer: restore consumed outputs after failed import: %w", rollbackErr))
+				return
+			}
+			if err := os.RemoveAll(imageDir); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("image importer: remove partial tuple: %w", err))
+			}
 		}
 	}()
 
@@ -108,9 +121,22 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResu
 	if rootInfo.Size() <= 0 || rootInfo.Size() > maxRestoreRootBytes {
 		return ImportResult{}, fmt.Errorf("image importer: root disk size %d is outside (0,%d] bytes", rootInfo.Size(), maxRestoreRootBytes)
 	}
-	rootHash, err := copySparseCreate(ctx, rootFile, rootInfo, filepath.Join(imageDir, "disk.raw"))
+	rootTarget := filepath.Join(imageDir, "disk.raw")
+	movedRoot, err := moveRestoreOutput(sourceDir, "disk.img", rootTarget, rootInfo, request.ConsumeRestoreOutput, &movedOutputs)
 	if err != nil {
-		return ImportResult{}, fmt.Errorf("image importer: copy root disk: %w", err)
+		return ImportResult{}, fmt.Errorf("image importer: move root disk: %w", err)
+	}
+	var rootHash string
+	if movedRoot {
+		rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
+		if err == nil {
+			err = os.Chmod(rootTarget, 0o400)
+		}
+	} else {
+		rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget)
+	}
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: import root disk: %w", err)
 	}
 
 	auxFile, auxInfo, err := openRegular(source, "aux.img", "restore aux image")
@@ -118,7 +144,16 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResu
 		return ImportResult{}, err
 	}
 	defer auxFile.Close()
-	if _, err := copyCreate(ctx, auxFile, auxInfo, filepath.Join(imageDir, "aux.img")); err != nil {
+	auxTarget := filepath.Join(imageDir, "aux.img")
+	movedAux, err := moveRestoreOutput(sourceDir, "aux.img", auxTarget, auxInfo, request.ConsumeRestoreOutput, &movedOutputs)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: move original aux image: %w", err)
+	}
+	if movedAux {
+		if err := os.Chmod(auxTarget, 0o400); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: make original aux image read-only: %w", err)
+		}
+	} else if _, err := copyCreate(ctx, auxFile, auxInfo, auxTarget); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: preserve original aux image: %w", err)
 	}
 	storedAux, storedAuxInfo, err := openPathRegular(filepath.Join(imageDir, "aux.img"), "preserved aux image")
@@ -213,6 +248,90 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (ImportResu
 	}
 	committed = true
 	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest}, nil
+}
+
+type movedRestoreOutput struct {
+	sourcePath string
+	targetPath string
+	mode       os.FileMode
+}
+
+func moveRestoreOutput(sourceDir, name, target string, expected os.FileInfo, consume bool, moved *[]movedRestoreOutput) (bool, error) {
+	if !consume {
+		return false, nil
+	}
+	sourcePath := filepath.Join(sourceDir, name)
+	current, err := os.Lstat(sourcePath)
+	if err != nil {
+		return false, err
+	}
+	if current.Mode()&os.ModeSymlink != 0 || !current.Mode().IsRegular() || !os.SameFile(expected, current) {
+		return false, fmt.Errorf("restore output %q changed before it could be moved", name)
+	}
+	if err := os.Rename(sourcePath, target); err != nil {
+		if errors.Is(err, syscall.EXDEV) {
+			return false, nil
+		}
+		return false, err
+	}
+	*moved = append(*moved, movedRestoreOutput{sourcePath: sourcePath, targetPath: target, mode: expected.Mode().Perm()})
+	info, err := os.Lstat(target)
+	if err != nil {
+		return true, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !os.SameFile(expected, info) {
+		return true, fmt.Errorf("restore output %q changed during move", name)
+	}
+	return true, nil
+}
+
+func rollbackRestoreOutputs(moved []movedRestoreOutput) error {
+	var rollbackErr error
+	for i := len(moved) - 1; i >= 0; i-- {
+		output := moved[i]
+		if _, err := os.Lstat(output.sourcePath); err == nil {
+			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("source path %q already exists", output.sourcePath))
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("inspect source path %q: %w", output.sourcePath, err))
+			continue
+		}
+		if err := os.Chmod(output.targetPath, output.mode); err != nil {
+			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("restore permissions on %q: %w", output.targetPath, err))
+			continue
+		}
+		if err := os.Rename(output.targetPath, output.sourcePath); err != nil {
+			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("move %q back to %q: %w", output.targetPath, output.sourcePath, err))
+		}
+	}
+	return rollbackErr
+}
+
+func hashOpenedRegularFile(ctx context.Context, source *os.File, before os.FileInfo) (string, error) {
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	reader := contextReader{ctx: ctx, r: io.LimitReader(source, before.Size())}
+	count, err := io.CopyBuffer(hash, reader, make([]byte, importCopyChunk))
+	if err != nil {
+		return "", err
+	}
+	if count != before.Size() {
+		return "", fmt.Errorf("source length changed: read %d bytes, expected %d", count, before.Size())
+	}
+	var one [1]byte
+	if n, readErr := source.Read(one[:]); n != 0 || !errors.Is(readErr, io.EOF) {
+		return "", errors.New("source file changed size while hashing")
+	}
+	after, err := source.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return "", errors.New("source file changed while hashing")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, target string) (string, error) {

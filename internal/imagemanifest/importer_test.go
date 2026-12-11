@@ -164,14 +164,71 @@ func TestImportRestoreOutputIsIdempotentForNormalizedAux(t *testing.T) {
 	}
 }
 
+func TestImportRestoreOutputConsumesFilesOnSameFilesystem(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := []byte("root disk bytes")
+	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), root, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	originalAux := importerAuxFixture(true)
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), originalAux, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rootInfoBefore, err := os.Stat(filepath.Join(restoreDir, "disk.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auxInfoBefore, err := os.Stat(filepath.Join(restoreDir, "aux.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(55, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "consumed-candidate",
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"disk.img", "aux.img"} {
+		if _, err := os.Lstat(filepath.Join(restoreDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("consumed restore output %q still exists: %v", name, err)
+		}
+	}
+	importedRoot, err := os.ReadFile(filepath.Join(result.Directory, "disk.raw"))
+	if err != nil || !bytes.Equal(importedRoot, root) {
+		t.Fatalf("moved root content=%q error=%v", importedRoot, err)
+	}
+	rootInfoAfter, err := os.Stat(filepath.Join(result.Directory, "disk.raw"))
+	if err != nil || !os.SameFile(rootInfoBefore, rootInfoAfter) {
+		t.Fatalf("root output was copied instead of moved: before=%v after=%v error=%v", rootInfoBefore, rootInfoAfter, err)
+	}
+	importedAux, err := os.ReadFile(filepath.Join(result.Directory, "aux.img"))
+	if err != nil || !bytes.Equal(importedAux, originalAux) {
+		t.Fatalf("preserved aux bytes differ after move: error=%v", err)
+	}
+	auxInfoAfter, err := os.Stat(filepath.Join(result.Directory, "aux.img"))
+	if err != nil || !os.SameFile(auxInfoBefore, auxInfoAfter) {
+		t.Fatalf("original aux output was copied instead of moved: before=%v after=%v error=%v", auxInfoBefore, auxInfoAfter, err)
+	}
+}
+
 func TestImportRestoreOutputRejectsBadInputAndCleansPartialTuple(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		identifier []byte
 		aux        []byte
+		consume    bool
 		want       string
 	}{
-		{name: "invalid machine identifier", identifier: []byte("not a plist"), aux: importerAuxFixture(true), want: "binary plist"},
+		{name: "invalid machine identifier", identifier: []byte("not a plist"), aux: importerAuxFixture(true), consume: true, want: "binary plist"},
 		{name: "ambiguous aux data", identifier: machineIdentifierPlist(1, 1), aux: []byte("unknown aux"), want: "source size"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -191,7 +248,7 @@ func TestImportRestoreOutputRejectsBadInputAndCleansPartialTuple(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := ImportRestoreOutput(context.Background(), ImportRequest{
-				RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "failed-candidate", GuestVersion: "14.6.1",
+				RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "failed-candidate", GuestVersion: "14.6.1", ConsumeRestoreOutput: test.consume,
 			})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("import error=%v, want substring %q", err, test.want)
@@ -201,6 +258,14 @@ func TestImportRestoreOutputRejectsBadInputAndCleansPartialTuple(t *testing.T) {
 			}
 			if _, statErr := os.Stat(filepath.Join(storeDir, "failed-candidate")); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("partial image tuple remains after failure: %v", statErr)
+			}
+			if test.consume {
+				for _, name := range []string{"disk.img", "aux.img"} {
+					info, statErr := os.Stat(filepath.Join(restoreDir, name))
+					if statErr != nil || info.Mode().Perm() != 0o600 {
+						t.Fatalf("failed import did not restore source %q and mode 0600: info=%v error=%v", name, info, statErr)
+					}
+				}
 			}
 		})
 	}
