@@ -3558,5 +3558,64 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv003-consume-restore-output-2026-12-11-01.md",
     "qualification_boundary": "Synthetic fixtures only. Cross-filesystem fallback is not exercised on a mounted second filesystem. The option is not yet selected by a production restore orchestrator. Process interruption during moves has no automatic recovery record; files remain in a private partial image directory for manual recovery."
+  },
+  "mv003_import_storage_monitor": {
+    "run_id": "mv003-import-storage-monitor-2026-12-11-01",
+    "work_item": "MV-003",
+    "decision": "D-038",
+    "evidence": "reproduced",
+    "scope": "connect base-image import allocation progress to storage.Monitor",
+    "behavior": {
+      "allocation_measurement": "regular output file st_blocks in 512-byte units on Linux and Darwin; unsupported platforms fail closed",
+      "filesystem_binding": "monitor directory must match the private image-store path",
+      "reported_files": [
+        "disk.raw",
+        "aux.img",
+        "aux.img.trimmed",
+        "machine-identifier.bin",
+        "manifest.json"
+      ],
+      "success": "complete ComponentBaseImageData after durable tuple publication",
+      "failure": "measure remaining tuple files after rollback/cleanup and reset the phase for an accurate retry reservation"
+    },
+    "implementation_sha256": {
+      "internal/storage/allocated.go": "5f4143025071bc2b59a82bff5a22b25e4868e3eafd0660e20aadda72ead5f1e6",
+      "internal/storage/allocated_linux.go": "2d2598d56ec11f92fbd6ae755f3626ad14fde85a70c4c95000c14cea69d4b9b5",
+      "internal/storage/allocated_darwin.go": "8d8d4e5199166f3ab288a6f8fb8610db151db5cb96feb10f766a095bb18405fb",
+      "internal/storage/allocated_other.go": "21f4e4b0795e0818ce9ba1d2b6b9944445569816ee97ddff1855ef28eaf6cc2c",
+      "internal/storage/monitor.go": "0fd8c99c55897605566796635a41c1d9ce1bea6ccbb00a2c2bd372f0862989e4",
+      "internal/storage/monitor_test.go": "37a960129370f9ec03bc2d0ebd04992a0f8466052931fe1704a05c1d49bdc093",
+      "internal/storage/estimate_test.go": "23baed54910e78ad268d1c878471d7703dafdecc032d076eb110ec0e11f9308d",
+      "internal/imagemanifest/importer.go": "99db686aad9daf2b62769a93a992429850e7aec52495c8cdddf6a51322e3c222",
+      "internal/imagemanifest/importer_test.go": "b9591d1f3a14166b1df787b495f8e04ce824224f62d567193b8ffa1ab3dec8eb"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_race_tests": "go test -race ./internal/storage ./internal/imagemanifest ./internal/auxnormalize -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_race_tests": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "success_case": "monitored consume-mode tuple completed ComponentBaseImageData",
+      "over_bound_case": "root allocation rejected before tuple publication; cleanup reset progress for retry"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv003-import-storage-monitor-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv003-import-storage-monitor-2026-12-11-01.md",
+    "qualification_boundary": "Linux allocation measurement only. Darwin is compile-only; no actual restore tuple or qualified production storage budget was available."
   }
 }

@@ -3,6 +3,8 @@ package storage
 import (
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -152,5 +154,25 @@ func TestAvailableBytesMeasuresFilesystemContainingPath(t *testing.T) {
 	}
 	if _, err := AvailableBytes(""); !errors.Is(err, ErrResourceEstimateRequired) {
 		t.Fatalf("empty path error = %v, want resource estimate required", err)
+	}
+}
+
+func TestAllocatedBytesMeasuresRegularFileBlocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "allocated.bin")
+	if err := os.WriteFile(path, []byte("one allocated byte"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allocated, err := AllocatedBytes(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated == 0 {
+		t.Fatalf("AllocatedBytes() = 0, want allocated blocks")
+	}
+	link := filepath.Join(filepath.Dir(path), "allocated-link")
+	if err := os.Symlink(path, link); err == nil {
+		if _, err := AllocatedBytes(link); !errors.Is(err, ErrResourceEstimateRequired) {
+			t.Fatalf("symlink allocation error = %v, want resource estimate required", err)
+		}
 	}
 }

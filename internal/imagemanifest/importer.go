@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const (
@@ -29,6 +30,8 @@ var ErrImageFormatAmbiguous = errors.New("IMAGE_FORMAT_AMBIGUOUS")
 type ImportRequest struct {
 	RestoreOutputDir string
 	ImageStoreDir    string
+	// StorageMonitor is optional and must monitor the filesystem containing ImageStoreDir.
+	StorageMonitor *storage.Monitor
 	// ConsumeRestoreOutput moves root and aux files into the immutable tuple when both
 	// directories share a filesystem. Successful imports consume these source files; ordinary
 	// failures roll them back. Cross-filesystem moves fall back to sparse/copy imports.
@@ -79,6 +82,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if pathsOverlap(sourceDir, storeDir) {
 		return ImportResult{}, errors.New("image importer: restore output and private image store must not overlap")
 	}
+	if request.StorageMonitor != nil && filepath.Clean(request.StorageMonitor.Directory()) != filepath.Clean(storeDir) {
+		return ImportResult{}, errors.New("image importer: storage monitor directory must match the private image store directory")
+	}
 	if err := requirePrivateDirectory(sourceDir); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: %w", err)
 	}
@@ -100,15 +106,17 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	}
 	committed := false
 	var movedOutputs []movedRestoreOutput
+	allocationProgress := newImportAllocationProgress(request.StorageMonitor, imageDir)
 	defer func() {
 		if !committed {
 			rollbackErr := rollbackRestoreOutputs(movedOutputs)
 			if rollbackErr != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("image importer: restore consumed outputs after failed import: %w", rollbackErr))
-				return
-			}
-			if err := os.RemoveAll(imageDir); err != nil {
+			} else if err := os.RemoveAll(imageDir); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("image importer: remove partial tuple: %w", err))
+			}
+			if err := allocationProgress.completeAfterCleanup(); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("image importer: finalize storage progress after cleanup: %w", err))
 			}
 		}
 	}()
@@ -133,10 +141,13 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			err = os.Chmod(rootTarget, 0o400)
 		}
 	} else {
-		rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget)
+		rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
 	}
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: import root disk: %w", err)
+	}
+	if err := allocationProgress.report(); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: report root disk allocation: %w", err)
 	}
 
 	auxFile, auxInfo, err := openRegular(source, "aux.img", "restore aux image")
@@ -153,8 +164,11 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if err := os.Chmod(auxTarget, 0o400); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: make original aux image read-only: %w", err)
 		}
-	} else if _, err := copyCreate(ctx, auxFile, auxInfo, auxTarget); err != nil {
+	} else if _, err := copyCreate(ctx, auxFile, auxInfo, auxTarget, allocationProgress.callback()); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: preserve original aux image: %w", err)
+	}
+	if err := allocationProgress.report(); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: report aux allocation: %w", err)
 	}
 	storedAux, storedAuxInfo, err := openPathRegular(filepath.Join(imageDir, "aux.img"), "preserved aux image")
 	if err != nil {
@@ -166,7 +180,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		_ = storedAux.Close()
 		return ImportResult{}, fmt.Errorf("image importer: create normalized aux image: %w", err)
 	}
-	auxResult, normalizeErr := auxnormalize.Normalize(ctx, storedAux, storedAuxInfo.Size(), trimmedFile)
+	auxResult, normalizeErr := auxnormalize.Normalize(ctx, storedAux, storedAuxInfo.Size(), allocationProgress.wrap(trimmedFile))
 	closeStoredErr := storedAux.Close()
 	if normalizeErr != nil {
 		_ = trimmedFile.Close()
@@ -215,6 +229,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if err := writeCreate(filepath.Join(imageDir, "machine-identifier.bin"), identifierBytes); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: preserve machine identifier: %w", err)
 	}
+	if err := allocationProgress.report(); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: report machine identifier allocation: %w", err)
+	}
 
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
@@ -246,6 +263,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if err := syncDirectory(storeDir); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: sync private image store: %w", err)
 	}
+	if err := allocationProgress.complete(); err != nil {
+		return ImportResult{}, fmt.Errorf("image importer: complete base image storage phase: %w", err)
+	}
 	committed = true
 	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest}, nil
 }
@@ -254,6 +274,113 @@ type movedRestoreOutput struct {
 	sourcePath string
 	targetPath string
 	mode       os.FileMode
+}
+
+type importAllocationProgress struct {
+	monitor *storage.Monitor
+	files   []string
+}
+
+func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *importAllocationProgress {
+	if monitor == nil {
+		return nil
+	}
+	return &importAllocationProgress{
+		monitor: monitor,
+		files: []string{
+			filepath.Join(imageDir, "disk.raw"),
+			filepath.Join(imageDir, "aux.img"),
+			filepath.Join(imageDir, "aux.img.trimmed"),
+			filepath.Join(imageDir, "machine-identifier.bin"),
+			filepath.Join(imageDir, "manifest.json"),
+		},
+	}
+}
+
+func (p *importAllocationProgress) callback() func() error {
+	if p == nil || p.monitor == nil {
+		return nil
+	}
+	return p.report
+}
+
+func (p *importAllocationProgress) wrap(writer io.Writer) io.Writer {
+	if p == nil || p.monitor == nil {
+		return writer
+	}
+	return importProgressWriter{writer: writer, report: p.report}
+}
+
+func (p *importAllocationProgress) report() error {
+	if p == nil || p.monitor == nil {
+		return nil
+	}
+	allocated, err := p.measure()
+	if err != nil {
+		return err
+	}
+	_, err = p.monitor.ReportAllocated(storage.ComponentBaseImageData, allocated)
+	return err
+}
+
+func (p *importAllocationProgress) complete() error {
+	if p == nil || p.monitor == nil {
+		return nil
+	}
+	allocated, err := p.measure()
+	if err != nil {
+		return err
+	}
+	_, err = p.monitor.CompletePhase(storage.ComponentBaseImageData, allocated)
+	return err
+}
+
+func (p *importAllocationProgress) completeAfterCleanup() error {
+	if p == nil || p.monitor == nil {
+		return nil
+	}
+	allocated, err := p.measure()
+	if err != nil {
+		return err
+	}
+	_, err = p.monitor.ResetPhaseAfterCleanup(storage.ComponentBaseImageData, allocated)
+	return err
+}
+
+func (p *importAllocationProgress) measure() (uint64, error) {
+	var total uint64
+	for _, path := range p.files {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return 0, fmt.Errorf("inspect image allocation %q: %w", path, err)
+		}
+		allocated, err := storage.AllocatedBytes(path)
+		if err != nil {
+			return 0, err
+		}
+		if ^uint64(0)-total < allocated {
+			return 0, fmt.Errorf("image allocation total overflowed")
+		}
+		total += allocated
+	}
+	return total, nil
+}
+
+type importProgressWriter struct {
+	writer io.Writer
+	report func() error
+}
+
+func (w importProgressWriter) Write(data []byte) (int, error) {
+	n, err := w.writer.Write(data)
+	if err != nil || n == 0 || w.report == nil {
+		return n, err
+	}
+	if err := w.report(); err != nil {
+		return n, err
+	}
+	return n, nil
 }
 
 func moveRestoreOutput(sourceDir, name, target string, expected os.FileInfo, consume bool, moved *[]movedRestoreOutput) (bool, error) {
@@ -334,7 +461,7 @@ func hashOpenedRegularFile(ctx context.Context, source *os.File, before os.FileI
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, target string) (string, error) {
+func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, target string, progress func() error) (string, error) {
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
@@ -368,6 +495,10 @@ func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, 
 				return "", err
 			} else if written != n {
 				return "", io.ErrShortWrite
+			} else if progress != nil {
+				if err := progress(); err != nil {
+					return "", err
+				}
 			}
 			total += int64(n)
 		}
@@ -394,6 +525,11 @@ func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, 
 	if err := file.Truncate(total); err != nil {
 		return "", err
 	}
+	if progress != nil {
+		if err := progress(); err != nil {
+			return "", err
+		}
+	}
 	if err := file.Sync(); err != nil {
 		return "", err
 	}
@@ -408,7 +544,7 @@ func copySparseCreate(ctx context.Context, source *os.File, before os.FileInfo, 
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func copyCreate(ctx context.Context, source *os.File, before os.FileInfo, target string) (string, error) {
+func copyCreate(ctx context.Context, source *os.File, before os.FileInfo, target string, progress func() error) (string, error) {
 	size := before.Size()
 	if size < 0 {
 		return "", errors.New("negative source size")
@@ -422,7 +558,11 @@ func copyCreate(ctx context.Context, source *os.File, before os.FileInfo, target
 	}
 	hash := sha256.New()
 	reader := contextReader{ctx: ctx, r: io.LimitReader(source, size)}
-	count, copyErr := io.CopyBuffer(io.MultiWriter(file, hash), reader, make([]byte, importCopyChunk))
+	var targetWriter io.Writer = file
+	if progress != nil {
+		targetWriter = importProgressWriter{writer: file, report: progress}
+	}
+	count, copyErr := io.CopyBuffer(io.MultiWriter(targetWriter, hash), reader, make([]byte, importCopyChunk))
 	if copyErr == nil && count != size {
 		copyErr = fmt.Errorf("copied %d bytes, expected %d", count, size)
 	}

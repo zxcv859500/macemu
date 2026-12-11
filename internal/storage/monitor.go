@@ -45,6 +45,14 @@ func NewMonitor(directory string, input Inputs) (*Monitor, Estimate, error) {
 	return newMonitor(directory, input, filesystemSpace)
 }
 
+// Directory returns the filesystem path whose available capacity this monitor checks.
+func (m *Monitor) Directory() string {
+	if m == nil {
+		return ""
+	}
+	return m.directory
+}
+
 func newMonitor(directory string, input Inputs, probe func(string) (filesystemCapacity, error)) (*Monitor, Estimate, error) {
 	if directory == "" || probe == nil {
 		return nil, Estimate{}, fmt.Errorf("%w: destination path and filesystem probe are required", ErrResourceEstimateRequired)
@@ -95,6 +103,27 @@ func (m *Monitor) CompletePhase(component Component, finalAllocatedBytes uint64)
 	return m.update(component, finalAllocatedBytes, true)
 }
 
+// ResetPhaseAfterCleanup updates a phase after its temporary output was removed or reduced. The
+// caller must measure the bytes that remain; this operation can reopen a completed phase for a
+// retry after successful cleanup.
+func (m *Monitor) ResetPhaseAfterCleanup(component Component, remainingAllocatedBytes uint64) (Estimate, error) {
+	if m == nil {
+		return Estimate{}, fmt.Errorf("%w: monitor is nil", ErrResourceEstimateRequired)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	phase, ok := m.phases[component]
+	if !ok {
+		return Estimate{}, fmt.Errorf("%w: unknown storage component %q", ErrInvalidProgress, component)
+	}
+	if remainingAllocatedBytes > phase.limit {
+		return Estimate{}, fmt.Errorf("%w: component %q retained %d bytes above its %d-byte bound", ErrResourceEstimateRequired, component, remainingAllocatedBytes, phase.limit)
+	}
+	phase.allocated = remainingAllocatedBytes
+	phase.complete = false
+	return m.currentEstimate()
+}
+
 func (m *Monitor) update(component Component, allocatedBytes uint64, complete bool) (Estimate, error) {
 	if m == nil {
 		return Estimate{}, fmt.Errorf("%w: monitor is nil", ErrResourceEstimateRequired)
@@ -117,6 +146,10 @@ func (m *Monitor) update(component Component, allocatedBytes uint64, complete bo
 	phase.allocated = allocatedBytes
 	phase.complete = complete
 
+	return m.currentEstimate()
+}
+
+func (m *Monitor) currentEstimate() (Estimate, error) {
 	capacity, err := m.probe(m.directory)
 	if err != nil {
 		return Estimate{}, fmt.Errorf("%w: recheck filesystem at %q: %v", ErrResourceEstimateRequired, m.directory, err)

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
@@ -171,6 +172,9 @@ func TestImportRestoreOutputConsumesFilesOnSameFilesystem(t *testing.T) {
 	if err := os.Mkdir(restoreDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	root := []byte("root disk bytes")
 	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), root, 0o600); err != nil {
 		t.Fatal(err)
@@ -190,9 +194,10 @@ func TestImportRestoreOutputConsumesFilesOnSameFilesystem(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(55, 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	monitor := newImporterStorageMonitor(t, storeDir, 128<<20)
 	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
 		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "consumed-candidate",
-		GuestVersion: "14.6.1", ConsumeRestoreOutput: true,
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, StorageMonitor: monitor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +223,64 @@ func TestImportRestoreOutputConsumesFilesOnSameFilesystem(t *testing.T) {
 	if err != nil || !os.SameFile(auxInfoBefore, auxInfoAfter) {
 		t.Fatalf("original aux output was copied instead of moved: before=%v after=%v error=%v", auxInfoBefore, auxInfoAfter, err)
 	}
+	if _, err := monitor.ReportAllocated(storage.ComponentBaseImageData, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("monitor accepted writes after successful import completion: %v", err)
+	}
+}
+
+func TestImportRestoreOutputReportsAndResetsStorageProgress(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), []byte("allocated root bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(56, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	monitor := newImporterStorageMonitor(t, storeDir, 1)
+	_, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "over-bound-candidate",
+		GuestVersion: "14.6.1", StorageMonitor: monitor,
+	})
+	if !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("over-bound import error=%v, want resource estimate required", err)
+	}
+	if _, err := os.Stat(filepath.Join(storeDir, "over-bound-candidate")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial tuple remains after storage bound failure: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentBaseImageData, 0); err != nil {
+		t.Fatalf("monitor was not reset after importer cleanup: %v", err)
+	}
+}
+
+func newImporterStorageMonitor(t *testing.T, storeDir string, baseImageLimit uint64) *storage.Monitor {
+	t.Helper()
+	knownZero := storage.Bound{Known: true}
+	monitor, _, err := storage.NewMonitor(storeDir, storage.Inputs{
+		BaseImageDataBytes:          storage.Bound{Bytes: baseImageLimit, Known: true},
+		DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes:         knownZero,
+		RunRootAuxCopyBytes:         knownZero,
+		RunWritableGrowthBytes:      knownZero,
+		JobSourceArchiveBytes:       knownZero,
+		JobSourceExtractedBytes:     knownZero,
+		JobArtifactBytes:            knownZero,
+		RetainedFreeSpaceBytes:      knownZero,
+	})
+	if err != nil {
+		t.Fatalf("storage.NewMonitor: %v", err)
+	}
+	return monitor
 }
 
 func TestImportRestoreOutputRejectsBadInputAndCleansPartialTuple(t *testing.T) {

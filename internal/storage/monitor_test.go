@@ -28,6 +28,9 @@ func TestMonitorReservesRemainingUpperBoundsAndReleasesCompletedPhase(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	if monitor.Directory() != "run" || (*Monitor)(nil).Directory() != "" {
+		t.Fatalf("monitor directories = %q / %q, want run / empty", monitor.Directory(), (*Monitor)(nil).Directory())
+	}
 	if initial.PlannedPeakBytes != 170 || initial.RequiredFreeBytes != 170 {
 		t.Fatalf("initial estimate = %+v, want planned and required 170", initial)
 	}
@@ -76,6 +79,36 @@ func TestMonitorStopsWhenFreeSpaceFallsBelowRemainingReservation(t *testing.T) {
 	}
 	if estimate.RequiredFreeBytes != 130 || estimate.AvailableFreeBytes != 109 || estimate.MissingFreeBytes != 21 {
 		t.Fatalf("shortfall estimate = %+v", estimate)
+	}
+}
+
+func TestMonitorResetsProgressAfterOutputCleanupForRetry(t *testing.T) {
+	available := uint64(170)
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available}, nil
+	}
+	monitor, _, err := newMonitor("run", monitorInputs(), probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available = 130
+	if _, err := monitor.ReportAllocated(ComponentBaseImageData, 40); err != nil {
+		t.Fatal(err)
+	}
+	available = 170 // Failed import output was removed.
+	estimate, err := monitor.ResetPhaseAfterCleanup(ComponentBaseImageData, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estimate.RequiredFreeBytes != 170 || estimate.AvailableFreeBytes != 170 {
+		t.Fatalf("reset estimate = %+v, want full phase reservation after cleanup", estimate)
+	}
+	available = 120
+	if _, err := monitor.ReportAllocated(ComponentBaseImageData, 50); err != nil {
+		t.Fatalf("retry progress after cleanup failed: %v", err)
+	}
+	if _, err := monitor.ResetPhaseAfterCleanup(Component("unknown"), 0); !errors.Is(err, ErrInvalidProgress) {
+		t.Fatalf("reset unknown component error=%v, want invalid progress", err)
 	}
 }
 
