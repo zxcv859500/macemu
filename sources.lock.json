@@ -4461,5 +4461,46 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-network-policy-2026-12-11-01.log"
     ]
+  },
+  "mv006_run_control_cli": {
+    "run_id": "mv006-run-control-cli-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-052",
+    "evidence": "reproduced",
+    "scope": "add a JSON CLI for run-scoped status, resume, and stop control using a private validated daemon config",
+    "source_sha256": {
+      "cmd/macemu/main.go": "c7dc8fc988eff00c8d059a88534904131c49c16a71388954e0bab73bf29b33cb",
+      "cmd/macemu/main_test.go": "337d4a410ce868f789dfdbe6358b1f342c38b11374a9df8e7b20baf06f9ca157",
+      "internal/supervisor/control.go": "b24eb8a280e71073c7dc658030be7db78fc03f4a0801a7f9b639779a373aec9a"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "cli_race_tests": "go test -race ./cmd/macemu",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "gofmt_check": "gofmt -d cmd/macemu/main.go cmd/macemu/main_test.go internal/supervisor/control.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "cli_race_tests": "passed; fake Unix control peer, strict config loading, one-object JSON, status and resume, live stop with final journal check, completed-journal status/stop fallback, and invalid-argument handling",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "pinned_qemu_or_guest_execution": "none; control behavior was exercised against a fake Unix peer and private test journals"
+    },
+    "qualification_boundary": "The management CLI uses --config and does not implement the SPEC public --run interface, VM start/readiness, jobs, guest transport, or artifacts. No QEMU process or macOS guest was launched.",
+    "evidence_note": "../macemu-private/evidence/mv006-run-control-cli-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-run-control-cli-2026-12-11-01.log"
+    ]
   }
 }

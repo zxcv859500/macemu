@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const controlProtocolVersion = 1
+// ControlProtocolVersion is the run-scoped Unix-socket request/response version.
+const ControlProtocolVersion = 1
+
+const controlProtocolVersion = ControlProtocolVersion
 const maxControlMessageBytes = 16 << 10
 const controlRequestTimeout = 60 * time.Second
 const maxControlConnections = 16

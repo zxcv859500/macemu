@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/supervisor"
+)
+
+func TestRunControlStatusEmitsOneVersionedJSONObject(t *testing.T) {
+	config, path, journal := testCLIState(t, false)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		defer conn.Close()
+		var request supervisor.ControlRequest
+		if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+			serverDone <- err
+			return
+		}
+		if request.Version != supervisor.ControlProtocolVersion || request.RunID != config.RunID || request.Operation != "status" {
+			serverDone <- os.ErrInvalid
+			return
+		}
+		response := supervisor.ControlResponse{
+			Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+			ProcessRunning: true, QEMUStatus: &supervisor.Status{Status: "prelaunch"},
+		}
+		serverDone <- json.NewEncoder(conn).Encode(response)
+	}()
+
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"vm", "status", "--config", path, "--json"}, &stdout)
+	if code != 0 {
+		t.Fatalf("run exit=%d, output=%s", code, stdout.String())
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
+	}
+	if got := strings.Count(stdout.String(), "\n"); got != 1 {
+		t.Fatalf("stdout has %d lines, want exactly one: %q", got, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatalf("decode CLI JSON: %v", err)
+	}
+	if response.SchemaVersion != cliSchemaVersion || response.Operation != "status" || response.OperationStatus != "succeeded" || response.RunID != config.RunID || response.ProcessRunning == nil || !*response.ProcessRunning {
+		t.Fatalf("response=%+v, want successful run-scoped status", response)
+	}
+	if response.RunState == nil || *response.RunState != journal.State || response.QEMUStatus == nil || response.QEMUStatus.Status != "prelaunch" {
+		t.Fatalf("response=%+v, want QMP and journal status", response)
+	}
+}
+
+func TestRunControlUsesFinalJournalForIdempotentStatusAndStop(t *testing.T) {
+	_, path, _ := testCLIState(t, true)
+	for _, operation := range []string{"status", "stop"} {
+		t.Run(operation, func(t *testing.T) {
+			var stdout strings.Builder
+			code := run(context.Background(), []string{"vm", operation, "--config", path, "--json"}, &stdout)
+			if code != 0 {
+				t.Fatalf("run exit=%d, output=%s", code, stdout.String())
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatalf("decode CLI JSON: %v", err)
+			}
+			if response.OperationStatus != "succeeded" || response.RunState == nil || *response.RunState != supervisor.StateFinished || response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeCancelled || response.Finalization != "complete" || response.Result == nil {
+				t.Fatalf("response=%+v, want durable cancelled result", response)
+			}
+		})
+	}
+}
+
+func TestRunControlResumeAndLiveStop(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		finished   bool
+		qemuStatus *supervisor.Status
+		stopResult *supervisor.StopResult
+	}{
+		{name: "resume", qemuStatus: &supervisor.Status{Status: "running", Running: true}},
+		{name: "stop", finished: true, stopResult: &supervisor.StopResult{ProcessExited: true, Method: "test"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config, path, _ := testCLIState(t, test.finished)
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			serverDone := make(chan error, 1)
+			go func() {
+				conn, err := listener.AcceptUnix()
+				if err != nil {
+					serverDone <- err
+					return
+				}
+				defer conn.Close()
+				var request supervisor.ControlRequest
+				if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+					serverDone <- err
+					return
+				}
+				if request.Operation != test.name || request.RunID != config.RunID {
+					serverDone <- os.ErrInvalid
+					return
+				}
+				response := supervisor.ControlResponse{
+					Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+					ProcessRunning: test.name == "resume", QEMUStatus: test.qemuStatus, StopResult: test.stopResult,
+				}
+				serverDone <- json.NewEncoder(conn).Encode(response)
+			}()
+
+			var stdout strings.Builder
+			code := run(context.Background(), []string{"vm", test.name, "--config", path, "--json"}, &stdout)
+			if code != 0 {
+				t.Fatalf("run exit=%d, output=%s", code, stdout.String())
+			}
+			if err := <-serverDone; err != nil {
+				t.Fatalf("fake control server: %v", err)
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatalf("decode CLI JSON: %v", err)
+			}
+			if response.OperationStatus != "succeeded" || response.Operation != test.name || response.RunID != config.RunID {
+				t.Fatalf("response=%+v, want successful %s", response, test.name)
+			}
+			if test.name == "resume" && (response.QEMUStatus == nil || response.ProcessRunning == nil || !*response.ProcessRunning) {
+				t.Fatalf("resume response=%+v, want running QEMU status", response)
+			}
+			if test.name == "stop" && (response.StopResult == nil || !response.StopResult.ProcessExited || response.RunState == nil || *response.RunState != supervisor.StateFinished) {
+				t.Fatalf("stop response=%+v, want final result after process exit", response)
+			}
+		})
+	}
+}
+
+func TestRunRejectsInvalidArgumentsWithJSON(t *testing.T) {
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"vm", "resume", "--config", "relative.json", "--json"}, &stdout)
+	if code != 2 {
+		t.Fatalf("run exit=%d, want input-error code 2", code)
+	}
+	if got := strings.Count(stdout.String(), "\n"); got != 1 {
+		t.Fatalf("stdout has %d lines, want exactly one: %q", got, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatalf("decode CLI JSON: %v", err)
+	}
+	if response.SchemaVersion != cliSchemaVersion || response.OperationStatus != "failed" || response.Error == "" {
+		t.Fatalf("response=%+v, want versioned input error", response)
+	}
+}
+
+type cliJournalState struct {
+	State        supervisor.LifecycleState
+	Finalization string
+}
+
+func testCLIState(t *testing.T, finished bool) (supervisor.DaemonConfig, string, cliJournalState) {
+	t.Helper()
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := supervisor.DaemonConfig{
+		Version:           4,
+		RunID:             "cli-test-run-001",
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeDisabled},
+		Storage: supervisor.StoragePreflightConfig{
+			Directory: runDir,
+			Budget:    emptyCLIBudget(),
+		},
+		QEMU: supervisor.Config{
+			Program:        "/usr/bin/qemu-system-aarch64",
+			Args:           []string{"-S"},
+			QMPPath:        filepath.Join(runDir, "qmp.sock"),
+			Stdout:         filepath.Join(runDir, "stdout.log"),
+			Stderr:         filepath.Join(runDir, "stderr.log"),
+			QMPLogPath:     filepath.Join(runDir, "qmp.jsonl"),
+			ConnectTimeout: time.Second,
+		},
+	}
+	configPath := filepath.Join(runDir, "daemon.json")
+	if err := supervisor.WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := supervisor.NewJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []supervisor.LifecycleState{supervisor.StatePreflight, supervisor.StatePreparing} {
+		if err := journal.Transition(state, "CLI test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := cliJournalState{}
+	if finished {
+		if err := journal.Transition(supervisor.StateStopping, "CLI test setup"); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Finish(supervisor.OutcomeCancelled, "CLI test completed"); err != nil {
+			t.Fatal(err)
+		}
+		state = cliJournalState{State: supervisor.StateFinished, Finalization: "complete"}
+	} else {
+		if err := journal.Transition(supervisor.StateBooting, "CLI test setup"); err != nil {
+			t.Fatal(err)
+		}
+		state = cliJournalState{State: supervisor.StateBooting}
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return config, configPath, state
+}
+
+func emptyCLIBudget() storage.Inputs {
+	zero := storage.Bound{Known: true}
+	return storage.Inputs{
+		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
+		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero, JobSourceArchiveBytes: zero,
+		JobSourceExtractedBytes: zero, JobArtifactBytes: zero, RetainedFreeSpaceBytes: zero,
+	}
+}
