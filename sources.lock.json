@@ -4798,5 +4798,55 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-runtime-config-resolution-2026-12-11-01.log"
     ]
+  },
+  "mv006_os_ready_ssh_probe": {
+    "run_id": "mv006-os-ready-ssh-probe-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-059",
+    "evidence": "reproduced",
+    "scope": "implement a strict loopback OpenSSH OS_READY probe and verify identity isolation with the installed OpenSSH parser",
+    "source_sha256": {
+      "internal/guestprobe/osready.go": "89ea86bd7607a164e59e702381d305fbb8f0deebe3492abc663e3e2e36566c86",
+      "internal/guestprobe/osready_test.go": "7f37d3e5a88e58da8c930f6ec346fd5edb085fbd73d8ab7cf8a9ea840ec9807a",
+      "docs/DECISIONS.md": "6ba887e549a5a7bc64866d3f3ca701db5850873e15cde8b61f749f94fc851693",
+      "docs/PROGRESS.md": "08012206ba9d3ecab6d3bcb1d29bf753be11eacb45ee88eac441613ac0a8d77a",
+      "TODO.md": "bada1d2a3eab3edf85d4f0a07fc200638bd216b57af24610e394a416cbf8828d"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/guestprobe -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/guestprobe-darwin.test ./internal/guestprobe",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/supervisor-darwin.test ./internal/supervisor",
+      "gofmt_check": "gofmt -d internal/guestprobe/*.go",
+      "diff_check": "git diff --check (host checkout)",
+      "system_openssh_identity_isolation": "/usr/bin/ssh -G -F /dev/null -T -o IdentityFile=none -i <temporary-generated-ed25519-key> -o IdentitiesOnly=yes ..."
+    },
+    "result": {
+      "focused_race_tests": "passed three repetitions after the final IdentityFile=none change; last run completed in 16.228s",
+      "full_race_tests": "passed all packages; internal/supervisor completed in 52.300s and internal/guestprobe in 6.047s",
+      "vet": "passed",
+      "linux_build": "passed; VCS stamping disabled because the container could not access external mounted .git metadata",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_guestprobe_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed on host; Docker-side check could not locate external worktree metadata",
+      "system_openssh_identity_isolation": "ssh -G listed only the none sentinel and the explicit temporary key; default ~/.ssh identities were absent; no network connection was made"
+    },
+    "qualification_boundary": "SSH tests used an executable shell shim and synthetic private key/known-host files. No real SSH connection, guest, qualified image manifest, QEMU launch, or Apple Silicon execution occurred. The Cloud private image store currently has no qualified guest tuple; credentials are not resolved through a private secret store; the probe is not wired to vm start or a supervisor OS_READY journal transition. No Apple license or authorization conclusion was made.",
+    "evidence_note": "../macemu-private/evidence/mv006-os-ready-ssh-probe-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-os-ready-ssh-probe-2026-12-11-01.log"
+    ]
   }
 }
