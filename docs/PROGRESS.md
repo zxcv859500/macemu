@@ -31,6 +31,14 @@
 
 **Boundary:** this Cloud executor is Linux and has no `swiftc`; the local Apple Silicon script was not run. The Swift source has not been compiled or executed here, and no guest exists to produce readiness results. Source, command, and evaluator checks do not qualify native readiness or M3. Actual guest bootstrap and toolchain availability remain blocked on MV-004/M0.
 
+## MV-007 · Job request validation — partial implementation
+
+[`internal/job/spec.go`](../internal/job/spec.go) implements a bounded strict parser for the SPEC V1 `native-cli` request shape. It requires the immutable source digest field, validates the SHA-256 form, rejects duplicate/unknown/missing/null fields, limits argv/environment/commands/timeouts/artifact counts and size, validates identifiers and relative paths, rejects NULs and parent traversal for relative executables, and checks secret references without accepting their values. Default V1 policy caps a source archive at 4 GiB, a job at 1,800 seconds, a command at 1,800 seconds, and artifacts at 512 MiB total.
+
+`CanonicalIdentity` emits versioned deterministic JSON, sorts environment map keys through Go's JSON encoder, normalizes the source digest hex to lowercase, and hashes a domain-separated representation. Tests confirm that whitespace, object-field order, environment-key order, and digest hex case do not change the identity. Full Go race tests, vet, Linux build, and Darwin/arm64 cross-build passed; evidence is in `sources.lock.json` and private note `../macemu-private/evidence/mv007-job-spec-2026-12-11-01.md`.
+
+**Boundary:** `source.sha256` is schema-checked but this package does not open or hash archive bytes. Safe archive extraction, symlink/hardlink checks, actual secret resolution, one-job-per-run enforcement, guest command dispatch and monotonic timeout execution, artifact collection/tamper verification, and final result JSON remain unimplemented. Parsing and dedup identity checks are not job execution evidence.
+
 ## MV-002 · Pinned QEMU/Ambrosia Linux build — accepted
 
 **Scope:** build the pinned QEMU TCG/vmapple backend and Ambrosia firmware on Linux, then check machine initialization without host KVM or GPU devices. A build and machine initialization are distinct from guest boot.

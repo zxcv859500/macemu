@@ -2711,5 +2711,45 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md",
     "qualification_boundary": "Swift source was not compiled or executed; no Apple Silicon local run, actual macOS guest readiness, native execution, or M3 qualification."
+  },
+  "mv007_job_spec_validation": {
+    "run_id": "mv-007-job-spec-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "strict bounded V1 native-cli request schema and canonical identity; no archive processing or guest dispatch",
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/job/spec.go": "e03481b4a417a92107a291f9e0208a8244a36f0f0d03af51363d8aa778cb24ad",
+      "internal/job/spec_test.go": "a44fa805711f269af0095b48da934c170be470e3bbb234ea4bd3c95f05eaeef4"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only, no native Darwin execution",
+      "canonical_equivalence": "passed; whitespace, object-key order, environment map order, and digest hex case",
+      "strict_schema_and_bounds": "passed; malformed, duplicate, unknown, missing, null, unsafe, and over-budget inputs rejected",
+      "source_archive_hash_and_extraction": "not implemented",
+      "guest_dispatch_and_artifact_collection": "not implemented"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-spec-2026-12-11-01.log",
+      "../macemu-private/evidence/mv007-job-spec-2026-12-11-02.log",
+      "../macemu-private/evidence/mv007-job-spec-2026-12-11-03.log",
+      "../macemu-private/evidence/mv007-job-spec-2026-12-11-04.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-job-spec-2026-12-11-01.md",
+    "qualification_boundary": "source digest syntax only; archive bytes, safe extraction, secret resolution, one-job-per-run enforcement, guest execution and deadlines, artifact collection/tamper verification, and final JSON results remain unimplemented; no guest execution evidence"
   }
 }
