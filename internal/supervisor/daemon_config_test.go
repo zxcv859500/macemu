@@ -100,6 +100,16 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 		"duplicate output":  func(c *DaemonConfig) { c.QEMU.Stderr = c.QEMU.Stdout },
 		"external work dir": func(c *DaemonConfig) { c.QEMU.Dir = filepath.Dir(filepath.Dir(c.QEMU.QMPPath)) },
 		"unbounded timeout": func(c *DaemonConfig) { c.QEMU.KILLTimeout = maxDaemonPhaseTimeout + time.Second },
+		"vmapple relative image store": func(c *DaemonConfig) {
+			c.VMappleDisks = &VMappleDiskConfig{ImageStoreDir: "images", ImageID: "test", BackendID: "ambrosia-vmapple-tcg", QEMUImg: "/usr/bin/qemu-img"}
+		},
+		"vmapple missing machine": func(c *DaemonConfig) {
+			c.VMappleDisks = &VMappleDiskConfig{ImageStoreDir: t.TempDir(), ImageID: "test", BackendID: "ambrosia-vmapple-tcg", QEMUImg: "/usr/bin/qemu-img"}
+		},
+		"vmapple storage path mismatch": func(c *DaemonConfig) {
+			c.VMappleDisks = &VMappleDiskConfig{ImageStoreDir: t.TempDir(), ImageID: "test", BackendID: "ambrosia-vmapple-tcg", QEMUImg: "/usr/bin/qemu-img"}
+			c.Storage.Directory = t.TempDir()
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -112,6 +122,30 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 	}
 	if err := WriteDaemonConfig("relative.json", config); err == nil {
 		t.Fatal("WriteDaemonConfig accepted relative path")
+	}
+}
+
+func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
+	config, path := testDaemonConfig(t)
+	config.QEMU.Args = []string{"-machine", "vmapple,uuid=1,graphics=off", "-S"}
+	config.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: filepath.Join(t.TempDir(), "images"),
+		ImageID:       "qualified-image-1",
+		BackendID:     "ambrosia-vmapple-tcg",
+		QEMUImg:       "/usr/bin/qemu-img",
+	}
+	if err := os.Mkdir(config.VMappleDisks.ImageStoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteDaemonConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDaemonConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.VMappleDisks == nil || *got.VMappleDisks != *config.VMappleDisks {
+		t.Fatalf("vmapple disk config=%+v, want %+v", got.VMappleDisks, config.VMappleDisks)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -50,7 +51,25 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: close lifecycle journal: %w", err))
 		}
 	}()
-	storageEstimate, err := storage.Preflight(config.Storage.Directory, config.Storage.Budget)
+	var process *Process
+	var overlay *qcow2overlay.Overlay
+	defer func() {
+		if overlay == nil {
+			return
+		}
+		if process != nil && !process.exited() {
+			retErr = errors.Join(retErr, errors.New("supervisor daemon: retained run disks because QEMU exit is unconfirmed"))
+			return
+		}
+		if err := overlay.RemoveAfterQEMUExit(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: remove run disks after QEMU exit: %w", err))
+		}
+	}()
+	storageBudget := config.Storage.Budget
+	if config.VMappleDisks != nil {
+		storageBudget = vmapplePreparationBudget(storageBudget)
+	}
+	storageEstimate, err := storage.Preflight(config.Storage.Directory, storageBudget)
 	if err != nil {
 		code := storageReasonCode(err)
 		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
@@ -71,7 +90,51 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 	if err := journal.Transition(StatePreparing, "establishing QEMU process and capture resources"); err != nil {
 		return fmt.Errorf("supervisor daemon: journal preparation: %w", err)
 	}
-	process, err := startWithPhaseObserver(ctx, config.QEMU, phaseRecorder.record)
+	qemuConfig := config.QEMU
+	if config.VMappleDisks != nil {
+		var diskArgs []string
+		overlay, diskArgs, err = prepareVMappleDisks(ctx, config)
+		if err != nil {
+			prepareErr := fmt.Errorf("supervisor daemon: prepare vmapple disks: %w", err)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = "VMAPPLE_DISK_PREPARATION_FAILED"
+			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because per-run vmapple disks could not be prepared.")
+			outcome := OutcomeInfrastructureError
+			switch ctx.Err() {
+			case context.Canceled:
+				outcome = OutcomeCancelled
+				evidence.CancellationPhase = stringPointer("vmapple_disk_preparation")
+			case context.DeadlineExceeded:
+				outcome = OutcomeTimedOut
+				evidence.TimeoutPhase = stringPointer("vmapple_disk_preparation")
+			}
+			if outcome == OutcomeInfrastructureError {
+				evidence.InfrastructureError = stringPointer(prepareErr.Error())
+			}
+			journalErr := finishDaemonJournal(journal, outcome, prepareErr.Error(), evidence)
+			return errors.Join(prepareErr, journalErr)
+		}
+		rootGrowthBudget, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes)
+		if budgetErr != nil {
+			prepareErr := fmt.Errorf("supervisor daemon: derive vmapple root growth budget: %w", budgetErr)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = "RESOURCE_ESTIMATE_REQUIRED"
+			evidence.InfrastructureError = stringPointer(prepareErr.Error())
+			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, prepareErr.Error(), evidence)
+			return errors.Join(prepareErr, journalErr)
+		}
+		if _, err := storage.Preflight(config.Storage.Directory, rootGrowthBudget); err != nil {
+			code := storageReasonCode(err)
+			reason := fmt.Sprintf("vmapple root growth preflight failed (%s): %v", code, err)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = code
+			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because available space could not reserve the full run-overlay growth bound and retained margin.")
+			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
+		}
+		qemuConfig.Args = append(append([]string(nil), qemuConfig.Args...), diskArgs...)
+	}
+	process, err = startWithPhaseObserver(ctx, qemuConfig, phaseRecorder.record)
 	if err != nil {
 		startErr := fmt.Errorf("supervisor daemon: start QEMU: %w", err)
 		if ctx.Err() != nil {

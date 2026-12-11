@@ -1,0 +1,257 @@
+package supervisor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/storage"
+)
+
+const (
+	daemonProbeQEMUHash     = "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+	daemonProbeQEMUImgHash  = "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80"
+	daemonProbeQEMUIOHash   = "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+	daemonProbeFirmwareHash = "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef"
+)
+
+// TestRunDaemonWithPreparedVMappleDisks exercises config parsing, tuple checks,
+// overlay preparation, the QEMU block graph, and post-exit cleanup. QEMU stays
+// at -S; the synthetic manifest is not evidence of macOS bootability.
+func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("pinned QEMU vmapple daemon probe is Linux-only")
+	}
+	qemu := os.Getenv("MACEMU_QEMU_BINARY")
+	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
+	qemuIO := os.Getenv("MACEMU_QEMU_IO")
+	firmware := os.Getenv("MACEMU_AMBROSIA_FIRMWARE")
+	dataDir := os.Getenv("MACEMU_QEMU_DATA_DIR")
+	if qemu == "" || qemuImg == "" || qemuIO == "" || firmware == "" || dataDir == "" {
+		t.Skip("set pinned QEMU, qemu-img, qemu-io, Ambrosia firmware, and QEMU data directory variables")
+	}
+	for _, path := range []string{qemu, qemuImg, qemuIO, firmware, dataDir} {
+		if !filepath.IsAbs(path) {
+			t.Fatalf("integration path must be absolute: %s", path)
+		}
+	}
+	for _, item := range []struct{ path, want string }{
+		{qemu, daemonProbeQEMUHash}, {qemuImg, daemonProbeQEMUImgHash},
+		{qemuIO, daemonProbeQEMUIOHash}, {firmware, daemonProbeFirmwareHash},
+	} {
+		if got := daemonProbeSHA256(t, item.path); got != item.want {
+			t.Fatalf("SHA-256(%s)=%s, want %s", item.path, got, item.want)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	storeDir := filepath.Join(t.TempDir(), "images")
+	imageID := "synthetic-qualified-root"
+	imageDir := filepath.Join(storeDir, imageID)
+	if err := os.MkdirAll(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(imageDir, "root.qcow2")
+	daemonProbeTool(t, ctx, qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", rootPath, "64M")
+	rootOptions := "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=" + rootPath
+	daemonProbeTool(t, ctx, qemuIO, "-c", "write -P 0x41 0 16M", "--image-opts", rootOptions)
+	if err := os.Chmod(rootPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	rootHash := daemonProbeSHA256(t, rootPath)
+	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
+	auxFile, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auxFile.Truncate(32 << 20); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(auxPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	auxHash := daemonProbeSHA256(t, auxPath)
+	sourceHash := sha256.Sum256([]byte("synthetic supervisor disk wiring test"))
+	sourceDigest := "sha256:" + hex.EncodeToString(sourceHash[:])
+	zero := uint64(0)
+	sshEnabled := true
+	build := "synthetic-test-build"
+	normalizer := "synthetic-test-normalizer"
+	ecID := "1"
+	credential := "secret://synthetic/test"
+	hostKey := "hostkey://synthetic/test"
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion,
+		ImageID:       imageID,
+		Status:        "qualified",
+		Source:        imagemanifest.Source{Digest: &sourceDigest},
+		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
+		Root:          imagemanifest.Root{Path: "root.qcow2", Format: "qcow2", SHA256: &rootHash},
+		Aux: imagemanifest.Aux{
+			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
+			SourceSHA256: &auxHash, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer,
+		},
+		Machine:   imagemanifest.Machine{ECIDDecimal: &ecID, CompatibleBackendIDs: []string{"ambrosia-vmapple-tcg"}},
+		Bootstrap: imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credential, HostKeyEnrollment: &hostKey},
+		Capabilities: imagemanifest.Capabilities{
+			NativeToolchain: "unknown", GUISession: "unknown",
+		},
+	}
+	manifestBytes, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), manifestBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	budget := emptyStorageBudget()
+	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
+	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 64 << 20, Known: true}
+	config := DaemonConfig{
+		Version:           daemonConfigVersion,
+		RunID:             fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		VMappleDisks: &VMappleDiskConfig{
+			ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImg,
+		},
+		Storage: StoragePreflightConfig{Directory: runDir, Budget: budget},
+		QEMU: Config{
+			Program: qemu,
+			Args: []string{
+				"-L", dataDir,
+				"-machine", "vmapple,uuid=1,graphics=off",
+				"-accel", "tcg", "-m", "1G", "-smp", "1", "-nic", "none",
+				"-bios", firmware, "-display", "none", "-monitor", "none", "-S",
+				"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
+			},
+			QMPPath: qmpPath, Stdout: filepath.Join(runDir, "qemu.stdout"),
+			Stderr: filepath.Join(runDir, "qemu.stderr"), QMPLogPath: filepath.Join(runDir, "qmp.jsonl"),
+			ConnectTimeout: 15 * time.Second, CommandTimeout: 2 * time.Second,
+			GracefulStopTimeout: 2 * time.Second, QMPQuitTimeout: 2 * time.Second,
+			TERMTimeout: 2 * time.Second, KILLTimeout: 2 * time.Second,
+		},
+	}
+	configPath := filepath.Join(runDir, "daemon.json")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	daemonDone := make(chan error, 1)
+	go func() { daemonDone <- RunDaemon(ctx, configPath) }()
+	status := daemonProbeWaitForStatus(t, ctx, config, daemonDone)
+	if status.Status != "prelaunch" || status.Running {
+		t.Fatalf("QEMU status=%+v, want paused prelaunch", status)
+	}
+	qemuPID, err := waitForPinnedQEMUPID(qemu, qmpPath, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandLine, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", qemuPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{rootPath, filepath.Join(runDir, "aux.img.trimmed"), filepath.Join(runDir, "root-overlay.qcow2")} {
+		if !strings.Contains(string(commandLine), expected) {
+			t.Errorf("QEMU command line omits managed disk path %q: %q", expected, commandLine)
+		}
+	}
+	if strings.Contains(string(commandLine), auxPath) {
+		t.Errorf("QEMU command line references immutable source AUX instead of its run copy: %q", commandLine)
+	}
+	stop, err := Control(ctx, config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
+	})
+	if err != nil || stop.OperationStatus != "succeeded" || stop.StopResult == nil || !stop.StopResult.ProcessExited {
+		t.Fatalf("stop=%+v error=%v, want confirmed process exit", stop, err)
+	}
+	cancel()
+	select {
+	case err := <-daemonDone:
+		if err != nil {
+			t.Fatalf("RunDaemon: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunDaemon did not finish after confirmed QEMU stop")
+	}
+	for _, name := range []string{"aux.img.trimmed", "root-overlay.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(runDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("run disk %q remains after QEMU exit: %v", name, err)
+		}
+	}
+	if got := daemonProbeSHA256(t, rootPath); got != rootHash {
+		t.Fatalf("immutable root hash after QEMU shutdown=%s, want %s", got, rootHash)
+	}
+}
+
+func daemonProbeWaitForStatus(t *testing.T, ctx context.Context, config DaemonConfig, daemonDone <-chan error) Status {
+	t.Helper()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		response, err := Control(ctx, config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: "status",
+		})
+		if err == nil && response.OperationStatus == "succeeded" && response.ProcessRunning && response.QEMUStatus != nil {
+			return *response.QEMUStatus
+		}
+		select {
+		case err := <-daemonDone:
+			t.Fatalf("RunDaemon exited before QEMU became ready: %v", err)
+			return Status{}
+		case <-ctx.Done():
+			t.Fatalf("wait for daemon QMP status: %v", ctx.Err())
+			return Status{}
+		case <-ticker.C:
+		}
+	}
+}
+
+func daemonProbeTool(t *testing.T, ctx context.Context, program string, args ...string) {
+	t.Helper()
+	command := exec.CommandContext(ctx, program, args...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %s: %v: %s", program, strings.Join(args, " "), err, output)
+	}
+}
+
+func daemonProbeSHA256(t *testing.T, path string) string {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}

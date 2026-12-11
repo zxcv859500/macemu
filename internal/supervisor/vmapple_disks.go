@@ -1,0 +1,121 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/vmapple"
+)
+
+const vmappleAuxDiskBytes = 32 << 20
+
+func vmapplePreparationBudget(input storage.Inputs) storage.Inputs {
+	if input.RunRootAuxCopyBytes.Bytes < vmappleAuxDiskBytes {
+		input.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxDiskBytes, Known: true}
+	}
+	return input
+}
+
+// vmappleRootGrowthBudget checks the remaining run growth after the aux copy
+// and overlay metadata have been staged. It conservatively reserves the whole
+// root virtual size plus the configured emergency margin.
+func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64) (storage.Inputs, error) {
+	if rootVirtualBytes <= 0 {
+		return storage.Inputs{}, errors.New("supervisor storage: vmapple root virtual size must be positive")
+	}
+	zero := storage.Bound{Known: true}
+	result := storage.Inputs{
+		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
+		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: storage.Bound{Known: true},
+		JobSourceArchiveBytes: zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
+		RetainedFreeSpaceBytes: input.RetainedFreeSpaceBytes,
+	}
+	rootBound := uint64(rootVirtualBytes)
+	if input.RunWritableGrowthBytes.Bytes > rootBound {
+		rootBound = input.RunWritableGrowthBytes.Bytes
+	}
+	result.RunWritableGrowthBytes.Bytes = rootBound
+	return result, storage.Validate(result)
+}
+
+func validateVMappleDiskArgs(args []string) error {
+	machine := ""
+	machineCount := 0
+	storageOptions := map[string]bool{
+		"-drive": true, "-blockdev": true, "-pflash": true,
+		"-hda": true, "-hdb": true, "-hdc": true, "-hdd": true,
+		"-cdrom": true, "-mtdblock": true,
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		isStorageOption := false
+		for option := range storageOptions {
+			if arg == option || strings.HasPrefix(arg, option+"=") {
+				isStorageOption = true
+				break
+			}
+		}
+		if isStorageOption {
+			return fmt.Errorf("supervisor config: QEMU argument %q conflicts with managed vmapple disks", arg)
+		}
+		if strings.Contains(arg, "vmapple-virtio-blk-pci") {
+			return errors.New("supervisor config: QEMU arguments must not define managed vmapple disk devices")
+		}
+		if arg == "-machine" || arg == "-M" {
+			if i+1 >= len(args) {
+				return fmt.Errorf("supervisor config: QEMU %s requires a value", arg)
+			}
+			machineCount++
+			machine = args[i+1]
+			i++
+			continue
+		}
+		if value, ok := strings.CutPrefix(arg, "-machine="); ok {
+			machineCount++
+			machine = value
+			continue
+		}
+		if value, ok := strings.CutPrefix(arg, "-M="); ok {
+			machineCount++
+			machine = value
+		}
+	}
+	if machineCount != 1 {
+		return errors.New("supervisor config: vmapple disks require exactly one -machine vmapple argument")
+	}
+	if name, _, _ := strings.Cut(machine, ","); name != "vmapple" {
+		return fmt.Errorf("supervisor config: managed disks require the vmapple machine, got %q", name)
+	}
+	return nil
+}
+
+func prepareVMappleDisks(ctx context.Context, config DaemonConfig) (*qcow2overlay.Overlay, []string, error) {
+	if config.VMappleDisks == nil {
+		return nil, nil, nil
+	}
+	diskConfig := config.VMappleDisks
+	overlay, err := qcow2overlay.Prepare(ctx, qcow2overlay.Request{
+		ImageStoreDir: diskConfig.ImageStoreDir,
+		ImageID:       diskConfig.ImageID,
+		BackendID:     diskConfig.BackendID,
+		RunDir:        filepath.Dir(config.QEMU.QMPPath),
+		QEMUImg:       diskConfig.QEMUImg,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	args, err := vmapple.DiskArgs(vmapple.DiskConfig{
+		AuxPath: overlay.AuxPath, RootBasePath: overlay.BasePath,
+		RootBaseFormat: overlay.BaseFormat, RootOverlayPath: overlay.Path,
+	})
+	if err != nil {
+		cleanupErr := overlay.RemoveAfterQEMUExit()
+		return nil, nil, errors.Join(err, cleanupErr)
+	}
+	return &overlay, args, nil
+}

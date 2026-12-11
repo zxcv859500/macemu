@@ -4199,5 +4199,73 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-qcow2-run-overlay-2026-12-11-01.md",
     "qualification_boundary": "All images, aux bytes, and qualification metadata were synthetic. QEMU executed no guest instructions. Raw-base QEMU disk operations passed with qemu-img/qemu-io, while vmapple machine prelaunch was tested with a QCOW2 base only. No Apple restore output, guest I/O, macOS boot, real compression ratio, or storage reduction is demonstrated. The preparation and args APIs are not yet wired into the production supervisor lifecycle; host Apple-use authorization remains undetermined."
+  },
+  "mv001_vmapple_daemon_wiring": {
+    "run_id": "mv001-vmapple-daemon-wiring-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-048",
+    "evidence": "reproduced",
+    "scope": "connect qualified image tuple verification, run disk staging, QEMU block graph, capacity checks, and cleanup to RunDaemon",
+    "implementation_sha256": {
+      "internal/supervisor/daemon.go": "30794e05911099c4cffdb98c3624914c88ad3616a1cbaa994b247b59b6596f85",
+      "internal/supervisor/daemon_config.go": "71eec778689c763b509ac53724ad4f1bb1d9f1bc45766843ece8750e0186e088",
+      "internal/supervisor/daemon_config_test.go": "f28c93ce86a7f62af3ec71b0261c31cbd0075f38b4aa7dde58f5bd8089e53656",
+      "internal/supervisor/vmapple_disks.go": "dbe17ab3a2b4cc6e82daa3bd29dba62f65d6674ffd3de275082661d9dfdbef6f",
+      "internal/supervisor/vmapple_disks_test.go": "fba43efc5beabe101a8a7b6d40ac4808258036e14132e20805f9537ac9ef51e1",
+      "internal/supervisor/vmapple_disks_integration_test.go": "906cdf29f99802ac429c2144b6c426f0ecd5baf5b2d3f41dca0aa967c5b6732d"
+    },
+    "daemon_config": {
+      "version": 3,
+      "optional_field": "vmapple_disks with private image store, image ID, backend ID, and pinned qemu-img path",
+      "machine_gate": "exactly one vmapple machine option required",
+      "disk_conflicts": "user-provided managed drive/blockdev/pflash and vmapple virtio root/aux options rejected",
+      "filesystem_gate": "storage preflight path equals the private QEMU run directory"
+    },
+    "storage_bounds": {
+      "before_staging": "at least 32 MiB for the writable AUX copy",
+      "before_qemu": "full root virtual size or larger configured run-growth bound plus retained margin",
+      "unconfirmed_exit": "retain root overlay and AUX copy until QEMU exit is confirmed"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000"
+    },
+    "commands": {
+      "supervisor_tests": "go test ./internal/supervisor",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "integration_test_build": "go test -c -o /out/supervisor.test ./internal/supervisor",
+      "qemu_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_IO=/qemu/qemu-io MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin /test/supervisor.test -test.v -test.run '^TestRunDaemonWithPreparedVMappleDisks$' -test.count=1"
+    },
+    "result": {
+      "supervisor_tests": "passed",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "qemu_integration": "passed; RunDaemon staged a synthetic qualified tuple, QMP reported prelaunch/running=false with -S, and QEMU command-line inspection matched the managed disk paths",
+      "stop_and_cleanup": "QEMU exit confirmed; both run disks removed; immutable root SHA-256 unchanged",
+      "guest_execution": "none; -S prevented guest instruction execution"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-vmapple-daemon-wiring-2026-12-11-01.md"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-vmapple-daemon-wiring-2026-12-11-01.md",
+    "qualification_boundary": "Synthetic root, AUX, and qualified manifest only. No guest I/O, Apple restore output, target-data compression ratio, actual workspace budget qualification, macOS boot, Apple Silicon local run, or Cloud host authorization. Licensing status is undetermined."
   }
 }

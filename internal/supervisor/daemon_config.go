@@ -14,7 +14,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 2
+const daemonConfigVersion = 3
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 
@@ -25,7 +25,17 @@ type DaemonConfig struct {
 	RunID             string                 `json:"run_id"`
 	ControlSocketPath string                 `json:"control_socket_path"`
 	QEMU              Config                 `json:"qemu"`
+	VMappleDisks      *VMappleDiskConfig     `json:"vmapple_disks,omitempty"`
 	Storage           StoragePreflightConfig `json:"storage"`
+}
+
+// VMappleDiskConfig selects one verified private image tuple and the pinned
+// qemu-img utility used to prepare its per-run writable disks.
+type VMappleDiskConfig struct {
+	ImageStoreDir string `json:"image_store_dir"`
+	ImageID       string `json:"image_id"`
+	BackendID     string `json:"backend_id"`
+	QEMUImg       string `json:"qemu_img"`
 }
 
 // StoragePreflightConfig names the private filesystem and complete known upper bounds checked
@@ -167,6 +177,20 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if config.QEMU.Program == "" || !filepath.IsAbs(config.QEMU.Program) {
 		return errors.New("supervisor config: QEMU program path must be absolute")
+	}
+	if config.VMappleDisks != nil {
+		if !filepath.IsAbs(config.VMappleDisks.ImageStoreDir) || !filepath.IsAbs(config.VMappleDisks.QEMUImg) {
+			return errors.New("supervisor config: vmapple image store and qemu-img paths must be absolute")
+		}
+		if strings.TrimSpace(config.VMappleDisks.ImageID) == "" || strings.TrimSpace(config.VMappleDisks.BackendID) == "" {
+			return errors.New("supervisor config: vmapple image and backend IDs must be non-empty")
+		}
+		if filepath.Clean(config.Storage.Directory) != runDir {
+			return errors.New("supervisor config: vmapple storage preflight directory must be the private QEMU run directory")
+		}
+		if err := validateVMappleDiskArgs(config.QEMU.Args); err != nil {
+			return err
+		}
 	}
 	for name, timeout := range map[string]time.Duration{
 		"connect": config.QEMU.ConnectTimeout, "command": config.QEMU.CommandTimeout,
