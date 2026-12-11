@@ -142,6 +142,14 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	}
 	qmpPath := filepath.Join(runDir, "qmp.sock")
 	sshHostPort := availableLoopbackPort(t)
+	sshIdentity := filepath.Join(runDir, "test-client-id_ed25519")
+	if err := os.WriteFile(sshIdentity, []byte("synthetic test-only client identity"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshKnownHosts := filepath.Join(runDir, "test-known-hosts")
+	if err := os.WriteFile(sshKnownHosts, []byte(fmt.Sprintf("[127.0.0.1]:%d ssh-ed25519 synthetic-test-host-key\n", sshHostPort)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	budget := emptyStorageBudget()
 	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
 	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 64 << 20, Known: true}
@@ -151,6 +159,10 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
 		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
+		GuestReadiness: &GuestReadinessConfig{
+			SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: sshIdentity,
+			KnownHostsFile: sshKnownHosts, TimeoutSeconds: 15 * 60,
+		},
 		VMappleDisks: &VMappleDiskConfig{
 			ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImg,
 		},

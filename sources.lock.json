@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC §5.3 component"
+        "known upper bound for every SPEC \u00a75.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -4847,6 +4847,73 @@
     "evidence_note": "../macemu-private/evidence/mv006-os-ready-ssh-probe-2026-12-11-01.md",
     "private_logs": [
       "../macemu-private/evidence/mv006-os-ready-ssh-probe-2026-12-11-01.log"
+    ]
+  },
+  "mv006_supervisor_os_ready": {
+    "run_id": "mv006-supervisor-os-ready-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-060",
+    "evidence": "reproduced",
+    "scope": "supervisor-owned authenticated guest readiness probe and durable OS_READY evidence",
+    "source_sha256": {
+      "TODO.md": "97dbbe92b44b854eeba78d540946ab88dabfb1aff2d505cab31c07d65b0a71dd",
+      "cmd/macemu/main.go": "1e8bf79f05c8903a14a3762ddad8e168ddc263cb10f23f4e5b1182d82fcb140f",
+      "cmd/macemu/main_test.go": "21da9a0a9be8302e734a83cc1e240ec67a87c36249e928ea5caf9542ab67dd3c",
+      "docs/DECISIONS.md": "695ad886a88fe307bb94d0964c5d55d54c7c70521a3984d3dda369edb544f640",
+      "docs/PROGRESS.md": "f7a30e205bc2df041727d5d532465d3c30394ee5b244daa88d7688cd20e9fc41",
+      "internal/guestprobe/osready.go": "d8b8664dc481ca5b57ad05886c855fc6f1a9820404aa3918d5e0c6fb8362baf5",
+      "internal/guestprobe/osready_test.go": "cd2a2971b1f4b04ed301508288c9200ebe5ace3a7ab40c36bdde920884a607d8",
+      "internal/runconfig/resolve.go": "bfee3c0fde27c6769469b3df21368e5b5a7d402863bf2df906725e2eb6992162",
+      "internal/runconfig/resolve_test.go": "6e52212665f8314fde2195d1a39e5c1b3239030f35c8c6cc9ce71fa0c7973d30",
+      "internal/supervisor/control.go": "0ee5a6b5eb7d28af9b638e1cf29f2fb0348178bf5ab15251487917c397eeebec",
+      "internal/supervisor/control_test.go": "166fb828efe454e59cee1c9b6a9cfa976a07271d149afc4ab5309dffc2acd8dc",
+      "internal/supervisor/daemon.go": "ea36222292d482ae8ee92c058d2c572c9ca4f08fcb07d45e455887fe45f7fba7",
+      "internal/supervisor/daemon_config.go": "b20a823560716b2e7ec0c54e3c051515e104cb4b6127c8e74439fe83714d2774",
+      "internal/supervisor/daemon_config_test.go": "e42bc675c854ce5f882631d31358c36bb3c576593b5317bcb8a8a731c328c5a0",
+      "internal/supervisor/guest_ready.go": "6eee26e3fdad9a4f223f03adfdac4634b843d891f852bbdeed03c846744fcbb1",
+      "internal/supervisor/guest_ready_test.go": "22f535f41cc6bf867e210b9572ceb251addb2cf4bfef9e3ab5ef25e72ccdd7aa",
+      "internal/supervisor/journal.go": "d2b12bebe0f8ea902e82f01720adc5a79df1c180230cc7463a56d14137e0ee61",
+      "internal/supervisor/journal_test.go": "3ebdf058b54c38f0a32c52d3fee50b8c6c8f193b7ffc022ef7ddc8bc33a383d9",
+      "internal/supervisor/result.go": "7ba3823591ed4faacfb70379241d7416d1bba8728242007836c624633e599e92",
+      "internal/supervisor/vmapple_disks_integration_test.go": "d6de4356b4a7a6db3fc26b9355256c7c856c046b2f47b75ee3e4fe6bde17b1ec"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/guestprobe ./internal/runconfig ./cmd/macemu; go test -race ./internal/supervisor -run \"Test(OSReady|ControlRequestJSONIsStrictAndDuplicateFree|Journal|DaemonConfig|RunDaemonWithPreparedVMappleDisks)\" -count=1; go test -race ./internal/supervisor -run TestLaunchStartsDetachedSupervisorAfterLauncherParentExits -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/guestprobe-darwin-arm64.test ./internal/guestprobe",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -buildvcs=false -c -o /tmp/supervisor-darwin-arm64.test ./internal/supervisor",
+      "gofmt_check": "gofmt -l $(find cmd internal -name \"*.go\" -type f)",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed, including three repetitions of detached-launcher exit race test",
+      "full_race_tests": "passed all packages; internal/supervisor completed in 52.318s",
+      "vet": "passed",
+      "linux_build": "passed with -buildvcs=false because Docker cannot read mounted checkout .git metadata",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_guestprobe_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "gofmt_check": "clean; verified using find after the minimal container shell reported rg unavailable",
+      "diff_check": "passed on host checkout"
+    },
+    "verification_notes": [
+      "An initial Linux build failed only at Go VCS stamping because the Docker mount exposes source files but not the checkout metadata; retry with -buildvcs=false passed.",
+      "No test failed after the exit-watcher race fix; the full race suite passed."
+    ],
+    "qualification_boundary": "Supervisor tests use synthetic image manifests, SSH shims, and temporary key/known-host fixtures. No real SSH to macOS, qualified guest image tuple, QEMU macOS boot, or Apple Silicon execution occurred. The private image store does not currently contain the tuple required to run vm start. Cloud environment metadata does not establish whether Apple license conditions are met; no license violation or compliance conclusion is made.",
+    "evidence_note": "../macemu-private/evidence/mv006-supervisor-os-ready-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-supervisor-os-ready-2026-12-11-01.log"
     ]
   }
 }

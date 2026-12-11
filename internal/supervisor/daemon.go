@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -230,6 +231,38 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	journalFinished := make(chan struct{})
 	var stopMu sync.Mutex
+	var readyEvidence *OSReadyEvidence
+	var guestIdentity RunGuestIdentity
+	var readinessCtx context.Context
+	var readinessCancel context.CancelFunc
+	if config.GuestReadiness != nil {
+		readinessCtx, readinessCancel = context.WithTimeout(ctx, time.Duration(config.GuestReadiness.TimeoutSeconds)*time.Second)
+	}
+	recordOSReady := func(evidence OSReadyEvidence) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if process.exited() {
+			return errors.New("supervisor daemon: QEMU process exited before OS_READY evidence was recorded")
+		}
+		if err := validateOSReadyForRun(config, evidence); err != nil {
+			return err
+		}
+		if journal.State() == StateOSReady {
+			if readyEvidence != nil && *readyEvidence == evidence {
+				return nil
+			}
+			return errors.New("supervisor daemon: conflicting OS_READY evidence was already recorded")
+		}
+		if journal.State() != StateBooting {
+			return fmt.Errorf("supervisor daemon: cannot record OS_READY from %s", journal.State())
+		}
+		if err := journal.TransitionWithOSReady("authenticated loopback SSH, image identity, and guest file I/O verified", evidence); err != nil {
+			return fmt.Errorf("supervisor daemon: journal OS_READY: %w", err)
+		}
+		readyEvidence = cloneOSReadyEvidence(&evidence)
+		guestIdentity = evidence.runGuestIdentity()
+		return nil
+	}
 	stopHandler := func() (StopResult, error) {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -241,6 +274,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 				return StopResult{}, fmt.Errorf("journal STOPPING: %w", err)
 			}
 		}
+		if readinessCancel != nil {
+			readinessCancel()
+		}
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
 			return result, errors.New("owned QEMU process exit was not confirmed")
@@ -248,6 +284,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		reason := describeStop("control stop requested", result)
 		cleanup := daemonCleanupEvidence(config, result, false, nil)
 		evidence := phaseRecorder.evidence(cleanup)
+		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		evidence.CancellationPhase = stringPointer("qemu_shutdown")
 		evidence.Limitations = append(evidence.Limitations, "The control socket remains active while the stop response is returned, so complete socket cleanup is not yet observable at finalization.")
 		if err := journal.FinishWithEvidence(OutcomeCancelled, reason, evidence); err != nil {
@@ -258,6 +295,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	server, err := NewControlServerWithStopHandler(ctx, config.RunID, config.ControlSocketPath, process, stopHandler)
 	if err != nil {
+		if readinessCancel != nil {
+			readinessCancel()
+		}
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
 			fmt.Fprintf(os.Stderr, "supervisor daemon: control server creation failed and QEMU exit is unconfirmed; retaining process ownership: %s\n", result.Reason)
@@ -269,15 +309,47 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, describeStop(startErr.Error(), result), phaseRecorder.evidence(cleanup))
 		return errors.Join(startErr, stopResultError(result), journalErr)
 	}
+	var readinessResult chan error
+	var readinessPending <-chan error
+	if config.GuestReadiness != nil {
+		readinessResult = make(chan error, 1)
+		readinessPending = readinessResult
+		go func() {
+			evidence, probeErr := waitForGuestReadiness(readinessCtx, config, guestReadinessRetryInterval)
+			if probeErr == nil {
+				probeErr = recordOSReady(evidence)
+			}
+			readinessResult <- probeErr
+		}()
+	}
 
 	monitorTicker := time.NewTicker(pollInterval)
 	defer monitorTicker.Stop()
 	var storageCapacityError error
+	var readinessErr error
+	processDone := (<-chan struct{})(process.done)
 	active := true
 	for active {
 		select {
+		case err := <-readinessPending:
+			readinessPending = nil
+			if err != nil && !(errors.Is(err, context.Canceled) && (ctx.Err() != nil || journal.State() != StateBooting)) {
+				readinessErr = err
+				active = false
+			}
 		case <-ctx.Done():
 			active = false
+		case <-processDone:
+			processDone = nil
+			state := journal.State()
+			if state != StateStopping && state != StateFinished {
+				code := "QEMU_EXITED_BEFORE_OS_READY"
+				if state == StateOSReady {
+					code = "QEMU_EXITED_UNEXPECTEDLY"
+				}
+				readinessErr = &guestprobe.ProbeError{Code: code, Err: errors.New("QEMU process exited before supervisor shutdown")}
+				active = false
+			}
 		case <-server.Done():
 			active = false
 		case <-journalFinished:
@@ -299,6 +371,12 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			}
 		}
 	}
+	if readinessCancel != nil {
+		readinessCancel()
+	}
+	if readinessPending != nil {
+		<-readinessPending
+	}
 
 	outcome := OutcomeInfrastructureError
 	terminationReason := "control server ended unexpectedly"
@@ -318,6 +396,15 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if storageCapacityError != nil {
 		outcome = OutcomeInfrastructureError
 		terminationReason = fmt.Sprintf("storage reserve monitor stopped QEMU: %v", storageCapacityError)
+	}
+	if readinessErr != nil {
+		code := guestReadinessReasonCode(readinessErr)
+		terminationReason = "guest OS_READY probe failed (" + code + ")"
+		if code == "OS_READY_TIMEOUT" {
+			outcome = OutcomeTimedOut
+		} else {
+			outcome = OutcomeInfrastructureError
+		}
 	}
 	stopMu.Lock()
 	if journal.State() != StateStopping && journal.State() != StateFinished {
@@ -356,12 +443,24 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result)))
 		evidence = phaseRecorder.evidence(cleanup)
+		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
+		if readinessErr != nil {
+			code := guestReadinessReasonCode(readinessErr)
+			evidence.PrimaryReasonCode = code
+			if code == "OS_READY_TIMEOUT" {
+				evidence.TimeoutPhase = stringPointer("guest_os_ready")
+			} else {
+				evidence.InfrastructureError = stringPointer(code)
+			}
+		}
 		if storageCapacityError != nil {
 			evidence.PrimaryReasonCode = storageReasonCode(storageCapacityError)
 			evidence.InfrastructureError = stringPointer(storageCapacityError.Error())
 			evidence.Limitations = append(evidence.Limitations, "QEMU was stopped after the filesystem reserve was lost or could no longer be measured.")
 		}
-		if outcome == OutcomeTimedOut {
+		if readinessErr != nil && guestReadinessReasonCode(readinessErr) == "OS_READY_TIMEOUT" {
+			evidence.TimeoutPhase = stringPointer("guest_os_ready")
+		} else if outcome == OutcomeTimedOut {
 			evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
 		} else if outcome == OutcomeCancelled {
 			evidence.CancellationPhase = stringPointer("supervisor_lifetime")

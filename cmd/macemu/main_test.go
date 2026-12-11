@@ -244,7 +244,7 @@ func testCLIState(t *testing.T, finished bool) (supervisor.DaemonConfig, string,
 		t.Fatal(err)
 	}
 	config := supervisor.DaemonConfig{
-		Version:           5,
+		Version:           supervisor.DaemonConfigVersion,
 		RunID:             "cli-test-run-001",
 		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -33,6 +34,10 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	}
 	if config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != fixture.request.SSHHostPort {
 		t.Fatalf("network=%+v", config.Network)
+	}
+	if config.GuestReadiness == nil || config.GuestReadiness.SSHProgram != guestprobe.DefaultSSHProgram ||
+		config.GuestReadiness.Username != fixture.request.GuestSSH.Username || config.GuestReadiness.TimeoutSeconds != fixture.request.Runtime.Timeouts.Boot {
+		t.Fatalf("guest readiness config=%+v", config.GuestReadiness)
 	}
 	if config.VMappleDisks == nil || config.VMappleDisks.ImageID != fixture.request.Runtime.ImageID || config.VMappleDisks.BackendID != testBackendID {
 		t.Fatalf("vmapple disks=%+v", config.VMappleDisks)
@@ -121,6 +126,13 @@ func TestResolveRejectsUnqualifiedOrMismatchedInputsBeforeRunCreation(t *testing
 			mutate: func(f *resolveFixture) { f.request.SSHHostPort = 22 },
 			want:   "SSH host port",
 		},
+		{
+			name: "missing guest readiness credential",
+			mutate: func(f *resolveFixture) {
+				f.request.GuestSSH.IdentityFile = ""
+			},
+			want: "guest readiness credentials",
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -199,7 +211,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 	rootHash := digest(root)
 	auxHash := digest(aux)
 	sourceHash := "sha256:" + digest([]byte("source"))
-	build := "23G93-fixture"
+	build := "23G93FIXTURE"
 	sshEnabled := true
 	credentialRef := "secret://fixture/bootstrap"
 	hostKey := "hostkey://fixture/bootstrap"
@@ -243,6 +255,8 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 	if err := os.Mkdir(runRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	identity := writeBackendFile(t, filepath.Join(base, "bootstrap_id_ed25519"), []byte("synthetic private identity"), 0o600)
+	knownHosts := writeBackendFile(t, filepath.Join(base, "bootstrap_known_hosts"), []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-pinned-host-key\n"), 0o600)
 	return resolveFixture{
 		request: Request{
 			Runtime: runtimeconfig.Runtime{
@@ -257,6 +271,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 				Timeouts:      runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
 			},
 			RunID: "run-resolver-test-001", RunRoot: runRoot, ImageStoreDir: imageStore, SSHHostPort: 10022,
+			GuestSSH: guestprobe.Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts},
 			Backend: Backend{
 				ID:          testBackendID,
 				QEMUProgram: qemu, QEMUProgramSHA256: fileDigest(t, qemu),

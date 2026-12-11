@@ -12,6 +12,27 @@ import (
 	"time"
 )
 
+func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
+	valid := `{"version":1,"run_id":"run-control-001","operation":"status"}`
+	if _, err := decodeControlRequest([]byte(valid)); err != nil {
+		t.Fatalf("decode valid request: %v", err)
+	}
+	for _, test := range []struct {
+		name string
+		data string
+	}{
+		{name: "duplicate operation", data: `{"version":1,"run_id":"run-control-001","operation":"status","operation":"stop"}`},
+		{name: "unknown field", data: `{"version":1,"run_id":"run-control-001","operation":"status","unexpected":true}`},
+		{name: "trailing value", data: valid + ` {}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := decodeControlRequest([]byte(test.data)); err == nil {
+				t.Fatal("invalid control JSON was accepted")
+			}
+		})
+	}
+}
+
 func newControlServer(t *testing.T, mode string) (*ControlServer, *Process) {
 	t.Helper()
 	process := newHelperProcess(t, mode)

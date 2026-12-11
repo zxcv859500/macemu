@@ -1,0 +1,188 @@
+package supervisor
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
+)
+
+func validTestOSReadyEvidence() OSReadyEvidence {
+	return OSReadyEvidence{
+		Authenticated: true, Host: "127.0.0.1", Port: 10022,
+		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
+		BootIdentity: "{ sec = 123, usec = 0 }", FileIOVerified: true,
+		IdentityFileSHA256: strings.Repeat("a", 64), KnownHostsSHA256: strings.Repeat("b", 64),
+	}
+}
+
+func TestWaitForGuestReadinessRunsProbeAndRetriesTransientSSHFailure(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "first-attempt")
+	program := "if [ ! -e '" + state + "' ]; then touch '" + state + "'; printf '%s\\n' 'connect to host 127.0.0.1 port 10022: Connection refused' >&2; exit 255; fi\nprintf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n"
+	config := guestReadinessFixture(t, program)
+	got, err := waitForGuestReadiness(context.Background(), config, 10*time.Millisecond)
+	if err != nil {
+		t.Fatalf("waitForGuestReadiness: %v", err)
+	}
+	if !got.Authenticated || got.GuestOSVersion != "14.6.1" || got.GuestOSBuild != "23G93" || !got.FileIOVerified || got.Port != 10022 {
+		t.Fatalf("readiness evidence=%+v", got)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("shim did not exercise its transient first attempt: %v", err)
+	}
+}
+
+func TestWaitForGuestReadinessFailsClosedOnManifestMismatch(t *testing.T) {
+	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G94' 'arm64' '{ sec = 123, usec = 0 }'\n")
+	_, err := waitForGuestReadiness(context.Background(), config, 0)
+	if err == nil || !strings.Contains(err.Error(), "GUEST_IDENTITY_MISMATCH") {
+		t.Fatalf("waitForGuestReadiness error=%v, want a stable identity mismatch", err)
+	}
+}
+
+func guestReadinessFixture(t *testing.T, shimBody string) DaemonConfig {
+	t.Helper()
+	root := t.TempDir()
+	store := filepath.Join(root, "images")
+	manifest := validOSReadyManifest()
+	if _, err := imagemanifest.SavePrivate(store, manifest); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(root, "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(root, "id_ed25519")
+	if err := os.WriteFile(identity, []byte("synthetic private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	knownHosts := filepath.Join(root, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-host-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshShim := filepath.Join(root, "ssh-shim")
+	if err := os.WriteFile(sshShim, []byte("#!/bin/sh\nset -eu\n"+shimBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return DaemonConfig{
+		Network: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022},
+		GuestReadiness: &GuestReadinessConfig{
+			SSHProgram: sshShim, Username: "macemu", IdentityFile: identity,
+			KnownHostsFile: knownHosts, TimeoutSeconds: 2,
+		},
+		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: store, ImageID: manifest.ImageID, BackendID: "backend-ready-001"},
+		QEMU:         Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+	}
+}
+
+func TestOSReadyEvidenceValidatesAndMapsToRunGuest(t *testing.T) {
+	evidence := validTestOSReadyEvidence()
+	if err := evidence.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	guest := evidence.runGuestIdentity()
+	if guest.OSVersion == nil || *guest.OSVersion != evidence.GuestOSVersion || guest.SSHAuthenticated == nil || !*guest.SSHAuthenticated ||
+		guest.FileIOVerified == nil || !*guest.FileIOVerified || guest.SSHPort == nil || *guest.SSHPort != evidence.Port ||
+		guest.IdentityFileSHA256 == nil || *guest.IdentityFileSHA256 != evidence.IdentityFileSHA256 {
+		t.Fatalf("mapped run guest identity=%+v", guest)
+	}
+	if err := validateRunGuestIdentity(guest); err != nil {
+		t.Fatalf("validateRunGuestIdentity: %v", err)
+	}
+}
+
+func TestOSReadyEvidenceRejectsIncompleteOrUnsafeValues(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*OSReadyEvidence)
+	}{
+		{name: "unauthenticated", mutate: func(e *OSReadyEvidence) { e.Authenticated = false }},
+		{name: "file I/O missing", mutate: func(e *OSReadyEvidence) { e.FileIOVerified = false }},
+		{name: "nonloopback", mutate: func(e *OSReadyEvidence) { e.Host = "192.0.2.10" }},
+		{name: "bad port", mutate: func(e *OSReadyEvidence) { e.Port = 22 }},
+		{name: "version mismatch shape", mutate: func(e *OSReadyEvidence) { e.GuestOSVersion = "14.6; id" }},
+		{name: "bad build", mutate: func(e *OSReadyEvidence) { e.GuestOSBuild = "23G93\nforged" }},
+		{name: "wrong architecture", mutate: func(e *OSReadyEvidence) { e.GuestArchitecture = "x86_64" }},
+		{name: "control in boot identity", mutate: func(e *OSReadyEvidence) { e.BootIdentity = "boot\nforged" }},
+		{name: "oversized boot identity", mutate: func(e *OSReadyEvidence) { e.BootIdentity = strings.Repeat("x", 257) }},
+		{name: "invalid identity digest", mutate: func(e *OSReadyEvidence) { e.IdentityFileSHA256 = "not-a-digest" }},
+		{name: "uppercase digest", mutate: func(e *OSReadyEvidence) { e.KnownHostsSHA256 = strings.Repeat("B", 64) }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			evidence := validTestOSReadyEvidence()
+			test.mutate(&evidence)
+			if err := evidence.Validate(); err == nil {
+				t.Fatal("invalid evidence was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateOSReadyEvidenceMatchesRestrictedRunAndQualifiedImage(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "images")
+	manifest := validOSReadyManifest()
+	if _, err := imagemanifest.SavePrivate(store, manifest); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{
+		Network:      NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022},
+		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: store, ImageID: manifest.ImageID, BackendID: "backend-ready-001"},
+	}
+	evidence := validTestOSReadyEvidence()
+	if err := validateOSReadyForRun(config, evidence); err != nil {
+		t.Fatalf("validateOSReadyForRun: %v", err)
+	}
+
+	wrongPort := evidence
+	wrongPort.Port = 10023
+	if err := validateOSReadyForRun(config, wrongPort); err == nil {
+		t.Fatal("evidence for a different forwarded port was accepted")
+	}
+	wrongBuild := evidence
+	wrongBuild.GuestOSBuild = "23G94"
+	if err := validateOSReadyForRun(config, wrongBuild); err == nil {
+		t.Fatal("guest identity not matching the pinned manifest was accepted")
+	}
+	wrongBackend := config
+	wrongBackend.VMappleDisks = &VMappleDiskConfig{ImageStoreDir: store, ImageID: manifest.ImageID, BackendID: "backend-other-001"}
+	if err := validateOSReadyForRun(wrongBackend, evidence); err == nil {
+		t.Fatal("image not qualified for the active backend was accepted")
+	}
+	sharedNetwork := config
+	sharedNetwork.Network = NetworkConfig{Mode: NetworkModeDisabled}
+	if err := validateOSReadyForRun(sharedNetwork, evidence); err == nil {
+		t.Fatal("OS_READY over a non-forwarded network was accepted")
+	}
+}
+
+func validOSReadyManifest() imagemanifest.Manifest {
+	build := "23G93"
+	sshEnabled := true
+	headerBytes := uint64(0)
+	normalizer := "test-normalizer-v1"
+	sourceDigest := "sha256:" + strings.Repeat("c", 64)
+	rootDigest := strings.Repeat("d", 64)
+	auxDigest := strings.Repeat("e", 64)
+	auxSourceDigest := strings.Repeat("f", 64)
+	ecID := "1"
+	credentialRef := "secret://fixture/bootstrap"
+	hostKeyRef := "secret://fixture/host-key"
+	return imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion, ImageID: "image-ready-001", Status: "qualified",
+		Source: imagemanifest.Source{Digest: &sourceDigest},
+		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
+		Root:   imagemanifest.Root{Path: "root.qcow2", Format: "qcow2", SHA256: &rootDigest},
+		Aux: imagemanifest.Aux{
+			Path: "aux.img", Format: "normalized-chrp-nvram", SHA256: &auxDigest, SourceSHA256: &auxSourceDigest,
+			HeaderRemovedBytes: &headerBytes, NormalizerVersion: &normalizer,
+		},
+		Machine:      imagemanifest.Machine{ECIDDecimal: &ecID, CompatibleBackendIDs: []string{"backend-ready-001"}},
+		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credentialRef, HostKeyEnrollment: &hostKeyRef},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+}

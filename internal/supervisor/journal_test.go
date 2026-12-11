@@ -35,7 +35,13 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 		StateValidationReady,
 		StateStopping,
 	} {
-		if err := journal.Transition(state, "controller test only"); err != nil {
+		var err error
+		if state == StateOSReady {
+			err = journal.TransitionWithOSReady("controller test only", validTestOSReadyEvidence())
+		} else {
+			err = journal.Transition(state, "controller test only")
+		}
+		if err != nil {
 			t.Fatalf("Transition(%s): %v", state, err)
 		}
 	}
@@ -54,6 +60,9 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	}
 	if recovered.Result == nil || recovered.Result.TerminationReason != "test cancellation" {
 		t.Fatalf("result=%+v, want persisted termination reason", recovered.Result)
+	}
+	if recovered.OSReady == nil || *recovered.OSReady != validTestOSReadyEvidence() {
+		t.Fatalf("recovered OS_READY evidence=%+v", recovered.OSReady)
 	}
 	if recovered.Result.SchemaVersion != finalRunSchemaVersion || recovered.Result.Host.Arch == "" ||
 		recovered.Result.EvidenceLevel != "reproduced" || recovered.Result.Guest.OSVersion != nil || recovered.Result.JobID != nil {
@@ -135,6 +144,44 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	}
 	if len(entries) != 2 {
 		t.Fatalf("run directory entries=%v, want only journal and atomic result", entries)
+	}
+}
+
+func TestJournalRequiresOSReadyEvidence(t *testing.T) {
+	root := privateJournalRoot(t)
+	journal, err := NewJournal(root, "run-ready-evidence-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.Transition(StateOSReady, "without evidence"); err == nil {
+		t.Fatal("generic transition recorded OS_READY without proof")
+	}
+	if err := journal.TransitionWithOSReady("authenticated SSH and guest file I/O verified", validTestOSReadyEvidence()); err != nil {
+		t.Fatalf("TransitionWithOSReady: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "run-ready-evidence-001", "events.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := strings.Replace(string(data), `"guest_os_build":"23G93"`, `"guest_os_build":"23G?"`, 1)
+	if corrupt == string(data) {
+		t.Fatal("OS_READY journal record did not include guest build evidence")
+	}
+	if err := os.WriteFile(path, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJournal(root, "run-ready-evidence-001"); err == nil {
+		t.Fatal("malformed OS_READY event was accepted")
 	}
 }
 

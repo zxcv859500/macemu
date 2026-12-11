@@ -136,12 +136,13 @@ func TestProbeHonorsDeadlineAndRejectsInsecureKeyFiles(t *testing.T) {
 func TestProbeRejectsUnsafeRequestValues(t *testing.T) {
 	cases := []struct {
 		name   string
+		want   string
 		mutate func(*Request)
 	}{
 		{name: "unsafe username", mutate: func(r *Request) { r.Credentials.Username = "user;id" }},
 		{name: "non-loopback port", mutate: func(r *Request) { r.Port = 22 }},
 		{name: "wrong architecture", mutate: func(r *Request) { r.ExpectedArchitecture = "x86_64" }},
-		{name: "relative identity", mutate: func(r *Request) { r.Credentials.IdentityFile = "id_ed25519" }},
+		{name: "relative identity", want: "SSH_CREDENTIAL_UNAVAILABLE", mutate: func(r *Request) { r.Credentials.IdentityFile = "id_ed25519" }},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -149,10 +150,27 @@ func TestProbeRejectsUnsafeRequestValues(t *testing.T) {
 			test.mutate(&request)
 			_, err := Probe(context.Background(), request)
 			var probeErr *ProbeError
-			if !errors.As(err, &probeErr) || probeErr.Code != "SSH_PROBE_INVALID" {
-				t.Fatalf("Probe error=%v, want SSH_PROBE_INVALID", err)
+			want := test.want
+			if want == "" {
+				want = "SSH_PROBE_INVALID"
+			}
+			if !errors.As(err, &probeErr) || probeErr.Code != want {
+				t.Fatalf("Probe error=%v, want %s", err, want)
 			}
 		})
+	}
+}
+
+func TestValidateInputsRejectsEmptyAndInsecureSSHFiles(t *testing.T) {
+	request := newProbeFixture(t, "exit 0\n")
+	if err := ValidateInputs(request.SSHProgram, request.Credentials); err != nil {
+		t.Fatalf("valid inputs rejected: %v", err)
+	}
+	if err := os.WriteFile(request.Credentials.KnownHostsFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateInputs(request.SSHProgram, request.Credentials); err == nil {
+		t.Fatal("empty pinned host-key file was accepted")
 	}
 }
 

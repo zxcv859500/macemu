@@ -3,6 +3,7 @@ package supervisor
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"runtime"
@@ -29,10 +30,16 @@ type RunHostEvidence struct {
 
 // RunGuestIdentity uses explicit nulls when the guest identity was not reached.
 type RunGuestIdentity struct {
-	OSVersion    *string `json:"os_version"`
-	OSBuild      *string `json:"os_build"`
-	Arch         *string `json:"arch"`
-	BootIdentity *string `json:"boot_identity"`
+	OSVersion          *string `json:"os_version"`
+	OSBuild            *string `json:"os_build"`
+	Arch               *string `json:"arch"`
+	BootIdentity       *string `json:"boot_identity"`
+	SSHHost            *string `json:"ssh_host"`
+	SSHPort            *int    `json:"ssh_port"`
+	SSHAuthenticated   *bool   `json:"ssh_authenticated"`
+	FileIOVerified     *bool   `json:"file_io_verified"`
+	IdentityFileSHA256 *string `json:"identity_file_sha256"`
+	KnownHostsSHA256   *string `json:"known_hosts_sha256"`
 }
 
 // RunCleanupEvidence records shutdown and cleanup observations available to the
@@ -266,12 +273,11 @@ func validateFinalRunResult(result FinalRunResult) error {
 		result.InfrastructureError != nil && strings.TrimSpace(*result.InfrastructureError) == "" {
 		return errors.New("journal: final run result failure phase or reason is empty")
 	}
-	if result.Host.Arch == "" || result.Host.EffectiveCPUCount < 1 || result.Host.ResourceObservations == nil ||
-		result.Guest.OSVersion != nil && strings.TrimSpace(*result.Guest.OSVersion) == "" ||
-		result.Guest.OSBuild != nil && strings.TrimSpace(*result.Guest.OSBuild) == "" ||
-		result.Guest.Arch != nil && strings.TrimSpace(*result.Guest.Arch) == "" ||
-		result.Guest.BootIdentity != nil && strings.TrimSpace(*result.Guest.BootIdentity) == "" {
+	if result.Host.Arch == "" || result.Host.EffectiveCPUCount < 1 || result.Host.ResourceObservations == nil {
 		return errors.New("journal: final run result host or guest identity is invalid")
+	}
+	if err := validateRunGuestIdentity(result.Guest); err != nil {
+		return fmt.Errorf("journal: final run result guest identity is invalid: %w", err)
 	}
 	if result.PhaseDeadlinesUTC == nil || result.PhaseTimeoutsMS == nil || result.Capabilities == nil || result.Commands == nil || result.Assertions == nil ||
 		result.ExpectedArtifacts == nil || result.Artifacts == nil || result.Cleanup.Errors == nil || result.Limitations == nil {
@@ -342,6 +348,9 @@ func validateFinalRunResult(result FinalRunResult) error {
 }
 
 func validateRunResultEvidence(evidence RunResultEvidence) error {
+	if err := validateRunGuestIdentity(evidence.Guest); err != nil {
+		return fmt.Errorf("journal: supplied guest identity is invalid: %w", err)
+	}
 	for _, digest := range []*string{evidence.BackendManifestSHA256, evidence.ImageManifestSHA256, evidence.RuntimeSHA256, evidence.ProfileSHA256} {
 		if !validPrefixedSHA256(digest) {
 			return errors.New("journal: supplied run manifest digest is invalid")
@@ -378,6 +387,8 @@ func validatePassedRunEvidence(evidence RunResultEvidence) error {
 	jobResult := evidence.JobResult
 	if jobResult == nil || jobResult.Outcome != job.OutcomePassed || jobResult.GuestJobOutcome != job.GuestJobPassed ||
 		evidence.Guest.OSVersion == nil || evidence.Guest.OSBuild == nil || evidence.Guest.Arch == nil || evidence.Guest.BootIdentity == nil ||
+		evidence.Guest.SSHHost == nil || evidence.Guest.SSHPort == nil || evidence.Guest.SSHAuthenticated == nil || !*evidence.Guest.SSHAuthenticated ||
+		evidence.Guest.FileIOVerified == nil || !*evidence.Guest.FileIOVerified || evidence.Guest.IdentityFileSHA256 == nil || evidence.Guest.KnownHostsSHA256 == nil ||
 		evidence.BackendManifestSHA256 == nil || evidence.ImageManifestSHA256 == nil || evidence.RuntimeSHA256 == nil || evidence.ProfileSHA256 == nil ||
 		evidence.Cleanup.QEMUProcessExited == nil || !*evidence.Cleanup.QEMUProcessExited ||
 		evidence.Cleanup.GuestShutdown == nil || !*evidence.Cleanup.GuestShutdown ||
@@ -605,7 +616,47 @@ func cloneRunGuest(value RunGuestIdentity) RunGuestIdentity {
 	return RunGuestIdentity{
 		OSVersion: cloneStringPointer(value.OSVersion), OSBuild: cloneStringPointer(value.OSBuild),
 		Arch: cloneStringPointer(value.Arch), BootIdentity: cloneStringPointer(value.BootIdentity),
+		SSHHost: cloneStringPointer(value.SSHHost), SSHPort: cloneIntPointer(value.SSHPort),
+		SSHAuthenticated: cloneBool(value.SSHAuthenticated), FileIOVerified: cloneBool(value.FileIOVerified),
+		IdentityFileSHA256: cloneStringPointer(value.IdentityFileSHA256), KnownHostsSHA256: cloneStringPointer(value.KnownHostsSHA256),
 	}
+}
+
+func validateRunGuestIdentity(guest RunGuestIdentity) error {
+	if guest.OSVersion != nil && strings.TrimSpace(*guest.OSVersion) == "" ||
+		guest.OSBuild != nil && strings.TrimSpace(*guest.OSBuild) == "" ||
+		guest.Arch != nil && strings.TrimSpace(*guest.Arch) == "" ||
+		guest.BootIdentity != nil && strings.TrimSpace(*guest.BootIdentity) == "" {
+		return errors.New("guest identity contains an empty value")
+	}
+	readiness := []any{guest.SSHHost, guest.SSHPort, guest.SSHAuthenticated, guest.FileIOVerified, guest.IdentityFileSHA256, guest.KnownHostsSHA256}
+	anyReadiness := false
+	allReadiness := true
+	for _, value := range readiness {
+		present := false
+		switch pointer := value.(type) {
+		case *string:
+			present = pointer != nil
+		case *int:
+			present = pointer != nil
+		case *bool:
+			present = pointer != nil
+		}
+		anyReadiness = anyReadiness || present
+		allReadiness = allReadiness && present
+	}
+	if !anyReadiness {
+		return nil
+	}
+	if !allReadiness || guest.OSVersion == nil || guest.OSBuild == nil || guest.Arch == nil || guest.BootIdentity == nil {
+		return errors.New("guest readiness evidence is incomplete")
+	}
+	return OSReadyEvidence{
+		Authenticated: *guest.SSHAuthenticated, Host: *guest.SSHHost, Port: *guest.SSHPort,
+		GuestOSVersion: *guest.OSVersion, GuestOSBuild: *guest.OSBuild, GuestArchitecture: *guest.Arch,
+		BootIdentity: *guest.BootIdentity, FileIOVerified: *guest.FileIOVerified,
+		IdentityFileSHA256: *guest.IdentityFileSHA256, KnownHostsSHA256: *guest.KnownHostsSHA256,
+	}.Validate()
 }
 
 func cloneRunCleanup(value RunCleanupEvidence) RunCleanupEvidence {

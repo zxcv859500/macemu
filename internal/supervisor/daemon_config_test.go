@@ -155,6 +155,19 @@ func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 	config, path := testDaemonConfig(t)
 	config.QEMU.Args = []string{"-machine", "vmapple,uuid=1,graphics=off", "-S"}
 	config.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	identity := filepath.Join(runDir, "guest-readiness-id")
+	knownHosts := filepath.Join(runDir, "guest-readiness-known-hosts")
+	if err := os.WriteFile(identity, []byte("synthetic private identity"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(knownHosts, []byte("[127.0.0.1]:10022 ssh-ed25519 synthetic-host-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.GuestReadiness = &GuestReadinessConfig{
+		SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: identity,
+		KnownHostsFile: knownHosts, TimeoutSeconds: 900,
+	}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: filepath.Join(t.TempDir(), "images"),
 		ImageID:       "qualified-image-1",

@@ -18,18 +18,19 @@ import (
 const cliSchemaVersion = 1
 
 type cliResponse struct {
-	SchemaVersion   int                        `json:"schema_version"`
-	Operation       string                     `json:"operation"`
-	OperationStatus string                     `json:"operation_status"`
-	RunID           string                     `json:"run_id,omitempty"`
-	ProcessRunning  *bool                      `json:"process_running,omitempty"`
-	QEMUStatus      *supervisor.Status         `json:"qemu_status,omitempty"`
-	StopResult      *supervisor.StopResult     `json:"stop_result,omitempty"`
-	RunState        *supervisor.LifecycleState `json:"run_state,omitempty"`
-	RunOutcome      *supervisor.RunOutcome     `json:"run_outcome,omitempty"`
-	Finalization    string                     `json:"finalization,omitempty"`
-	Result          *supervisor.FinalRunResult `json:"result,omitempty"`
-	Error           string                     `json:"error,omitempty"`
+	SchemaVersion   int                         `json:"schema_version"`
+	Operation       string                      `json:"operation"`
+	OperationStatus string                      `json:"operation_status"`
+	RunID           string                      `json:"run_id,omitempty"`
+	ProcessRunning  *bool                       `json:"process_running,omitempty"`
+	QEMUStatus      *supervisor.Status          `json:"qemu_status,omitempty"`
+	StopResult      *supervisor.StopResult      `json:"stop_result,omitempty"`
+	OSReady         *supervisor.OSReadyEvidence `json:"os_ready,omitempty"`
+	RunState        *supervisor.LifecycleState  `json:"run_state,omitempty"`
+	RunOutcome      *supervisor.RunOutcome      `json:"run_outcome,omitempty"`
+	Finalization    string                      `json:"finalization,omitempty"`
+	Result          *supervisor.FinalRunResult  `json:"result,omitempty"`
+	Error           string                      `json:"error,omitempty"`
 }
 
 type controlArgs struct {
@@ -223,6 +224,10 @@ func applyRecoveredRun(response *cliResponse, recovered supervisor.RecoveredRun)
 	}
 	response.Finalization = recovered.Finalization
 	response.Result = recovered.Result
+	if recovered.OSReady != nil {
+		ready := *recovered.OSReady
+		response.OSReady = &ready
+	}
 }
 
 func encodeResponse(stdout io.Writer, response cliResponse, exitCode int) int {

@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 5
+const daemonConfigVersion = 6
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -32,8 +33,19 @@ type DaemonConfig struct {
 	ControlSocketPath string                  `json:"control_socket_path"`
 	QEMU              Config                  `json:"qemu"`
 	Network           NetworkConfig           `json:"network"`
+	GuestReadiness    *GuestReadinessConfig   `json:"guest_readiness,omitempty"`
 	VMappleDisks      *VMappleDiskConfig      `json:"vmapple_disks,omitempty"`
 	Storage           StoragePreflightConfig  `json:"storage"`
+}
+
+// GuestReadinessConfig names private host-side OpenSSH inputs. The supervisor
+// runs the probe itself; a control client cannot submit readiness claims.
+type GuestReadinessConfig struct {
+	SSHProgram     string `json:"ssh_program"`
+	Username       string `json:"username"`
+	IdentityFile   string `json:"identity_file"`
+	KnownHostsFile string `json:"known_hosts_file"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
 // VMappleDiskConfig selects one verified private image tuple and the pinned
@@ -198,6 +210,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
+		if config.GuestReadiness == nil {
+			return errors.New("supervisor config: managed VMapple guests require supervisor-owned OS_READY probing")
+		}
 		if !filepath.IsAbs(config.VMappleDisks.ImageStoreDir) || !filepath.IsAbs(config.VMappleDisks.QEMUImg) {
 			return errors.New("supervisor config: vmapple image store and qemu-img paths must be absolute")
 		}
@@ -209,6 +224,24 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if err := validateVMappleDiskArgs(config.QEMU.Args); err != nil {
 			return err
+		}
+	}
+	if config.GuestReadiness != nil {
+		if config.VMappleDisks == nil || config.Network.Mode != NetworkModeOfflineValidation {
+			return errors.New("supervisor config: guest readiness requires a managed image and restricted loopback SSH")
+		}
+		if config.GuestReadiness.SSHProgram != guestprobe.DefaultSSHProgram {
+			return errors.New("supervisor config: guest readiness must use the system OpenSSH client")
+		}
+		if config.GuestReadiness.TimeoutSeconds < 1 || config.GuestReadiness.TimeoutSeconds > 15*60 {
+			return errors.New("supervisor config: guest readiness timeout must be between 1 and 900 seconds")
+		}
+		credentials := guestprobe.Credentials{
+			Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
+			KnownHostsFile: config.GuestReadiness.KnownHostsFile,
+		}
+		if err := guestprobe.ValidateInputs(config.GuestReadiness.SSHProgram, credentials); err != nil {
+			return fmt.Errorf("supervisor config: guest readiness inputs: %w", err)
 		}
 	}
 	for name, timeout := range map[string]time.Duration{

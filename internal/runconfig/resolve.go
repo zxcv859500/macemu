@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -50,6 +51,7 @@ type Request struct {
 	RunRoot       string
 	ImageStoreDir string
 	SSHHostPort   int
+	GuestSSH      guestprobe.Credentials
 	Backend       Backend
 }
 
@@ -97,6 +99,9 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
 		return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
+	}
+	if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
+		return Resolution{}, fmt.Errorf("run config: guest readiness credentials: %w", err)
 	}
 	if err := verifyBackend(request.Backend); err != nil {
 		return Resolution{}, err
@@ -171,6 +176,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		Resources:         request.Runtime.Resources,
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
 		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: request.SSHHostPort},
+		GuestReadiness: &supervisor.GuestReadinessConfig{
+			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
+			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
+			TimeoutSeconds: request.Runtime.Timeouts.Boot,
+		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
 			ImageStoreDir: request.ImageStoreDir,
 			ImageID:       request.Runtime.ImageID,

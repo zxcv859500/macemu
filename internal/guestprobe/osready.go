@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	maximumSSHTimeout = 10 * time.Minute
+	DefaultSSHProgram = "/usr/bin/ssh"
+	maximumSSHTimeout = 15 * time.Minute
 	maximumOutputSize = 16 << 10
 )
 
@@ -86,7 +87,7 @@ func Probe(ctx context.Context, request Request) (Observation, error) {
 		return Observation{}, probeError("SSH_PROBE_INVALID", errors.New("nil context"))
 	}
 	if err := validateRequest(request); err != nil {
-		return Observation{}, probeError("SSH_PROBE_INVALID", err)
+		return Observation{}, probeError(probeValidationCode(err), err)
 	}
 	identitySHA, err := secureFileSHA256(request.Credentials.IdentityFile)
 	if err != nil {
@@ -135,6 +136,17 @@ func Probe(ctx context.Context, request Request) (Observation, error) {
 	}, nil
 }
 
+func probeValidationCode(err error) string {
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "ssh program") {
+		return "SSH_CLIENT_UNAVAILABLE"
+	}
+	if strings.Contains(message, "identity") || strings.Contains(message, "known-host") || strings.Contains(message, "private ssh input") {
+		return "SSH_CREDENTIAL_UNAVAILABLE"
+	}
+	return "SSH_PROBE_INVALID"
+}
+
 func validateRequest(request Request) error {
 	if !filepath.IsAbs(request.SSHProgram) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.Credentials.IdentityFile) || !filepath.IsAbs(request.Credentials.KnownHostsFile) {
 		return errors.New("SSH, run, identity, and known-host paths must be absolute")
@@ -142,20 +154,44 @@ func validateRequest(request Request) error {
 	if request.Port < 1024 || request.Port > 65535 {
 		return errors.New("loopback SSH port must be between 1024 and 65535")
 	}
-	if !validUsername(request.Credentials.Username) {
-		return errors.New("SSH username is invalid")
-	}
 	if request.Timeout <= 0 || request.Timeout > maximumSSHTimeout {
 		return fmt.Errorf("SSH timeout must be between 1ns and %s", maximumSSHTimeout)
 	}
 	if request.ExpectedOSVersion == "" || request.ExpectedOSBuild == "" || request.ExpectedArchitecture != "arm64" {
 		return errors.New("expected guest version, build, and arm64 architecture are required")
 	}
+	if err := ValidateInputs(request.SSHProgram, request.Credentials); err != nil {
+		return err
+	}
 	if err := requirePrivateDirectory(request.RunDir); err != nil {
 		return fmt.Errorf("run directory: %w", err)
 	}
-	if err := requireRegularExecutable(request.SSHProgram); err != nil {
+	return nil
+}
+
+// ValidateInputs checks the OpenSSH executable and private credential files
+// before a daemon starts a VM. Probe repeats the checks immediately before use.
+func ValidateInputs(sshProgram string, credentials Credentials) error {
+	if !filepath.IsAbs(sshProgram) || !filepath.IsAbs(credentials.IdentityFile) || !filepath.IsAbs(credentials.KnownHostsFile) {
+		return errors.New("SSH, identity, and known-host paths must be absolute")
+	}
+	if !validUsername(credentials.Username) {
+		return errors.New("SSH username is invalid")
+	}
+	if err := requireRegularExecutable(sshProgram); err != nil {
 		return fmt.Errorf("SSH program: %w", err)
+	}
+	for _, path := range []string{credentials.IdentityFile, credentials.KnownHostsFile} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("inspect private SSH input: %w", err)
+		}
+		if info.Size() == 0 {
+			return errors.New("SSH identity and pinned host-key files must not be empty")
+		}
+		if _, err := secureFileSHA256(path); err != nil {
+			return fmt.Errorf("validate private SSH input: %w", err)
+		}
 	}
 	return nil
 }

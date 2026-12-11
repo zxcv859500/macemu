@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -285,9 +286,28 @@ func readControlRequest(conn *net.UnixConn) (ControlRequest, error) {
 	if len(data) > maxControlMessageBytes {
 		return ControlRequest{}, errors.New("control request exceeds size limit")
 	}
-	var request ControlRequest
-	if err := json.Unmarshal(data, &request); err != nil {
+	return decodeControlRequest(data)
+}
+
+func decodeControlRequest(data []byte) (ControlRequest, error) {
+	if len(data) > maxControlMessageBytes {
+		return ControlRequest{}, errors.New("control request exceeds size limit")
+	}
+	if err := rejectDuplicateControlKeys(data); err != nil {
 		return ControlRequest{}, fmt.Errorf("decode control request: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var request ControlRequest
+	if err := decoder.Decode(&request); err != nil {
+		return ControlRequest{}, fmt.Errorf("decode control request: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return ControlRequest{}, errors.New("control request contains a trailing JSON value")
+		}
+		return ControlRequest{}, fmt.Errorf("control request contains trailing data: %w", err)
 	}
 	if !validRunID(request.RunID) {
 		return ControlRequest{}, errors.New("control request has invalid run_id")
@@ -368,4 +388,67 @@ func Control(ctx context.Context, socketPath string, request ControlRequest) (Co
 		return ControlResponse{}, errors.New("supervisor control: response identity or version mismatch")
 	}
 	return response, nil
+}
+
+func rejectDuplicateControlKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var scan func() error
+	scan = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return errors.New("invalid object key")
+				}
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("duplicate object key %q", key)
+				}
+				seen[key] = struct{}{}
+				if err := scan(); err != nil {
+					return err
+				}
+			}
+			closing, err := decoder.Token()
+			if err != nil || closing != json.Delim('}') {
+				return errors.New("invalid JSON object")
+			}
+		case '[':
+			for decoder.More() {
+				if err := scan(); err != nil {
+					return err
+				}
+			}
+			closing, err := decoder.Token()
+			if err != nil || closing != json.Delim(']') {
+				return errors.New("invalid JSON array")
+			}
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+		return nil
+	}
+	if err := scan(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("trailing JSON value")
+		}
+		return err
+	}
+	return nil
 }

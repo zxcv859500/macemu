@@ -52,15 +52,16 @@ const (
 
 // JournalRecord is one fsynced lifecycle event in events.jsonl.
 type JournalRecord struct {
-	Version      int            `json:"version"`
-	Sequence     uint64         `json:"sequence"`
-	RunID        string         `json:"run_id"`
-	State        LifecycleState `json:"state"`
-	Outcome      RunOutcome     `json:"outcome,omitempty"`
-	Reason       string         `json:"reason,omitempty"`
-	ObservedAt   time.Time      `json:"observed_at"`
-	ElapsedNanos int64          `json:"elapsed_nanos"`
-	ResultSHA256 string         `json:"result_sha256,omitempty"`
+	Version      int              `json:"version"`
+	Sequence     uint64           `json:"sequence"`
+	RunID        string           `json:"run_id"`
+	State        LifecycleState   `json:"state"`
+	OSReady      *OSReadyEvidence `json:"os_ready,omitempty"`
+	Outcome      RunOutcome       `json:"outcome,omitempty"`
+	Reason       string           `json:"reason,omitempty"`
+	ObservedAt   time.Time        `json:"observed_at"`
+	ElapsedNanos int64            `json:"elapsed_nanos"`
+	ResultSHA256 string           `json:"result_sha256,omitempty"`
 }
 
 // Journal serializes lifecycle transitions and durable finalization for one run.
@@ -81,6 +82,7 @@ type Journal struct {
 type RecoveredRun struct {
 	RunID        string
 	State        LifecycleState
+	OSReady      *OSReadyEvidence
 	Outcome      RunOutcome
 	Reason       string
 	Sequence     uint64
@@ -144,6 +146,17 @@ func (j *Journal) RunDir() string { return j.dir }
 
 // Transition appends and fsyncs one valid state transition before publishing it.
 func (j *Journal) Transition(next LifecycleState, reason string) error {
+	return j.transition(next, reason, nil)
+}
+
+// TransitionWithOSReady durably appends the verified guest identity and I/O
+// evidence with the BOOTING -> OS_READY transition. Generic Transition cannot
+// create OS_READY because that would omit the required evidence.
+func (j *Journal) TransitionWithOSReady(reason string, evidence OSReadyEvidence) error {
+	return j.transition(StateOSReady, reason, &evidence)
+}
+
+func (j *Journal) transition(next LifecycleState, reason string, evidence *OSReadyEvidence) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
@@ -158,10 +171,20 @@ func (j *Journal) Transition(next LifecycleState, reason string) error {
 	if next == StateFinished {
 		return errors.New("journal: use Finish to commit a terminal state")
 	}
+	if next == StateOSReady {
+		if evidence == nil {
+			return errors.New("journal: OS_READY requires verified guest evidence")
+		}
+		if err := evidence.Validate(); err != nil {
+			return fmt.Errorf("journal: invalid OS_READY evidence: %w", err)
+		}
+	} else if evidence != nil {
+		return errors.New("journal: OS_READY evidence is valid only for the OS_READY transition")
+	}
 	if !validTransition(j.state, next) {
 		return fmt.Errorf("journal: invalid transition %s -> %s", j.state, next)
 	}
-	if err := j.appendLocked(JournalRecord{State: next, Reason: reason, ObservedAt: time.Now().UTC()}); err != nil {
+	if err := j.appendLocked(JournalRecord{State: next, OSReady: evidence, Reason: reason, ObservedAt: time.Now().UTC()}); err != nil {
 		return err
 	}
 	return nil
@@ -335,6 +358,7 @@ func ReadJournal(root, runID string) (RecoveredRun, error) {
 	scanner.Buffer(make([]byte, 4096), maxJournalRecordBytes)
 	var previous JournalRecord
 	var snapshot RecoveredRun
+	var lastOSReady *OSReadyEvidence
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -348,9 +372,13 @@ func ReadJournal(root, runID string) (RecoveredRun, error) {
 			return RecoveredRun{}, err
 		}
 		previous = record
+		if record.OSReady != nil {
+			lastOSReady = cloneOSReadyEvidence(record.OSReady)
+		}
 		snapshot = RecoveredRun{
 			RunID:        record.RunID,
 			State:        record.State,
+			OSReady:      cloneOSReadyEvidence(lastOSReady),
 			Outcome:      record.Outcome,
 			Reason:       record.Reason,
 			Sequence:     record.Sequence,
@@ -370,6 +398,16 @@ func validateRecord(record, previous JournalRecord, runID string) error {
 	}
 	if record.ObservedAt.IsZero() || record.ElapsedNanos < 0 || len(record.Reason) > maxReasonBytes {
 		return errors.New("journal: invalid elapsed duration or oversized reason")
+	}
+	if record.State == StateOSReady {
+		if record.OSReady == nil {
+			return errors.New("journal: OS_READY record is missing its authenticated guest evidence")
+		}
+		if err := record.OSReady.Validate(); err != nil {
+			return fmt.Errorf("journal: invalid recorded OS_READY evidence: %w", err)
+		}
+	} else if record.OSReady != nil {
+		return errors.New("journal: guest readiness evidence is attached to a non-OS_READY record")
 	}
 	if previous.Sequence == 0 {
 		if record.Sequence != 1 || record.State != StateCreated || record.Outcome != "" || record.ResultSHA256 != "" {
