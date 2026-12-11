@@ -70,11 +70,16 @@ func TestRunControlStatusEmitsOneVersionedJSONObject(t *testing.T) {
 }
 
 func TestRunControlUsesFinalJournalForIdempotentStatusAndStop(t *testing.T) {
-	_, path, _ := testCLIState(t, true)
+	config, path, _ := testCLIState(t, true)
+	privateRoot := filepath.Dir(filepath.Dir(path))
+	if err := os.Chmod(privateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_RUN_ROOT", privateRoot)
 	for _, operation := range []string{"status", "stop"} {
 		t.Run(operation, func(t *testing.T) {
 			var stdout strings.Builder
-			code := run(context.Background(), []string{"vm", operation, "--config", path, "--json"}, &stdout)
+			code := run(context.Background(), []string{"vm", operation, "--run", config.RunID, "--json"}, &stdout)
 			if code != 0 {
 				t.Fatalf("run exit=%d, output=%s", code, stdout.String())
 			}
@@ -101,6 +106,7 @@ func TestRunControlResumeAndLiveStop(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config, path, _ := testCLIState(t, test.finished)
+			t.Setenv("MACEMU_RUN_ROOT", filepath.Dir(filepath.Dir(path)))
 			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
 			if err != nil {
 				t.Fatal(err)
@@ -131,7 +137,7 @@ func TestRunControlResumeAndLiveStop(t *testing.T) {
 			}()
 
 			var stdout strings.Builder
-			code := run(context.Background(), []string{"vm", test.name, "--config", path, "--json"}, &stdout)
+			code := run(context.Background(), []string{"vm", test.name, "--run", config.RunID, "--json"}, &stdout)
 			if code != 0 {
 				t.Fatalf("run exit=%d, output=%s", code, stdout.String())
 			}
@@ -173,6 +179,54 @@ func TestRunRejectsInvalidArgumentsWithJSON(t *testing.T) {
 	}
 }
 
+func TestRunRejectsMissingOrNonPrivateRunRoot(t *testing.T) {
+	config, path, _ := testCLIState(t, false)
+	for _, test := range []struct {
+		name string
+		root string
+	}{
+		{name: "missing root"},
+		{name: "shared root", root: filepath.Dir(filepath.Dir(path))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.name == "shared root" {
+				if err := os.Chmod(test.root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("MACEMU_RUN_ROOT", test.root)
+			} else {
+				t.Setenv("MACEMU_RUN_ROOT", "")
+			}
+			var stdout strings.Builder
+			code := run(context.Background(), []string{"vm", "status", "--run", config.RunID, "--json"}, &stdout)
+			if code != 3 {
+				t.Fatalf("run exit=%d, want prerequisite code 3: %s", code, stdout.String())
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatalf("decode CLI JSON: %v", err)
+			}
+			if response.Error == "" || response.OperationStatus != "failed" {
+				t.Fatalf("response=%+v, want structured prerequisite error", response)
+			}
+		})
+	}
+	privateRoot := filepath.Dir(filepath.Dir(path))
+	if err := os.Chmod(privateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_RUN_ROOT", privateRoot)
+	var missingRunOutput strings.Builder
+	if code := run(context.Background(), []string{"vm", "status", "--run", "missing-run-001", "--json"}, &missingRunOutput); code != 3 {
+		t.Fatalf("missing run exit=%d, want prerequisite code 3: %s", code, missingRunOutput.String())
+	}
+
+	var stdout strings.Builder
+	if code := run(context.Background(), []string{"vm", "status", "--run", "../escape", "--json"}, &stdout); code != 2 {
+		t.Fatalf("unsafe run ID exit=%d, want input error 2: %s", code, stdout.String())
+	}
+}
+
 type cliJournalState struct {
 	State        supervisor.LifecycleState
 	Finalization string
@@ -180,7 +234,11 @@ type cliJournalState struct {
 
 func testCLIState(t *testing.T, finished bool) (supervisor.DaemonConfig, string, cliJournalState) {
 	t.Helper()
-	runDir := filepath.Join(t.TempDir(), "run")
+	root := filepath.Join(t.TempDir(), "runs")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(root, "cli-test-run-001")
 	if err := os.Mkdir(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

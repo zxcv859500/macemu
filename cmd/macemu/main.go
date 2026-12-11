@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -34,6 +35,7 @@ type cliResponse struct {
 type controlArgs struct {
 	operation string
 	config    string
+	runID     string
 }
 
 func main() {
@@ -58,9 +60,24 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 		return encodeResponse(stdout, response, 2)
 	}
 
-	config, err := supervisor.ReadDaemonConfig(parsed.config)
+	configPath := parsed.config
+	if parsed.runID != "" {
+		configPath, err = configPathForRun(parsed.runID, os.Getenv("MACEMU_RUN_ROOT"))
+		if err != nil {
+			response.Error = err.Error()
+			return encodeResponse(stdout, response, 3)
+		}
+	}
+	config, err := supervisor.ReadDaemonConfig(configPath)
 	if err != nil {
 		response.Error = err.Error()
+		if parsed.runID != "" && errors.Is(err, os.ErrNotExist) {
+			return encodeResponse(stdout, response, 3)
+		}
+		return encodeResponse(stdout, response, 2)
+	}
+	if parsed.runID != "" && config.RunID != parsed.runID {
+		response.Error = "resolved daemon config run_id does not match --run"
 		return encodeResponse(stdout, response, 2)
 	}
 	response.Operation = parsed.operation
@@ -112,7 +129,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {status|resume|stop} --config /private/run/daemon.json --json")
+		return parsed, errors.New("usage: macemu vm {status|resume|stop} (--run RUN_ID | --config /private/run/daemon.json) --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -124,11 +141,17 @@ func parseArgs(args []string) (controlArgs, error) {
 	for i := 2; i < len(args); i++ {
 		switch args[i] {
 		case "--config":
-			if parsed.config != "" || i+1 >= len(args) {
+			if parsed.config != "" || parsed.runID != "" || i+1 >= len(args) {
 				return parsed, errors.New("--config must be provided exactly once with a path")
 			}
 			i++
 			parsed.config = args[i]
+		case "--run":
+			if parsed.config != "" || parsed.runID != "" || i+1 >= len(args) {
+				return parsed, errors.New("--run must be provided exactly once with a run ID")
+			}
+			i++
+			parsed.runID = args[i]
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -141,10 +164,50 @@ func parseArgs(args []string) (controlArgs, error) {
 	if !jsonRequested {
 		return parsed, errors.New("--json is required")
 	}
-	if parsed.config == "" || !filepath.IsAbs(parsed.config) {
+	if parsed.config == "" && parsed.runID == "" {
+		return parsed, errors.New("exactly one of --run or --config is required")
+	}
+	if parsed.config != "" && !filepath.IsAbs(parsed.config) {
 		return parsed, errors.New("--config must name an absolute private daemon config path")
 	}
+	if parsed.runID != "" && !validRunID(parsed.runID) {
+		return parsed, errors.New("--run must be a path-safe run ID")
+	}
 	return parsed, nil
+}
+
+func configPathForRun(runID, runRoot string) (string, error) {
+	if !validRunID(runID) {
+		return "", errors.New("run ID is not path-safe")
+	}
+	if runRoot == "" {
+		return "", errors.New("MACEMU_RUN_ROOT must name the private run directory root")
+	}
+	if !filepath.IsAbs(runRoot) {
+		return "", errors.New("MACEMU_RUN_ROOT must be an absolute path")
+	}
+	info, err := os.Lstat(runRoot)
+	if err != nil {
+		return "", fmt.Errorf("inspect MACEMU_RUN_ROOT: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("MACEMU_RUN_ROOT must be a non-symlink private directory")
+	}
+	return filepath.Join(runRoot, runID, "daemon.json"), nil
+}
+
+func validRunID(runID string) bool {
+	if runID == "" || len(runID) > 128 || strings.TrimSpace(runID) != runID {
+		return false
+	}
+	for _, char := range runID {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func readRecoveredRun(config supervisor.DaemonConfig) (supervisor.RecoveredRun, error) {

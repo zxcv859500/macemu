@@ -4502,5 +4502,46 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-run-control-cli-2026-12-11-01.log"
     ]
+  },
+  "mv006_run_id_cli": {
+    "run_id": "mv006-run-id-cli-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-053",
+    "evidence": "reproduced",
+    "scope": "resolve run-scoped status, resume, and stop commands under an explicit private run root",
+    "source_sha256": {
+      "cmd/macemu/main.go": "10d1907ac443f8de5a55e40915b2da093a82c105647383214f18a46c1b8acbd4",
+      "cmd/macemu/main_test.go": "f2281cb5aa1c1cd05a80cf0ffbe9a2ba0c179bd20ff2d945fd3b0bacadf00bf5"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_cli_race_tests": "go test -race ./cmd/macemu",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "gofmt_check": "gofmt -d cmd/macemu/main.go cmd/macemu/main_test.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_cli_race_tests": "passed; run-ID lookup for status/resume/stop, config-path control, final-journal fallback, missing/shared root rejection, and traversal rejection",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "pinned_qemu_or_guest_execution": "none; run lookup behavior was exercised with private test configs/journals and a fake Unix control peer"
+    },
+    "run_store_contract": "daemon config path is $MACEMU_RUN_ROOT/RUN_ID/daemon.json; the root must already exist with private permissions",
+    "qualification_boundary": "The SPEC does not define MACEMU_RUN_ROOT or a default run-store location. This change does not implement run creation, vm start/readiness, job operations, guest transport, or artifacts.",
+    "evidence_note": "../macemu-private/evidence/mv006-run-id-cli-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-run-id-cli-2026-12-11-01.log"
+    ]
   }
 }

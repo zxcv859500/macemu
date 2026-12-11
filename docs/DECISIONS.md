@@ -519,3 +519,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8, 10, 13; MV-006, MV-007.
 - **Verification:** CLI tests use a fake Unix control peer and real mode-0600 configs/journals to cover status composition, the one-object versioned JSON contract, invalid input, and completed-journal fallback for status/stop. Repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-control-cli-2026-12-11-01.md`.
 - **Open evidence:** this internal management surface uses `--config`, not the SPEC's public `--run` interface. It does not start a VM, wait for `OS_READY`, run/cancel jobs, perform authenticated guest I/O, or export artifacts. No QEMU process or macOS guest was launched by this work unit; Cloud supervisor survival and native Darwin execution remain unverified.
+
+## D-053 · Resolve management commands by run ID
+
+- **Date:** 2026-12-11
+- **Status:** management commands accept the SPEC's run-scoped identifier and resolve only within an explicit private run root
+- **Decision:** support `macemu vm status|resume|stop --run RUN_ID --json`, locating `daemon.json` at `$MACEMU_RUN_ROOT/RUN_ID/daemon.json`. Require an absolute, existing, private, non-symlink run root; reject path-unsafe IDs before path construction; require the per-run directory/config to pass existing private-config validation; and confirm that the config run ID equals the requested ID. Keep `--config` as an internal/direct path for tests and operators. Do not silently create a root or assume a machine-specific default.
+- **Reason:** the SPEC's management commands are scoped by `--run`, while the lower-level supervisor config is private and the SPEC does not define a persistent run-store root.
+- **Affected contracts:** SPEC §§8, 10; MV-006, MV-007.
+- **Verification:** tests exercise status, resume, and stop through `--run` using a private `MACEMU_RUN_ROOT`; they reject missing/shared roots and traversal IDs, and check completed-journal fallback. Full repository race tests, vet, and Darwin/arm64 cross-build pass; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-id-cli-2026-12-11-01.md`.
+- **Open evidence:** `MACEMU_RUN_ROOT` is an implementation-specific required setting until the runtime config contract defines a standard root. This does not add `vm start`, OS_READY detection, job commands, guest transport, or artifact export. No QEMU or guest was launched.
