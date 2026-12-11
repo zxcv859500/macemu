@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-001 (TSS TLS trust and upstream reachability)
+**Active work item:** MV-007 (SPEC §5.3 storage estimate core)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
 
@@ -210,4 +210,12 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 
 **Verification (D-031):** focused archive preflight race tests and the full repository race suite passed with pinned Go 1.26.5; `go vet`, static Linux build, and Darwin/arm64 cross-build passed. The Darwin result is compile-only. Logs and implementation hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-job-space-preflight-2026-12-11-01.md`.
 
-**Boundary:** this protects extraction after the source archive is already present. It is not the full SPEC §5.3 peak estimate for restore/download/build/toolchain/VM/artifact storage, and it is not yet connected to supervisor/CLI job execution or run-level result serialization. Full storage recovery, Darwin runtime execution, and actual macOS guest validation remain open.
+**Boundary:** this protects extraction after the source archive is already present. The general SPEC §5.3 component calculator is implemented below, but workspace-specific bounds are not yet supplied and the estimator is not wired to supervisor/CLI phases. Active download, clone, VM, and job capacity monitoring and run-level result integration remain open. Full storage recovery, Darwin runtime execution, and actual macOS guest validation remain open.
+
+### MV-007 · SPEC §5.3 workspace storage budget — partial implementation
+
+[`internal/storage`](../internal/storage) now accepts explicit upper bounds for new base-image data, peak download/extraction overlap, build/toolchain bytes not already present, root/aux copies, writable growth, job archive, extracted source, artifacts, and retained free-space margin. It sums the components with overflow checks, returns `RESOURCE_ESTIMATE_REQUIRED` when a bound is unknown, records sparse-file logical and allocated sizes separately, and checks the result against measured filesystem free space. Linux and Darwin use `statfs`; unsupported operating systems fail closed.
+
+**Verification (D-033):** focused package race tests and the full pinned Go 1.26.5 repository race suite passed, as did vet, static Linux build, and Darwin/arm64 cross-build. Tests verify each budget component, unknown bounds, overflow, exact capacity, structured shortfall, sparse observations, and filesystem preflight. The Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-storage-budget-2026-12-11-01.md`.
+
+**Boundary:** this is a reusable calculator and preflight API, not a completed Cloud workspace estimate. No authoritative bounds exist yet for all restore output growth, cached versus newly required build/toolchain bytes, clone strategy, run writes, and simultaneous job artifacts. The calculator is not wired to restore/download/build/supervisor/job phases; monitored progress accounting and cleanup remain the next implementation slice.

@@ -3281,5 +3281,70 @@
     ],
     "evidence_note": "../macemu-private/evidence/m0-tss-extra-ca-2026-12-11-01.md",
     "qualification_boundary": "This establishes the optional trust configuration and successful TLS authentication to the explicitly trusted proxy only. Cloud upstream reachability to Apple, TSS ticket signing, restore, IPSW digest, license status, and actual macOS execution remain unresolved."
+  },
+  "mv007_storage_budget_estimator": {
+    "run_id": "mv007-storage-budget-2026-12-11-01",
+    "work_item": "MV-007",
+    "decision": "D-033",
+    "evidence": "reproduced",
+    "scope": "SPEC section 5.3 component-wise upper-bound estimate, sparse file observations, and measured filesystem preflight",
+    "components": [
+      "new base-image data",
+      "peak download/extraction overlap",
+      "build and toolchain bytes not already present",
+      "per-run root/aux copies",
+      "per-run writable growth",
+      "job source archive",
+      "job source extraction",
+      "job artifacts",
+      "retained free-space margin"
+    ],
+    "policy": {
+      "unknown_bound": "RESOURCE_ESTIMATE_REQUIRED; no optimistic substitute",
+      "arithmetic": "uint64 checked addition; overflow fails closed",
+      "full_copy_default": "caller supplies full root/aux copy upper bounds until overlay or reflink is qualified",
+      "sparse_files": "record logical_bytes and allocated_bytes independently",
+      "filesystem_measurement": "available bytes from statfs on Linux and Darwin; unsupported platforms fail closed",
+      "shortfall": "typed error with available, required, and missing free-space bytes"
+    },
+    "implementation_sha256": {
+      "internal/storage/estimate.go": "a9ce47eba6ca3bacf8fc16b65ad36fd431bbe6c02802290fbf399003313e2d77",
+      "internal/storage/estimate_test.go": "149a62f597aa0b0c510cce6bc36bf2dca5ef5700ffeb9723f7751e69c4159a19",
+      "internal/storage/filesystem.go": "e856f4e99e55574f7dbc2e1022be8eabe837f3763386b7c9624441cbd0349954",
+      "internal/storage/filesystem_linux.go": "8e047b7fd56e7635935f442d1f5b619a4f60bfe56173933506948a7427db0353",
+      "internal/storage/filesystem_darwin.go": "f17aca2adcb08f7d413cfac009bb0e60619be3624be3eb6e1f17c16fddc54de3",
+      "internal/storage/filesystem_other.go": "78e76be66e48e67b902826c6315a43449a896179323f3f77dd623e2c34ebbbd1"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_storage_race_tests": "go test -race ./internal/storage -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "repository_integrity": "git diff --check; jq -e . sources.lock.json"
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_storage_race_tests": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "unknown_component_cases": "all nine bounds rejected when unknown",
+      "overflow_case": "rejected as RESOURCE_ESTIMATE_REQUIRED",
+      "shortfall_case": "structured available/required/missing bytes returned",
+      "filesystem_preflight": "temporary-directory statfs probe passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-storage-budget-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-storage-budget-2026-12-11-01.md",
+    "qualification_boundary": "Reusable calculator only; no workspace-specific total was emitted because bounds for output growth, copy strategy, uninstalled toolchain data, and the complete simultaneous job peak are not all qualified. The API is not wired to restore/download/build/VM/job phases or progress monitoring."
   }
 }

@@ -1,0 +1,125 @@
+package storage
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"testing"
+)
+
+func known(bytes uint64) Bound { return Bound{Bytes: bytes, Known: true} }
+
+func completeInputs() Inputs {
+	return Inputs{
+		BaseImageDataBytes:          known(100),
+		DownloadExtractionPeakBytes: known(200),
+		BuildToolchainBytes:         known(300),
+		RunRootAuxCopyBytes:         known(400),
+		RunWritableGrowthBytes:      known(500),
+		JobSourceArchiveBytes:       known(600),
+		JobSourceExtractedBytes:     known(700),
+		JobArtifactBytes:            known(800),
+		RetainedFreeSpaceBytes:      known(900),
+		SparseFiles: []SparseFileObservation{{
+			Path: "images/root.img", LogicalBytes: 32 << 30, AllocatedBytes: 10 << 30,
+		}},
+	}
+}
+
+func TestCalculateIncludesEverySPEC53ComponentAndSparseObservations(t *testing.T) {
+	input := completeInputs()
+	estimate, err := Calculate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estimate.RequiredFreeBytes != 4500 {
+		t.Fatalf("required free bytes = %d, want 4500", estimate.RequiredFreeBytes)
+	}
+	if estimate.BaseImageDataBytes != 100 || estimate.DownloadExtractionPeakBytes != 200 || estimate.BuildToolchainBytes != 300 || estimate.RunRootAuxCopyBytes != 400 || estimate.RunWritableGrowthBytes != 500 || estimate.JobSourceArchiveBytes != 600 || estimate.JobSourceExtractedBytes != 700 || estimate.JobArtifactBytes != 800 || estimate.RetainedFreeSpaceBytes != 900 {
+		t.Fatalf("component breakdown lost or changed an input: %+v", estimate)
+	}
+	if len(estimate.SparseFiles) != 1 || estimate.SparseFiles[0].LogicalBytes != 32<<30 || estimate.SparseFiles[0].AllocatedBytes != 10<<30 {
+		t.Fatalf("sparse logical and allocated sizes were not retained: %+v", estimate.SparseFiles)
+	}
+	input.SparseFiles[0].AllocatedBytes++
+	if estimate.SparseFiles[0].AllocatedBytes != 10<<30 {
+		t.Fatal("estimate shares mutable sparse-file observations with its input")
+	}
+}
+
+func TestCalculateRejectsEveryUnknownComponent(t *testing.T) {
+	for _, field := range []struct {
+		name string
+		set  func(*Inputs)
+	}{
+		{"base image", func(i *Inputs) { i.BaseImageDataBytes = Bound{} }},
+		{"download/extraction", func(i *Inputs) { i.DownloadExtractionPeakBytes = Bound{} }},
+		{"build/toolchain", func(i *Inputs) { i.BuildToolchainBytes = Bound{} }},
+		{"run root/aux copies", func(i *Inputs) { i.RunRootAuxCopyBytes = Bound{} }},
+		{"writable growth", func(i *Inputs) { i.RunWritableGrowthBytes = Bound{} }},
+		{"source archive", func(i *Inputs) { i.JobSourceArchiveBytes = Bound{} }},
+		{"source extraction", func(i *Inputs) { i.JobSourceExtractedBytes = Bound{} }},
+		{"artifacts", func(i *Inputs) { i.JobArtifactBytes = Bound{} }},
+		{"retained free-space margin", func(i *Inputs) { i.RetainedFreeSpaceBytes = Bound{} }},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			input := completeInputs()
+			field.set(&input)
+			_, err := Calculate(input)
+			if !errors.Is(err, ErrResourceEstimateRequired) || !strings.Contains(err.Error(), field.name) {
+				t.Fatalf("Calculate error = %v, want unknown %s", err, field.name)
+			}
+		})
+	}
+}
+
+func TestCheckAvailableReturnsStructuredShortfall(t *testing.T) {
+	estimate, err := CheckAvailable(4499, completeInputs())
+	if !errors.Is(err, ErrInsufficientSpace) {
+		t.Fatalf("CheckAvailable error = %v, want insufficient space", err)
+	}
+	var shortfall *InsufficientSpaceError
+	if !errors.As(err, &shortfall) {
+		t.Fatalf("CheckAvailable error type = %T, want *InsufficientSpaceError", err)
+	}
+	if estimate.RequiredFreeBytes != 4500 || estimate.AvailableFreeBytes != 4499 || estimate.MissingFreeBytes != 1 || shortfall.Estimate.MissingFreeBytes != 1 {
+		t.Fatalf("bad structured shortfall: estimate=%+v error=%+v", estimate, shortfall)
+	}
+	if _, err := CheckAvailable(4500, completeInputs()); err != nil {
+		t.Fatalf("exact capacity should pass: %v", err)
+	}
+}
+
+func TestCalculateFailsClosedOnOverflowAndInvalidObservation(t *testing.T) {
+	input := completeInputs()
+	input.BaseImageDataBytes = known(math.MaxUint64)
+	input.DownloadExtractionPeakBytes = known(1)
+	if _, err := Calculate(input); !errors.Is(err, ErrResourceEstimateRequired) {
+		t.Fatalf("overflow error = %v, want resource estimate required", err)
+	}
+	input = completeInputs()
+	input.SparseFiles[0].Path = ""
+	if _, err := Calculate(input); !errors.Is(err, ErrResourceEstimateRequired) {
+		t.Fatalf("empty sparse path error = %v, want resource estimate required", err)
+	}
+}
+
+func TestPreflightMeasuresFilesystemContainingDestination(t *testing.T) {
+	estimate, err := Preflight(t.TempDir(), Inputs{
+		BaseImageDataBytes:          known(0),
+		DownloadExtractionPeakBytes: known(0),
+		BuildToolchainBytes:         known(0),
+		RunRootAuxCopyBytes:         known(0),
+		RunWritableGrowthBytes:      known(0),
+		JobSourceArchiveBytes:       known(0),
+		JobSourceExtractedBytes:     known(0),
+		JobArtifactBytes:            known(0),
+		RetainedFreeSpaceBytes:      known(0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estimate.AvailableFreeBytes == 0 || estimate.RequiredFreeBytes != 0 {
+		t.Fatalf("unexpected filesystem preflight: %+v", estimate)
+	}
+}
