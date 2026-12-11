@@ -79,7 +79,6 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		"-accel", "tcg",
 		"-m", "1G",
 		"-smp", "1",
-		"-nic", "none",
 		"-bios", firmware,
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", auxPath),
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", rootPath),
@@ -92,6 +91,7 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		Version:           daemonConfigVersion,
 		RunID:             fmt.Sprintf("run-pinned-qemu-%d", os.Getpid()),
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: runDir,
 			Budget:    emptyStorageBudget(),

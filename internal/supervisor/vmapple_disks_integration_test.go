@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 	qmpPath := filepath.Join(runDir, "qmp.sock")
+	sshHostPort := availableLoopbackPort(t)
 	budget := emptyStorageBudget()
 	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
 	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 64 << 20, Known: true}
@@ -139,6 +141,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		Version:           daemonConfigVersion,
 		RunID:             fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
 		VMappleDisks: &VMappleDiskConfig{
 			ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImg,
 		},
@@ -148,7 +151,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 			Args: []string{
 				"-L", dataDir,
 				"-machine", "vmapple,graphics=off",
-				"-accel", "tcg", "-m", "1G", "-smp", "1", "-nic", "none",
+				"-accel", "tcg", "-m", "1G", "-smp", "1",
 				"-bios", firmware, "-display", "none", "-monitor", "none", "-S",
 				"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
 			},
@@ -188,6 +191,10 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	if !strings.Contains(string(commandLine), "vmapple,graphics=off,uuid=1") {
 		t.Errorf("QEMU machine UUID was not bound to the image ECID: %q", commandLine)
 	}
+	if !strings.Contains(string(commandLine), fmt.Sprintf("user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22", sshHostPort)) ||
+		!strings.Contains(string(commandLine), "virtio-net-pci,netdev=macemu-net0,romfile=") {
+		t.Errorf("QEMU command line does not contain the managed offline-validation network: %q", commandLine)
+	}
 	stop, err := Control(ctx, config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
 	})
@@ -211,6 +218,24 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	if got := daemonProbeSHA256(t, rootPath); got != rootHash {
 		t.Fatalf("immutable root hash after QEMU shutdown=%s, want %s", got, rootHash)
 	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", sshHostPort))
+	if err != nil {
+		t.Fatalf("QEMU did not release its loopback SSH host port after exit: %v", err)
+	}
+	_ = listener.Close()
+}
+
+func availableLoopbackPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve loopback port: %v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatalf("release selected loopback port: %v", err)
+	}
+	return port
 }
 
 func daemonProbeWaitForStatus(t *testing.T, ctx context.Context, config DaemonConfig, daemonDone <-chan error) Status {

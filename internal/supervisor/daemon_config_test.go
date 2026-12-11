@@ -36,6 +36,7 @@ func testDaemonConfig(t *testing.T) (DaemonConfig, string) {
 		Version:           daemonConfigVersion,
 		RunID:             "run-daemon-config-001",
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: dir,
 			Budget:    emptyStorageBudget(),
@@ -66,7 +67,7 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDaemonConfig: %v", err)
 	}
-	if got.Version != config.Version || got.RunID != config.RunID || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
+	if got.Version != config.Version || got.RunID != config.RunID || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || got.Network != config.Network || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
 		t.Fatalf("read config=%+v, want %+v", got, config)
 	}
 	if err := WriteDaemonConfig(path, config); err == nil || !strings.Contains(err.Error(), "file exists") {
@@ -90,7 +91,13 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 		"unknown storage bound": func(c *DaemonConfig) {
 			c.Storage.Budget.JobArtifactBytes = storage.Bound{}
 		},
-		"relative program": func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
+		"relative program":     func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
+		"missing network mode": func(c *DaemonConfig) { c.Network = NetworkConfig{} },
+		"invalid offline network port": func(c *DaemonConfig) {
+			c.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 65536}
+		},
+		"caller network option":   func(c *DaemonConfig) { c.QEMU.Args = []string{"-nic", "none"} },
+		"caller QEMU config file": func(c *DaemonConfig) { c.QEMU.Args = []string{"-readconfig", "/tmp/qemu.conf"} },
 		"socket directory": func(c *DaemonConfig) {
 			c.ControlSocketPath = filepath.Join(filepath.Dir(c.QEMU.QMPPath), "sub", "control.sock")
 		},
@@ -128,6 +135,7 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 	config, path := testDaemonConfig(t)
 	config.QEMU.Args = []string{"-machine", "vmapple,uuid=1,graphics=off", "-S"}
+	config.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: filepath.Join(t.TempDir(), "images"),
 		ImageID:       "qualified-image-1",

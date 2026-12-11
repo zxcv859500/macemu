@@ -37,6 +37,10 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 	if err != nil {
 		return err
 	}
+	managedNetworkArgs, err := networkQEMUArgs(config.Network)
+	if err != nil {
+		return fmt.Errorf("supervisor daemon: configure network policy: %w", err)
+	}
 	phaseRecorder := newDaemonPhaseRecorder(config.QEMU)
 	if deadline, ok := ctx.Deadline(); ok {
 		phaseRecorder.recordDeadline("supervisor_lifetime", deadline, time.Until(deadline))
@@ -134,6 +138,7 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 		}
 		qemuConfig.Args = preparedArgs
 	}
+	qemuConfig.Args = append(qemuConfig.Args, managedNetworkArgs...)
 	process, err = startWithPhaseObserver(ctx, qemuConfig, phaseRecorder.record)
 	if err != nil {
 		startErr := fmt.Errorf("supervisor daemon: start QEMU: %w", err)

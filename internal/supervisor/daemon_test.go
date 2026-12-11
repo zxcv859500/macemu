@@ -459,6 +459,7 @@ func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
 		Version:           daemonConfigVersion,
 		RunID:             "run-launch-001",
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: dir,
 			Budget:    emptyStorageBudget(),

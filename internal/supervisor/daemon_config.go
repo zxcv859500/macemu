@@ -14,7 +14,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 3
+const daemonConfigVersion = 4
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 
@@ -25,6 +25,7 @@ type DaemonConfig struct {
 	RunID             string                 `json:"run_id"`
 	ControlSocketPath string                 `json:"control_socket_path"`
 	QEMU              Config                 `json:"qemu"`
+	Network           NetworkConfig          `json:"network"`
 	VMappleDisks      *VMappleDiskConfig     `json:"vmapple_disks,omitempty"`
 	Storage           StoragePreflightConfig `json:"storage"`
 }
@@ -177,6 +178,12 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if config.QEMU.Program == "" || !filepath.IsAbs(config.QEMU.Program) {
 		return errors.New("supervisor config: QEMU program path must be absolute")
+	}
+	if err := validateNetworkConfig(config.Network); err != nil {
+		return err
+	}
+	if err := validateNoQEMUUserNetwork(config.QEMU.Args); err != nil {
+		return err
 	}
 	if config.VMappleDisks != nil {
 		if !filepath.IsAbs(config.VMappleDisks.ImageStoreDir) || !filepath.IsAbs(config.VMappleDisks.QEMUImg) {

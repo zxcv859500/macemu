@@ -4390,5 +4390,76 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-qmp-resume-2026-12-11-01.log"
     ]
+  },
+  "mv006_network_policy": {
+    "run_id": "mv006-network-policy-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-051",
+    "evidence": "reproduced",
+    "scope": "make the supervisor own disabled and offline-validation QEMU network argument generation",
+    "source_sha256": {
+      "internal/supervisor/network.go": "6cc91be84a1bb7d062b0288aaa063f104d39e7e7154676d719911896b36d83d9",
+      "internal/supervisor/network_test.go": "8860743940051e38085f871724d8340dbff530227105d0e7a5060d116ea91052",
+      "internal/supervisor/daemon_config.go": "2cc915ad2faa41119fda26ff78fad50fbdd2d959bcabc2165ceeea84ed318965",
+      "internal/supervisor/daemon_config_test.go": "7fb97d80c773e4e9ded703c5ade19b595cf294b11343eb592507e06a65057187",
+      "internal/supervisor/daemon.go": "1c64d5ea8fe90cfb882aedf10b315dd5c8b3779f6b3cedb4553160ad8d8c6258",
+      "internal/supervisor/daemon_test.go": "f4a29f49b73af39b9ada2ae783c86ba3cea166e9e5e8d44885ed44082e0696bf",
+      "internal/supervisor/pinned_qemu_test.go": "3f1edc1f91206e82369359a0ed1997cac79d402d67181d0bbbcdbe38bb73e41b",
+      "internal/supervisor/vmapple_disks_integration_test.go": "a62aba6ad79c09abcd39b6a0d1cd1a6e6ca5f6244d4a921856ea7cf9c10e3c45"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "supervisor_race_tests": "go test -race ./internal/supervisor",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "gofmt_check": "gofmt -d internal/supervisor",
+      "diff_check": "git diff --check",
+      "integration_test_build": "go test -c -o /out/supervisor.test ./internal/supervisor",
+      "pinned_qemu_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_IO=/qemu/qemu-io MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin /test/supervisor.test -test.run '^TestRunDaemonWithPreparedVMappleDisks$' -test.v -test.count=1",
+      "supervisor_binary_build": "go build -o /out/macemu-supervisor ./cmd/macemu-supervisor",
+      "pinned_qemu_disabled_profile_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin MACEMU_QEMU_EXPECTED_SHA256=0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08 MACEMU_AMBROSIA_EXPECTED_SHA256=247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef MACEMU_SUPERVISOR_BINARY=/test/macemu-supervisor /test/supervisor.test -test.run '^TestLaunchPinnedQEMUWithRestrictedEnvironment$' -test.v -test.count=1",
+      "pinned_qemu_profiles_integration": "/test/supervisor.test -test.run '^(TestRunDaemonWithPreparedVMappleDisks|TestLaunchPinnedQEMUWithRestrictedEnvironment)$' -test.v -test.count=1"
+    },
+    "result": {
+      "supervisor_race_tests": "passed",
+      "full_race_tests": "passed all Go packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "gofmt_check": "clean",
+      "pinned_qemu_integration": "passed; QMP prelaunch, generated restrict=on and loopback SSH-forward argv inspected, QEMU process exit confirmed, and forwarded port released",
+      "guest_network_behavior": "not exercised; QEMU remained at -S with no guest packets",
+      "pinned_qemu_disabled_profile": "passed; generated -nic none reached prelaunch and QEMU exit was confirmed",
+      "pinned_qemu_profiles": "passed for disabled (-nic none) and offline-validation (restrict=on, loopback SSH) modes"
+    },
+    "artifacts": {
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "qemu_options_hx_sha256": "c2306e120125c9c6648b9b690d0848c4f37c64ccb8f42d4861427b82dc8746b9",
+      "test_binary_sha256": "10b860b821d7bee7245f33863b25609020b6b3e61e0ac2cb337e8b732d4f30a2",
+      "supervisor_binary_sha256": "613cf9036a153be98b995515a8cf012fcf18862c0efe98287ebf80fd51457eca"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000",
+      "machine": "vmapple TCG, synthetic root/AUX, -S, offline-validation user backend with restrict=on"
+    },
+    "qualification_boundary": "QEMU parser/argv, port cleanup, and source-documented restrict=on semantics verified; no guest packet test, no provisioning mode, no macOS image/OS, and no host authorization conclusion.",
+    "evidence_note": "../macemu-private/evidence/mv006-network-policy-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-network-policy-2026-12-11-01.log"
+    ]
   }
 }
