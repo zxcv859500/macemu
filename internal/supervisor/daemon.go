@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const daemonShutdownMargin = 10 * time.Second
@@ -38,8 +40,26 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: close lifecycle journal: %w", err))
 		}
 	}()
-	if err := journal.Transition(StatePreflight, "private daemon configuration and bounded QEMU phase settings validated"); err != nil {
-		return fmt.Errorf("supervisor daemon: journal preflight: %w", err)
+	storageEstimate, err := storage.Preflight(config.Storage.Directory, config.Storage.Budget)
+	if err != nil {
+		code := "RESOURCE_ESTIMATE_REQUIRED"
+		if errors.Is(err, storage.ErrInsufficientSpace) {
+			code = "INSUFFICIENT_SPACE"
+		}
+		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
+		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), fmt.Errorf("journal preflight: %w", transitionErr))
+		}
+		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+		evidence.PrimaryReasonCode = code
+		evidence.Limitations = append(evidence.Limitations, "QEMU was not started because storage preflight failed.")
+		journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+		return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
+	}
+	preflightReason := fmt.Sprintf("private daemon configuration validated; storage preflight passed: planned peak %d bytes, available %d bytes, retained margin %d bytes",
+		storageEstimate.PlannedPeakBytes, storageEstimate.AvailableFreeBytes, storageEstimate.RetainedFreeSpaceBytes)
+	if err := journal.Transition(StatePreflight, preflightReason); err != nil {
+		return fmt.Errorf("supervisor daemon: journal storage preflight: %w", err)
 	}
 	if err := journal.Transition(StatePreparing, "establishing QEMU process and capture resources"); err != nil {
 		return fmt.Errorf("supervisor daemon: journal preparation: %w", err)

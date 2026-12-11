@@ -7,7 +7,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
+
+func emptyStorageBudget() storage.Inputs {
+	knownZero := storage.Bound{Known: true}
+	return storage.Inputs{
+		BaseImageDataBytes:          knownZero,
+		DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes:         knownZero,
+		RunRootAuxCopyBytes:         knownZero,
+		RunWritableGrowthBytes:      knownZero,
+		JobSourceArchiveBytes:       knownZero,
+		JobSourceExtractedBytes:     knownZero,
+		JobArtifactBytes:            knownZero,
+		RetainedFreeSpaceBytes:      knownZero,
+	}
+}
 
 func testDaemonConfig(t *testing.T) (DaemonConfig, string) {
 	t.Helper()
@@ -19,6 +36,10 @@ func testDaemonConfig(t *testing.T) (DaemonConfig, string) {
 		Version:           daemonConfigVersion,
 		RunID:             "run-daemon-config-001",
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		Storage: StoragePreflightConfig{
+			Directory: dir,
+			Budget:    emptyStorageBudget(),
+		},
 		QEMU: Config{
 			Program:        "/usr/bin/qemu-system-aarch64",
 			Args:           []string{"-S"},
@@ -56,8 +77,19 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 	config, path := testDaemonConfig(t)
 	cases := map[string]func(*DaemonConfig){
-		"unknown version":  func(c *DaemonConfig) { c.Version++ },
-		"invalid run ID":   func(c *DaemonConfig) { c.RunID = "../outside" },
+		"unknown version":            func(c *DaemonConfig) { c.Version++ },
+		"invalid run ID":             func(c *DaemonConfig) { c.RunID = "../outside" },
+		"relative storage directory": func(c *DaemonConfig) { c.Storage.Directory = "run" },
+		"shared storage directory": func(c *DaemonConfig) {
+			shared := filepath.Join(t.TempDir(), "shared")
+			if err := os.Mkdir(shared, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c.Storage.Directory = shared
+		},
+		"unknown storage bound": func(c *DaemonConfig) {
+			c.Storage.Budget.JobArtifactBytes = storage.Bound{}
+		},
 		"relative program": func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
 		"socket directory": func(c *DaemonConfig) {
 			c.ControlSocketPath = filepath.Join(filepath.Dir(c.QEMU.QMPPath), "sub", "control.sock")

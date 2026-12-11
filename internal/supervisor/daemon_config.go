@@ -10,19 +10,29 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 1
+const daemonConfigVersion = 2
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 
 // DaemonConfig contains the private inputs for one standalone supervisor
 // process. Keep it in a mode-0600 file under a mode-0700 run directory.
 type DaemonConfig struct {
-	Version           int    `json:"version"`
-	RunID             string `json:"run_id"`
-	ControlSocketPath string `json:"control_socket_path"`
-	QEMU              Config `json:"qemu"`
+	Version           int                    `json:"version"`
+	RunID             string                 `json:"run_id"`
+	ControlSocketPath string                 `json:"control_socket_path"`
+	QEMU              Config                 `json:"qemu"`
+	Storage           StoragePreflightConfig `json:"storage"`
+}
+
+// StoragePreflightConfig names the private filesystem and complete known upper bounds checked
+// before the daemon starts QEMU.
+type StoragePreflightConfig struct {
+	Directory string         `json:"directory"`
+	Budget    storage.Inputs `json:"budget"`
 }
 
 // WriteDaemonConfig creates an exclusive private config file for one run.
@@ -141,6 +151,15 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if !filepath.IsAbs(config.ControlSocketPath) || !filepath.IsAbs(config.QEMU.QMPPath) {
 		return errors.New("supervisor config: control and QMP socket paths must be absolute")
+	}
+	if !filepath.IsAbs(config.Storage.Directory) {
+		return errors.New("supervisor config: storage directory must be absolute")
+	}
+	if err := requirePrivateDirectory(config.Storage.Directory); err != nil {
+		return fmt.Errorf("supervisor config: storage directory: %w", err)
+	}
+	if err := storage.Validate(config.Storage.Budget); err != nil {
+		return fmt.Errorf("supervisor config: storage budget: %w", err)
 	}
 	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
 	if filepath.Clean(filepath.Dir(config.ControlSocketPath)) != runDir {

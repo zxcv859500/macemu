@@ -92,6 +92,10 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		Version:           daemonConfigVersion,
 		RunID:             fmt.Sprintf("run-pinned-qemu-%d", os.Getpid()),
 		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Storage: StoragePreflightConfig{
+			Directory: runDir,
+			Budget:    emptyStorageBudget(),
+		},
 		QEMU: Config{
 			Program:             qemu,
 			Args:                args,

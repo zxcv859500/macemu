@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 // The test binary doubles as the detached supervisor for launcher integration
@@ -45,6 +47,31 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	config.QEMU.Program = filepath.Join(filepath.Dir(configPath), "missing-qemu")
+	config.Storage.Budget.BaseImageDataBytes = storage.Bound{Bytes: ^uint64(0), Known: true}
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	err := RunDaemon(context.Background(), configPath)
+	if !errors.Is(err, storage.ErrInsufficientSpace) {
+		t.Fatalf("RunDaemon error=%v, want storage shortfall", err)
+	}
+	recovered, err := ReadJournal(filepath.Join(filepath.Dir(configPath), "journal"), config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != StateFinished || recovered.Outcome != OutcomeBlocked || recovered.Result == nil || recovered.Result.PrimaryReasonCode != "INSUFFICIENT_SPACE" || !strings.Contains(recovered.Result.TerminationReason, "short by") {
+		t.Fatalf("storage-blocked run=%+v, want finalized BLOCKED result with shortfall reason", recovered)
+	}
+	for _, path := range []string{config.QEMU.QMPPath, config.QEMU.Stdout, config.QEMU.Stderr} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("QEMU resource %q exists or is uninspectable after blocked preflight: %v", path, err)
+		}
+	}
 }
 
 func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
@@ -381,6 +408,10 @@ func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
 		Version:           daemonConfigVersion,
 		RunID:             "run-launch-001",
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
+		Storage: StoragePreflightConfig{
+			Directory: dir,
+			Budget:    emptyStorageBudget(),
+		},
 		QEMU: Config{
 			Program:             program,
 			QMPPath:             qmpPath,

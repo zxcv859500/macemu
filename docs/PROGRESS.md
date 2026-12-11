@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** MV-007 (SPEC §5.3 storage estimate core)
+**Active work item:** MV-006/MV-007 (RunDaemon storage preflight wiring)
 **Status:** `in_progress`
 **Gate:** M0 — inputs available; incomplete. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 4.58 GiB preflight shortfall at the prior clean free-space observation, and an unqualified post-restore bootstrap.
 
@@ -227,3 +227,11 @@ Optional serial output uses QEMU's Unix socket chardev client connected to a lis
 **Verification (D-034):** storage race tests and the full repository race suite passed with pinned Go 1.26.5; vet, static Linux build, and Darwin/arm64 cross-build passed. Coverage includes initial preflight shortage, progress capacity accounting, cleanup that reduces a phase's final footprint, external capacity loss, invalid phase reports, and post-completion writes. The Darwin build is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md`.
 
 **Boundary:** the monitor is not yet wired to restore, download, build, clone, QEMU, or job phases. Callers must supply actual allocated high-water measurements and stop or clean up safely when the monitor returns an error.
+
+### MV-006/MV-007 · RunDaemon storage preflight — partial implementation
+
+Daemon config version 2 now requires an absolute, private storage directory and explicit known bounds for every SPEC §5.3 component. Config read/write rejects non-private directories, unknown values, and overflowing totals. `RunDaemon` creates its journal, measures the named filesystem with `storage.Preflight`, and records planned peak, available bytes, and retained margin in the PREFLIGHT event before entering PREPARING. Insufficient or unmeasurable capacity produces a finalized `BLOCKED` result with a storage reason code and returns without starting QEMU.
+
+**Verification (D-035):** the supervisor test proves a `uint64`-maximum planned requirement records an `INSUFFICIENT_SPACE` BLOCKED result while QEMU's QMP/stdout/stderr files remain absent. Config tests reject missing storage bounds, relative paths, and group/world-readable directories. Full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.md`.
+
+**Boundary:** no normal config generator supplies a qualified workspace budget yet; no current full restore/run estimate is claimed. The daemon only performs startup preflight. It does not yet poll QEMU root/aux allocation, propagate capacity loss into a safe shutdown, or connect the monitor to restore/download/build/job phases.

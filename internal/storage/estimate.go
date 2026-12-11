@@ -129,6 +129,13 @@ func Calculate(input Inputs) (Estimate, error) {
 	return estimate, nil
 }
 
+// Validate checks that every required storage upper bound is known and that their sum does not
+// overflow. It does not measure free space.
+func Validate(input Inputs) error {
+	_, err := Calculate(input)
+	return err
+}
+
 // CheckAvailable evaluates known inputs against a measured available-byte count.
 func CheckAvailable(available uint64, input Inputs) (Estimate, error) {
 	estimate, err := Calculate(input)

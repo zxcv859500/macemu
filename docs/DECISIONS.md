@@ -339,3 +339,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 8, 10–11, 13; MV-006, MV-007; T02.
 - **Verification:** focused storage race tests and full pinned Go 1.26.5 repository race suite passed; vet, static Linux build, and Darwin/arm64 cross-build passed. Tests cover initial shortfall, reserved remaining capacity, monotonic high-water updates, phase completion after temporary cleanup, capacity loss, unknown phases, over-bound growth, and post-completion updates. Darwin is compile-only. Logs and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md`.
 - **Open evidence:** restore/download/build/clone/run/job callers do not yet report progress through this API. Callers must measure allocated bytes and stop or clean up safely on returned errors; production lifecycle and interruption behavior remain unqualified.
+
+## D-035 · Gate QEMU startup on measured storage preflight
+
+- **Date:** 2026-12-11
+- **Status:** daemon configuration v2 requires a complete storage budget; RunDaemon journals and blocks insufficient capacity before QEMU startup
+- **Decision:** require a private daemon config to name an absolute storage directory and provide every known SPEC §5.3 component upper bound. Validate the sum at config read/write, then measure actual free space through `storage.Preflight` before transitioning to preparation or starting QEMU. On insufficient or unmeasurable capacity, finalize the run as `BLOCKED` with `INSUFFICIENT_SPACE` or `RESOURCE_ESTIMATE_REQUIRED`; on success, journal planned peak, available bytes, and retained margin in the PREFLIGHT event.
+- **Reason:** a validated estimate is ineffective if the supervisor starts a VM without measuring the filesystem that will hold its run data. Persisting the preflight result makes a block explainable and proves QEMU was never launched.
+- **Affected contracts:** SPEC §§5.3, 8, 10, 11, 13; MV-006, MV-007; T02.
+- **Verification:** supervisor tests cover config v2 round-trip, rejection of a relative storage directory and unknown bound, and a `uint64`-maximum planned peak that deterministically finalizes `BLOCKED` before QEMU. Full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed. Darwin is compile-only. Commands, hashes, and private logs are in `sources.lock.json` and `../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.md`.
+- **Open evidence:** actual restore/download/build/clone/job phases still do not report allocation progress through the monitor; the current repository has no production config creator supplying measured workspace-specific values. Safe stop/cleanup on capacity loss remains open.

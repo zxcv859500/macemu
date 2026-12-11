@@ -3403,5 +3403,66 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md",
     "qualification_boundary": "Storage progress API only. Restore/download/build/clone/VM/job phases are not wired to it, and no production stop/cleanup behavior on capacity errors was tested."
+  },
+  "mv006_daemon_storage_preflight": {
+    "run_id": "mv006-storage-preflight-2026-12-11-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-035",
+    "evidence": "reproduced",
+    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "config": {
+      "version": 2,
+      "required_fields": [
+        "absolute storage directory",
+        "private storage directory (mode 0700 or stricter)",
+        "known upper bound for every SPEC §5.3 component"
+      ],
+      "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
+    },
+    "behavior": {
+      "preflight_timing": "after private lifecycle journal creation and before PREPARING/QEMU start",
+      "filesystem_probe": "storage.Preflight measures the configured directory filesystem",
+      "success_event": "journal PREFLIGHT includes planned peak, available bytes, and retained margin",
+      "insufficient_or_unknown_capacity": "finalize BLOCKED with INSUFFICIENT_SPACE or RESOURCE_ESTIMATE_REQUIRED; do not start QEMU"
+    },
+    "implementation_sha256": {
+      "internal/supervisor/daemon.go": "f5708fb91bc9fbad8db42c236776bf2d326eaa8974f8e2255c488abde699b580",
+      "internal/supervisor/daemon_config.go": "1f9a3be3458c8d71399c929d1da73952b2e30ee4502ee7a43ca8da49fb2890b9",
+      "internal/supervisor/daemon_config_test.go": "50594764276ce1b3112ee464313b7eb498d5bf84f0be7e3ead22adf1c4f61923",
+      "internal/supervisor/daemon_test.go": "5be5bf9399c21a49a5174a664dc254cc2148168d47d5992920bbb0f5dae9db4a",
+      "internal/supervisor/pinned_qemu_test.go": "a6214c19e2d7810e7ff1bd6aadaf9c4bdf7502064b050954fc33524758da4d2e",
+      "internal/storage/estimate.go": "b9bfae7c43fde98c9bdc2500ca5618c71cf777c589fa5b58af7eb71a4ffae33b"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_supervisor_race_tests": "go test -race ./internal/supervisor -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_supervisor_race_tests": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "config_unknown_bound": "rejected",
+      "relative_storage_directory": "rejected",
+      "non_private_storage_directory": "rejected",
+      "shortfall_journal": "finalized BLOCKED with INSUFFICIENT_SPACE",
+      "qemu_start_after_shortfall": "not attempted; QMP/stdout/stderr paths remained absent"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-storage-preflight-2026-12-11-01.md",
+    "qualification_boundary": "No production config builder supplies qualified workspace-specific bounds. Runtime capacity polling and safe shutdown on capacity loss are not wired to QEMU writes or restore/download/build/job phases."
   }
 }
