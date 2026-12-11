@@ -389,3 +389,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 8, 10–11, 13; MV-007; T02.
 - **Verification:** synthetic archive tests prove successful phase completion, rejection and cleanup when actual file allocation exceeds the configured component bound, retry progress reset, and refusal when the monitor targets another directory. The full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md`.
 - **Open evidence:** physical file allocation was exercised on Linux only. The monitor counts regular-file blocks; directory and link metadata remain bounded by the archive preflight guard but are not included in phase reports. Darwin is compile-only, and no production job orchestrator calls this API yet.
+
+## D-040 · Reject QCOW2 conversion as an unqualified restore-space fix
+
+- **Date:** 2026-12-11
+- **Status:** QEMU 11.1.50 accepts QCOW2-backed pflash, but its normal write path does not compress newly written clusters
+- **Decision:** keep the pinned restore's sparse raw output contract. Do not count `compression_type=zstd` at QCOW2 creation as a space-saving restore path. `qemu-img convert -c` compresses an existing image, but needs a separate output file and has not been qualified with the target macOS image or restore peak.
+- **Reason:** the measured restore minimum is 21,965,008,714 bytes, above the current 13,000,884,224-byte free-space observation. A direct QCOW2 restore would still write uncompressed data and would not remove this gap.
+- **Affected contracts:** SPEC §§5.3, 6, 7; M0, M2; MV-001, MV-002, MV-004.
+- **Verification:** pinned QEMU 11.1.50 initialized paused `vmapple` with blank QCOW2 pflash files and returned QMP `prelaunch`; QMP `quit` exited 0 and no guest instructions ran. Writing a 16 MiB repeated-byte pattern with `qemu-io` left a 17,104,896-byte QCOW2 file, while offline `qemu-img convert -c` produced a 348,160-byte file. Commands, binary hashes, container identity, and private logs are in `sources.lock.json` and `../macemu-private/evidence/mv001-qcow2-storage-probe-2026-12-11-01.md`.
+- **Open evidence:** the repeated-byte pattern is synthetic and says nothing about the compressibility of macOS restore data. QCOW2 pflash initialization is not a guest boot or full disk-format qualification. A direct-compressed restore writer or a bounded streaming conversion path remains to be implemented and tested before it can count toward the storage budget.

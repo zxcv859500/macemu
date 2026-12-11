@@ -3665,5 +3665,58 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-archive-storage-monitor-2026-12-11-01.md",
     "qualification_boundary": "Linux allocation measurement only. Directory and link metadata are preflight-bounded but not reported to the monitor. The API is not yet called by a production job orchestrator."
+  },
+  "mv001_qcow2_storage_probe": {
+    "run_id": "mv001-qcow2-storage-probe-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-040",
+    "evidence": "reproduced",
+    "scope": "check whether compressed QCOW2 writes can lower the pinned restore's storage peak",
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef"
+    },
+    "runtime_container": {
+      "image": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "base_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "platform": "linux/amd64",
+      "network": "none",
+      "root_filesystem": "read-only except private probe mount and 128 MiB tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": []
+    },
+    "commands": {
+      "qcow2_options": "/qemu/qemu-img create -f qcow2 -o help",
+      "normal_write": "/qemu/qemu-img create -f qcow2 -o compression_type=zstd write.qcow2 64M; /qemu/qemu-io -f qcow2 -c 'write -P 0x41 0 16M' write.qcow2",
+      "offline_compression": "/qemu/qemu-img convert -c -O qcow2 write.qcow2 packed.qcow2",
+      "pflash_probe": "-machine vmapple,uuid=1,graphics=off -accel tcg -m 1G -smp 1 -nic none -bios <pinned Ambrosia> -drive file=aux.qcow2,if=pflash,format=qcow2 -drive file=root.qcow2,if=pflash,format=qcow2 -display none -monitor none -S -qmp unix:/probe/qmp.sock,server=on,wait=off"
+    },
+    "result": {
+      "qcow2_pflash_open": "passed",
+      "pflash_qmp_status": "prelaunch, running=false",
+      "pflash_qemu_exit_code": 0,
+      "guest_instructions_executed": false,
+      "qemu_io_written_bytes": 16777216,
+      "normal_qcow2_logical_bytes_after_write": 17104896,
+      "normal_qcow2_allocated_bytes_after_write": 17043456,
+      "offline_compressed_qcow2_logical_bytes": 348160,
+      "offline_compressed_qcow2_allocated_bytes": 286720
+    },
+    "workspace_storage": {
+      "total_bytes": 33770192896,
+      "available_bytes": 13000884224,
+      "restore_minimum_bytes": 21965008714,
+      "shortfall_bytes": 8964124490
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-qcow2-storage-probe-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-qcow2-storage-probe-2026-12-11-01.md",
+    "qualification_boundary": "The repeated-byte pattern is synthetic and not representative of macOS restore data. QCOW2 pflash initialization is not a guest boot. Offline compression requires another output path; no direct-compressed restore writer or bounded conversion has been implemented."
   }
 }
