@@ -4641,5 +4641,54 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-host-resource-preflight-2026-12-11-01.log"
     ]
+  },
+  "mv006_single_vm_lock": {
+    "run_id": "mv006-single-vm-lock-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-056",
+    "evidence": "reproduced",
+    "scope": "enforce at most one active RunDaemon per explicitly configured private run root",
+    "source_sha256": {
+      "internal/supervisor/active_run_lock.go": "36ba219a17d5ee4ea38430b82acaddb90411bd42a3265b1ffbc0b9c49ca70ca3",
+      "internal/supervisor/active_run_lock_unix.go": "7dc01b4fce39b133bd1e0c6c9e2e1184c5719363698e9388244e09206fcd52d1",
+      "internal/supervisor/active_run_lock_other.go": "ae7119f1eab17775d196bbcb8b12e0e9d2cdb74bf28f3e43c7e0664caaea653a",
+      "internal/supervisor/active_run_lock_test.go": "282bf752931f5026ffbdb588aa4293ba211526e21b20a9b49739c4cdd2efbdc3",
+      "internal/supervisor/daemon.go": "d2056dc2eee8ede6da72a62a9deb0e333e170a961faea52906ea08f92d07a504",
+      "internal/supervisor/daemon_test.go": "937b1d576433c6b73919a6f56a85d94f2f7f2d8ee0714695786370096ed3dc02"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run 'Test(ActiveRunLock|RunDaemonEnforcesOneActiveVMPerRunRoot)$' -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "darwin_arm64_test_compile": "GOOS=darwin GOARCH=arm64 go test -c -o /tmp/supervisor-darwin.test ./internal/supervisor",
+      "gofmt_check": "gofmt -d internal/supervisor",
+      "diff_check": "git diff --check",
+      "windows_amd64_exploratory_build": "GOOS=windows GOARCH=amd64 go build ./..."
+    },
+    "result": {
+      "focused_race_tests": "passed three repetitions",
+      "full_race_tests": "passed all Go packages; internal/supervisor completed in 53.010s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "windows_amd64_exploratory_build": "failed outside D-056 in existing internal/job/store.go due syscall.Flock, LOCK_EX, LOCK_NB, and LOCK_UN being undefined for Windows"
+    },
+    "qualification_boundary": "The integration test uses a local QMP shim and does not launch QEMU or a guest. Locking coordinates cooperating RunDaemon processes only when they share the same configured root; separate roots are not coordinated. A supervisor crash may leave orphaned QEMU after the kernel releases the advisory lock. Darwin was cross-compiled only. No Apple-use authorization conclusion was made.",
+    "evidence_note": "../macemu-private/evidence/mv006-single-vm-lock-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-single-vm-lock-2026-12-11-01.log"
+    ]
   }
 }

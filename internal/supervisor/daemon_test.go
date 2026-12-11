@@ -434,6 +434,91 @@ func TestRunDaemonSerializesControlStopWithCancellation(t *testing.T) {
 	}
 }
 
+func TestRunDaemonEnforcesOneActiveVMPerRunRoot(t *testing.T) {
+	root := filepath.Join(shortTempDir(t), "runs")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	firstConfig, firstConfigPath := launchTestDaemonConfigAtRoot(t, root, "run-active-one", "graceful")
+	secondConfig, secondConfigPath := launchTestDaemonConfigAtRoot(t, root, "run-active-two", "graceful")
+	if err := WriteDaemonConfig(firstConfigPath, firstConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteDaemonConfig(secondConfigPath, secondConfig); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	daemonDone := make(chan error, 1)
+	go func() { daemonDone <- RunDaemon(ctx, firstConfigPath) }()
+	daemonCompleted := false
+	defer func() {
+		cancel()
+		if !daemonCompleted {
+			select {
+			case <-daemonDone:
+			case <-time.After(5 * time.Second):
+				t.Error("RunDaemon did not stop after active-lock test cleanup")
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		requestCtx, requestCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		status, err := Control(requestCtx, firstConfig.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: firstConfig.RunID, Operation: "status",
+		})
+		requestCancel()
+		if err == nil && status.OperationStatus == "succeeded" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first daemon did not become ready: response=%+v error=%v", status, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	secondErr := RunDaemon(context.Background(), secondConfigPath)
+	if !errors.Is(secondErr, ErrVMAlreadyActive) {
+		t.Fatalf("second RunDaemon error=%v, want ErrVMAlreadyActive", secondErr)
+	}
+	blocked, err := ReadJournal(filepath.Join(filepath.Dir(secondConfig.QEMU.QMPPath), "journal"), secondConfig.RunID)
+	if err != nil || blocked.State != StateFinished || blocked.Outcome != OutcomeBlocked ||
+		blocked.Finalization != "complete" || blocked.Result == nil || blocked.Result.PrimaryReasonCode != "VM_ALREADY_ACTIVE" {
+		t.Fatalf("second run journal=%+v error=%v, want finalized VM_ALREADY_ACTIVE block", blocked, err)
+	}
+	if _, err := os.Lstat(secondConfig.QEMU.QMPPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second QMP socket exists despite admission block: %v", err)
+	}
+	if _, err := acquireActiveRunLock(filepath.Dir(firstConfig.QEMU.QMPPath)); !errors.Is(err, ErrVMAlreadyActive) {
+		t.Fatalf("active run root lock error=%v, want ErrVMAlreadyActive", err)
+	}
+
+	stopped, err := Control(context.Background(), firstConfig.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: firstConfig.RunID, Operation: "stop",
+	})
+	if err != nil || stopped.OperationStatus != "succeeded" || stopped.StopResult == nil || !stopped.StopResult.ProcessExited {
+		t.Fatalf("first control stop=%+v error=%v", stopped, err)
+	}
+	cancel()
+	select {
+	case err := <-daemonDone:
+		daemonCompleted = true
+		if err != nil {
+			t.Fatalf("first RunDaemon: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first RunDaemon did not finish after stop and cancellation")
+	}
+	released, err := acquireActiveRunLock(filepath.Dir(secondConfig.QEMU.QMPPath))
+	if err != nil {
+		t.Fatalf("active run root lock after first daemon exit: %v", err)
+	}
+	if err := released.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLaunchRejectsConflictingLogPath(t *testing.T) {
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	if err := WriteDaemonConfig(configPath, config); err != nil {
@@ -449,7 +534,25 @@ func TestLaunchRejectsConflictingLogPath(t *testing.T) {
 
 func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "run")
+	return launchTestDaemonConfigAtRoot(t, shortTempDir(t), "run-launch-001", mode)
+}
+
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "me-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func launchTestDaemonConfigAtRoot(t *testing.T, root, runID, mode string) (DaemonConfig, string) {
+	t.Helper()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, runID)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +560,7 @@ func launchTestDaemonConfig(t *testing.T, mode string) (DaemonConfig, string) {
 	program := writeQEMUHelperProgram(t, dir, qmpPath, mode, "", "")
 	config := DaemonConfig{
 		Version:           daemonConfigVersion,
-		RunID:             "run-launch-001",
+		RunID:             runID,
 		ControlSocketPath: filepath.Join(dir, "control.sock"),
 		Network:           NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{

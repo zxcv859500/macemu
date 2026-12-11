@@ -55,6 +55,29 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: close lifecycle journal: %w", err))
 		}
 	}()
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	activeLock, err := acquireActiveRunLock(runDir)
+	if err != nil {
+		reasonCode := "ACTIVE_RUN_LOCK_UNAVAILABLE"
+		reason := fmt.Sprintf("active VM admission blocked (%s): %v", reasonCode, err)
+		if errors.Is(err, ErrVMAlreadyActive) {
+			reasonCode = "VM_ALREADY_ACTIVE"
+			reason = fmt.Sprintf("active VM admission blocked (%s): %v", reasonCode, err)
+		}
+		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: acquire active VM lock: %w", err), fmt.Errorf("journal preflight: %w", transitionErr))
+		}
+		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+		evidence.PrimaryReasonCode = reasonCode
+		evidence.Limitations = append(evidence.Limitations, "QEMU was not started because the private run root could not admit this VM.")
+		journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+		return errors.Join(fmt.Errorf("supervisor daemon: acquire active VM lock: %w", err), journalErr)
+	}
+	defer func() {
+		if err := activeLock.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: release active VM lock: %w", err))
+		}
+	}()
 	var process *Process
 	var overlay *qcow2overlay.Overlay
 	defer func() {
