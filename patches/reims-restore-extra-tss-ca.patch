@@ -1,0 +1,140 @@
+--- a/crates/reims-restore/src/tss.rs
++++ b/crates/reims-restore/src/tss.rs
+@@ -37,6 +37,8 @@
+ //! for with the digest sent.
+ 
+ use std::fmt;
++use std::io::Read;
++use std::path::Path;
+ use std::time::Duration;
+ 
+ use anyhow::{Context, Result, bail, ensure};
+@@ -220,7 +222,49 @@
+ 
+     /// A client of another endpoint.
+     pub fn with_url(url: impl Into<String>) -> Self {
+-        let roots = ureq::tls::RootCerts::new_with_certs(&[apple_root_ca()]);
++        Self::with_extra_roots(url.into(), Vec::new())
++    }
++
++    /// A TSS client that optionally adds one explicitly configured PEM root CA to Apple's root.
++    /// Certificate verification remains enabled; the extra root is intended for environments
++    /// whose HTTPS proxy re-signs the TSS endpoint with a locally provided CA.
++    pub fn from_environment() -> Result<Self> {
++        let Some(path) = std::env::var_os("MACEMU_TSS_EXTRA_CA_FILE") else {
++            return Ok(Self::new());
++        };
++        let path = Path::new(&path);
++        ensure!(
++            path.is_absolute(),
++            "MACEMU_TSS_EXTRA_CA_FILE must be an absolute path"
++        );
++        let metadata = std::fs::symlink_metadata(path)
++            .with_context(|| format!("inspect extra TSS CA file {}", path.display()))?;
++        ensure!(
++            metadata.file_type().is_file(),
++            "extra TSS CA path must be a regular file"
++        );
++        ensure!(
++            metadata.len() > 0 && metadata.len() <= MAX_EXTRA_CA_FILE_BYTES,
++            "extra TSS CA file must contain 1..={MAX_EXTRA_CA_FILE_BYTES} bytes"
++        );
++        let file = std::fs::File::open(path)
++            .with_context(|| format!("open extra TSS CA file {}", path.display()))?;
++        let mut pem = Vec::with_capacity(metadata.len() as usize);
++        file.take(MAX_EXTRA_CA_FILE_BYTES + 1)
++            .read_to_end(&mut pem)
++            .context("read extra TSS CA file")?;
++        ensure!(
++            pem.len() as u64 <= MAX_EXTRA_CA_FILE_BYTES,
++            "extra TSS CA file exceeds {MAX_EXTRA_CA_FILE_BYTES} bytes"
++        );
++        let extra_root = parse_extra_root_ca(&pem)?;
++        Ok(Self::with_extra_roots(TSS_URL.to_owned(), vec![extra_root]))
++    }
++
++    fn with_extra_roots(url: String, extra_roots: Vec<ureq::tls::Certificate<'static>>) -> Self {
++        let mut roots = vec![apple_root_ca()];
++        roots.extend(extra_roots);
++        let roots = ureq::tls::RootCerts::new_with_certs(&roots);
+         let config = ureq::Agent::config_builder()
+             .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots).build())
+             .user_agent(crate::USER_AGENT)
+@@ -229,7 +273,7 @@
+             .http_status_as_error(false)
+             .build();
+         Self {
+-            url: url.into(),
++            url,
+             agent: config.into(),
+             attempts: 4,
+             backoff: Duration::from_secs(2),
+@@ -397,6 +441,27 @@
+ /// Server Authentication CA). Mozilla's roots, which TLS clients bring, don't hold it, so TSS's
+ /// TLS is verified against it alone.
+ const APPLE_ROOT_CA_PEM: &str = include_str!("apple-root-ca.pem");
++const MAX_EXTRA_CA_FILE_BYTES: u64 = 64 * 1024;
++
++fn parse_extra_root_ca(pem: &[u8]) -> Result<ureq::tls::Certificate<'static>> {
++    const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
++    const END: &[u8] = b"-----END CERTIFICATE-----";
++    let text = std::str::from_utf8(pem).context("extra TSS CA file is not UTF-8 PEM")?;
++    ensure!(
++        text.matches("-----BEGIN CERTIFICATE-----").count() == 1
++            && text.matches("-----END CERTIFICATE-----").count() == 1,
++        "extra TSS CA file must contain exactly one PEM certificate"
++    );
++    ensure!(
++        !text.contains("PRIVATE KEY"),
++        "extra TSS CA file must not contain private keys"
++    );
++    ensure!(
++        pem.windows(BEGIN.len()).any(|w| w == BEGIN) && pem.windows(END.len()).any(|w| w == END),
++        "extra TSS CA file must contain a PEM certificate"
++    );
++    ureq::tls::Certificate::from_pem(pem).context("parse extra TSS CA certificate")
++}
+ 
+ fn apple_root_ca() -> ureq::tls::Certificate<'static> {
+     let pem = &APPLE_ROOT_CA_PEM[APPLE_ROOT_CA_PEM.find("-----BEGIN").unwrap_or(0)..];
+@@ -920,6 +985,20 @@
+     use std::net::TcpListener;
+ 
+     use super::*;
++
++    #[test]
++    fn extra_root_ca_parser_accepts_one_certificate_and_rejects_ambiguous_pem() {
++        assert!(parse_extra_root_ca(APPLE_ROOT_CA_PEM.as_bytes()).is_ok());
++        let two_certs = format!("{}{}", APPLE_ROOT_CA_PEM, APPLE_ROOT_CA_PEM);
++        assert!(parse_extra_root_ca(two_certs.as_bytes()).is_err());
++        assert!(
++            parse_extra_root_ca(
++                b"-----BEGIN PRIVATE KEY-----\nnot-a-ca\n-----END PRIVATE KEY-----"
++            )
++            .is_err()
++        );
++        assert!(parse_extra_root_ca(b"not PEM").is_err());
++    }
+ 
+     #[test]
+     fn tss_is_sent_only_the_pinned_headers() {
+@@ -1729,7 +1808,7 @@
+         let erase = bm.vma2_identity(VARIANT_ERASE).unwrap();
+         let ecid = random_ecid().unwrap();
+         let n = ApNonces::generate().unwrap();
+-        let tss = TssClient::new();
++        let tss = TssClient::from_environment().unwrap();
+         let mut failures = Vec::new();
+         let mut tickets: Vec<(&str, Vec<u8>)> = Vec::new();
+         let mut keep = |name: &'static str, r: Result<Vec<u8>>| match r {
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -203,7 +203,7 @@
+     cancelled(cancel)?;
+ 
+     step(events, "Asking Apple to sign the VM's tickets");
+-    let tss = TssClient::new();
++    let tss = TssClient::from_environment().context("configure verified TSS trust roots")?;
+     let boot_manifest: Arc<[u8]> = tss
+         .ap_ticket(&install, ApTicket::Boot, secrets.ecid, &secrets.nonces)?
+         .into();

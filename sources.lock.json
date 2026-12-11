@@ -1738,7 +1738,11 @@
         "full_ipsw_saved": false,
         "fetched_byte_count": "not instrumented for this invocation"
       },
-      "evidence_log": "../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md"
+      "evidence_log": "../macemu-private/evidence/mv001-ranged-restore-probe-2026-12-11-01.md",
+      "tss_extra_ca_patch": "patches/reims-restore-extra-tss-ca.patch",
+      "tss_extra_ca_patch_sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+      "tss_tls_policy": "Apple Root CA remains the default pinned root; the opt-in MACEMU_TSS_EXTRA_CA_FILE adds exactly one explicitly supplied PEM root without disabling certificate or hostname verification.",
+      "tss_cloud_result": "Explicit proxy CA completed TLS to the Cloud proxy, but its upstream returned HTTP 503 remote connection failure for all five ticket requests; no Apple application response or ticket was received."
     },
     "system_allocation_evidence": {
       "evidence": "reproduced",
@@ -3213,5 +3217,69 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-job-space-preflight-2026-12-11-01.md",
     "qualification_boundary": "This checks extraction after the source archive already exists; it is not the full SPEC peak-storage estimate, supervisor/CLI integration, run-level result serialization, actual macOS execution, or Darwin runtime evidence."
+  },
+  "m0_tss_extra_ca": {
+    "run_id": "m0-tss-extra-ca-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "explicit additive TSS CA configuration with verified TLS and live Cloud proxy upstream diagnosis",
+    "upstream": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "source_archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
+    },
+    "patch_series": [
+      {
+        "path": "patches/reims-restore-conditional-range.patch",
+        "sha256": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c"
+      },
+      {
+        "path": "patches/reims-restore-extra-tss-ca.patch",
+        "sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87"
+      }
+    ],
+    "policy": {
+      "default_trust": "Apple Root CA only",
+      "opt_in_environment_variable": "MACEMU_TSS_EXTRA_CA_FILE",
+      "input": "absolute path to one regular PEM certificate file, maximum 65536 bytes",
+      "trust_behavior": "adds the explicitly supplied certificate alongside Apple Root CA",
+      "verification": "TLS certificate and hostname verification remain enabled",
+      "cloud_boundary": "when enabled in Cloud, the authenticated TLS peer is the explicitly trusted Cloud proxy; this is not end-to-end authentication of Apple"
+    },
+    "implementation_sha256": {
+      "crates/reims-restore/src/tss.rs": "052f0c71459b4d88c51c3c5a95b204d03b07fce4ccc94f251688adb3ddac8f7b",
+      "crates/reims-restore/src/pipeline.rs": "80522b063790e884eba2a82672230368f9829746910e74a3f712325d7956623a"
+    },
+    "rust_test": {
+      "toolchain": "nightly-2026-11-03 (1.101.0-nightly)",
+      "command": "cargo test --manifest-path crates/reims-restore/Cargo.toml --locked --lib",
+      "passed": 138,
+      "failed": 0,
+      "ignored": 2
+    },
+    "live_tss_test": {
+      "command": "cargo test --manifest-path crates/reims-restore/Cargo.toml --locked --lib tss::tests::live_tickets -- --ignored --nocapture",
+      "network": "Cloud proxy CA explicitly configured; pinned 14.6.1 IPSW manifest read by conditional ranges",
+      "requests": 5,
+      "attempts_per_request": 4,
+      "result": "failed_before_Apple_application_response",
+      "tls_to_explicit_proxy": "passed; HTTP 503 received after TLS handshake",
+      "proxy_http_status": 503,
+      "proxy_error": "upstream connect error or disconnect/reset before headers. reset reason: remote connection failure",
+      "tickets_received": 0,
+      "duration_seconds": 98.4
+    },
+    "local_apple_silicon_script": {
+      "path": "scripts/run-live-restore-probes-macos.sh",
+      "sha256": "9e843f41b041a26ce5624effbe746c77256524a47f9176ca64b1b4ff4a77c222",
+      "toolchain": "nightly-2026-11-03",
+      "patches_applied": "conditional range, then extra TSS CA",
+      "syntax_check": "passed",
+      "darwin_arm64_runtime": "not run in Cloud"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/m0-tss-extra-ca-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/m0-tss-extra-ca-2026-12-11-01.md",
+    "qualification_boundary": "This establishes the optional trust configuration and successful TLS authentication to the explicitly trusted proxy only. Cloud upstream reachability to Apple, TSS ticket signing, restore, IPSW digest, license status, and actual macOS execution remain unresolved."
   }
 }
