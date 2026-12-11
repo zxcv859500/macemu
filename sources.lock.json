@@ -3894,5 +3894,71 @@
       "restore_minimum_bytes": 21965008714,
       "shortfall_bytes": 8964689738
     }
+  },
+  "mv001_rust_qcow2_nbd_adapter": {
+    "run_id": "mv001-rust-qcow2-nbd-adapter-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-044",
+    "evidence": "reproduced",
+    "scope": "fixed-newstyle Unix NBD disk adapter for the pinned Rust reims-restore source",
+    "source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch": "patches/reims-restore-qcow2-nbd.patch",
+      "patch_sha256": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b"
+    },
+    "implementation_sha256": {
+      "crates/reims-restore/src/qcow2.rs": "8b2341502a6f183065e293c28fb81fb3c46667b7643e7945c68e49d167858be1",
+      "crates/reims-restore/src/lib.rs": "f7a1f358ac38f72a83825047e7eef7ce03a6b6ec04558acfa30f33d8800a647f"
+    },
+    "configuration": {
+      "transport": "fixed-newstyle NBD over Unix domain socket",
+      "cluster_size_range_bytes": [
+        512,
+        2097152
+      ],
+      "export_size": "must be aligned to configured cluster size",
+      "maximum_cached_clusters": 8192,
+      "maximum_cached_data_bytes": 67108864,
+      "replacement": "trim then write full dirty cluster, followed by NBD FLUSH"
+    },
+    "builder": {
+      "image": "rust:1.99.1-bookworm@sha256:4715c3ad743951a3cea90e8b432f2a17e0ef5f3f3c3abf75108879e783b396f0",
+      "platform": "linux/amd64",
+      "rust_version": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+    },
+    "runtime_container": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "user": "1000:1000",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+    },
+    "commands": {
+      "patch_check": "patch --dry-run -p1 -d <pinned reims-vgpu source> < patches/reims-restore-qcow2-nbd.patch",
+      "format_check": "cargo fmt --manifest-path crates/reims-restore/Cargo.toml --all -- --check",
+      "library_check": "cargo check --locked --manifest-path crates/reims-restore/Cargo.toml --lib",
+      "library_tests": "cargo test --locked --manifest-path crates/reims-restore/Cargo.toml --lib",
+      "qemu_integration": "MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_NBD=/qemu/qemu-nbd <test-harness> --exact qcow2::tests::qemu_compressed_nbd_export_round_trips_when_configured --nocapture"
+    },
+    "result": {
+      "patch_check": "passed",
+      "format_check": "passed",
+      "library_check": "passed; temporary dead_code warnings remain until restore/EACS integration",
+      "library_tests": "143 passed, 0 failed, 2 live Apple-service tests ignored; optional QEMU test skipped in the builder container",
+      "qemu_integration": "passed with the pinned QEMU tools in the networkless runtime container; 16 MiB repeated data read back, a partial update in the final aligned cluster preserved surrounding bytes, qemu-img check reported compressed clusters and zero errors, image remained below 1 MiB"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-rust-qcow2-nbd-adapter-2026-12-11-01.md"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-rust-qcow2-nbd-adapter-2026-12-11-01.md",
+    "qualification_boundary": "The adapter is not yet wired into pipeline.rs, restore output, or EACS. QEMU payloads were synthetic; real Apple restore data, final storage peak, EACS recovery, guest pflash writes, and guest boot remain unverified. No storage shortfall reduction is claimed."
   }
 }

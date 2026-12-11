@@ -1,0 +1,912 @@
+diff --git a/crates/reims-restore/src/lib.rs b/crates/reims-restore/src/lib.rs
+--- a/crates/reims-restore/src/lib.rs
++++ b/crates/reims-restore/src/lib.rs
+@@ -24,6 +24,8 @@
+ pub mod plan;
+ pub mod policy;
+ pub mod policy_nonce;
++#[cfg(unix)]
++pub(crate) mod qcow2;
+ pub mod source;
+ pub mod sys;
+ pub mod tss;
+diff --git a/crates/reims-restore/src/qcow2.rs b/crates/reims-restore/src/qcow2.rs
+--- /dev/null
++++ b/crates/reims-restore/src/qcow2.rs
+@@ -0,0 +1,896 @@
++//! A fixed-newstyle NBD disk client for QEMU's compressed QCOW2 block filter.
++//!
++//! The filter requires requests aligned to the underlying QCOW2 cluster size. Partial writes
++//! are therefore coalesced and committed as a complete cluster after trimming the old cluster.
++
++use std::collections::{HashMap, VecDeque};
++use std::io::{self, Read, Seek, SeekFrom, Write};
++use std::os::unix::fs::FileExt;
++use std::os::unix::net::UnixStream;
++use std::path::Path;
++use std::sync::Mutex;
++use std::time::Duration;
++
++const HANDSHAKE_FIXED_NEWSTYLE: u16 = 1 << 0;
++const HANDSHAKE_NO_ZEROES: u16 = 1 << 1;
++const CLIENT_FIXED_NEWSTYLE: u32 = 1 << 0;
++const CLIENT_NO_ZEROES: u32 = 1 << 1;
++const SERVER_FLUSH: u16 = 1 << 2;
++const SERVER_TRIM: u16 = 1 << 5;
++const OPTION_EXPORT_NAME: u32 = 1;
++const COMMAND_READ: u16 = 0;
++const COMMAND_WRITE: u16 = 1;
++const COMMAND_DISCONNECT: u16 = 2;
++const COMMAND_FLUSH: u16 = 3;
++const COMMAND_TRIM: u16 = 4;
++const REQUEST_MAGIC: u32 = 0x2560_9513;
++const REPLY_MAGIC: u32 = 0x6744_6698;
++const MAX_CLUSTER_SIZE: u32 = 2 << 20;
++const MAX_CACHE_BYTES: u64 = 64 << 20;
++const MAX_CACHED_CLUSTERS: usize = 8192;
++
++/// A seekable, random-access disk backed by a QEMU NBD export.
++pub(crate) struct Disk {
++    state: Mutex<State>,
++    size: u64,
++}
++
++struct State {
++    stream: UnixStream,
++    size: u64,
++    cluster_size: u64,
++    cache_limit: usize,
++    next_handle: u64,
++    cursor: u64,
++    cache: HashMap<u64, Cluster>,
++    lru: VecDeque<u64>,
++    closed: bool,
++}
++
++struct Cluster {
++    data: Vec<u8>,
++    dirty: bool,
++}
++
++impl Disk {
++    /// Connect to a QEMU NBD Unix socket. `cluster_size` must match the QCOW2 image and the
++    /// export size must be a multiple of it. `cached_clusters` is bounded by a 64 MiB data cap
++    /// and 8192 entries.
++    pub(crate) fn connect(
++        socket: &Path,
++        size: u64,
++        cluster_size: u32,
++        cached_clusters: usize,
++    ) -> io::Result<Self> {
++        if size == 0
++            || size > i64::MAX as u64
++            || cluster_size < 512
++            || cluster_size > MAX_CLUSTER_SIZE
++            || !cluster_size.is_power_of_two()
++            || size % u64::from(cluster_size) != 0
++            || cached_clusters == 0
++            || cached_clusters > MAX_CACHED_CLUSTERS
++            || cached_clusters as u64 > MAX_CACHE_BYTES / u64::from(cluster_size)
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "invalid NBD disk configuration",
++            ));
++        }
++
++        let stream = UnixStream::connect(socket)?;
++        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
++        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
++        let mut state = State {
++            stream,
++            size,
++            cluster_size: u64::from(cluster_size),
++            cache_limit: cached_clusters,
++            next_handle: 0,
++            cursor: 0,
++            cache: HashMap::with_capacity(cached_clusters),
++            lru: VecDeque::with_capacity(cached_clusters),
++            closed: false,
++        };
++        state.negotiate()?;
++        Ok(Self {
++            state: Mutex::new(state),
++            size,
++        })
++    }
++
++    pub(crate) fn size(&self) -> u64 {
++        self.size
++    }
++
++    /// Write dirty clusters and request a durable NBD flush.
++    pub(crate) fn sync(&self) -> io::Result<()> {
++        self.state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?
++            .sync()
++    }
++
++    /// Flush and disconnect. Dropping an unclosed disk still closes the socket, but callers
++    /// that need durability should call this method or `sync` first.
++    pub(crate) fn close(&self) -> io::Result<()> {
++        let mut state = self
++            .state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?;
++        if state.closed {
++            return Ok(());
++        }
++        let sync = state.sync();
++        let disconnect = state.disconnect();
++        state.closed = true;
++        sync.and(disconnect)
++    }
++}
++
++impl State {
++    fn negotiate(&mut self) -> io::Result<()> {
++        let mut greeting = [0u8; 18];
++        self.stream.read_exact(&mut greeting)?;
++        if &greeting[..8] != b"NBDMAGIC" || &greeting[8..16] != b"IHAVEOPT" {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "unsupported NBD greeting",
++            ));
++        }
++        let server_flags = u16::from_be_bytes(greeting[16..18].try_into().unwrap());
++        if server_flags & HANDSHAKE_FIXED_NEWSTYLE == 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "NBD fixed-newstyle is required",
++            ));
++        }
++        let mut client_flags = CLIENT_FIXED_NEWSTYLE;
++        if server_flags & HANDSHAKE_NO_ZEROES != 0 {
++            client_flags |= CLIENT_NO_ZEROES;
++        }
++        self.stream.write_all(&client_flags.to_be_bytes())?;
++        let mut option = [0u8; 16];
++        option[..8].copy_from_slice(b"IHAVEOPT");
++        option[8..12].copy_from_slice(&OPTION_EXPORT_NAME.to_be_bytes());
++        self.stream.write_all(&option)?;
++
++        let mut info = [0u8; 10];
++        self.stream.read_exact(&mut info)?;
++        let size = u64::from_be_bytes(info[..8].try_into().unwrap());
++        if size != self.size {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                format!("NBD export has {size} bytes; expected {}", self.size),
++            ));
++        }
++        let transmission_flags = u16::from_be_bytes(info[8..10].try_into().unwrap());
++        if transmission_flags & SERVER_FLUSH == 0 || transmission_flags & SERVER_TRIM == 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "NBD export must support FLUSH and TRIM",
++            ));
++        }
++        if client_flags & CLIENT_NO_ZEROES == 0 {
++            let mut padding = [0u8; 124];
++            self.stream.read_exact(&mut padding)?;
++        }
++        Ok(())
++    }
++
++    fn request(
++        &mut self,
++        command: u16,
++        offset: u64,
++        length: u32,
++        payload: &[u8],
++    ) -> io::Result<Vec<u8>> {
++        if command == COMMAND_WRITE && payload.len() != length as usize {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "NBD write payload length mismatch",
++            ));
++        }
++        if self.next_handle == u64::MAX && command != COMMAND_DISCONNECT {
++            return Err(io::Error::other("NBD request handle exhausted"));
++        }
++        let handle = self.next_handle;
++        self.next_handle = self.next_handle.wrapping_add(1);
++        let mut request = [0u8; 28];
++        request[..4].copy_from_slice(&REQUEST_MAGIC.to_be_bytes());
++        request[6..8].copy_from_slice(&command.to_be_bytes());
++        request[8..16].copy_from_slice(&handle.to_be_bytes());
++        request[16..24].copy_from_slice(&offset.to_be_bytes());
++        request[24..28].copy_from_slice(&length.to_be_bytes());
++        self.stream.write_all(&request)?;
++        if command == COMMAND_WRITE {
++            self.stream.write_all(payload)?;
++        }
++        if command == COMMAND_DISCONNECT {
++            return Ok(Vec::new());
++        }
++        let mut reply = [0u8; 16];
++        self.stream.read_exact(&mut reply)?;
++        if u32::from_be_bytes(reply[..4].try_into().unwrap()) != REPLY_MAGIC
++            || u64::from_be_bytes(reply[8..16].try_into().unwrap()) != handle
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "malformed NBD reply",
++            ));
++        }
++        let errno = u32::from_be_bytes(reply[4..8].try_into().unwrap());
++        if errno != 0 {
++            return Err(io::Error::from_raw_os_error(errno as i32));
++        }
++        if command != COMMAND_READ {
++            return Ok(Vec::new());
++        }
++        let mut data = vec![0; length as usize];
++        self.stream.read_exact(&mut data)?;
++        Ok(data)
++    }
++
++    fn read_at(&mut self, offset: u64, out: &mut [u8]) -> io::Result<usize> {
++        self.ensure_open()?;
++        if out.is_empty() {
++            return Ok(0);
++        }
++        if offset >= self.size {
++            return Ok(0);
++        }
++        let length = (out.len() as u64).min(self.size - offset);
++        let mut done = 0u64;
++        while done < length {
++            let position = offset + done;
++            let index = position / self.cluster_size;
++            let within = position % self.cluster_size;
++            let count = (length - done).min(self.cluster_size - within);
++            self.get_cluster(index, false)?;
++            let cluster = self.cache.get(&index).unwrap();
++            out[done as usize..(done + count) as usize]
++                .copy_from_slice(&cluster.data[within as usize..(within + count) as usize]);
++            done += count;
++        }
++        Ok(length as usize)
++    }
++
++    fn write_at(&mut self, offset: u64, input: &[u8]) -> io::Result<usize> {
++        self.ensure_open()?;
++        if input.is_empty() {
++            return Ok(0);
++        }
++        if offset > self.size || input.len() as u64 > self.size - offset {
++            return Err(io::Error::new(
++                io::ErrorKind::UnexpectedEof,
++                "write exceeds NBD export size",
++            ));
++        }
++        let mut done = 0u64;
++        while done < input.len() as u64 {
++            let position = offset + done;
++            let index = position / self.cluster_size;
++            let within = position % self.cluster_size;
++            let count = (input.len() as u64 - done).min(self.cluster_size - within);
++            let full = within == 0 && count == self.cluster_size;
++            self.get_cluster(index, full)?;
++            let cluster = self.cache.get_mut(&index).unwrap();
++            cluster.data[within as usize..(within + count) as usize]
++                .copy_from_slice(&input[done as usize..(done + count) as usize]);
++            cluster.dirty = true;
++            done += count;
++        }
++        Ok(done as usize)
++    }
++
++    fn get_cluster(&mut self, index: u64, full_overwrite: bool) -> io::Result<()> {
++        if self.cache.contains_key(&index) {
++            self.touch(index);
++            return Ok(());
++        }
++        if self.cache.len() >= self.cache_limit {
++            self.evict_one()?;
++        }
++        let mut data = vec![0u8; self.cluster_size as usize];
++        if !full_overwrite {
++            let bytes = self.request(
++                COMMAND_READ,
++                index * self.cluster_size,
++                self.cluster_size as u32,
++                &[],
++            )?;
++            data.copy_from_slice(&bytes);
++        }
++        self.cache.insert(index, Cluster { data, dirty: false });
++        self.touch(index);
++        Ok(())
++    }
++
++    fn touch(&mut self, index: u64) {
++        self.lru.retain(|entry| *entry != index);
++        self.lru.push_front(index);
++    }
++
++    fn evict_one(&mut self) -> io::Result<()> {
++        let Some(index) = self.lru.back().copied() else {
++            return Ok(());
++        };
++        self.flush_cluster(index)?;
++        self.lru.pop_back();
++        self.cache.remove(&index);
++        Ok(())
++    }
++
++    fn flush_cluster(&mut self, index: u64) -> io::Result<()> {
++        let Some(cluster) = self.cache.get(&index) else {
++            return Ok(());
++        };
++        if !cluster.dirty {
++            return Ok(());
++        }
++        let data = cluster.data.clone();
++        let offset = index * self.cluster_size;
++        self.request(COMMAND_TRIM, offset, self.cluster_size as u32, &[])?;
++        self.request(COMMAND_WRITE, offset, self.cluster_size as u32, &data)?;
++        self.cache.get_mut(&index).unwrap().dirty = false;
++        Ok(())
++    }
++
++    fn sync(&mut self) -> io::Result<()> {
++        self.ensure_open()?;
++        let indexes: Vec<_> = self.lru.iter().rev().copied().collect();
++        for index in indexes {
++            self.flush_cluster(index)?;
++        }
++        self.request(COMMAND_FLUSH, 0, 0, &[])?;
++        Ok(())
++    }
++
++    fn disconnect(&mut self) -> io::Result<()> {
++        if self.closed {
++            return Ok(());
++        }
++        self.request(COMMAND_DISCONNECT, 0, 0, &[])?;
++        self.closed = true;
++        Ok(())
++    }
++
++    fn ensure_open(&self) -> io::Result<()> {
++        if self.closed {
++            Err(io::Error::new(
++                io::ErrorKind::BrokenPipe,
++                "NBD disk is closed",
++            ))
++        } else {
++            Ok(())
++        }
++    }
++}
++
++impl Read for Disk {
++    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
++        let mut state = self
++            .state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?;
++        let offset = state.cursor;
++        let count = state.read_at(offset, out)?;
++        state.cursor += count as u64;
++        Ok(count)
++    }
++}
++
++impl Write for Disk {
++    fn write(&mut self, input: &[u8]) -> io::Result<usize> {
++        let mut state = self
++            .state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?;
++        let offset = state.cursor;
++        let count = state.write_at(offset, input)?;
++        state.cursor += count as u64;
++        Ok(count)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        self.sync()
++    }
++}
++
++impl Seek for Disk {
++    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
++        let mut state = self
++            .state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?;
++        let next = match from {
++            SeekFrom::Start(offset) => i128::from(offset),
++            SeekFrom::Current(offset) => i128::from(state.cursor) + i128::from(offset),
++            SeekFrom::End(offset) => i128::from(self.size) + i128::from(offset),
++        };
++        if next < 0 || next > i128::from(self.size) {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "seek outside NBD export",
++            ));
++        }
++        state.cursor = next as u64;
++        Ok(state.cursor)
++    }
++}
++
++impl FileExt for Disk {
++    fn read_at(&self, out: &mut [u8], offset: u64) -> io::Result<usize> {
++        self.state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?
++            .read_at(offset, out)
++    }
++
++    fn write_at(&self, input: &[u8], offset: u64) -> io::Result<usize> {
++        self.state
++            .lock()
++            .map_err(|_| io::Error::other("NBD disk lock poisoned"))?
++            .write_at(offset, input)
++    }
++}
++
++impl reims_apfs::dev::Source for Disk {
++    fn read_at(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
++        let count = FileExt::read_at(self, out, offset)?;
++        if count != out.len() {
++            return Err(io::Error::new(
++                io::ErrorKind::UnexpectedEof,
++                "read past NBD export",
++            ));
++        }
++        Ok(())
++    }
++
++    fn len(&self) -> u64 {
++        self.size
++    }
++}
++
++impl Drop for Disk {
++    fn drop(&mut self) {
++        if let Ok(state) = self.state.get_mut() {
++            if !state.closed {
++                let _ = state.sync();
++                let _ = state.disconnect();
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++    use std::os::unix::net::UnixListener;
++    use std::path::PathBuf;
++    use std::process::{Child, Command, Stdio};
++    use std::sync::atomic::{AtomicU64, Ordering};
++    use std::thread::{self, JoinHandle};
++    use std::time::Instant;
++
++    const CLUSTER: u32 = 64 << 10;
++    static NEXT_SOCKET: AtomicU64 = AtomicU64::new(0);
++
++    #[derive(Default)]
++    struct Stats {
++        reads: usize,
++        writes: usize,
++        trims: usize,
++        flushes: usize,
++    }
++
++    struct FakeServer {
++        path: PathBuf,
++        directory: PathBuf,
++        thread: Option<JoinHandle<io::Result<Stats>>>,
++    }
++
++    impl FakeServer {
++        fn start(size: u64, cluster_size: u32) -> Self {
++            let directory = std::env::temp_dir().join(format!(
++                "reims-qcow2-nbd-{}-{}",
++                std::process::id(),
++                NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
++            ));
++            fs::create_dir(&directory).unwrap();
++            let path = directory.join("nbd.sock");
++            let listener = UnixListener::bind(&path).unwrap();
++            let thread = thread::spawn(move || serve(listener, size, cluster_size));
++            Self {
++                path,
++                directory,
++                thread: Some(thread),
++            }
++        }
++
++        fn finish(mut self) -> Stats {
++            let stats = self.thread.take().unwrap().join().unwrap().unwrap();
++            let _ = fs::remove_dir_all(&self.directory);
++            stats
++        }
++    }
++
++    impl Drop for FakeServer {
++        fn drop(&mut self) {
++            if let Some(thread) = self.thread.take() {
++                // Wake accept/read if a test exits before it closes the normal client.
++                let _ = UnixStream::connect(&self.path);
++                let _ = thread.join();
++            }
++            let _ = fs::remove_dir_all(&self.directory);
++        }
++    }
++
++    fn serve(listener: UnixListener, size: u64, cluster_size: u32) -> io::Result<Stats> {
++        let (mut stream, _) = listener.accept()?;
++        let mut greeting = [0u8; 18];
++        greeting[..8].copy_from_slice(b"NBDMAGIC");
++        greeting[8..16].copy_from_slice(b"IHAVEOPT");
++        greeting[16..18]
++            .copy_from_slice(&(HANDSHAKE_FIXED_NEWSTYLE | HANDSHAKE_NO_ZEROES).to_be_bytes());
++        stream.write_all(&greeting)?;
++        let mut client_flags = [0u8; 4];
++        stream.read_exact(&mut client_flags)?;
++        let mut option = [0u8; 16];
++        stream.read_exact(&mut option)?;
++        if &option[..8] != b"IHAVEOPT"
++            || u32::from_be_bytes(option[8..12].try_into().unwrap()) != OPTION_EXPORT_NAME
++            || u32::from_be_bytes(option[12..16].try_into().unwrap()) != 0
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "unexpected NBD option",
++            ));
++        }
++        let mut info = [0u8; 10];
++        info[..8].copy_from_slice(&size.to_be_bytes());
++        info[8..10].copy_from_slice(&(SERVER_FLUSH | SERVER_TRIM).to_be_bytes());
++        stream.write_all(&info)?;
++
++        let mut data = vec![0u8; size as usize];
++        let cluster_count = (size / u64::from(cluster_size)) as usize;
++        let mut allocated = vec![false; cluster_count];
++        let mut trimmed = vec![false; cluster_count];
++        let mut stats = Stats::default();
++        loop {
++            let mut request = [0u8; 28];
++            if let Err(error) = stream.read_exact(&mut request) {
++                if error.kind() == io::ErrorKind::UnexpectedEof {
++                    return Ok(stats);
++                }
++                return Err(error);
++            }
++            if u32::from_be_bytes(request[..4].try_into().unwrap()) != REQUEST_MAGIC {
++                return Err(io::Error::new(
++                    io::ErrorKind::InvalidData,
++                    "invalid NBD request magic",
++                ));
++            }
++            let command = u16::from_be_bytes(request[6..8].try_into().unwrap());
++            let handle = u64::from_be_bytes(request[8..16].try_into().unwrap());
++            let offset = u64::from_be_bytes(request[16..24].try_into().unwrap());
++            let length = u32::from_be_bytes(request[24..28].try_into().unwrap());
++            if command == COMMAND_DISCONNECT {
++                return Ok(stats);
++            }
++            let mut payload = if command == COMMAND_WRITE {
++                vec![0; length as usize]
++            } else {
++                Vec::new()
++            };
++            if command == COMMAND_WRITE {
++                stream.read_exact(&mut payload)?;
++            }
++            let end = offset.checked_add(u64::from(length));
++            let mut errno = 0u32;
++            let mut read_data = Vec::new();
++            if end.is_none_or(|end| end > size) {
++                errno = libc::EINVAL as u32;
++            } else {
++                let end = end.unwrap();
++                let index = (offset / u64::from(cluster_size)) as usize;
++                match command {
++                    COMMAND_READ => {
++                        read_data.extend_from_slice(&data[offset as usize..end as usize]);
++                        stats.reads += 1;
++                    }
++                    COMMAND_WRITE => {
++                        if offset % u64::from(cluster_size) != 0 || length != cluster_size {
++                            errno = libc::EINVAL as u32;
++                        } else if allocated[index] && !trimmed[index] {
++                            errno = libc::EIO as u32;
++                        } else {
++                            data[offset as usize..end as usize].copy_from_slice(&payload);
++                            allocated[index] = true;
++                            trimmed[index] = false;
++                            stats.writes += 1;
++                        }
++                    }
++                    COMMAND_TRIM => {
++                        if offset % u64::from(cluster_size) != 0 || length != cluster_size {
++                            errno = libc::EINVAL as u32;
++                        } else {
++                            data[offset as usize..end as usize].fill(0);
++                            allocated[index] = false;
++                            trimmed[index] = true;
++                            stats.trims += 1;
++                        }
++                    }
++                    COMMAND_FLUSH => stats.flushes += 1,
++                    _ => errno = libc::EINVAL as u32,
++                }
++            }
++            let mut reply = [0u8; 16];
++            reply[..4].copy_from_slice(&REPLY_MAGIC.to_be_bytes());
++            reply[4..8].copy_from_slice(&errno.to_be_bytes());
++            reply[8..16].copy_from_slice(&handle.to_be_bytes());
++            stream.write_all(&reply)?;
++            if command == COMMAND_READ && errno == 0 {
++                stream.write_all(&read_data)?;
++            }
++        }
++    }
++
++    fn disk(server: &FakeServer, size: u64, cache: usize) -> Disk {
++        Disk::connect(&server.path, size, CLUSTER, cache).unwrap()
++    }
++
++    #[test]
++    fn partial_writes_are_merged_and_compressed_clusters_replaced() {
++        let size = 2 * u64::from(CLUSTER);
++        let server = FakeServer::start(size, CLUSTER);
++        let disk = disk(&server, size, 2);
++        let first = vec![b'A'; 4096];
++        let second = vec![b'B'; 4096];
++        assert_eq!(FileExt::write_at(&disk, &first, 0).unwrap(), first.len());
++        assert_eq!(
++            FileExt::write_at(&disk, &second, 4096).unwrap(),
++            second.len()
++        );
++        disk.sync().unwrap();
++
++        let mut actual = vec![0; 8192];
++        assert_eq!(
++            FileExt::read_at(&disk, &mut actual, 0).unwrap(),
++            actual.len()
++        );
++        assert_eq!(&actual[..4096], &first);
++        assert_eq!(&actual[4096..], &second);
++
++        let replacement = vec![b'C'; 4096];
++        FileExt::write_at(&disk, &replacement, 0).unwrap();
++        disk.sync().unwrap();
++        let mut actual = vec![0; 8192];
++        FileExt::read_at(&disk, &mut actual, 0).unwrap();
++        assert_eq!(&actual[..4096], &replacement);
++        assert_eq!(&actual[4096..], &second);
++        disk.close().unwrap();
++
++        let stats = server.finish();
++        assert_eq!((stats.writes, stats.trims, stats.flushes), (2, 2, 3));
++        assert!(stats.reads >= 1);
++    }
++
++    #[test]
++    fn dirty_lru_eviction_writes_clusters_before_removing_them() {
++        let size = 3 * u64::from(CLUSTER);
++        let server = FakeServer::start(size, CLUSTER);
++        let disk = disk(&server, size, 1);
++        let first = vec![b'1'; CLUSTER as usize];
++        let second = vec![b'2'; CLUSTER as usize];
++        FileExt::write_at(&disk, &first, 0).unwrap();
++        FileExt::write_at(&disk, &second, u64::from(CLUSTER)).unwrap();
++        disk.sync().unwrap();
++        let mut actual = vec![0; CLUSTER as usize];
++        FileExt::read_at(&disk, &mut actual, 0).unwrap();
++        assert_eq!(actual, first);
++        disk.close().unwrap();
++        let stats = server.finish();
++        assert_eq!((stats.writes, stats.trims), (2, 2));
++    }
++
++    #[test]
++    fn reads_are_short_at_export_end_and_writes_cannot_extend_the_export() {
++        let size = u64::from(CLUSTER);
++        let server = FakeServer::start(size, CLUSTER);
++        let disk = disk(&server, size, 1);
++        let mut short = [0; 4];
++        assert_eq!(FileExt::read_at(&disk, &mut short, size - 1).unwrap(), 1);
++        assert_eq!(
++            FileExt::write_at(&disk, &[1], size).unwrap_err().kind(),
++            io::ErrorKind::UnexpectedEof
++        );
++        disk.close().unwrap();
++        server.finish();
++    }
++
++    #[test]
++    fn invalid_cluster_and_cache_configurations_are_rejected_before_connecting() {
++        let missing = std::env::temp_dir().join("no-such-reims-nbd.sock");
++        assert_eq!(
++            Disk::connect(&missing, 4097, 4096, 1).err().unwrap().kind(),
++            io::ErrorKind::InvalidInput
++        );
++        assert_eq!(
++            Disk::connect(&missing, 512, 512, MAX_CACHED_CLUSTERS + 1)
++                .err()
++                .unwrap()
++                .kind(),
++            io::ErrorKind::InvalidInput
++        );
++    }
++
++    #[test]
++    fn qemu_compressed_nbd_export_round_trips_when_configured() {
++        let (Some(qemu_img), Some(qemu_nbd)) = (
++            std::env::var_os("MACEMU_QEMU_IMG"),
++            std::env::var_os("MACEMU_QEMU_NBD"),
++        ) else {
++            eprintln!("skipping QEMU NBD integration; set MACEMU_QEMU_IMG and MACEMU_QEMU_NBD");
++            return;
++        };
++
++        let directory = std::env::temp_dir().join(format!(
++            "reims-qcow2-qemu-{}-{}",
++            std::process::id(),
++            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
++        ));
++        fs::create_dir(&directory).unwrap();
++        let _cleanup = DirectoryCleanup(directory.clone());
++        let image = directory.join("stream.qcow2");
++        let export_size = (64 << 20) + u64::from(4096u32);
++        let create = Command::new(&qemu_img)
++            .args([
++                "create",
++                "-f",
++                "qcow2",
++                "-o",
++                "cluster_size=4096,compression_type=zstd",
++            ])
++            .arg(&image)
++            .arg(export_size.to_string())
++            .output()
++            .unwrap();
++        assert!(
++            create.status.success(),
++            "qemu-img create failed: {}",
++            String::from_utf8_lossy(&create.stderr)
++        );
++
++        let socket = directory.join("nbd.sock");
++        let image_options = format!(
++            "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename={}",
++            image.display()
++        );
++        let mut server = ChildCleanup(
++            Command::new(qemu_nbd)
++                .args([
++                    "--persistent",
++                    "--discard=unmap",
++                    "--socket",
++                    socket.to_str().unwrap(),
++                    "--shared=1",
++                    "--image-opts",
++                    &image_options,
++                ])
++                .stdout(Stdio::null())
++                .stderr(Stdio::piped())
++                .spawn()
++                .unwrap(),
++        );
++
++        let deadline = Instant::now() + Duration::from_secs(5);
++        let disk = loop {
++            match Disk::connect(&socket, export_size, 4096, 4) {
++                Ok(disk) => break disk,
++                Err(error) if Instant::now() < deadline => {
++                    if let Some(status) = server.try_wait().unwrap() {
++                        panic!("qemu-nbd exited before accepting clients ({status}): {error}");
++                    }
++                    thread::sleep(Duration::from_millis(10));
++                }
++                Err(error) => panic!("connect to qemu-nbd: {error}"),
++            }
++        };
++
++        let payload = vec![b'Z'; 16 << 20];
++        assert_eq!(
++            FileExt::write_at(&disk, &payload, 0).unwrap(),
++            payload.len()
++        );
++        disk.sync().unwrap();
++        let mut readback = vec![0; payload.len()];
++        assert_eq!(
++            FileExt::read_at(&disk, &mut readback, 0).unwrap(),
++            readback.len()
++        );
++        assert_eq!(readback, payload);
++
++        let tail_offset = export_size - 2048;
++        let tail = vec![b'T'; 1024];
++        assert_eq!(
++            FileExt::write_at(&disk, &tail, tail_offset).unwrap(),
++            tail.len()
++        );
++        disk.sync().unwrap();
++        let mut tail_readback = vec![1; 4096];
++        assert_eq!(
++            FileExt::read_at(&disk, &mut tail_readback, export_size - 4096).unwrap(),
++            4096
++        );
++        assert_eq!(&tail_readback[..2048], &vec![0; 2048]);
++        assert_eq!(&tail_readback[2048..3072], &tail);
++        assert_eq!(&tail_readback[3072..], &vec![0; 1024]);
++        disk.close().unwrap();
++
++        unsafe {
++            libc::kill(server.id() as i32, libc::SIGINT);
++        }
++        let status = server.wait().unwrap();
++        assert!(status.success(), "qemu-nbd did not stop cleanly: {status}");
++
++        let check = Command::new(&qemu_img)
++            .args(["check", "--output=json"])
++            .arg(&image)
++            .output()
++            .unwrap();
++        assert!(
++            check.status.success(),
++            "qemu-img check failed: {}",
++            String::from_utf8_lossy(&check.stderr)
++        );
++        let report: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
++        assert_eq!(
++            report["check-errors"].as_u64(),
++            Some(0),
++            "qemu-img check: {report}"
++        );
++        assert!(
++            report["compressed-clusters"].as_u64().unwrap_or(0) > 0,
++            "qemu-img check: {report}"
++        );
++        assert!(
++            fs::metadata(image).unwrap().len() < 1 << 20,
++            "16 MiB repeated data was not compressed"
++        );
++    }
++
++    struct DirectoryCleanup(PathBuf);
++
++    impl Drop for DirectoryCleanup {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.0);
++        }
++    }
++
++    struct ChildCleanup(Child);
++
++    impl std::ops::Deref for ChildCleanup {
++        type Target = Child;
++
++        fn deref(&self) -> &Self::Target {
++            &self.0
++        }
++    }
++
++    impl std::ops::DerefMut for ChildCleanup {
++        fn deref_mut(&mut self) -> &mut Self::Target {
++            &mut self.0
++        }
++    }
++
++    impl Drop for ChildCleanup {
++        fn drop(&mut self) {
++            if self.0.try_wait().ok().flatten().is_none() {
++                let _ = self.0.kill();
++                let _ = self.0.wait();
++            }
++        }
++    }
++}
