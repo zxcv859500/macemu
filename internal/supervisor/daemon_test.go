@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -85,6 +86,11 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 	if err != nil || status.OperationStatus != "succeeded" || status.QEMUStatus == nil || !status.ProcessRunning {
 		t.Fatalf("status after caller cancellation response=%+v error=%v", status, err)
 	}
+	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+	active, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || active.State != StateBooting || active.Finalization != "in_progress" {
+		t.Fatalf("active lifecycle journal=%+v error=%v, want BOOTING/in_progress", active, err)
+	}
 	stopped, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
 	})
@@ -105,6 +111,12 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 	}
 	if _, err := os.Lstat(config.ControlSocketPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("control socket still exists after daemon exit: %v", err)
+	}
+	completed, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeCancelled ||
+		completed.Finalization != "complete" || completed.Result == nil ||
+		!strings.Contains(completed.Result.TerminationReason, "guest_shutdown=true") {
+		t.Fatalf("completed lifecycle journal=%+v error=%v, want cancelled with observed guest-shutdown event", completed, err)
 	}
 }
 
@@ -129,6 +141,59 @@ func TestLaunchReportsEarlyDaemonFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatalf("launcher did not retain daemon log: %v", err)
+	}
+	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+	completed, journalErr := ReadJournal(journalRoot, config.RunID)
+	if journalErr != nil || completed.State != StateFinished || completed.Outcome != OutcomeInfrastructureError ||
+		completed.Finalization != "complete" || completed.Result == nil ||
+		!strings.Contains(completed.Result.TerminationReason, "start QEMU") {
+		t.Fatalf("failed-start lifecycle journal=%+v error=%v, want finalized infrastructure failure", completed, journalErr)
+	}
+}
+
+func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		want       RunOutcome
+		wantReason string
+		timeout    bool
+	}{
+		{name: "cancelled", want: OutcomeCancelled, wantReason: "context canceled"},
+		{name: "deadline", want: OutcomeTimedOut, wantReason: "context deadline exceeded", timeout: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config, configPath := launchTestDaemonConfig(t, "graceful")
+			noQEMUControl := filepath.Join(filepath.Dir(configPath), "qemu-no-control")
+			if err := os.WriteFile(noQEMUControl, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			config.QEMU.Program = noQEMUControl
+			config.QEMU.ConnectTimeout = 5 * time.Second
+			if err := WriteDaemonConfig(configPath, config); err != nil {
+				t.Fatal(err)
+			}
+
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if test.timeout {
+				ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+			} else {
+				ctx, cancel = context.WithCancel(context.Background())
+				time.AfterFunc(100*time.Millisecond, cancel)
+			}
+			defer cancel()
+			if err := RunDaemon(ctx, configPath); err == nil || !strings.Contains(err.Error(), test.wantReason) {
+				t.Fatalf("RunDaemon error=%v, want %q", err, test.wantReason)
+			}
+
+			journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+			completed, err := ReadJournal(journalRoot, config.RunID)
+			if err != nil || completed.State != StateFinished || completed.Outcome != test.want ||
+				completed.Finalization != "complete" || completed.Result == nil ||
+				!strings.Contains(completed.Result.TerminationReason, test.wantReason) {
+				t.Fatalf("startup lifecycle journal=%+v error=%v, want complete %s outcome", completed, err, test.want)
+			}
+		})
 	}
 }
 
@@ -179,6 +244,18 @@ func waitProcessGone(pid int, timeout time.Duration) error {
 	for time.Now().Before(deadline) {
 		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
 			return nil
+		}
+		if runtime.GOOS == "linux" {
+			if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); errors.Is(err, os.ErrNotExist) {
+				return nil
+			} else if err == nil {
+				if closeParen := strings.LastIndexByte(string(data), ')'); closeParen >= 0 {
+					fields := strings.Fields(string(data)[closeParen+1:])
+					if len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X") {
+						return nil
+					}
+				}
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

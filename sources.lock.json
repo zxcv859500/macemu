@@ -2159,5 +2159,114 @@
     "darwin_runtime_qualified": false,
     "private_log": "../macemu-private/evidence/mv006-pinned-qemu-supervisor-2026-12-11-03.log",
     "evidence_note": "../macemu-private/evidence/mv006-pinned-qemu-supervisor-2026-12-11-01.md"
+  },
+  "mv006_supervisor_lifecycle_journal_integration": {
+    "run_id": "mv-006-supervisor-journal-integration-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "RunDaemon journals validated startup, QMP-ready BOOTING, bounded shutdown, and final cancellation or infrastructure failure; pinned QEMU remained paused and no guest instructions ran",
+    "source_sha256": {
+      "internal/supervisor/daemon.go": "ffba8889ec5531b501144907010637e7449b63cc85a0bcc87b53601c20693bb3",
+      "internal/supervisor/daemon_test.go": "b84ca86a63426d3ec6bc49cae17a5feac6b53078b047754d264216be34ba2eb2",
+      "internal/supervisor/pinned_qemu_test.go": "ef78805f93a89526a782e6c6788ae8766925287344f0bc4d70983224af94d474"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "runtime_container": {
+      "base_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "probe_image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "python_version": "3.12.16",
+      "rootless": true,
+      "root_filesystem": "read-only, except private 1 GiB /tmp tmpfs",
+      "network": "none",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": [],
+      "packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libgnutls30": "3.7.9-2+deb12u7",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1",
+        "libzstd1": "1.5.4+dfsg2-5+deb12u1"
+      }
+    },
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "linux_supervisor_sha256": "145b0b9a74ee355e959ae1a6dd898b6a3199a69077c7810125e6e4993bb2c886",
+      "linux_test_binary_sha256": "734f4c9952d61a10f6eb5b3f486671e62c326a249a3eede3340ccab521bf5786",
+      "darwin_arm64_supervisor_sha256": "fd334c4c3535b307dcdee925e27e24b299ea43eef15ee2ce913f30c7384d5dc4",
+      "darwin_arm64_test_binary_sha256": "1d316ded7f433c9e66bd958aadc8af91c70d58589c575b9d420d33025aa0d509"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_supervisor_build": "CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-journal ./cmd/macemu-supervisor",
+      "static_supervisor_test_binary": "CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-journal.test ./internal/supervisor",
+      "darwin_arm64_supervisor_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-journal-darwin ./cmd/macemu-supervisor",
+      "darwin_arm64_test_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-journal-darwin.test ./internal/supervisor",
+      "pinned_qemu_test": "/private/build/macemu-supervisor-journal.test -test.run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -test.v",
+      "startup_cancel_and_timeout_tests": "go test -race ./internal/supervisor -run ^TestRunDaemonPreservesStartupCancellationAndTimeout$ -count=1 -v"
+    },
+    "qemu_arguments": [
+      "-L <pinned QEMU share/qemu data directory>",
+      "-machine vmapple,uuid=1,graphics=off",
+      "-accel tcg -m 1G -smp 1 -nic none",
+      "-bios <pinned Ambrosia firmware>",
+      "two blank 1 MiB pflash drives",
+      "-display none -monitor none -S",
+      "QMP Unix socket and serial chardev inside private run directory"
+    ],
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_builds": "passed",
+      "active_journal_state": "BOOTING, in_progress",
+      "terminal_journal_state": "FINISHED, CANCELLED, complete",
+      "startup_failure_journal_outcome": "INFRASTRUCTURE_ERROR, complete",
+      "qmp_status": "prelaunch, running=false",
+      "serial_chardev_connected": true,
+      "serial_bytes": 0,
+      "stop_method": "qmp-quit",
+      "forced": true,
+      "process_exited": true,
+      "guest_shutdown": false,
+      "no_guest_instructions": true,
+      "macos_booted": false,
+      "startup_cancellation_outcome": "CANCELLED, complete",
+      "startup_deadline_outcome": "TIMED_OUT, complete"
+    },
+    "direct_control_stop_finalizes_journal": false,
+    "cloud_executor_interruption_qualified": false,
+    "darwin_runtime_qualified": false,
+    "private_logs": [
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-02.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-06.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-08.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-10.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-12.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-13.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-14.log"
+    ],
+    "diagnostic_failure_logs": [
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-03.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-05.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-07.log",
+      "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-11.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-01.md"
   }
 }

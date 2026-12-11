@@ -74,10 +74,12 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	createSupervisorBlankPflash(t, rootPath)
 	serialPath := filepath.Join(runDir, "serial.log")
 	args := []string{
+		"-L", dataDir,
 		"-machine", "vmapple,uuid=1,graphics=off",
 		"-accel", "tcg",
 		"-m", "1G",
 		"-smp", "1",
+		"-nic", "none",
 		"-bios", firmware,
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", auxPath),
 		"-drive", fmt.Sprintf("file=%s,if=pflash,format=raw", rootPath),
@@ -85,7 +87,6 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		"-monitor", "none",
 		"-S",
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
-		"-L", dataDir,
 	}
 	config := DaemonConfig{
 		Version:           daemonConfigVersion,
@@ -120,6 +121,11 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		cancel()
 		t.Fatalf("Launch pinned QEMU: %v; supervisor=%s; qemu stdout=%s; qemu stderr=%s",
 			err, readFile(filepath.Join(runDir, "supervisor.log")), readFile(config.QEMU.Stdout), readFile(config.QEMU.Stderr))
+	}
+	journalRoot := filepath.Join(runDir, "journal")
+	active, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || active.State != StateBooting || active.Finalization != "in_progress" {
+		t.Fatalf("active lifecycle journal=%+v error=%v, want BOOTING/in_progress", active, err)
 	}
 	daemon, err := os.FindProcess(result.PID)
 	if err != nil {
@@ -199,6 +205,12 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	}
 	if err := waitProcessGone(result.PID, 25*time.Second); err != nil {
 		t.Fatal(err)
+	}
+	completed, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeCancelled ||
+		completed.Finalization != "complete" || completed.Result == nil ||
+		!strings.Contains(completed.Result.TerminationReason, "method=qmp-quit forced=true process_exited=true guest_shutdown=false") {
+		t.Fatalf("completed lifecycle journal=%+v error=%v, want finalized forced-QMP-quit result", completed, err)
 	}
 }
 
