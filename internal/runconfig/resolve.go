@@ -1,0 +1,374 @@
+// Package runconfig resolves validated runtime policy and immutable local
+// inputs into a supervisor-owned QEMU launch configuration.
+package runconfig
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/supervisor"
+)
+
+const (
+	minimumRetainedFreeSpaceBytes = uint64(1) << 30
+	minimumAuxCopyBytes           = uint64(32) << 20
+)
+
+// Backend identifies the pinned executables and firmware for a trusted
+// backend profile. Digests are required so executable paths alone are never
+// treated as backend identity.
+type Backend struct {
+	ID                string `json:"id"`
+	QEMUProgram       string `json:"qemu_program"`
+	QEMUProgramSHA256 string `json:"qemu_program_sha256"`
+	QEMUImg           string `json:"qemu_img"`
+	QEMUImgSHA256     string `json:"qemu_img_sha256"`
+	QEMUDataDir       string `json:"qemu_data_dir"`
+	QEMUDataDirSHA256 string `json:"qemu_data_dir_sha256"`
+	Firmware          string `json:"firmware"`
+	FirmwareSHA256    string `json:"firmware_sha256"`
+}
+
+// Request is the fully resolved set of local inputs needed to translate a
+// runtime document into a private daemon config. RunRoot must already exist
+// as a private directory; the image store must contain the immutable tuple.
+type Request struct {
+	Runtime       runtimeconfig.Runtime
+	RunID         string
+	RunRoot       string
+	ImageStoreDir string
+	SSHHostPort   int
+	Backend       Backend
+}
+
+// Resolution is an execution configuration plus the evidence needed by the
+// caller to record exactly what it resolved. It does not claim guest readiness.
+type Resolution struct {
+	DaemonConfig         supervisor.DaemonConfig
+	RuntimeSHA256        string
+	BackendProfileSHA256 string
+	ImageManifestSHA256  string
+	ImageRootSHA256      string
+	ImageAuxSHA256       string
+	RootVirtualBytes     int64
+	ReadinessProfile     string
+	ReadinessVersion     int
+	BootTimeout          time.Duration
+	ReadinessTimeout     time.Duration
+	IdleTimeout          time.Duration
+}
+
+// Resolve validates file identity and hashes before creating any daemon
+// configuration. It admits only qualified image tuples compatible with the
+// selected backend and the explicitly supported VMapple disk path.
+func Resolve(ctx context.Context, request Request) (Resolution, error) {
+	if ctx == nil {
+		return Resolution{}, errors.New("run config: nil context")
+	}
+	if err := request.Runtime.Validate(); err != nil {
+		return Resolution{}, err
+	}
+	if !validRunID(request.RunID) {
+		return Resolution{}, errors.New("run config: invalid run ID")
+	}
+	if request.Runtime.RetryCount != 0 {
+		return Resolution{}, errors.New("run config: retry_count is unsupported until retries create a separate run")
+	}
+	if request.Backend.ID == "" || request.Runtime.BackendID != request.Backend.ID {
+		return Resolution{}, fmt.Errorf("run config: runtime backend %q does not match resolved backend %q", request.Runtime.BackendID, request.Backend.ID)
+	}
+	if !filepath.IsAbs(request.RunRoot) || !filepath.IsAbs(request.ImageStoreDir) {
+		return Resolution{}, errors.New("run config: run root and image store must be absolute paths")
+	}
+	if err := requirePrivateDirectory(request.RunRoot); err != nil {
+		return Resolution{}, fmt.Errorf("run config: run root: %w", err)
+	}
+	if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
+		return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
+	}
+	if err := verifyBackend(request.Backend); err != nil {
+		return Resolution{}, err
+	}
+
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.Runtime.ImageID)
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: load image tuple: %w", err)
+	}
+	if err := imagemanifest.CheckUsable(manifest, request.Backend.ID); err != nil {
+		return Resolution{}, fmt.Errorf("run config: image is not usable: %w", err)
+	}
+	imageDir := filepath.Join(request.ImageStoreDir, request.Runtime.ImageID)
+	verified, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: verify image tuple: %w", err)
+	}
+	manifestSHA256, err := hashFile(filepath.Join(imageDir, "manifest.json"))
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: hash image manifest: %w", err)
+	}
+	runtimeBytes, err := json.Marshal(request.Runtime)
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: encode runtime policy: %w", err)
+	}
+	backendBytes, err := json.Marshal(request.Backend)
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: encode backend profile: %w", err)
+	}
+
+	runDir := filepath.Join(request.RunRoot, request.RunID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		return Resolution{}, fmt.Errorf("run config: create private run directory: %w", err)
+	}
+	keepRunDir := false
+	defer func() {
+		if !keepRunDir {
+			_ = os.Remove(runDir)
+		}
+	}()
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return Resolution{}, fmt.Errorf("run config: run directory: %w", err)
+	}
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	qemuArgs := []string{
+		"-L", request.Backend.QEMUDataDir,
+		"-machine", "vmapple,uuid=1,graphics=off",
+		"-accel", "tcg",
+		"-bios", request.Backend.Firmware,
+		"-display", "none",
+		"-monitor", "none",
+		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
+	}
+	zero := storage.Bound{Known: true}
+	auxCopyBytes := uint64(verified.AuxBytes)
+	if auxCopyBytes < minimumAuxCopyBytes {
+		auxCopyBytes = minimumAuxCopyBytes
+	}
+	if verified.RootVirtualBytes <= 0 {
+		return Resolution{}, errors.New("run config: image root virtual size must be positive")
+	}
+	budget := storage.Inputs{
+		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
+		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
+		RunWritableGrowthBytes: storage.Bound{Bytes: uint64(verified.RootVirtualBytes), Known: true},
+		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
+		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
+	}
+	config := supervisor.DaemonConfig{
+		Version:           supervisor.DaemonConfigVersion,
+		RunID:             request.RunID,
+		Resources:         request.Runtime.Resources,
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: request.SSHHostPort},
+		VMappleDisks: &supervisor.VMappleDiskConfig{
+			ImageStoreDir: request.ImageStoreDir,
+			ImageID:       request.Runtime.ImageID,
+			BackendID:     request.Backend.ID,
+			QEMUImg:       request.Backend.QEMUImg,
+		},
+		Storage: supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},
+		QEMU: supervisor.Config{
+			Program:             request.Backend.QEMUProgram,
+			Args:                qemuArgs,
+			Dir:                 runDir,
+			QMPPath:             qmpPath,
+			Stdout:              filepath.Join(runDir, "qemu.stdout"),
+			Stderr:              filepath.Join(runDir, "qemu.stderr"),
+			QMPLogPath:          filepath.Join(runDir, "qmp.jsonl"),
+			SerialPath:          filepath.Join(runDir, "serial.log"),
+			ConnectTimeout:      15 * time.Second,
+			CommandTimeout:      5 * time.Second,
+			GracefulStopTimeout: time.Duration(request.Runtime.Timeouts.Shutdown) * time.Second,
+			QMPQuitTimeout:      5 * time.Second,
+			TERMTimeout:         10 * time.Second,
+			KILLTimeout:         3 * time.Second,
+		},
+	}
+	if err := supervisor.ValidateDaemonConfig(config); err != nil {
+		return Resolution{}, fmt.Errorf("run config: generated daemon config is invalid: %w", err)
+	}
+	keepRunDir = true
+	return Resolution{
+		DaemonConfig:         config,
+		RuntimeSHA256:        sha256Hex(runtimeBytes),
+		BackendProfileSHA256: sha256Hex(backendBytes),
+		ImageManifestSHA256:  manifestSHA256,
+		ImageRootSHA256:      verified.RootSHA256,
+		ImageAuxSHA256:       verified.AuxSHA256,
+		RootVirtualBytes:     verified.RootVirtualBytes,
+		ReadinessProfile:     request.Runtime.Readiness.Profile,
+		ReadinessVersion:     request.Runtime.Readiness.Version,
+		BootTimeout:          time.Duration(request.Runtime.Timeouts.Boot) * time.Second,
+		ReadinessTimeout:     time.Duration(request.Runtime.Timeouts.Readiness) * time.Second,
+		IdleTimeout:          time.Duration(request.Runtime.Timeouts.Idle) * time.Second,
+	}, nil
+}
+
+func verifyBackend(backend Backend) error {
+	for _, item := range []struct {
+		path, hash, name string
+		executable       bool
+	}{
+		{backend.QEMUProgram, backend.QEMUProgramSHA256, "QEMU", true},
+		{backend.QEMUImg, backend.QEMUImgSHA256, "qemu-img", true},
+		{backend.Firmware, backend.FirmwareSHA256, "firmware", false},
+	} {
+		if !filepath.IsAbs(item.path) || !validSHA256(item.hash) {
+			return fmt.Errorf("run config: %s path and pinned SHA-256 are required", item.name)
+		}
+		info, err := os.Lstat(item.path)
+		if err != nil {
+			return fmt.Errorf("run config: inspect %s: %w", item.name, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || (item.executable && info.Mode().Perm()&0o111 == 0) {
+			return fmt.Errorf("run config: %s must be a regular non-symlink file with required permissions", item.name)
+		}
+		got, err := hashFile(item.path)
+		if err != nil {
+			return fmt.Errorf("run config: hash %s: %w", item.name, err)
+		}
+		if !strings.EqualFold(got, item.hash) {
+			return fmt.Errorf("run config: %s SHA-256 %s does not match pinned digest", item.name, got)
+		}
+	}
+	if !filepath.IsAbs(backend.QEMUDataDir) {
+		return errors.New("run config: QEMU data directory must be absolute")
+	}
+	info, err := os.Lstat(backend.QEMUDataDir)
+	if err != nil {
+		return fmt.Errorf("run config: inspect QEMU data directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("run config: QEMU data directory must be a non-symlink directory")
+	}
+	if !validSHA256(backend.QEMUDataDirSHA256) {
+		return errors.New("run config: QEMU data directory pinned SHA-256 is required")
+	}
+	got, err := hashDirectory(backend.QEMUDataDir)
+	if err != nil {
+		return fmt.Errorf("run config: hash QEMU data directory: %w", err)
+	}
+	if !strings.EqualFold(got, backend.QEMUDataDirSHA256) {
+		return fmt.Errorf("run config: QEMU data directory SHA-256 %s does not match pinned digest", got)
+	}
+	return nil
+}
+
+type directoryFile struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	Mode   uint32 `json:"mode"`
+	SHA256 string `json:"sha256"`
+}
+
+func hashDirectory(path string) (string, error) {
+	entries := make([]directoryFile, 0)
+	err := filepath.WalkDir(path, func(entryPath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink is not permitted: %s", entryPath)
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("non-regular file is not permitted: %s", entryPath)
+		}
+		relative, err := filepath.Rel(path, entryPath)
+		if err != nil {
+			return err
+		}
+		digest, err := hashFile(entryPath)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, directoryFile{
+			Path: filepath.ToSlash(relative), Size: info.Size(), Mode: uint32(info.Mode().Perm()), SHA256: digest,
+		})
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(encoded), nil
+}
+
+func hashFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	before, err := os.Lstat(path)
+	if err != nil || !os.SameFile(info, before) {
+		return "", errors.New("file changed while opening")
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func sha256Hex(data []byte) string {
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func validSHA256(value string) bool {
+	if len(value) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func validRunID(value string) bool {
+	if value == "" || len(value) > 128 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func requirePrivateDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("directory must be private and not a symlink")
+	}
+	return nil
+}

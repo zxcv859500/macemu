@@ -17,6 +17,9 @@ import (
 )
 
 const daemonConfigVersion = 5
+
+// DaemonConfigVersion is the current private supervisor configuration schema.
+const DaemonConfigVersion = daemonConfigVersion
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 
@@ -253,6 +256,12 @@ func validateDaemonConfig(config DaemonConfig) error {
 		seen[clean] = struct{}{}
 	}
 	return nil
+}
+
+// ValidateDaemonConfig exposes the strict daemon-config checks to the runtime
+// resolver before it writes a private config file.
+func ValidateDaemonConfig(config DaemonConfig) error {
+	return validateDaemonConfig(config)
 }
 
 func validateManagedResourceArgs(args []string) error {

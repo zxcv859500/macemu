@@ -118,7 +118,7 @@ func TestParseMarshalRoundTrip(t *testing.T) {
 func validRuntime() Runtime {
 	return Runtime{
 		SchemaVersion: SchemaVersion,
-		BackendID:     "ambrosia-tcg-candidate",
+		BackendID:     "ambrosia-vmapple-tcg-candidate",
 		ImageID:       "macos-14.6.1-arm64-candidate",
 		Resources:     Resources{VCPUs: 4, GuestMemoryMiB: 8192},
 		Graphics:      "none",
@@ -132,7 +132,7 @@ func validRuntime() Runtime {
 
 const specExample = `{
   "schema_version": 1,
-  "backend_id": "ambrosia-tcg-candidate",
+  "backend_id": "ambrosia-vmapple-tcg-candidate",
   "image_id": "macos-14.6.1-arm64-candidate",
   "resources": {"vcpus": 4, "guest_memory_mib": 8192},
   "graphics": "none",

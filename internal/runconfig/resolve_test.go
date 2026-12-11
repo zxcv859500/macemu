@@ -1,0 +1,304 @@
+package runconfig
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/supervisor"
+)
+
+const testBackendID = "ambrosia-vmapple-tcg-candidate"
+
+func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.Version != supervisor.DaemonConfigVersion || config.RunID != fixture.request.RunID {
+		t.Fatalf("daemon identity version=%d run_id=%q", config.Version, config.RunID)
+	}
+	if config.Resources != fixture.request.Runtime.Resources {
+		t.Fatalf("resources=%+v, want %+v", config.Resources, fixture.request.Runtime.Resources)
+	}
+	if config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != fixture.request.SSHHostPort {
+		t.Fatalf("network=%+v", config.Network)
+	}
+	if config.VMappleDisks == nil || config.VMappleDisks.ImageID != fixture.request.Runtime.ImageID || config.VMappleDisks.BackendID != testBackendID {
+		t.Fatalf("vmapple disks=%+v", config.VMappleDisks)
+	}
+	if config.Storage.Budget.RunRootAuxCopyBytes.Bytes != minimumAuxCopyBytes ||
+		config.Storage.Budget.RunWritableGrowthBytes.Bytes != 4<<20 ||
+		config.Storage.Budget.RetainedFreeSpaceBytes.Bytes != minimumRetainedFreeSpaceBytes {
+		t.Fatalf("storage budget=%+v", config.Storage.Budget)
+	}
+	if resolved.RootVirtualBytes != 4<<20 || resolved.ReadinessProfile != "os-probe" || resolved.ReadinessVersion != 1 {
+		t.Fatalf("resolution metadata=%+v", resolved)
+	}
+	if resolved.BootTimeout != 900*time.Second || resolved.ReadinessTimeout != 600*time.Second || resolved.IdleTimeout != 300*time.Second {
+		t.Fatalf("timeouts boot=%s readiness=%s idle=%s", resolved.BootTimeout, resolved.ReadinessTimeout, resolved.IdleTimeout)
+	}
+	wantManifestSHA := fileDigest(t, filepath.Join(fixture.request.ImageStoreDir, fixture.request.Runtime.ImageID, "manifest.json"))
+	if resolved.RuntimeSHA256 == "" || resolved.BackendProfileSHA256 == "" || resolved.ImageManifestSHA256 != wantManifestSHA ||
+		resolved.ImageRootSHA256 != fixture.rootHash || resolved.ImageAuxSHA256 != fixture.auxHash {
+		t.Fatalf("missing or incorrect resolution digests: %+v", resolved)
+	}
+	for i, arg := range config.QEMU.Args {
+		if arg == "-S" {
+			t.Fatal("resolved boot arguments pause QEMU before guest execution")
+		}
+		if arg == "-machine" && i+1 < len(config.QEMU.Args) && !strings.HasPrefix(config.QEMU.Args[i+1], "vmapple,") {
+			t.Fatalf("machine argument=%q", config.QEMU.Args[i+1])
+		}
+	}
+	if err := supervisor.WriteDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json"), config); err != nil {
+		t.Fatalf("WriteDaemonConfig resolved config: %v", err)
+	}
+	if _, err := supervisor.ReadDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")); err != nil {
+		t.Fatalf("ReadDaemonConfig resolved config: %v", err)
+	}
+}
+
+func TestResolveRejectsUnqualifiedOrMismatchedInputsBeforeRunCreation(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*resolveFixture)
+		want   string
+	}{
+		{
+			name: "unqualified image",
+			mutate: func(f *resolveFixture) {
+				other := newResolveFixture(t, "unverified")
+				f.request.ImageStoreDir = other.request.ImageStoreDir
+			},
+			want: "not qualified",
+		},
+		{
+			name:   "backend ID mismatch",
+			mutate: func(f *resolveFixture) { f.request.Backend.ID = "other-backend" },
+			want:   "does not match resolved backend",
+		},
+		{
+			name: "image backend mismatch",
+			mutate: func(f *resolveFixture) {
+				f.request.Runtime.BackendID = "other-backend"
+				f.request.Backend.ID = "other-backend"
+			},
+			want: "not qualified for backend",
+		},
+		{
+			name:   "bad QEMU digest",
+			mutate: func(f *resolveFixture) { f.request.Backend.QEMUProgramSHA256 = strings.Repeat("0", 64) },
+			want:   "does not match pinned digest",
+		},
+		{
+			name:   "bad QEMU data digest",
+			mutate: func(f *resolveFixture) { f.request.Backend.QEMUDataDirSHA256 = strings.Repeat("0", 64) },
+			want:   "QEMU data directory SHA-256",
+		},
+		{
+			name:   "retry cannot share a run",
+			mutate: func(f *resolveFixture) { f.request.Runtime.RetryCount = 1 },
+			want:   "retry_count is unsupported",
+		},
+		{
+			name:   "unsafe run ID",
+			mutate: func(f *resolveFixture) { f.request.RunID = "../escape" },
+			want:   "invalid run ID",
+		},
+		{
+			name:   "invalid SSH port",
+			mutate: func(f *resolveFixture) { f.request.SSHHostPort = 22 },
+			want:   "SSH host port",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newResolveFixture(t, "qualified")
+			test.mutate(&fixture)
+			_, err := Resolve(context.Background(), fixture.request)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Resolve error=%v, want substring %q", err, test.want)
+			}
+			if _, statErr := os.Lstat(filepath.Join(fixture.request.RunRoot, fixture.request.RunID)); statErr == nil {
+				t.Fatal("Resolve created a run directory for rejected inputs")
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("inspect rejected run directory: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestResolveRejectsBackendSymlinkAndImageDigestMismatch(t *testing.T) {
+	t.Run("backend executable symlink", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		target := fixture.request.Backend.QEMUProgram
+		link := filepath.Join(t.TempDir(), "qemu")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		fixture.request.Backend.QEMUProgram = link
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "non-symlink") {
+			t.Fatalf("Resolve error=%v, want symlink rejection", err)
+		}
+	})
+	t.Run("image content tampered", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		root := filepath.Join(fixture.request.ImageStoreDir, fixture.request.Runtime.ImageID, "root.raw")
+		if err := os.Chmod(root, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root, []byte("tampered"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+			t.Fatalf("Resolve error=%v, want tuple digest failure", err)
+		}
+	})
+	t.Run("QEMU data directory tampered", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		biosPath := filepath.Join(fixture.request.Backend.QEMUDataDir, "bios.bin")
+		if err := os.WriteFile(biosPath, []byte("changed BIOS asset"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "QEMU data directory SHA-256") {
+			t.Fatalf("Resolve error=%v, want data-directory digest failure", err)
+		}
+	})
+}
+
+type resolveFixture struct {
+	request  Request
+	rootHash string
+	auxHash  string
+}
+
+func newResolveFixture(t *testing.T, status string) resolveFixture {
+	t.Helper()
+	base := t.TempDir()
+	imageStore := filepath.Join(base, "images")
+	if err := os.Mkdir(imageStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	imageID := "test-qualified-image"
+	root := []byte(strings.Repeat("r", 4<<20))
+	aux := make([]byte, minimumAuxCopyBytes)
+	rootHash := digest(root)
+	auxHash := digest(aux)
+	sourceHash := "sha256:" + digest([]byte("source"))
+	build := "23G93-fixture"
+	sshEnabled := true
+	credentialRef := "secret://fixture/bootstrap"
+	hostKey := "hostkey://fixture/bootstrap"
+	zero := uint64(0)
+	normalizer := "auxnormalize-v1"
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion,
+		ImageID:       imageID,
+		Status:        status,
+		Source:        imagemanifest.Source{Digest: &sourceHash},
+		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
+		Root:          imagemanifest.Root{Path: "root.raw", Format: "raw", SHA256: &rootHash},
+		Aux: imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
+			SourceSHA256: &auxHash, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer},
+		Machine:      imagemanifest.Machine{ECIDDecimal: stringPtr("123"), CompatibleBackendIDs: []string{testBackendID}},
+		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credentialRef, HostKeyEnrollment: &hostKey},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageDir := filepath.Dir(manifestPath)
+	if err := os.WriteFile(filepath.Join(imageDir, "root.raw"), root, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "aux.img.trimmed"), aux, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	qemu := writeBackendFile(t, filepath.Join(base, "qemu"), []byte("pinned qemu"), 0o700)
+	qemuImg := writeBackendFile(t, filepath.Join(base, "qemu-img"), []byte("pinned qemu-img"), 0o700)
+	firmware := writeBackendFile(t, filepath.Join(base, "firmware.bin"), []byte("pinned firmware"), 0o600)
+	dataDir := filepath.Join(base, "qemu-data")
+	if err := os.Mkdir(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "bios.bin"), []byte("pinned BIOS asset"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runRoot := filepath.Join(base, "runs")
+	if err := os.Mkdir(runRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return resolveFixture{
+		request: Request{
+			Runtime: runtimeconfig.Runtime{
+				SchemaVersion: runtimeconfig.SchemaVersion,
+				BackendID:     testBackendID,
+				ImageID:       imageID,
+				Resources:     runtimeconfig.Resources{VCPUs: 2, GuestMemoryMiB: 2048},
+				Graphics:      "none",
+				Network:       runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+				Storage:       runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default"},
+				Readiness:     runtimeconfig.Readiness{Profile: "os-probe", Version: 1},
+				Timeouts:      runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
+			},
+			RunID: "run-resolver-test-001", RunRoot: runRoot, ImageStoreDir: imageStore, SSHHostPort: 10022,
+			Backend: Backend{
+				ID:          testBackendID,
+				QEMUProgram: qemu, QEMUProgramSHA256: fileDigest(t, qemu),
+				QEMUImg: qemuImg, QEMUImgSHA256: fileDigest(t, qemuImg),
+				QEMUDataDir: dataDir, QEMUDataDirSHA256: directoryDigest(t, dataDir),
+				Firmware: firmware, FirmwareSHA256: fileDigest(t, firmware),
+			},
+		},
+		rootHash: rootHash,
+		auxHash:  auxHash,
+	}
+}
+
+func writeBackendFile(t *testing.T, path string, data []byte, mode os.FileMode) string {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func fileDigest(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest(data)
+}
+
+func directoryDigest(t *testing.T, path string) string {
+	t.Helper()
+	digest, err := hashDirectory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+func digest(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
+}
+
+func stringPtr(value string) *string { return &value }

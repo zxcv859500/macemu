@@ -4746,5 +4746,57 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-host-capacity-admission-2026-12-11-01.log"
     ]
+  },
+  "mv006_runtime_config_resolution": {
+    "run_id": "mv006-runtime-config-resolution-2026-12-11-01",
+    "work_item": "MV-006",
+    "decision": "D-058",
+    "evidence": "reproduced",
+    "scope": "resolve validated runtime policy and hash-verified backend/image inputs into a strict supervisor daemon config",
+    "source_sha256": {
+      "internal/runconfig/resolve.go": "ec1c2644a5cf35a2c35bf790d3c37e5668187c1aa7097cc2109a92d3782d254d",
+      "internal/runconfig/resolve_test.go": "2b9368158c781225c86a84c93a29bf09a3dcd90740a51c8b41bdebad60af1c59",
+      "internal/supervisor/daemon_config.go": "0444f58bd6f915d770a6798122e9506b95a80b36f03ab62a5088eada99c0984d",
+      "internal/runtimeconfig/runtime_test.go": "e52201771e1b9c82538291aee5d8dc161a3e111b6a587af20638ea3cbf34adb8",
+      "macos-cloud-emulator-spec.en.md": "e3c75e369cab815b6a31488c3689ae8d74a35d4341a1d99747548016bc78ed5d",
+      "docs/DECISIONS.md": "600480e8f8d57f127c43a1c6455965b2682b5c65f9e6d478ce69eb62a7f01902",
+      "docs/PROGRESS.md": "b4fc076796d6caa744b7e3f65e8407afb1bdba9c4d0c60ba417ad1efd1eb8bd1",
+      "TODO.md": "ec330c1c762e895c7d996c92dfa0dcb8747f44ffb89923b529c7fcb1dde07d3e"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/runconfig ./internal/runtimeconfig -count=3",
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_runconfig_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/runconfig-darwin.test ./internal/runconfig",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/supervisor-darwin.test ./internal/supervisor",
+      "gofmt_check": "gofmt -d internal/runconfig/*.go internal/supervisor/daemon_config.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed three repetitions",
+      "full_race_tests": "passed all packages; internal/supervisor completed in 52.261s",
+      "vet": "passed",
+      "linux_build": "passed; VCS stamping disabled because the container could not read the mounted .git metadata",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_runconfig_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "gofmt_check": "clean",
+      "diff_check": "passed",
+      "runtime_config_example": "backend_id aligned to the locked source bundle ID ambrosia-vmapple-tcg-candidate"
+    },
+    "qualification_boundary": "Resolver tests use synthetic pinned executable/firmware files and a synthetic qualified image tuple. The Cloud private image store currently contains no image manifest. No resolver-produced config was launched, no QEMU or guest was started, and no SSH or OS_READY probe ran. The backend profile is supplied by the caller and is not yet loaded from sources.lock.json or a backend manifest. Darwin was compile-only. No conclusion about Apple license compliance was made.",
+    "evidence_note": "../macemu-private/evidence/mv006-runtime-config-resolution-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-runtime-config-resolution-2026-12-11-01.log"
+    ]
   }
 }

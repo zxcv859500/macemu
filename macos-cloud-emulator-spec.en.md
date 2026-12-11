@@ -537,7 +537,7 @@ The guest's actual exit status MUST appear separately as `guest_exit_code`. SSH 
 ```json
 {
   "schema_version": 1,
-  "backend_id": "ambrosia-tcg-candidate",
+  "backend_id": "ambrosia-vmapple-tcg-candidate",
   "image_id": "macos-14.6.1-arm64-candidate",
   "resources": {"vcpus": 4, "guest_memory_mib": 8192},
   "graphics": "none",
