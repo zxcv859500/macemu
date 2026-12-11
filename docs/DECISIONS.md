@@ -101,7 +101,7 @@ This file records consequential implementation choices. Each decision lists its 
 - **Decision:** the supervisor controller starts QEMU in a PID-matching process group, uses a private QMP socket directory and exclusive mode-0600 output logs, records structured QMP requests/replies/events, and escalates stop requests through guest powerdown, QMP quit, TERM, and KILL with bounded timeouts.
 - **Reason:** the SPEC requires explicit process ownership, QMP/serial capture, bounded shutdown, and a clear distinction between a guest shutdown event and forced termination. Before signaling a process group, the controller checks that its PID is still the expected group leader. A QMP quit is recorded as forced and is not treated as a guest shutdown. Local protocol-shim tests check the controller's state decisions without claiming that a guest ran.
 - **Affected contracts:** SPEC §§8, 10, 14; MV-006.
-- **Open evidence:** a bound and truncation accounting for the optional serial file; Darwin/arm64 process-group behavior; actual QEMU serial capture and graceful/forced shutdown; independent supervisor/control socket; process adoption/recovery; phase deadlines; lifecycle/job integration; and M2 guest execution. The local Apple Silicon test script is `scripts/run-supervisor-probes-macos.sh`.
+- **Open evidence:** actual QEMU serial-chardev compatibility and output; Darwin/arm64 process-group behavior; actual QEMU graceful/forced shutdown; independent supervisor/control socket; process adoption/recovery; phase deadlines; lifecycle/job integration; and M2 guest execution. The local Apple Silicon test script is `scripts/run-supervisor-probes-macos.sh`.
 
 ## D-012 · Journal lifecycle changes before exposing a run result
 
@@ -111,3 +111,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** the SPEC requires results and indexes to be atomically finalized and a durable journal to distinguish a crash during finalization. `ReadJournal` checks state sequence, legal transitions, monotonic elapsed offsets, file privacy, final-result hashes, missing/uncommitted results, and incomplete trailing records. The journal does not claim that an actual QEMU run reached any lifecycle state.
 - **Affected contracts:** SPEC §§8, 10, 14; MV-006, MV-007.
 - **Open evidence:** connect the journal to a run-owned supervisor and control socket, verify restart-time process ownership and interruption handling, preserve deadline policy through recovery, and test the real Cloud executor lifecycle. Current unit tests validate serialization/recovery classification only.
+
+## D-013 · Bound serial capture through a private Unix socket
+
+- **Date:** 2026-12-11
+- **Status:** bounded capture implemented; QEMU and Darwin qualification pending
+- **Decision:** route optional QEMU serial output through a Unix socket chardev to a supervisor-owned listener and cap the private serial log at 64 MiB by default. Continue draining and count bytes after the cap so a full evidence file does not block the VM.
+- **Reason:** QEMU's direct `file:` serial backend has no size bound. The Unix socket reader lets the supervisor enforce the limit while separating serial bytes from QEMU diagnostics. The listener lives beside QMP in the run-private directory; the file and socket use restrictive permissions.
+- **Affected contracts:** SPEC §§8, 9, 14, 16; R-006; MV-006.
+- **Evidence:** Linux race tests use a local Unix-socket protocol helper and verify a 128-byte test limit, 1,920 discarded bytes, private file/socket modes and socket cleanup, and escaped QEMU client arguments. Test results and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-bounded-serial-2026-12-11-01.md`.
+- **Open evidence:** verify option parsing and serial output with the pinned QEMU binary, then run the process-group test on Darwin/arm64. No guest ran.

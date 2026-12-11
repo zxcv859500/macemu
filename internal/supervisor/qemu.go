@@ -30,6 +30,8 @@ type Config struct {
 	QMPLogPath string
 	// SerialPath optionally adds a QEMU serial port backed by a private file.
 	SerialPath string
+	// SerialMaxBytes bounds the serial log. Bytes past the limit are drained and counted.
+	SerialMaxBytes int64
 	// QEMUOutputMaxBytes bounds stdout and stderr capture together.
 	QEMUOutputMaxBytes int64
 	// QMPLogMaxBytes bounds the structured QMP JSONL capture.
@@ -67,6 +69,10 @@ type StopResult struct {
 	OutputStderrBytes    int64
 	OutputDiscardedBytes int64
 	OutputTruncated      bool
+	SerialBytes          int64
+	SerialDiscardedBytes int64
+	SerialTruncated      bool
+	SerialLogError       string
 	QMPLogDiscardedBytes int64
 	QMPLogTruncated      bool
 }
@@ -79,6 +85,7 @@ type Process struct {
 	pgid            int
 	qmpLog          *os.File
 	output          *outputCapture
+	serial          *serialCapture
 	qmpLogLimit     int64
 	qmpLogBytes     int64
 	qmpLogDiscarded int64
@@ -144,15 +151,15 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 		return nil, fmt.Errorf("create QMP log: %w", err)
 	}
 	output := newOutputCapture(stdout, stderr, conf.QEMUOutputMaxBytes)
+	var serial *serialCapture
 	if conf.SerialPath != "" {
-		serial, err := createLog(conf.SerialPath)
+		serial, err = newSerialCapture(conf.SerialPath, serialSocketPath(conf.QMPPath), conf.SerialMaxBytes)
 		if err != nil {
 			_ = output.close()
 			_ = qmpLog.Close()
 			return nil, fmt.Errorf("create serial log: %w", err)
 		}
-		_ = serial.Close()
-		conf.Args = append(append([]string(nil), conf.Args...), "-serial", "file:"+conf.SerialPath)
+		conf.Args = append(append([]string(nil), conf.Args...), serialQEMUArgs(serialSocketPath(conf.QMPPath))...)
 	}
 
 	cmd := exec.Command(conf.Program, conf.Args...)
@@ -162,6 +169,9 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		_ = output.close()
+		if serial != nil {
+			_ = serial.close()
+		}
 		_ = qmpLog.Close()
 		return nil, fmt.Errorf("start QEMU: %w", err)
 	}
@@ -171,6 +181,7 @@ func Start(ctx context.Context, conf Config) (*Process, error) {
 		conf:        conf,
 		qmpLog:      qmpLog,
 		output:      output,
+		serial:      serial,
 		qmpLogLimit: conf.QMPLogMaxBytes,
 		pgid:        cmd.Process.Pid,
 		done:        make(chan struct{}),
@@ -216,6 +227,7 @@ func validateDistinctPaths(c Config) error {
 	paths := []string{c.QMPPath, c.Stdout, c.Stderr, c.QMPLogPath}
 	if c.SerialPath != "" {
 		paths = append(paths, c.SerialPath)
+		paths = append(paths, serialSocketPath(c.QMPPath))
 	}
 	seen := make(map[string]string, len(paths))
 	for _, path := range paths {
@@ -257,6 +269,9 @@ func defaults(c Config) Config {
 	if c.QMPLogMaxBytes <= 0 {
 		c.QMPLogMaxBytes = 64 << 20
 	}
+	if c.SerialMaxBytes <= 0 {
+		c.SerialMaxBytes = 64 << 20
+	}
 	return c
 }
 
@@ -292,6 +307,9 @@ func dialUntilReady(ctx context.Context, socket string, timeout time.Duration, e
 func (p *Process) wait() {
 	err := p.cmd.Wait()
 	_ = p.output.close()
+	if p.serial != nil {
+		_ = p.serial.close()
+	}
 	p.waitMu.Lock()
 	p.waitErr = err
 	p.waitMu.Unlock()
@@ -463,6 +481,16 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	if outputStats.Error != nil {
 		result.OutputLogError = outputStats.Error.Error()
 		result.Reason = joinReason(result.Reason, "QEMU output capture failed: "+outputStats.Error.Error())
+	}
+	if p.serial != nil {
+		serialStats := p.serial.stats()
+		result.SerialBytes = serialStats.Bytes
+		result.SerialDiscardedBytes = serialStats.DiscardedBytes
+		result.SerialTruncated = serialStats.Truncated
+		if serialStats.Error != nil {
+			result.SerialLogError = serialStats.Error.Error()
+			result.Reason = joinReason(result.Reason, "QEMU serial capture failed: "+serialStats.Error.Error())
+		}
 	}
 	if result.Method == "powerdown-exit-unconfirmed" {
 		if result.GuestShutdown {

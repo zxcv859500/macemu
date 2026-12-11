@@ -38,6 +38,18 @@ func TestQEMUHelperProcess(t *testing.T) {
 		_, _ = fmt.Fprint(os.Stdout, strings.Repeat("o", 2048))
 		_, _ = fmt.Fprint(os.Stderr, strings.Repeat("e", 2048))
 	}
+	if socket := os.Getenv("MACEMU_SERIAL_SOCKET"); socket != "" {
+		serial, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatalf("connect serial chardev: %v", err)
+		}
+		if os.Getenv("MACEMU_QEMU_HELPER_MODE") == "serial-spam" {
+			if _, err := serial.Write([]byte(strings.Repeat("s", 2048))); err != nil {
+				t.Fatalf("write serial chardev: %v", err)
+			}
+		}
+		_ = serial.Close()
+	}
 	defer conn.Close()
 	decoder := json.NewDecoder(bufio.NewReader(conn))
 	encoder := json.NewEncoder(conn)
@@ -105,6 +117,8 @@ func newHelperProcess(t *testing.T, mode string) *Process {
 	quitTimeout := 2 * time.Second
 	outputLimit := int64(64 << 20)
 	qmpLogLimit := int64(64 << 20)
+	serialLimit := int64(64 << 20)
+	serialPath := ""
 	if mode == "ignore-quit" {
 		quitTimeout = 80 * time.Millisecond
 	}
@@ -114,10 +128,31 @@ func newHelperProcess(t *testing.T, mode string) *Process {
 	if mode == "qmp-event-spam" {
 		qmpLogLimit = 1024
 	}
+	serialEnv := ""
+	if mode == "serial-spam" {
+		serialLimit = 128
+		serialPath = filepath.Join(dir, "serial.log")
+		serialEnv = "MACEMU_SERIAL_SOCKET=" + serialSocketPath(socket)
+	}
+	helperProgram := filepath.Join(dir, "qemu-shim")
+	helperScript := "#!/bin/sh\nexec \"$MACEMU_QEMU_HELPER_BINARY\" -test.run=^TestQEMUHelperProcess$\n"
+	if err := os.WriteFile(helperProgram, []byte(helperScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"MACEMU_QEMU_HELPER=1",
+		"MACEMU_QEMU_HELPER_BINARY=" + os.Args[0],
+		"MACEMU_QMP_PATH=" + socket,
+		"MACEMU_QEMU_HELPER_MODE=" + mode,
+	}
+	if serialEnv != "" {
+		env = append(env, serialEnv)
+	}
 	p, err := Start(ctx, Config{
-		Program: os.Args[0], Args: []string{"-test.run=^TestQEMUHelperProcess$"},
-		Env:     []string{"MACEMU_QEMU_HELPER=1", "MACEMU_QMP_PATH=" + socket, "MACEMU_QEMU_HELPER_MODE=" + mode},
+		Program: helperProgram,
+		Env:     env,
 		QMPPath: socket, Stdout: filepath.Join(dir, "stdout.log"), Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
+		SerialPath: serialPath, SerialMaxBytes: serialLimit,
 		ConnectTimeout: time.Second, CommandTimeout: 300 * time.Millisecond,
 		GracefulStopTimeout: 2 * time.Second, QMPQuitTimeout: quitTimeout,
 		TERMTimeout: 80 * time.Millisecond, KILLTimeout: time.Second,
@@ -214,6 +249,38 @@ func TestQEMUOutputCaptureIsBoundedAndCountsDiscardedBytes(t *testing.T) {
 		if err != nil || info.Size() > 128 {
 			t.Fatalf("output log %s size=%v error=%v, want <=128", path, info, err)
 		}
+	}
+}
+
+func TestQEMUSerialCaptureIsBoundedAndCountsDiscardedBytes(t *testing.T) {
+	p := newHelperProcess(t, "serial-spam")
+	socket := serialSocketPath(p.conf.QMPPath)
+	socketInfo, err := os.Stat(socket)
+	if err != nil || socketInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("serial socket info=%v error=%v, want mode 600", socketInfo, err)
+	}
+	result := p.Stop(context.Background())
+	if !result.SerialTruncated || result.SerialBytes != 128 || result.SerialDiscardedBytes != 2048-128 {
+		t.Fatalf("serial result=%+v, want 128 stored bytes and 1920 discarded", result)
+	}
+	info, err := os.Stat(p.conf.SerialPath)
+	if err != nil || info.Size() != 128 || info.Mode().Perm() != 0o600 {
+		t.Fatalf("serial log info=%v error=%v, want 128 bytes and mode 600", info, err)
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("serial socket still exists after process cleanup: err=%v", err)
+	}
+}
+
+func TestSerialQEMUArgsUseEscapedClientSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), `serial,run\\capture.sock`)
+	args := serialQEMUArgs(path)
+	want := []string{
+		"-chardev", "socket,id=macemu_serial,path=" + escapeQEMUKeyval(path) + ",server=off",
+		"-serial", "chardev:macemu_serial",
+	}
+	if strings.Join(args, "\x00") != strings.Join(want, "\x00") || !strings.Contains(args[1], `serial\,run\\\\capture.sock`) {
+		t.Fatalf("serial QEMU args=%q, want escaped client socket %q", args, want)
 	}
 }
 

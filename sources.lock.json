@@ -1889,5 +1889,50 @@
     "macos_booted": false,
     "darwin_arm64_qualification": "not_run_in_cloud",
     "private_log": "../macemu-private/evidence/mv006-supervisor-controller-2026-12-11-01.md"
+  },
+  "mv006_bounded_serial_capture_unit": {
+    "run_id": "mv-006-bounded-serial-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "bounded serial chardev socket and log capture policy only; no real QEMU serial stream or guest boot",
+    "container": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "source_sha256": {
+      "internal/supervisor/serial.go": "26ea24f2eb554518dd70b9956bf861caa8174231cdfa9e8f63c5b949b2525121",
+      "internal/supervisor/qemu.go": "46631524760166ff2094cfff8093ccf13022efc6f7ad06914a2fd8ccdcbc46d1",
+      "internal/supervisor/qemu_test.go": "93279591fd6dd5e669f7b636f63511ef5549eddfbfffce79d7360752f6d9cb4f"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal)\"",
+      "race_tests": "go test -race ./...",
+      "static_analysis": "go vet ./...",
+      "static_test_binary": "CGO_ENABLED=0 go test -c -o /tmp/macemu-supervisor.test ./internal/supervisor",
+      "macos_probe_script_syntax": "bash -n scripts/run-supervisor-probes-macos.sh",
+      "macos_probe_script_platform_guard": "scripts/run-supervisor-probes-macos.sh (expected exit 2 on Linux)"
+    },
+    "result": {
+      "exit_code": 0,
+      "scope": "full Go race suite and static analysis passed",
+      "format_check": "passed",
+      "race_tests": "passed",
+      "go_vet": "passed",
+      "static_test_binary": "passed",
+      "macos_probe_script_syntax": "passed",
+      "macos_platform_guard": "passed; Darwin/arm64 qualification not run"
+    },
+    "serial_capture_tests": [
+      "128-byte stored limit and exact discarded-byte accounting after 2,048 serial bytes",
+      "private mode-0600 serial file",
+      "private mode-0600 serial socket removed after process cleanup",
+      "escaped QEMU Unix client chardev argument construction"
+    ],
+    "guest_instructions_executed": false,
+    "macos_booted": false,
+    "qemu_serial_stream_tested": false,
+    "darwin_arm64_qualification": "not_run_in_cloud",
+    "private_log": "../macemu-private/evidence/mv006-bounded-serial-2026-12-11-01.md"
   }
 }
