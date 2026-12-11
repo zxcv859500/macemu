@@ -2846,5 +2846,55 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-job-store-2026-12-11-01.md",
     "qualification_boundary": "No RunDaemon/control-socket/CLI/guest-runner integration, authenticated runner, command execution/deadline, artifact collection, full SPEC result schema, cleanup integration, or actual macOS guest."
+  },
+  "mv007_artifact_collection": {
+    "run_id": "mv-007-artifacts-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "guest evidence validation and bounded SHA-256 artifact collection through a local source adapter; no guest transport",
+    "policy": {
+      "aggregate_limit_field": "artifact_limit_mib",
+      "hard_limit_mib": 512,
+      "accepted_guest_states": [
+        "present",
+        "missing",
+        "unknown"
+      ],
+      "source_path_policy": "regular files only; no symlink components",
+      "result_directory_mode": "0700",
+      "result_file_mode": "0600"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/job/spec.go": "d2674a972f0deb9c6fd32deb0ee163da9e67cdbb41c00cf1a6b6870be41961ae",
+      "internal/job/artifact.go": "0685eb7fc09824c7107fb4fc1756abbb21ceb4290064c3540fd8b8926b827264",
+      "internal/job/artifact_test.go": "66d55b998a2f442f23502cc1c9900daee4c6293af70329aee310774db58cdbc9"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compilation only, no native Darwin execution",
+      "present_digest_and_size_verification": "passed",
+      "required_optional_unknown_classification": "passed",
+      "transfer_tampering_and_symlink_rejection": "passed",
+      "size_path_and_destination_constraints": "passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifacts-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-artifacts-2026-12-11-01.md",
+    "qualification_boundary": "No authenticated guest inspection/transport, SSH/SFTP adapter, stdout/stderr capture, supervisor integration, full SPEC result schema, cleanup integration, or actual macOS guest."
   }
 }

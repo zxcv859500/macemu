@@ -260,6 +260,11 @@ func (s Spec) Validate(policy Policy) error {
 		if _, exists := seenArtifacts[artifact.Path]; exists {
 			return fmt.Errorf("job spec: duplicate artifact path %q", artifact.Path)
 		}
+		for previous := range seenArtifacts {
+			if strings.HasPrefix(artifact.Path, previous+"/") || strings.HasPrefix(previous, artifact.Path+"/") {
+				return fmt.Errorf("job spec: artifact paths %q and %q conflict as file and directory", previous, artifact.Path)
+			}
+		}
 		seenArtifacts[artifact.Path] = struct{}{}
 	}
 	return nil
