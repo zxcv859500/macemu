@@ -1,0 +1,72 @@
+package vmapple
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestDiskArgsUsesReadOnlyBaseForPFlashAndCompressedOverlayForVirtio(t *testing.T) {
+	args, err := DiskArgs(DiskConfig{
+		AuxPath:         "/private/run/aux.img.trimmed",
+		RootBasePath:    "/private/images/fixture/disk.qcow2",
+		RootBaseFormat:  "qcow2",
+		RootOverlayPath: "/private/run/root-overlay.qcow2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-drive", "file=/private/run/aux.img.trimmed,if=pflash,format=raw",
+		"-drive", "file=/private/images/fixture/disk.qcow2,if=pflash,format=qcow2,readonly=on",
+		"-drive", "file=/private/run/aux.img.trimmed,if=none,id=aux,format=raw",
+		"-drive", "if=none,id=root,driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=/private/run/root-overlay.qcow2",
+		"-device", "vmapple-virtio-blk-pci,variant=aux,drive=aux",
+		"-device", "vmapple-virtio-blk-pci,variant=root,drive=root",
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("DiskArgs() = %#v, want %#v", args, want)
+	}
+}
+
+func TestDiskArgsEscapesQEMUOptionDelimiters(t *testing.T) {
+	args, err := DiskArgs(DiskConfig{
+		AuxPath:         "/private/run/aux,one.img",
+		RootBasePath:    "/private/images/root\\base.raw",
+		RootBaseFormat:  "raw",
+		RootOverlayPath: "/private/run/root,overlay.qcow2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(args[1], `aux\,one.img`) || !strings.Contains(args[3], `root\\base.raw`) || !strings.Contains(args[7], `root\,overlay.qcow2`) {
+		t.Fatalf("DiskArgs() did not escape QEMU keyval delimiters: %#v", args)
+	}
+}
+
+func TestDiskArgsRejectsInvalidFormatsAndPathAliases(t *testing.T) {
+	valid := DiskConfig{
+		AuxPath:         "/private/run/disk.raw",
+		RootBasePath:    "/private/images/root.raw",
+		RootBaseFormat:  "raw",
+		RootOverlayPath: "/private/run/root-overlay.qcow2",
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*DiskConfig)
+		want   string
+	}{
+		{name: "relative path", mutate: func(c *DiskConfig) { c.AuxPath = "aux.raw" }, want: "absolute"},
+		{name: "unsupported root format", mutate: func(c *DiskConfig) { c.RootBaseFormat = "vmdk" }, want: "unsupported root base format"},
+		{name: "aliased root and overlay", mutate: func(c *DiskConfig) { c.RootOverlayPath = c.RootBasePath }, want: "must be distinct"},
+		{name: "NUL path", mutate: func(c *DiskConfig) { c.AuxPath = "/tmp/aux\x00raw" }, want: "NUL"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := valid
+			test.mutate(&config)
+			if _, err := DiskArgs(config); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("DiskArgs error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}

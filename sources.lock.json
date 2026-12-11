@@ -4122,5 +4122,82 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv001-qcow2-image-import-2026-12-11-01.md",
     "qualification_boundary": "The QEMU image and NVRAM/machine-identifier inputs are synthetic. Header validation and test-only qemu-img checking do not qualify any Apple disk for execution. No Apple restore output or IPSW digest-to-output relationship was verified. Guest writes require a disposable per-run overlay and a matching QEMU block graph; guest boot, storage ratio, restore peak, and Apple-use authorization remain unresolved."
+  },
+  "mv001_qcow2_run_overlay": {
+    "run_id": "mv001-qcow2-run-overlay-2026-12-11-01",
+    "work_item": "MV-001",
+    "decision": "D-047",
+    "evidence": "reproduced",
+    "scope": "qualified image tuple staging, writable run-private disks, and vmapple QCOW2 launch block graph",
+    "implementation_sha256": {
+      "internal/qcow2overlay/overlay.go": "34db658c9ba6723f8682e1d1b5c9d13c406cb66fe11a334b791b9f7b57862c90",
+      "internal/qcow2overlay/overlay_test.go": "86eb4fd967558a1f33fce7a9f9d943c9e3b225ed88bed90d5b6828e4d24badf9",
+      "internal/vmapple/disks.go": "9079a9d783f235e581c872ae5efa29d155f23420b9e068920a4ba52ed9052d70",
+      "internal/vmapple/disks_test.go": "60376a7814fb9f83398e3a735b0c5b6c77e86e55d11148961b73eb616e99bf23",
+      "internal/vmapple/qcow2_overlay_integration_test.go": "7b00ebd24bfb6fb9a447a08d16a399b147089c478286160ac29ebe1d4bf8edbf"
+    },
+    "disk_staging": {
+      "qualification": "manifest must be qualified and explicitly match the requested backend ID",
+      "tuple_verification": "root and aux files are hashed and checked against manifest before use",
+      "immutable_base": "root must be a non-writable regular file",
+      "root_overlay": "QEMU qemu-img creates a QCOW2 overlay backed by the raw or self-contained QCOW2 base; 4 KiB clusters; Zstandard compression; qemu-img info must match path, format, cluster size, compression, clean corruption state, backing format, and virtual size",
+      "aux_run_copy": "exactly 32 MiB, rehashed while copied to mode-0600 aux.img.trimmed in the mode-0700 run directory",
+      "cleanup": "RemoveAfterQEMUExit removes the root overlay and writable aux copy; caller must ensure QEMU has exited"
+    },
+    "vmapple_block_graph": {
+      "drive_order": [
+        "immutable normalized aux as raw pflash",
+        "immutable root base as read-only pflash",
+        "run-private writable aux copy as raw virtio aux",
+        "run-private QCOW2 root overlay through QEMU compress filter as virtio root"
+      ],
+      "reason": "pinned vmapple BDIF uses the pflash root for iBoot reads and has no implemented write path; opening the same QCOW2 overlay as two separate writable block graphs fails QEMU write locking",
+      "guest_execution": "QEMU is paused with -S; no guest instructions execute"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "qemu_runtime": {
+      "image": "macemu-qemu-probe:2026-12-11",
+      "image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_system_aarch64_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "network": "none",
+      "root_filesystem": "read-only with 128 MiB /tmp tmpfs",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "user": "1000:1000"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "targeted_race_after_cleanup_assertions": "go test -race ./internal/qcow2overlay ./internal/vmapple",
+      "vet": "go vet ./...",
+      "cross_build": "GOOS=darwin GOARCH=arm64 go build ./...",
+      "integration_test_build": "go test -c -o /out/vmapple.test ./internal/vmapple",
+      "qemu_integration": "MACEMU_QEMU_BINARY=/qemu/qemu-system-aarch64 MACEMU_QEMU_IMG=/qemu/qemu-img MACEMU_QEMU_IO=/qemu/qemu-io MACEMU_QEMU_DATA_DIR=/qemu/pc-bios MACEMU_AMBROSIA_FIRMWARE=/firmware/ambrosia.bin /test/vmapple.test -test.v -test.run 'Test(QEMUImgOverlayOverRawBase|QCOW2OverlayVMapplePrelaunch)$'"
+    },
+    "initial_finding": "Two independent writable QEMU graphs over one QCOW2 overlay fail with a write-lock conflict. Reusing the same legacy drive as both pflash and virtio is rejected as already connected. The working graph uses the immutable base read-only for pflash and the per-run overlay as the writable virtio root.",
+    "result": {
+      "unit_tests": "passed qualification/backend gates, immutable-root check, QCOW2 external-backing rejection, path and timeout bounds, create-only behavior, qemu-img metadata validation, private mode and run-file cleanup",
+      "full_race_tests": "passed all Go packages",
+      "targeted_race_after_cleanup_assertions": "passed qcow2overlay and vmapple packages",
+      "vet": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "vmapple_prelaunch": "pinned QEMU opened the QCOW2 pflash-base and compressed-virtio-overlay graph; QMP reported prelaunch and running=false; QMP quit exited cleanly",
+      "qcow2_overlay_io": "qemu-io read inherited 0x41 base data and wrote/read a compressed 4 KiB 0x42 cluster; qemu-img check reported compressed clusters, zero check errors, and zero corruptions",
+      "raw_overlay_io": "qemu-io verified inherited data, compressed write/read, and qemu-img check with a raw base",
+      "base_integrity": "root base SHA-256 was unchanged after overlay writes for both QCOW2 and raw base tests",
+      "run_cleanup": "root overlay and writable aux copy were both absent after cleanup"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv001-qcow2-run-overlay-2026-12-11-01.md"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv001-qcow2-run-overlay-2026-12-11-01.md",
+    "qualification_boundary": "All images, aux bytes, and qualification metadata were synthetic. QEMU executed no guest instructions. Raw-base QEMU disk operations passed with qemu-img/qemu-io, while vmapple machine prelaunch was tested with a QCOW2 base only. No Apple restore output, guest I/O, macOS boot, real compression ratio, or storage reduction is demonstrated. The preparation and args APIs are not yet wired into the production supervisor lifecycle; host Apple-use authorization remains undetermined."
   }
 }
