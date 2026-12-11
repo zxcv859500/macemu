@@ -37,6 +37,9 @@ func TestExtractSourceArchiveVerifiesAndExtractsTarLinks(t *testing.T) {
 	if result.SHA256 != digestHex(archive) || result.ArchiveBytes != int64(len(archive)) || result.Files != 2 || result.Directories != 2 || result.Symlinks != 1 || result.Hardlinks != 1 || result.FileBytes != int64(len("#!/bin/sh\nprintf ok\n")+len("payload")) {
 		t.Fatalf("unexpected archive result: %+v", result)
 	}
+	if result.SpaceEstimate.AvailableBytes < result.SpaceEstimate.RequiredBytes || result.SpaceEstimate.FilePayloadBytes != uint64(result.FileBytes) || result.SpaceEstimate.MetadataBudgetBytes == 0 || result.SpaceEstimate.RetainedFreeSpaceBytes < 1<<30 {
+		t.Fatalf("missing or invalid successful space estimate: %+v", result.SpaceEstimate)
+	}
 	if result.ExpandedBytes <= result.FileBytes {
 		t.Fatalf("expanded byte count %d does not include tar structure", result.ExpandedBytes)
 	}
@@ -269,6 +272,103 @@ func TestExtractSourceArchiveRejectsExistingDestinationAndCancellation(t *testin
 		t.Fatalf("cancelled extraction error=%v", err)
 	}
 	assertDestinationAbsent(t, newDestination)
+}
+
+func TestExtractSourceArchiveSpacePreflightBlocksBeforeCreatingOutput(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{{
+		header: tar.Header{Name: "payload", Typeflag: tar.TypeReg, Mode: 0o600}, body: []byte("payload"),
+	}}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "out")
+	spec := archiveTestSpec(t, digestHex(archive))
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: 1 << 30, blockSizeBytes: 4096}, nil
+	}
+	_, err := extractSourceArchive(context.Background(), root, destination, spec, DefaultPolicy(), probe)
+	var preflight *SpacePreflightError
+	if !errors.Is(err, ErrInsufficientSpace) || !errors.As(err, &preflight) {
+		t.Fatalf("error=%v, want structured insufficient-space error", err)
+	}
+	if preflight.Estimate.RequiredBytes <= preflight.Estimate.AvailableBytes || preflight.Estimate.MissingBytes == 0 || preflight.Estimate.FilePayloadBytes != uint64(len("payload")) {
+		t.Fatalf("invalid space estimate: %+v", preflight.Estimate)
+	}
+	assertDestinationAbsent(t, destination)
+}
+
+func TestExtractSourceArchiveRequiresKnownFilesystemCapacity(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{{header: tar.Header{Name: "payload", Typeflag: tar.TypeReg}, body: []byte("x")}}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "out")
+	probe := func(string) (filesystemCapacity, error) { return filesystemCapacity{}, os.ErrPermission }
+	_, err := extractSourceArchive(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), probe)
+	if !errors.Is(err, ErrResourceEstimateRequired) {
+		t.Fatalf("error=%v, want resource estimate required", err)
+	}
+	assertDestinationAbsent(t, destination)
+}
+
+func TestExtractSourceArchiveRechecksSpaceAndCleansPartialOutput(t *testing.T) {
+	archive := makeTestTar(t, []testTarEntry{
+		{header: tar.Header{Name: "first", Typeflag: tar.TypeReg}, body: []byte("first")},
+		{header: tar.Header{Name: "second", Typeflag: tar.TypeReg}, body: []byte("second")},
+	}, false)
+	root := privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "out")
+	calls := 0
+	probe := func(string) (filesystemCapacity, error) {
+		calls++
+		available := uint64(2 << 30)
+		if calls >= 4 {
+			available = 1 << 30
+		}
+		return filesystemCapacity{availableBytes: available, blockSizeBytes: 4096}, nil
+	}
+	_, err := extractSourceArchive(context.Background(), root, destination, archiveTestSpec(t, digestHex(archive)), DefaultPolicy(), probe)
+	if !errors.Is(err, ErrInsufficientSpace) {
+		t.Fatalf("error=%v, want runtime insufficient-space error", err)
+	}
+	if calls < 2 {
+		t.Fatalf("filesystem capacity was checked only %d time(s)", calls)
+	}
+	assertDestinationAbsent(t, destination)
+}
+
+func TestEstimateArchiveSpaceRoundsFilesAndReservesMetadata(t *testing.T) {
+	plan := ArchiveResult{FileBytes: 4097, Files: 2, SpaceEstimate: SpaceEstimate{MetadataEntries: 3}}
+	estimate, err := estimateArchiveSpace(plan, filesystemCapacity{availableBytes: 8 << 30, blockSizeBytes: 4096}, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estimate.FileAllocationOverheadBytes != 2*4095 || estimate.MetadataBudgetBytes != 3*archiveMetadataAllowancePerEntry || estimate.RequiredBytes != estimate.FilePayloadBytes+estimate.FileAllocationOverheadBytes+estimate.MetadataBudgetBytes+(1<<30) {
+		t.Fatalf("unexpected conservative estimate: %+v", estimate)
+	}
+}
+
+func TestEstimateArchiveSpaceRejectsUnknownAndOverflowingBounds(t *testing.T) {
+	tests := []struct {
+		name     string
+		plan     ArchiveResult
+		capacity filesystemCapacity
+	}{
+		{name: "unknown block size", plan: ArchiveResult{SpaceEstimate: SpaceEstimate{MetadataEntries: 1}}},
+		{name: "allocation overflow", plan: ArchiveResult{Files: 2, SpaceEstimate: SpaceEstimate{MetadataEntries: 1}}, capacity: filesystemCapacity{blockSizeBytes: ^uint64(0)}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := estimateArchiveSpace(test.plan, test.capacity, 1<<30); !errors.Is(err, ErrResourceEstimateRequired) {
+				t.Fatalf("error=%v, want resource estimate required", err)
+			}
+		})
+	}
 }
 
 func extractTestArchive(t *testing.T, archive []byte, expected *string, policy Policy) (ArchiveResult, string, error) {

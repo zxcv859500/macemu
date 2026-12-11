@@ -18,24 +18,77 @@ import (
 )
 
 var (
-	ErrArchiveDigestMismatch = errors.New("job archive: source digest mismatch")
-	ErrArchiveUnsafeEntry    = errors.New("job archive: unsafe or unsupported entry")
-	ErrArchiveSizeLimit      = errors.New("job archive: size limit exceeded")
-	ErrArchiveSourceChanged  = errors.New("job archive: source changed while being read")
-	ErrArchiveCollision      = errors.New("job archive: duplicate or conflicting path")
-	ErrArchiveTrailingData   = errors.New("job archive: non-zero or trailing data after tar end marker")
+	ErrArchiveDigestMismatch    = errors.New("job archive: source digest mismatch")
+	ErrArchiveUnsafeEntry       = errors.New("job archive: unsafe or unsupported entry")
+	ErrArchiveSizeLimit         = errors.New("job archive: size limit exceeded")
+	ErrArchiveSourceChanged     = errors.New("job archive: source changed while being read")
+	ErrArchiveCollision         = errors.New("job archive: duplicate or conflicting path")
+	ErrArchiveTrailingData      = errors.New("job archive: non-zero or trailing data after tar end marker")
+	ErrInsufficientSpace        = errors.New("job archive: insufficient filesystem space")
+	ErrResourceEstimateRequired = errors.New("job archive: resource estimate required")
+)
+
+const (
+	archiveMetadataAllowancePerEntry uint64 = 64 << 10
+	archiveSpaceRecheckInterval      uint64 = 64 << 20
 )
 
 // ArchiveResult describes the verified archive bytes and files extracted to a private directory.
 type ArchiveResult struct {
-	SHA256        string
-	ArchiveBytes  int64
-	ExpandedBytes int64
-	FileBytes     int64
-	Files         int
-	Directories   int
-	Symlinks      int
-	Hardlinks     int
+	SHA256        string        `json:"sha256"`
+	ArchiveBytes  int64         `json:"archive_bytes"`
+	ExpandedBytes int64         `json:"expanded_bytes"`
+	FileBytes     int64         `json:"file_bytes"`
+	Files         int           `json:"files"`
+	Directories   int           `json:"directories"`
+	Symlinks      int           `json:"symlinks"`
+	Hardlinks     int           `json:"hardlinks"`
+	SpaceEstimate SpaceEstimate `json:"space_estimate"`
+}
+
+// SpaceEstimate records the conservative additional-space budget for one extraction.
+// The source archive is already present and is not counted as new storage.
+type SpaceEstimate struct {
+	AvailableBytes              uint64 `json:"available_bytes"`
+	RequiredBytes               uint64 `json:"required_bytes"`
+	MissingBytes                uint64 `json:"missing_bytes"`
+	FilePayloadBytes            uint64 `json:"file_payload_bytes"`
+	FileAllocationOverheadBytes uint64 `json:"file_allocation_overhead_bytes"`
+	MetadataBudgetBytes         uint64 `json:"metadata_budget_bytes"`
+	RetainedFreeSpaceBytes      uint64 `json:"retained_free_space_bytes"`
+	FilesystemBlockSizeBytes    uint64 `json:"filesystem_block_size_bytes"`
+	MetadataEntries             uint64 `json:"metadata_entries"`
+	RegularFiles                uint64 `json:"regular_files"`
+}
+
+type SpacePreflightError struct {
+	Estimate SpaceEstimate
+}
+
+func (e *SpacePreflightError) Error() string {
+	if e == nil {
+		return ErrInsufficientSpace.Error()
+	}
+	return fmt.Sprintf("%v: need %d bytes, have %d bytes, short by %d bytes", ErrInsufficientSpace, e.Estimate.RequiredBytes, e.Estimate.AvailableBytes, e.Estimate.MissingBytes)
+}
+
+func (e *SpacePreflightError) Unwrap() error { return ErrInsufficientSpace }
+
+type filesystemCapacity struct {
+	availableBytes uint64
+	blockSizeBytes uint64
+}
+
+type spaceProbe func(path string) (filesystemCapacity, error)
+
+type archiveSpaceGuard struct {
+	probe                  spaceProbe
+	path                   string
+	planned                SpaceEstimate
+	createdMetadataEntries uint64
+	payloadWritten         uint64
+	completedFiles         uint64
+	lastCheckedPayload     uint64
 }
 
 type archiveLink struct {
@@ -57,8 +110,15 @@ const (
 // path traversal, links that escape the extraction root, and all partial-output publication.
 // Existing destinations are never replaced.
 func ExtractSourceArchive(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy) (result ArchiveResult, err error) {
+	return extractSourceArchive(ctx, archiveRoot, destination, spec, policy, filesystemSpace)
+}
+
+func extractSourceArchive(ctx context.Context, archiveRoot, destination string, spec Spec, policy Policy, probe spaceProbe) (result ArchiveResult, err error) {
 	if ctx == nil {
 		return ArchiveResult{}, errors.New("job archive: context is required")
+	}
+	if probe == nil {
+		return ArchiveResult{}, fmt.Errorf("%w: filesystem capacity probe is unavailable", ErrResourceEstimateRequired)
 	}
 	if err := spec.Validate(policy); err != nil {
 		return ArchiveResult{}, err
@@ -119,6 +179,28 @@ func ExtractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return ArchiveResult{}, fmt.Errorf("job archive: inspect destination: %w", err)
 	}
+
+	// Validate the complete archive and derive its output budget before creating any output.
+	plan, err := extractTar(ctx, archiveFile, info.Size(), nil, spec.Source.SHA256, policy, nil)
+	if err != nil {
+		return ArchiveResult{}, err
+	}
+	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
+		return ArchiveResult{}, fmt.Errorf("job archive: rewind source archive after preflight: %w", err)
+	}
+	capacity, err := probe(destinationParent)
+	if err != nil {
+		return ArchiveResult{}, fmt.Errorf("%w: inspect destination filesystem: %v", ErrResourceEstimateRequired, err)
+	}
+	estimate, err := estimateArchiveSpace(plan, capacity, policy.MinArchiveFreeSpaceBytes)
+	if err != nil {
+		return ArchiveResult{}, err
+	}
+	if estimate.AvailableBytes < estimate.RequiredBytes {
+		estimate.MissingBytes = estimate.RequiredBytes - estimate.AvailableBytes
+		return ArchiveResult{}, &SpacePreflightError{Estimate: estimate}
+	}
+
 	if err := parentRoot.Mkdir(destinationBase, 0o700); err != nil {
 		return ArchiveResult{}, fmt.Errorf("job archive: create private destination: %w", err)
 	}
@@ -135,7 +217,14 @@ func ExtractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 		}
 	}()
 
-	result, err = extractTar(ctx, archiveFile, info.Size(), outputRoot, spec.Source.SHA256, policy)
+	guard := &archiveSpaceGuard{
+		probe: probe, path: destinationParent, planned: estimate,
+		createdMetadataEntries: 1, // The private extraction root itself now exists.
+	}
+	if err := guard.check(); err != nil {
+		return ArchiveResult{}, err
+	}
+	result, err = extractTar(ctx, archiveFile, info.Size(), outputRoot, spec.Source.SHA256, policy, guard)
 	if err != nil {
 		return ArchiveResult{}, err
 	}
@@ -149,6 +238,7 @@ func ExtractSourceArchive(ctx context.Context, archiveRoot, destination string, 
 	if finalInfo.Size() != info.Size() || !finalInfo.ModTime().Equal(openedInfo.ModTime()) {
 		return ArchiveResult{}, ErrArchiveSourceChanged
 	}
+	result.SpaceEstimate = estimate
 	published = true
 	return result, nil
 }
@@ -170,7 +260,7 @@ func openPrivateDirectory(name string) (*os.Root, error) {
 	return os.OpenRoot(name)
 }
 
-func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, outputRoot *os.Root, expectedSHA256 string, policy Policy) (ArchiveResult, error) {
+func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, outputRoot *os.Root, expectedSHA256 string, policy Policy, guard *archiveSpaceGuard) (ArchiveResult, error) {
 	if !validSHA256(expectedSHA256) {
 		return ArchiveResult{}, errors.New("job archive: expected SHA-256 must contain 64 hexadecimal characters")
 	}
@@ -226,8 +316,8 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 				return ArchiveResult{}, fmt.Errorf("%w: %q changes entry type", ErrArchiveCollision, name)
 			}
 			entries[name] = archiveDirectory
-			if name != "." {
-				if err := outputRoot.MkdirAll(filepath.FromSlash(name), 0o700); err != nil {
+			if outputRoot != nil && name != "." {
+				if err := createOutputDirectories(outputRoot, name, guard); err != nil {
 					return ArchiveResult{}, fmt.Errorf("job archive: create directory %q: %w", name, err)
 				}
 			}
@@ -242,22 +332,43 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 			if header.Size > policy.MaxExpandedBytes-result.FileBytes {
 				return ArchiveResult{}, fmt.Errorf("%w: file payloads exceed %d bytes", ErrArchiveSizeLimit, policy.MaxExpandedBytes)
 			}
-			parent := path.Dir(name)
-			if parent != "." {
-				if err := outputRoot.MkdirAll(filepath.FromSlash(parent), 0o700); err != nil {
-					return ArchiveResult{}, fmt.Errorf("job archive: create parent for %q: %w", name, err)
+			if guard != nil {
+				if err := guard.beginFile(header.Size); err != nil {
+					return ArchiveResult{}, err
 				}
 			}
-			mode := fs.FileMode(0o600)
-			if header.Mode&0o111 != 0 {
-				mode = 0o700
+			var file *os.File
+			var destination io.Writer = io.Discard
+			if outputRoot != nil {
+				if err := createOutputDirectories(outputRoot, path.Dir(name), guard); err != nil {
+					return ArchiveResult{}, fmt.Errorf("job archive: create parent for %q: %w", name, err)
+				}
+				if guard != nil {
+					if err := guard.beforeMetadataEntry(); err != nil {
+						return ArchiveResult{}, err
+					}
+				}
+				mode := fs.FileMode(0o600)
+				if header.Mode&0o111 != 0 {
+					mode = 0o700
+				}
+				file, err = outputRoot.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+				if err != nil {
+					return ArchiveResult{}, fmt.Errorf("job archive: create file %q: %w", name, err)
+				}
+				if guard != nil {
+					guard.metadataEntryCreated()
+				}
+				destination = file
 			}
-			file, err := outputRoot.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-			if err != nil {
-				return ArchiveResult{}, fmt.Errorf("job archive: create file %q: %w", name, err)
+			if guard != nil {
+				destination = guardedArchiveWriter{writer: destination, guard: guard}
 			}
-			copied, copyErr := io.CopyN(file, reader, header.Size)
-			closeErr := file.Close()
+			copied, copyErr := io.CopyN(destination, reader, header.Size)
+			var closeErr error
+			if file != nil {
+				closeErr = file.Close()
+			}
 			if copyErr != nil {
 				return ArchiveResult{}, fmt.Errorf("job archive: write file %q: %w", name, copyErr)
 			}
@@ -270,6 +381,9 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 			regularFiles[name] = struct{}{}
 			result.Files++
 			result.FileBytes += copied
+			if guard != nil {
+				guard.fileCompleted()
+			}
 		case tar.TypeSymlink:
 			if name == "." || header.Size != 0 {
 				return ArchiveResult{}, fmt.Errorf("%w: invalid symlink %q", ErrArchiveUnsafeEntry, name)
@@ -311,24 +425,46 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 		if _, ok := regularFiles[link.target]; !ok {
 			return ArchiveResult{}, fmt.Errorf("%w: hardlink %q does not name a regular archive file", ErrArchiveUnsafeEntry, link.name)
 		}
-		if parent := path.Dir(link.name); parent != "." {
-			if err := outputRoot.MkdirAll(filepath.FromSlash(parent), 0o700); err != nil {
-				return ArchiveResult{}, fmt.Errorf("job archive: create hardlink parent %q: %w", parent, err)
+		if outputRoot != nil {
+			if err := createOutputDirectories(outputRoot, path.Dir(link.name), guard); err != nil {
+				return ArchiveResult{}, fmt.Errorf("job archive: create hardlink parent %q: %w", path.Dir(link.name), err)
 			}
-		}
-		if err := outputRoot.Link(filepath.FromSlash(link.target), filepath.FromSlash(link.name)); err != nil {
-			return ArchiveResult{}, fmt.Errorf("job archive: create hardlink %q: %w", link.name, err)
+			if guard != nil {
+				if err := guard.check(); err != nil {
+					return ArchiveResult{}, err
+				}
+				if err := guard.beforeMetadataEntry(); err != nil {
+					return ArchiveResult{}, err
+				}
+			}
+			if err := outputRoot.Link(filepath.FromSlash(link.target), filepath.FromSlash(link.name)); err != nil {
+				return ArchiveResult{}, fmt.Errorf("job archive: create hardlink %q: %w", link.name, err)
+			}
+			if guard != nil {
+				guard.metadataEntryCreated()
+			}
 		}
 		result.Hardlinks++
 	}
 	for _, link := range symlinks {
-		if parent := path.Dir(link.name); parent != "." {
-			if err := outputRoot.MkdirAll(filepath.FromSlash(parent), 0o700); err != nil {
-				return ArchiveResult{}, fmt.Errorf("job archive: create symlink parent %q: %w", parent, err)
+		if outputRoot != nil {
+			if err := createOutputDirectories(outputRoot, path.Dir(link.name), guard); err != nil {
+				return ArchiveResult{}, fmt.Errorf("job archive: create symlink parent %q: %w", path.Dir(link.name), err)
 			}
-		}
-		if err := outputRoot.Symlink(link.target, filepath.FromSlash(link.name)); err != nil {
-			return ArchiveResult{}, fmt.Errorf("job archive: create symlink %q: %w", link.name, err)
+			if guard != nil {
+				if err := guard.check(); err != nil {
+					return ArchiveResult{}, err
+				}
+				if err := guard.beforeMetadataEntry(); err != nil {
+					return ArchiveResult{}, err
+				}
+			}
+			if err := outputRoot.Symlink(link.target, filepath.FromSlash(link.name)); err != nil {
+				return ArchiveResult{}, fmt.Errorf("job archive: create symlink %q: %w", link.name, err)
+			}
+			if guard != nil {
+				guard.metadataEntryCreated()
+			}
 		}
 		result.Symlinks++
 	}
@@ -354,8 +490,25 @@ func extractTar(ctx context.Context, archiveFile *os.File, archiveSize int64, ou
 	if !strings.EqualFold(actualDigest, expectedSHA256) {
 		return ArchiveResult{}, fmt.Errorf("%w: expected %s, got %s", ErrArchiveDigestMismatch, strings.ToLower(expectedSHA256), actualDigest)
 	}
+	if guard != nil {
+		// The second pass has created every output node; release unused metadata
+		// allowance from duplicate paths and shared parent directories.
+		if guard.createdMetadataEntries > guard.planned.MetadataEntries {
+			return ArchiveResult{}, ErrArchiveSourceChanged
+		}
+		guard.createdMetadataEntries = guard.planned.MetadataEntries
+		if err := guard.check(); err != nil {
+			return ArchiveResult{}, err
+		}
+	}
 	result.SHA256 = actualDigest
 	result.ExpandedBytes = bounded.count
+	result.SpaceEstimate = SpaceEstimate{FilePayloadBytes: uint64(result.FileBytes), RegularFiles: uint64(result.Files), MetadataEntries: archiveMetadataEntryCount(entries)}
+	if guard != nil {
+		if guard.payloadWritten != guard.planned.FilePayloadBytes || guard.completedFiles != guard.planned.RegularFiles || guard.createdMetadataEntries != guard.planned.MetadataEntries {
+			return ArchiveResult{}, ErrArchiveSourceChanged
+		}
+	}
 	return result, nil
 }
 

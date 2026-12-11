@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3050,9 +3050,23 @@
       "schema_version": 1,
       "max_result_bytes": 4194304,
       "unreached_values": "serialize explicit nulls and retain a limitation instead of inferring guest, input, job, or cleanup evidence",
-      "host_observations": ["architecture", "GOMAXPROCS", "cgroup-v2 CPU quota", "cgroup-v2 memory limit", "effective cpuset"],
+      "host_observations": [
+        "architecture",
+        "GOMAXPROCS",
+        "cgroup-v2 CPU quota",
+        "cgroup-v2 memory limit",
+        "effective cpuset"
+      ],
       "passed_gate": "require a passing job, guest OS/build/arch/boot identity, backend/image/runtime/profile digests, available guest_boot and native_toolchain capabilities, verified guest/QEMU shutdown, process and port cleanup, base integrity, and no cleanup errors",
-      "result_outcomes": ["PASSED", "FAILED", "BLOCKED", "TIMED_OUT", "CANCELLED", "INFRASTRUCTURE_ERROR", "RESULT_UNKNOWN"]
+      "result_outcomes": [
+        "PASSED",
+        "FAILED",
+        "BLOCKED",
+        "TIMED_OUT",
+        "CANCELLED",
+        "INFRASTRUCTURE_ERROR",
+        "RESULT_UNKNOWN"
+      ]
     },
     "go_builder": {
       "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
@@ -3143,5 +3157,61 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv006-run-daemon-evidence-2026-12-11-01.md",
     "qualification_boundary": "Supervisor tests use a QMP shim/fake QEMU. Control stop finalizes before its response so the active control socket remains unknown; base-image integrity is not configured; QEMU startup errors do not yet return structured StopResult; readiness/job deadline policy, recovery, guest shutdown, Cloud survival, macOS runtime, and native Darwin execution remain unverified."
+  },
+  "mv007_job_space_preflight": {
+    "run_id": "mv-007-job-space-preflight-2026-12-11-01",
+    "work_item": "MV-007",
+    "evidence": "reproduced",
+    "scope": "conservative filesystem preflight and monitored space guard for bounded tar/gzip-tar job-source extraction",
+    "policy": {
+      "preflight": "complete read-only path/type/size/digest validation before creating extraction output",
+      "file_allocation_upper_bound": "regular file payload bytes plus one destination filesystem block minus one byte per regular file",
+      "metadata_budget": "65536 bytes per archive path component, counting repeated parents conservatively and including the extraction root",
+      "retained_free_space_bytes": 1073741824,
+      "monitoring": "check before filesystem writes and every 64 MiB of file payload",
+      "unbounded_capacity": "return RESOURCE_ESTIMATE_REQUIRED and create no output",
+      "insufficient_capacity": "return available/required/missing byte estimate and create no output",
+      "runtime_shortage": "stop extraction and remove partial private destination"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "implementation_sha256": {
+      "internal/job/archive.go": "1a9d8dc9967592b9c1fcba36883c77598a723addcc7da15937916084caee758b",
+      "internal/job/archive_test.go": "f1e5af6d9e249493bba205a4e19dc44a2e42f52fca3652aa8b647258a4cf69f1",
+      "internal/job/spec.go": "129004a288e44a2ec17785eaf3e8fb2d5094e99fae5ba2ad65dc993f642ca24a",
+      "internal/job/space.go": "3812973db557247b44e10ab88f872dd815dcf77959d93a3cc0a3053a97bdb087",
+      "internal/job/space_linux.go": "8a277a7980b1f9e8fae2329fa7ddc0d6028813d98f96ef1b042e8a2de8b56df2",
+      "internal/job/space_darwin.go": "f4a9dc4272d57d0c76bc04e328a84608c318b9e5cde678d825190078c2e5cdc1",
+      "internal/job/space_other.go": "e4066467e74bb605df3020c334d6874afe677badc4d98849980fb4cbef9728c8"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_space_preflight_race_tests": "go test -race ./internal/job -run 'Test(ExtractSourceArchive|EstimateArchiveSpace)' -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "host_repository_integrity": "git diff --check; jq -e . sources.lock.json"
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_space_preflight_race_tests": "passed",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "host_git_diff_check": "passed",
+      "source_lock_json_validation": "passed",
+      "container_git_diff_check": "could not resolve the worktree gitdir because the mounted checkout .git file points outside the container mount; host check passed"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-space-preflight-2026-12-11-01.log",
+      "../macemu-private/evidence/mv007-job-space-preflight-2026-12-11-02.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-job-space-preflight-2026-12-11-01.md",
+    "qualification_boundary": "This checks extraction after the source archive already exists; it is not the full SPEC peak-storage estimate, supervisor/CLI integration, run-level result serialization, actual macOS execution, or Darwin runtime evidence."
   }
 }
