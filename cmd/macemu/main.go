@@ -53,6 +53,9 @@ func mainWithSignals() int {
 
 // run emits exactly one versioned JSON object to stdout for every invocation.
 func run(ctx context.Context, args []string, stdout io.Writer) int {
+	if len(args) > 0 && args[0] == "backend" {
+		return runBackendProfile(args, stdout)
+	}
 	parsed, err := parseArgs(args)
 	response := cliResponse{SchemaVersion: cliSchemaVersion, OperationStatus: "failed"}
 	if parsed.operation != "" {
@@ -168,7 +171,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {

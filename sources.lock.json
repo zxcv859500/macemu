@@ -5140,5 +5140,74 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-backend-runtime-profile-2026-12-11-01.log"
     ]
+  },
+  "mv006_backend_profile_cli": {
+    "run_id": "mv-006-backend-profile-cli-2026-12-11-01",
+    "work_item": "D-064",
+    "decision": "D-064",
+    "evidence": "reproduced",
+    "scope": "Create-only private backend profile generation and strict file/tree verification are available through versioned JSON CLI operations.",
+    "source_sha256": {
+      "internal/runconfig/profile.go": "8232b769120bd4603f0f3f1d5f42b32ddfb031265f9fa0705ccd3d6f762938c3",
+      "internal/runconfig/profile_test.go": "61385c9f5c0bfd430292e6d02aac8b7b9f19fda58b37d883da59393fbaedae2e",
+      "internal/runconfig/resolve.go": "2a9691f0e2134473888a474eac6a93ec76c27f9fb6b7dd9b8adb8c8d840e26fc",
+      "internal/runconfig/resolve_test.go": "1a697ceba58fe4fe2fc1932c4ef19c0b535d86902030ed679262e0ecc5dec24e",
+      "cmd/macemu/backend_profile.go": "00baadbbcf24a9c729022f0f3bff753d6e6b90d1444f89209286d6ba744c6bb1",
+      "cmd/macemu/backend_profile_test.go": "5ed3e596d52227249d9fcb1ae2ba46b74dc98d2ebc7a44841d6cd2c89bd2b113",
+      "cmd/macemu/main.go": "61ef522fe6c9ac6feea76d6ac034e8067fc85d416d239eadce15c224f6a0cd51",
+      "internal/supervisor/pinned_qemu_test.go": "35f43315d844c24bebb4a3852f6f04d31a9123e1d4ba3fe0cc0316f7aee98160",
+      "docs/backend-profile.md": "982d7e461cc08e6924c1844613a2ee188d8b3b8c2781fe69fed0f344e0887a91",
+      "docs/vm-start.md": "25f34cfbf2345697a94da42984380b9d309fba42eac5ef731dae3b021e788a11",
+      "docs/PROGRESS.md": "a7203e5f19b93dd9bfdf7f648243dc03cd58dfc3497e8099cf46db837956f247",
+      "docs/DECISIONS.md": "bb7a122298d4b62bacc7fa088193bb9b64b21d6e4e7644001ec73b9a718ed778"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "full_vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/runconfig ./cmd/macemu ./internal/supervisor",
+      "focused_final_race_tests": "go test -race ./internal/runconfig ./cmd/macemu",
+      "focused_vet": "go vet ./internal/runconfig ./cmd/macemu",
+      "real_bundle_create": "go run ./cmd/macemu backend profile create --id ambrosia-vmapple-tcg-candidate --qemu <private QEMU path> --qemu-img <private qemu-img path> --data-dir <private QEMU data path> --runtime-lib-dir <private runtime libraries path> --firmware <private Ambrosia firmware path> --output <private backend-created-2.json> --json",
+      "real_bundle_verify": "go run ./cmd/macemu backend profile verify --profile <private backend-created-2.json> --json",
+      "gofmt_check": "gofmt -d all changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages with the final QEMU-data-directory permission guards; internal/supervisor completed in 54.099s",
+      "full_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for runconfig, macemu CLI, and supervisor; compile-only",
+      "focused_final_race_tests": "passed after final CLI exit-code cases and optional-runtime profile test were added",
+      "focused_vet": "passed",
+      "gofmt_check": "passed",
+      "diff_check": "passed",
+      "profile_create": "passed against the private D-063 QEMU bundle; produced mode-0600 profile with SHA-256 dc9eaefd46e170b68866fbcd7e64ed7f12959e90a5a2fa323e085534d16bc80a",
+      "profile_verify": "passed after final directory guard; verified the actual mode-0600 D-063-derived profile and recomputed all artifact/tree digests",
+      "cli_error_cases": "passed; duplicate create maps to exit 2, missing profile to 3, and post-creation artifact tampering to 4; each emits one JSON object",
+      "qemu_data_tree_guard": "passed; resolver/profile tool reject symlinks and group/world-writable entries in QEMU data and runtime-library trees"
+    },
+    "private_backend_profile": {
+      "created_path": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/backend-created-2.json",
+      "mode": "0600",
+      "sha256": "dc9eaefd46e170b68866fbcd7e64ed7f12959e90a5a2fa323e085534d16bc80a",
+      "backend_id": "ambrosia-vmapple-tcg-candidate",
+      "qemu_data_dir_sha256": "525a79bed68c1524f89eee8b1264ff778f19eb2702d00b4545c0c99469f948b6",
+      "runtime_lib_dir_sha256": "3624286e0e6b01b89ddcceceedec8259dbe5fbc04f36a62ef6bbdebe3aa823e4"
+    },
+    "qualification_boundary": "The CLI hashes local artifact contents but does not compare revisions to sources.lock.json or qualify backend/image combinations. The profile was created from the D-063 private QEMU build, but this operation did not launch QEMU or a guest. No macOS boot, SSH, OS_READY, native validation, or Apple Silicon runtime occurred. M0 inputs, storage, bootstrap and host authorization remain unresolved.",
+    "evidence_note": "../macemu-private/evidence/mv006-backend-profile-cli-2026-12-11-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-backend-profile-cli-2026-12-11-01.log"
+    ]
   }
 }

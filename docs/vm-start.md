@@ -25,6 +25,9 @@ JSON, and files over 64 KiB. `MACEMU_SUPERVISOR_PROGRAM` optionally selects an
 absolute executable path; otherwise `macemu-supervisor` is resolved beside the
 `macemu` executable.
 
+Use [`backend-profile.md`](backend-profile.md) to create and verify the private
+backend profile.
+
 The backend profile requires the following fields and may also include the
 paired runtime-library fields shown below:
 

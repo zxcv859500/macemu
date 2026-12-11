@@ -382,22 +382,11 @@ func verifyBackend(backend Backend) error {
 	if !filepath.IsAbs(backend.QEMUDataDir) {
 		return errors.New("run config: QEMU data directory must be absolute")
 	}
-	info, err := os.Lstat(backend.QEMUDataDir)
-	if err != nil {
-		return fmt.Errorf("run config: inspect QEMU data directory: %w", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return errors.New("run config: QEMU data directory must be a non-symlink directory")
-	}
 	if !validSHA256(backend.QEMUDataDirSHA256) {
 		return errors.New("run config: QEMU data directory pinned SHA-256 is required")
 	}
-	got, err := hashDirectory(backend.QEMUDataDir)
-	if err != nil {
-		return fmt.Errorf("run config: hash QEMU data directory: %w", err)
-	}
-	if !strings.EqualFold(got, backend.QEMUDataDirSHA256) {
-		return fmt.Errorf("run config: QEMU data directory SHA-256 %s does not match pinned digest", got)
+	if err := verifyPinnedDirectory(backend.QEMUDataDir, backend.QEMUDataDirSHA256, "QEMU data directory", false); err != nil {
+		return err
 	}
 	if (backend.QEMURuntimeLibDir == "") != (backend.QEMURuntimeLibDirSHA256 == "") {
 		return errors.New("run config: QEMU runtime library directory path and pinned SHA-256 must be supplied together")
@@ -406,15 +395,14 @@ func verifyBackend(backend Backend) error {
 		if !filepath.IsAbs(backend.QEMURuntimeLibDir) || strings.ContainsRune(backend.QEMURuntimeLibDir, os.PathListSeparator) || !validSHA256(backend.QEMURuntimeLibDirSHA256) {
 			return errors.New("run config: QEMU runtime library directory path and pinned SHA-256 are required")
 		}
-		if err := verifyRuntimeLibraryDirectory(backend.QEMURuntimeLibDir, backend.QEMURuntimeLibDirSHA256); err != nil {
+		if err := verifyPinnedDirectory(backend.QEMURuntimeLibDir, backend.QEMURuntimeLibDirSHA256, "QEMU runtime library directory", true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func verifyRuntimeLibraryDirectory(path, expectedSHA256 string) error {
-	const name = "QEMU runtime library directory"
+func verifyPinnedDirectory(path, expectedSHA256, name string, requireNonEmpty bool) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("run config: inspect %s: %w", name, err)
@@ -435,7 +423,7 @@ func verifyRuntimeLibraryDirectory(path, expectedSHA256 string) error {
 			return err
 		}
 		if entryInfo.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("runtime entry is writable by group or others: %s", entryPath)
+			return fmt.Errorf("directory entry is writable by group or others: %s", entryPath)
 		}
 		if entryInfo.IsDir() {
 			return nil
@@ -449,7 +437,7 @@ func verifyRuntimeLibraryDirectory(path, expectedSHA256 string) error {
 	if err != nil {
 		return fmt.Errorf("run config: inspect %s: %w", name, err)
 	}
-	if fileCount == 0 {
+	if requireNonEmpty && fileCount == 0 {
 		return fmt.Errorf("run config: %s must contain at least one regular file", name)
 	}
 	got, err := hashDirectory(path)

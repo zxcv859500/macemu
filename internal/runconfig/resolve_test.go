@@ -266,6 +266,27 @@ func TestResolveRejectsBackendSymlinkAndImageDigestMismatch(t *testing.T) {
 			t.Fatalf("Resolve error=%v, want data-directory digest failure", err)
 		}
 	})
+	t.Run("QEMU data directory is group writable", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		if err := os.Chmod(fixture.request.Backend.QEMUDataDir, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "not writable by group or others") {
+			t.Fatalf("Resolve error=%v, want writable data-directory rejection", err)
+		}
+	})
+	t.Run("QEMU data asset is world writable", func(t *testing.T) {
+		fixture := newResolveFixture(t, "qualified")
+		assetPath := filepath.Join(fixture.request.Backend.QEMUDataDir, "bios.bin")
+		if err := os.Chmod(assetPath, 0o606); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Resolve(context.Background(), fixture.request)
+		if err == nil || !strings.Contains(err.Error(), "writable by group or others") {
+			t.Fatalf("Resolve error=%v, want writable data-file rejection", err)
+		}
+	})
 	t.Run("runtime libraries directory is group writable", func(t *testing.T) {
 		fixture := newResolveFixture(t, "qualified")
 		if err := os.Chmod(fixture.request.Backend.QEMURuntimeLibDir, 0o770); err != nil {

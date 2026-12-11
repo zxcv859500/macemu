@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-11 (Asia/Seoul)
-**Active work item:** D-064 (backend profile create/verify workflow)
+**Active work item:** D-065 (native-smoke validation readiness)
 **Status:** `pending`
 **Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
 
@@ -264,7 +264,15 @@ The private Cloud bundle contains the source-locked QEMU 11.1.50, qemu-img, Ambr
 
 **Verification:** the real private backend profile passes strict profile loading, artifact/tree hash verification, synthetic qualified-tuple resolution, and runtime-path propagation. The pinned supervisor/QEMU probe passed with no network and all capabilities dropped. Full `go test -race ./...`, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and changed-package Darwin test compilation passed. Darwin checks are compile-only. See [D-063](DECISIONS.md#d-063--pin-qemu-runtime-shared-libraries), [sources.lock.json](../sources.lock.json), and private evidence `../macemu-private/evidence/mv006-backend-runtime-profile-2026-12-11-01.md`.
 
-**Boundary and next action:** this is a no-guest process/control probe. It does not execute guest instructions, boot macOS, establish `OS_READY`, run SSH or native validation, or qualify the bundle on Darwin/Apple Silicon. The private profile was generated for verification; there is no create/verify CLI yet. D-064 will add that repeatable workflow. M0 source/image supply, host authorization, storage margin, and bootstrap remain unresolved.
+**Boundary:** this is a no-guest process/control probe. It does not execute guest instructions, boot macOS, establish `OS_READY`, run SSH or native validation, or qualify the bundle on Darwin/Apple Silicon. D-064 adds a repeatable create/verify CLI; M0 source/image supply, host authorization, storage margin, and bootstrap remain unresolved.
+
+### D-064 · Create and verify private backend profiles
+
+`macemu backend profile create` accepts absolute artifact paths, computes the backend digests, verifies the files, and writes a create-only mode-0600 profile beneath an existing private directory. `macemu backend profile verify` checks the strict profile schema and recomputes every pinned artifact/tree digest. Both commands return one versioned JSON response. The tool pins the content supplied by the caller; source provenance and backend/image qualification remain separate.
+
+**Verification:** runconfig and CLI race tests passed after the final exit-code cases; full `go test -race ./...`, `go vet ./...`, Linux build, Darwin/arm64 cross-build and changed-package test compilation passed. The CLI created and verified a profile from the real D-063 QEMU bundle; the created file was mode `0600` and had the same pinned-artifact/profile digests as the D-063 profile. Darwin checks are compile-only.
+
+**Status and boundary:** D-064 is accepted as a profile workflow. Creation hashes supplied paths but does not verify them against `sources.lock.json`, qualify a backend/image pair, launch a VM, or establish a guest. D-065 will wire native-smoke assertions into a durable `VALIDATION_READY` path; no macOS tuple is available for real guest execution.
 
 ### Standalone supervisor and detached launcher — partial implementation
 
