@@ -32,6 +32,7 @@ const (
 	maxArchiveBytesHard          = int64(4) << 30
 	maxExpandedBytesHard         = int64(8) << 30
 	maxArchiveEntriesHard        = 100_000
+	maxCommandOutputBytesHard    = int64(64) << 20
 )
 
 // Policy bounds resource-consuming fields that a syntactically valid request may set.
@@ -50,6 +51,7 @@ type Policy struct {
 	MaxArchiveBytes          int64
 	MaxExpandedBytes         int64
 	MaxArchiveEntries        int
+	MaxCommandOutputBytes    int64
 }
 
 // DefaultPolicy is the fixed V1 upper bound. Deployments may construct a stricter policy.
@@ -62,6 +64,7 @@ func DefaultPolicy() Policy {
 		MaxJobTimeoutSeconds: maxJobTimeoutSecondsHard, MaxCommandTimeoutSeconds: maxCommandTimeoutSecondsHard,
 		MaxArtifactLimitMiB: maxArtifactLimitMiBHard, MaxArchiveBytes: maxArchiveBytesHard,
 		MaxExpandedBytes: maxExpandedBytesHard, MaxArchiveEntries: maxArchiveEntriesHard,
+		MaxCommandOutputBytes: maxCommandOutputBytesHard,
 	}
 }
 
@@ -355,6 +358,9 @@ func validatePolicy(policy Policy) error {
 	}
 	if policy.MaxArchiveEntries <= 0 || policy.MaxArchiveEntries > maxArchiveEntriesHard {
 		return fmt.Errorf("job spec: policy max archive entries must be in [1,%d]", maxArchiveEntriesHard)
+	}
+	if policy.MaxCommandOutputBytes <= 0 || policy.MaxCommandOutputBytes > maxCommandOutputBytesHard {
+		return fmt.Errorf("job spec: policy max command output bytes must be in [1,%d]", maxCommandOutputBytesHard)
 	}
 	return nil
 }
