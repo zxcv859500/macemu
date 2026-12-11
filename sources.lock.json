@@ -3346,5 +3346,62 @@
     ],
     "evidence_note": "../macemu-private/evidence/mv007-storage-budget-2026-12-11-01.md",
     "qualification_boundary": "Reusable calculator only; no workspace-specific total was emitted because bounds for output growth, copy strategy, uninstalled toolchain data, and the complete simultaneous job peak are not all qualified. The API is not wired to restore/download/build/VM/job phases or progress monitoring."
+  },
+  "mv007_storage_phase_monitor": {
+    "run_id": "mv007-storage-monitor-2026-12-11-01",
+    "work_item": "MV-007",
+    "decision": "D-034",
+    "evidence": "reproduced",
+    "scope": "thread-safe high-water storage progress monitor with remaining-bound rechecks and phase completion accounting",
+    "policy": {
+      "initial_check": "require measured free space for the full peak budget and retained margin",
+      "progress_unit": "cumulative allocated high-water bytes per storage component",
+      "progress_update": "reject unknown components, regressions, updates after completion, and usage above the bound",
+      "capacity_check": "recheck current filesystem availability against all active remaining component bounds plus retained margin",
+      "phase_completion": "record final allocated usage and release unused reservation after temporary cleanup",
+      "insufficient_capacity": "INSUFFICIENT_SPACE with available, required, and missing byte estimates",
+      "caller_boundary": "caller must stop or clean up safely on error; no production phase wiring yet"
+    },
+    "implementation_sha256": {
+      "internal/storage/estimate.go": "ca6c102ba2dd6db88871bb33dda545ae8eab0196ab02ad958eff8b2a321f4438",
+      "internal/storage/estimate_test.go": "149a62f597aa0b0c510cce6bc36bf2dca5ef5700ffeb9723f7751e69c4159a19",
+      "internal/storage/filesystem.go": "e856f4e99e55574f7dbc2e1022be8eabe837f3763386b7c9624441cbd0349954",
+      "internal/storage/filesystem_linux.go": "8e047b7fd56e7635935f442d1f5b619a4f60bfe56173933506948a7427db0353",
+      "internal/storage/filesystem_darwin.go": "f17aca2adcb08f7d413cfac009bb0e60619be3624be3eb6e1f17c16fddc54de3",
+      "internal/storage/filesystem_other.go": "78e76be66e48e67b902826c6315a43449a896179323f3f77dd623e2c34ebbbd1",
+      "internal/storage/monitor.go": "6365349672eab5943a279761a0da78615f22b547dfc38b7ca3a40f4860c8f8ef",
+      "internal/storage/monitor_test.go": "5fa8ebe6d172f621aee63f86b2b64303786bafa6aedd5abdd736975265001c20"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "focused_storage_race_tests": "go test -race ./internal/storage -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./..."
+    },
+    "result": {
+      "format_check": "passed",
+      "focused_storage_race_tests": "passed",
+      "full_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "initial_preflight_shortfall": "reported with missing bytes",
+      "phase_high_water_reservation": "passed",
+      "completion_after_temporary_cleanup": "passed",
+      "external_capacity_drop": "reported with missing bytes",
+      "unknown_overbound_and_post_completion_progress": "rejected"
+    },
+    "private_logs": [
+      "../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv007-storage-monitor-2026-12-11-01.md",
+    "qualification_boundary": "Storage progress API only. Restore/download/build/clone/VM/job phases are not wired to it, and no production stop/cleanup behavior on capacity errors was tested."
   }
 }

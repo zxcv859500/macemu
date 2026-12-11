@@ -56,6 +56,7 @@ type Estimate struct {
 	JobSourceExtractedBytes     uint64                  `json:"job_source_extracted_bytes"`
 	JobArtifactBytes            uint64                  `json:"job_artifact_bytes"`
 	RetainedFreeSpaceBytes      uint64                  `json:"retained_free_space_bytes"`
+	PlannedPeakBytes            uint64                  `json:"planned_peak_bytes"`
 	RequiredFreeBytes           uint64                  `json:"required_free_bytes"`
 	AvailableFreeBytes          uint64                  `json:"available_free_bytes"`
 	MissingFreeBytes            uint64                  `json:"missing_free_bytes"`
@@ -123,6 +124,7 @@ func Calculate(input Inputs) (Estimate, error) {
 			return Estimate{}, fmt.Errorf("%w: sparse file observation %d has no path", ErrResourceEstimateRequired, i)
 		}
 	}
+	estimate.PlannedPeakBytes = total
 	estimate.RequiredFreeBytes = total
 	return estimate, nil
 }
