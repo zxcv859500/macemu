@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -2268,5 +2268,183 @@
       "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-11.log"
     ],
     "evidence_note": "../macemu-private/evidence/mv006-daemon-journal-2026-12-11-01.md"
+  },
+  "mv006_control_stop_journal_integration": {
+    "run_id": "mv-006-control-stop-journal-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "successful control stop records STOPPING and atomically finalizes the run before replying; daemon remains available for idempotent management requests; no guest instructions ran",
+    "source_sha256": {
+      "internal/supervisor/control.go": "83b2454673ff7651197ace4022132e07a0180467138bf9e2dd25f9f733302c8b",
+      "internal/supervisor/daemon.go": "439c722468bfa62025a19875ac7acf33c281ea12cf00275c139d89cb12ab41e5",
+      "internal/supervisor/daemon_test.go": "2faf857e7796254fbbc1dbaac1972a85d71a7821f2686a6e4cde66a2d07045e9",
+      "internal/supervisor/pinned_qemu_test.go": "55c6bc49351b6f912ec822858fffbdcef385de3ba1c9397b421b0bc73a9bcb52"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "runtime_container": {
+      "base_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "probe_image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "rootless": true,
+      "root_filesystem": "read-only, except private 1 GiB /tmp tmpfs",
+      "network": "none",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": [],
+      "packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libgnutls30": "3.7.9-2+deb12u7",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1",
+        "libzstd1": "1.5.4+dfsg2-5+deb12u1"
+      }
+    },
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "linux_supervisor_sha256": "78f826acc5d76f39fbb8f0b2d2b0cd799e1f91da1fcfc3727b3effa8730f280a",
+      "linux_test_binary_sha256": "f9f322e950995e48489ac23f1c7fa064425dcb297d710a1195f42a8616be6ff8",
+      "darwin_arm64_supervisor_sha256": "e957934c820a79f6c254f9f6d1339e1a1fb0e376b5a77d52dc82face15566d12",
+      "darwin_arm64_test_binary_sha256": "22c1113ad52475f4794318184065ccb739d74ce0dc779f48ef1f0ebb732289c5"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_supervisor_build": "CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-control-stop ./cmd/macemu-supervisor",
+      "static_supervisor_test_binary": "CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-control-stop.test ./internal/supervisor",
+      "darwin_arm64_supervisor_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-control-stop-darwin ./cmd/macemu-supervisor",
+      "darwin_arm64_test_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-control-stop-darwin.test ./internal/supervisor",
+      "pinned_qemu_test": "/private/build/macemu-supervisor-control-stop.test -test.run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -test.v"
+    },
+    "result": {
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_builds": "passed",
+      "darwin_arm64_cross_builds": "passed",
+      "journal_before_stop": "BOOTING, in_progress",
+      "stop_response_status": "succeeded",
+      "journal_after_stop_response": "FINISHED, CANCELLED, complete",
+      "repeated_stop_same_result": "passed in local QMP-shim integration",
+      "management_socket_available_after_stop": true,
+      "qmp_status": "prelaunch, running=false",
+      "serial_chardev_connected": true,
+      "serial_bytes": 0,
+      "stop_method": "qmp-quit",
+      "forced": true,
+      "process_exited": true,
+      "guest_shutdown": false,
+      "no_guest_instructions": true,
+      "macos_booted": false
+    },
+    "cloud_executor_interruption_qualified": false,
+    "darwin_runtime_qualified": false,
+    "private_logs": [
+      "../macemu-private/evidence/mv006-control-stop-journal-2026-12-11-01.log",
+      "../macemu-private/evidence/mv006-control-stop-journal-2026-12-11-02.log",
+      "../macemu-private/evidence/mv006-control-stop-journal-2026-12-11-03.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-control-stop-journal-2026-12-11-01.md"
+  },
+  "mv006_control_stop_race_serialization": {
+    "run_id": "mv-006-control-stop-race-2026-12-11-01",
+    "evidence": "reproduced",
+    "scope": "serialize daemon cancellation with control-stop lifecycle finalization; verify stop response follows durable result; no guest instructions ran",
+    "source_sha256": {
+      "internal/supervisor/control.go": "83b2454673ff7651197ace4022132e07a0180467138bf9e2dd25f9f733302c8b",
+      "internal/supervisor/daemon.go": "b9e8592f7cbe2ef27cd214e440d0c9759dc54f9015f6d04abf4c2f9f479b97fa",
+      "internal/supervisor/daemon_test.go": "778cd3933d7e59712785c8cb75ae8ec406012e8089d9404bf02fab61086e6a31",
+      "internal/supervisor/pinned_qemu_test.go": "55c6bc49351b6f912ec822858fffbdcef385de3ba1c9397b421b0bc73a9bcb52",
+      "internal/supervisor/qemu_test.go": "1a2c605fb88365beddd8c61880156d52cbd53f4e1c196d47f356e4dc20f1bc7a"
+    },
+    "go_builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5"
+    },
+    "runtime_container": {
+      "base_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "probe_image_id": "sha256:a44621dcb40ffaf511b4321dea6c7a9a36ec30debf474b99bccb9772614d29fd",
+      "platform": "linux/amd64",
+      "rootless": true,
+      "root_filesystem": "read-only, except private 1 GiB /tmp tmpfs",
+      "network": "none",
+      "capabilities_dropped": "ALL",
+      "no_new_privileges": true,
+      "device_mappings": [],
+      "packages": {
+        "libaio1": "0.3.113-4",
+        "libfdt1": "1.6.1-4+b1",
+        "libglib2.0-0": "2.74.6-2+deb12u9",
+        "libgnutls30": "3.7.9-2+deb12u7",
+        "libnuma1": "2.0.16-1",
+        "libpixman-1-0": "0.42.2-1",
+        "libslirp0": "4.7.0-1",
+        "libusb-1.0-0": "2:1.0.26-1",
+        "libzstd1": "1.5.4+dfsg2-5+deb12u1"
+      }
+    },
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "linux_supervisor_sha256": "63aa3264d94bb2e969a97a034c74fa0847d2a22966db712e448bf7e9a1ca52db",
+      "linux_test_binary_sha256": "f66a3072c2c18ad5fab1a3891dd85d10da577be14128e373194cc7ddacbaa4d1",
+      "darwin_arm64_supervisor_sha256": "ea98d1fb54a7d904f5adf17f75281f036f9862177c5f38dcb09f20b3aa4050c8",
+      "darwin_arm64_test_binary_sha256": "44cd3f2c414b1bea1a332201736a14f50583d22f8b4a27a2cba5136a8724e865"
+    },
+    "commands": {
+      "format_check": "test -z \"$(gofmt -d internal cmd)\"",
+      "control_stop_cancellation_race": "go test -race ./internal/supervisor -run \"^TestRunDaemonSerializesControlStopWithCancellation$\" -count=3 -v",
+      "full_race_suite": "go test -race ./... -count=1",
+      "static_analysis": "go vet ./...",
+      "linux_supervisor_build": "CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-control-stop-race ./cmd/macemu-supervisor",
+      "static_supervisor_test_binary": "CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-control-stop-race.test ./internal/supervisor",
+      "darwin_arm64_supervisor_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -o /private/build/macemu-supervisor-control-stop-race-darwin ./cmd/macemu-supervisor",
+      "darwin_arm64_test_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -buildvcs=false -o /private/build/macemu-supervisor-control-stop-race-darwin.test ./internal/supervisor",
+      "pinned_qemu_test": "/private/build/macemu-supervisor-control-stop-race.test -test.run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -test.v"
+    },
+    "result": {
+      "control_stop_cancellation_race": "passed three consecutive race-instrumented runs; finalized CANCELLED journal with guest_shutdown=true",
+      "full_go_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_builds": "passed",
+      "darwin_arm64_cross_builds": "passed",
+      "journal_before_stop": "BOOTING, in_progress",
+      "stop_response_status": "succeeded after FINISHED/CANCELLED/complete journal was durable",
+      "repeated_stop_same_result": "passed in local QMP-shim integration",
+      "management_socket_available_after_stop": true,
+      "qmp_status": "prelaunch, running=false",
+      "serial_chardev_connected": true,
+      "serial_bytes": 0,
+      "stop_method": "qmp-quit",
+      "forced": true,
+      "process_exited": true,
+      "guest_shutdown": false,
+      "no_guest_instructions": true,
+      "macos_booted": false
+    },
+    "cloud_executor_interruption_qualified": false,
+    "darwin_runtime_qualified": false,
+    "private_logs": [
+      "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-01.log",
+      "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-02.log",
+      "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-03.log"
+    ],
+    "evidence_note": "../macemu-private/evidence/mv006-control-stop-race-2026-12-11-01.md"
   }
 }

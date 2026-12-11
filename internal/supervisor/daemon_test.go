@@ -97,6 +97,12 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 	if err != nil || stopped.OperationStatus != "succeeded" || stopped.StopResult == nil || !stopped.StopResult.GuestShutdown {
 		t.Fatalf("stop response=%+v error=%v", stopped, err)
 	}
+	stoppedJournal, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || stoppedJournal.State != StateFinished || stoppedJournal.Outcome != OutcomeCancelled ||
+		stoppedJournal.Finalization != "complete" || stoppedJournal.Result == nil ||
+		!strings.Contains(stoppedJournal.Result.TerminationReason, "guest_shutdown=true") {
+		t.Fatalf("journal after control stop=%+v error=%v, want complete cancelled result", stoppedJournal, err)
+	}
 	second, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
 	})
@@ -194,6 +200,92 @@ func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
 				t.Fatalf("startup lifecycle journal=%+v error=%v, want complete %s outcome", completed, err, test.want)
 			}
 		})
+	}
+}
+
+func TestRunDaemonSerializesControlStopWithCancellation(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful-delay")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	daemonDone := make(chan error, 1)
+	go func() { daemonDone <- RunDaemon(ctx, configPath) }()
+	daemonCompleted := false
+	defer func() {
+		cancel()
+		if !daemonCompleted {
+			select {
+			case <-daemonDone:
+			case <-time.After(5 * time.Second):
+				t.Error("RunDaemon did not stop after test cleanup")
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		requestCtx, requestCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		status, err := Control(requestCtx, config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: "status",
+		})
+		requestCancel()
+		if err == nil && status.OperationStatus == "succeeded" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon did not become ready: response=%+v error=%v", status, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	stopDone := make(chan struct {
+		response ControlResponse
+		err      error
+	}, 1)
+	go func() {
+		response, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
+		})
+		stopDone <- struct {
+			response ControlResponse
+			err      error
+		}{response, err}
+	}()
+	deadline = time.Now().Add(5 * time.Second)
+	for !strings.Contains(readFile(config.QEMU.QMPLogPath), `"execute":"system_powerdown"`) {
+		if time.Now().After(deadline) {
+			t.Fatal("control stop did not reach QEMU before cancellation")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-daemonDone:
+		daemonCompleted = true
+		if err != nil {
+			t.Fatalf("RunDaemon: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunDaemon did not finish after concurrent stop and cancellation")
+	}
+	select {
+	case response := <-stopDone:
+		if response.err == nil && (response.response.OperationStatus != "succeeded" ||
+			response.response.StopResult == nil || !response.response.StopResult.ProcessExited) {
+			t.Fatalf("control stop response=%+v", response.response)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("control stop handler did not finish")
+	}
+
+	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+	completed, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeCancelled ||
+		completed.Finalization != "complete" || completed.Result == nil ||
+		!strings.Contains(completed.Result.TerminationReason, "guest_shutdown=true") {
+		t.Fatalf("concurrent-stop lifecycle journal=%+v error=%v, want complete cancelled result", completed, err)
 	}
 }
 

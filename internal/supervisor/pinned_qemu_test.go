@@ -191,6 +191,12 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	if stopped.StopResult.SerialLogError != "" {
 		t.Fatalf("serial capture reported an error: %s", stopped.StopResult.SerialLogError)
 	}
+	stoppedJournal, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || stoppedJournal.State != StateFinished || stoppedJournal.Outcome != OutcomeCancelled ||
+		stoppedJournal.Finalization != "complete" || stoppedJournal.Result == nil ||
+		!strings.Contains(stoppedJournal.Result.TerminationReason, "method=qmp-quit forced=true process_exited=true guest_shutdown=false") {
+		t.Fatalf("journal after pinned-QEMU control stop=%+v error=%v, want finalized forced-QMP-quit result", stoppedJournal, err)
+	}
 	if _, err := os.Lstat(serialSocketPath(qmpPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("serial socket remains after stop: %v", err)
 	}

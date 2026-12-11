@@ -107,12 +107,15 @@ func TestQEMUHelperProcess(t *testing.T) {
 					}
 				}
 			}
-			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "guest-false" || mode == "host-shutdown") {
+			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "graceful-delay" || mode == "guest-false" || mode == "host-shutdown") {
 				reason := "guest-shutdown"
 				if mode == "host-shutdown" {
 					reason = "host-qmp-quit"
 				}
 				_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": mode != "guest-false", "reason": reason}})
+				if mode == "graceful-delay" {
+					time.Sleep(300 * time.Millisecond)
+				}
 				return
 			}
 			if request.Execute == "quit" && mode != "ignore-quit" {

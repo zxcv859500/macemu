@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -62,7 +63,31 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		}
 		return errors.Join(fmt.Errorf("supervisor daemon: journal booting: %w", err), stopResultError(result))
 	}
-	server, err := NewControlServer(ctx, config.RunID, config.ControlSocketPath, process)
+	journalFinished := make(chan struct{})
+	var stopMu sync.Mutex
+	stopHandler := func() (StopResult, error) {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if journal.State() == StateFinished {
+			return process.Stop(context.Background()), nil
+		}
+		if journal.State() != StateStopping {
+			if err := journal.Transition(StateStopping, "control stop requested"); err != nil {
+				return StopResult{}, fmt.Errorf("journal STOPPING: %w", err)
+			}
+		}
+		result := process.Stop(context.Background())
+		if !result.ProcessExited {
+			return result, errors.New("owned QEMU process exit was not confirmed")
+		}
+		reason := describeStop("control stop requested", result)
+		if err := journal.Finish(OutcomeCancelled, reason); err != nil {
+			return result, fmt.Errorf("finalize stopped run journal: %w", err)
+		}
+		close(journalFinished)
+		return result, nil
+	}
+	server, err := NewControlServerWithStopHandler(ctx, config.RunID, config.ControlSocketPath, process, stopHandler)
 	if err != nil {
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
@@ -78,6 +103,11 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 	select {
 	case <-ctx.Done():
 	case <-server.Done():
+	case <-journalFinished:
+		select {
+		case <-ctx.Done():
+		case <-server.Done():
+		}
 	}
 
 	outcome := OutcomeCancelled
@@ -86,10 +116,14 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		outcome = OutcomeInfrastructureError
 		terminationReason = "control server ended unexpectedly"
 	}
-	if err := journal.Transition(StateStopping, terminationReason); err != nil {
-		fmt.Fprintf(os.Stderr, "supervisor daemon: could not journal STOPPING; continuing bounded cleanup: %v\n", err)
-		outcome = OutcomeInfrastructureError
+	stopMu.Lock()
+	if journal.State() != StateStopping && journal.State() != StateFinished {
+		if err := journal.Transition(StateStopping, terminationReason); err != nil {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: could not journal STOPPING; continuing bounded cleanup: %v\n", err)
+			outcome = OutcomeInfrastructureError
+		}
 	}
+	stopMu.Unlock()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), qemuStopBound(config.QEMU))
 	defer cancel()
@@ -106,16 +140,31 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 		<-process.done
 		result = process.Stop(context.Background())
 	}
-	if shutdownErr != nil || !result.ProcessExited {
-		outcome = OutcomeInfrastructureError
+	stopMu.Lock()
+	finishedByControlStop := journal.State() == StateFinished
+	if !finishedByControlStop {
+		if shutdownErr != nil || !result.ProcessExited {
+			outcome = OutcomeInfrastructureError
+		}
+		if shutdownErr != nil {
+			terminationReason = describeStop("shutdown failed: "+shutdownErr.Error(), result)
+		} else {
+			terminationReason = describeStop(terminationReason, result)
+		}
+		if err := journal.Finish(outcome, terminationReason); err != nil {
+			stopMu.Unlock()
+			return errors.Join(fmt.Errorf("supervisor daemon: finalize lifecycle journal: %w", err), shutdownErr, stopResultError(result))
+		}
 	}
-	if shutdownErr != nil {
-		terminationReason = describeStop("shutdown failed: "+shutdownErr.Error(), result)
-	} else {
-		terminationReason = describeStop(terminationReason, result)
-	}
-	if err := journal.Finish(outcome, terminationReason); err != nil {
-		return errors.Join(fmt.Errorf("supervisor daemon: finalize lifecycle journal: %w", err), shutdownErr, stopResultError(result))
+	stopMu.Unlock()
+	if finishedByControlStop {
+		if shutdownErr != nil {
+			return fmt.Errorf("supervisor daemon: shutdown: %w", shutdownErr)
+		}
+		if !result.ProcessExited {
+			return fmt.Errorf("supervisor daemon: owned process exit is unconfirmed: %s", result.Reason)
+		}
+		return nil
 	}
 	if shutdownErr != nil {
 		return fmt.Errorf("supervisor daemon: shutdown: %w", shutdownErr)

@@ -42,6 +42,7 @@ type ControlServer struct {
 	runID    string
 	path     string
 	process  *Process
+	stop     func() (StopResult, error)
 	listener *net.UnixListener
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -56,6 +57,12 @@ type ControlServer struct {
 // Parent is the supervisor process lifetime, not a client request lifetime. A
 // disconnected client does not stop the QEMU process.
 func NewControlServer(parent context.Context, runID, socketPath string, process *Process) (*ControlServer, error) {
+	return NewControlServerWithStopHandler(parent, runID, socketPath, process, nil)
+}
+
+// NewControlServerWithStopHandler installs a run-level journal hook around
+// stop requests. The handler must preserve idempotence for repeated requests.
+func NewControlServerWithStopHandler(parent context.Context, runID, socketPath string, process *Process, stop func() (StopResult, error)) (*ControlServer, error) {
 	if parent == nil {
 		return nil, errors.New("supervisor control: nil context")
 	}
@@ -93,7 +100,7 @@ func NewControlServer(parent context.Context, runID, socketPath string, process 
 	ctx, cancel := context.WithCancel(parent)
 	s := &ControlServer{
 		runID: runID, path: socketPath, process: process, listener: listener,
-		ctx: ctx, cancel: cancel, done: make(chan struct{}), sem: make(chan struct{}, maxControlConnections),
+		stop: stop, ctx: ctx, cancel: cancel, done: make(chan struct{}), sem: make(chan struct{}, maxControlConnections),
 	}
 	go s.serve()
 	return s, nil
@@ -225,9 +232,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		response.QEMUStatus = &status
 		return response
 	case "stop":
-		result := s.process.Stop(context.Background())
+		var result StopResult
+		var err error
+		if s.stop != nil {
+			result, err = s.stop()
+		} else {
+			result = s.process.Stop(context.Background())
+		}
 		response.StopResult = &result
 		response.ProcessRunning = !result.ProcessExited
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			return response
+		}
 		if result.ProcessExited {
 			response.OperationStatus = "succeeded"
 		} else {
