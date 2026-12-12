@@ -8174,5 +8174,58 @@
       "internal/supervisor/daemon_job_test.go": "a9d7577f36ce581b9497d384379aaedf9c3d7a8399841990ca8050e82057ac6d",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_forced_stop_pass_guard_d117": {
+    "run_id": "mv006-forced-stop-pass-guard-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-117",
+    "spec_test": "T24",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "91080fd",
+    "scope": "Prevent run-level PASSED classification when QEMU was forcibly stopped after native smoke, even if shutdown event evidence was present.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "test_fixture": {
+      "controller": "Run-result validation unit with a synthetic QMP QEMU controller fixture",
+      "native_smoke": "passing fixed native-smoke-v1 observation and executable digest",
+      "clean_stop": "guest-powerdown, guest=true shutdown observed, exit 0",
+      "forced_stop": "qmp-quit, forced=true, guest-shutdown event evidence retained"
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run '^TestJournalRejectsPassedRunWithoutAcceptanceEvidence$' -count=1 -v",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <temporary-path> ./internal/supervisor"
+    },
+    "result": {
+      "focused_race_regression": "passed; a complete passing fixture was rejected after its stop result changed to forced qmp-quit",
+      "clean_guest_powerdown": "accepted by the run success gate",
+      "forced_qmp_quit_after_native_smoke": "rejected by the run success gate",
+      "full_race_suite": "passed; all packages, supervisor 68.416s",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_evidence_sha256": "b5fa659a30b0ac62e96b68d212ae93eaf318a3c7c89bc3680ba1f1c706d6b909",
+      "private_log_sha256": "00bd10a920dcb9b25fe391a14cb0a9f412df52ddb668eddc34fa9a65445e57d6"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-forced-stop-pass-guard-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-forced-stop-pass-guard-2026-12-12-01.log",
+    "qualification_boundary": "This verifies host-side run-result rejection using synthetic native-smoke and QEMU-control inputs. It does not implement image promotion or establish a macOS guest disk-flush contract. T24/M2 baseline qualification remains open.",
+    "source_sha256": {
+      "TODO.md": "afc2c4b60b835f87383a362b867e21e55f2c8a4cea9ee03ea41544ebfc276702",
+      "docs/DECISIONS.md": "6c64a403a1dbf0427f1d768137505446c5ff1af93dcaf8fcd99500cafe2fe4f9",
+      "docs/PROGRESS.md": "5cf070fb0894508483572c384aa7c8df60f80a67c36258e1538cb4a0baaeec2e",
+      "internal/supervisor/result.go": "f5d464f65343d1c17fb1609137845c23bcf0c96b17eb7556ef3beb150e2deb19",
+      "internal/supervisor/journal_test.go": "d29c814d6805c8b210882cdcd0f6dea4983b58d329228834ca44ffbeeb7fb0cc",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

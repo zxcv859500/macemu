@@ -411,6 +411,10 @@ func validatePassedRunEvidence(evidence RunResultEvidence) error {
 		evidence.Cleanup.BaseIntegrityVerified == nil || !*evidence.Cleanup.BaseIntegrityVerified || len(evidence.Cleanup.Errors) != 0 {
 		return errors.New("journal: PASSED requires a passing job, guest identity, input digests, verified shutdown, and clean cleanup evidence")
 	}
+	stop := evidence.Cleanup.StopResult
+	if stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+		return errors.New("journal: PASSED requires unforced guest-initiated QEMU exit after observed guest shutdown")
+	}
 	if evidence.NativeReadiness == nil {
 		return errors.New("journal: PASSED requires durable native-smoke VALIDATION_READY evidence")
 	}

@@ -318,12 +318,27 @@ func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
 		ProfileSHA256:         stringPointer("sha256:" + strings.Repeat("d", 64)),
 		Capabilities:          map[string]string{"native_toolchain": "available", "guest_boot": "available"},
 		Cleanup: RunCleanupEvidence{
+			StopResult:        &StopResult{ExitCode: 0, ProcessExited: true, GuestShutdown: true, Method: "guest-powerdown"},
 			QEMUProcessExited: &trueValue, GuestShutdown: &trueValue, ProcessCleanupVerified: &trueValue,
 			PortCleanupVerified: &trueValue, BaseIntegrityVerified: &trueValue, Errors: []string{},
 		},
 	}
 	if err := validatePassedRunEvidence(passingEvidence); err == nil || !strings.Contains(err.Error(), "VALIDATION_READY") {
 		t.Fatalf("PASSED validation error=%v, want missing native VALIDATION_READY evidence", err)
+	}
+
+	nativeReadiness := validTestNativeReadinessEvidence()
+	passingEvidence.NativeReadiness = &nativeReadiness
+	if err := validatePassedRunEvidence(passingEvidence); err != nil {
+		t.Fatalf("complete guest-shutdown evidence rejected: %v", err)
+	}
+	forcedStopEvidence := passingEvidence
+	forcedStop := *passingEvidence.Cleanup.StopResult
+	forcedStop.Forced = true
+	forcedStop.Method = "qmp-quit"
+	forcedStopEvidence.Cleanup.StopResult = &forcedStop
+	if err := validatePassedRunEvidence(forcedStopEvidence); err == nil || !strings.Contains(err.Error(), "unforced guest-initiated QEMU exit") {
+		t.Fatalf("PASSED validation after forced shutdown error=%v, want forced-stop rejection despite passing native smoke", err)
 	}
 
 	root := privateJournalRoot(t)
