@@ -9,7 +9,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
 - Work directly in the user-selected MacEmu checkout, even when the Cloud shell starts in a different directory. Keep MacEmu source changes in this repository.
 - For this explicitly requested implementation, work in the selected MacEmu repository; complete each coherent work unit with relevant verification, then create a local commit and push it. Do not open a PR or merge unless the user requests it.
-- The active project objective authorizes ongoing implementation and technical validation. Continue through its authorized work without asking for confirmation at every milestone; isolate only a concrete step that is technically, environmentally, or externally blocked.
+- Continue implementation and technical validation through the active project objective. Complete and commit each coherent work unit, then push it to `origin/main`. Keep concrete blockers scoped to the step they affect and continue independent work.
 
 ## Mission and non-negotiable constraints
 
@@ -85,7 +85,7 @@ Record failures and partial progress. A gate is accepted only when its required 
 - Investigate plausible alternatives within the user's constraints. Change one meaningful variable at a time and retain the failing baseline and logs.
 - Do not repeat the same expensive experiment without a new hypothesis or changed input.
 - Continue independent authorized work while a dependent step is blocked. Do not invent evidence or mark the blocked gate complete.
-- Ask the user only for genuinely missing credentials, constraints, access, a consequential scope decision, or authorization not already provided. Prepare the concrete choice and explain why it is needed.
+- When a step requires unavailable credentials or external access, record the exact dependency and continue all work that does not depend on it.
 - A source or target change must be recorded and requalified. Do not silently switch OS versions, image digests, firmware, or backend forks to make a test appear to pass.
 
 ## Preserve evidence quality
