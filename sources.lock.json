@@ -7255,5 +7255,23 @@
       "docs/PROGRESS.md": "bbe93ea825dd88c94c34f1bf19a618ff047d5063c9ee45ed42f38e34c901fe14",
       "macos-cloud-emulator-spec.en.md": "eb1413c80052018e7f73611ff7fd038e027d1b27bc09b813720a56e9ea580774"
     }
+  },
+  "m0_image_use_wording_d100": {
+    "decision": "D-100",
+    "evidence": "source-inspected",
+    "scope": "Remove host-identity and Apple-use-term verification actions from the M0 technical checklist; retain only the undetermined, non-gating image-use status.",
+    "runtime_behavior_changed": false,
+    "verification": [
+      "reviewed the M0 checklist for actionable host-identity, terms, or authorization checks",
+      "searched active M0/TODO instructions for remaining Apple-use verification tasks",
+      "jq -e . sources.lock.json",
+      "git diff --check"
+    ],
+    "source_sha256": {
+      "docs/m0-inputs.md": "f7889e434a5048cc03b0b5d984f8086eb336880ff7a2c2891667acc6932860e5",
+      "docs/DECISIONS.md": "581a6b1870fdb861cc31079b7092dc4b4f712128d863ac3f883bf465cf407702",
+      "docs/PROGRESS.md": "466f5017a57cb94247cc3d25de541f5df0fc6dbee3ebd5461ec41976d9e02dc8",
+      "TODO.md": "ad4ebc02990b513ee0fd60984490e323ff9839feb24e65abe143811d1508a873"
+    }
   }
 }

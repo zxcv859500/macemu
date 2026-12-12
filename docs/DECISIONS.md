@@ -994,6 +994,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** reviewed the edited scope language and ran JSON/whitespace checks; no runtime behavior changed.
 - **Open evidence:** technical work remains governed by the SPEC's implementation and runtime acceptance criteria. This wording change is not a legal determination or a macOS execution result.
 
+## D-100 · Remove host-authorization tasks from the M0 technical checklist
+
+- **Date:** 2026-12-12
+- **Status:** applied to the M0 input record and milestone summary.
+- **Decision:** M0 records image-use status as undetermined and outside technical acceptance. Remove checklist actions to verify Cloud host identity, Apple-use terms, or authorization; keep technical restore, storage, personalization, and bootstrap work as the M0 requirements.
+- **Reason:** the user directed that technical implementation continue independently of Apple-use permission investigation and asked to remove those instructions.
+- **Affected contracts:** MV-001/M0 supporting record; image-use status remains separate from technical readiness.
+- **Verification:** reviewed the M0 checklist and searched for remaining actionable host-identity or terms checks; ran JSON and whitespace validation. No runtime behavior changed.
+- **Open evidence:** M0 remains technically incomplete because of restore storage, TSS upstream, and bootstrap inputs. This documentation change makes no license or macOS execution finding.
+
 ## D-099 · Recover unfinished runs after supervisor restart
 
 - **Date:** 2026-12-12
