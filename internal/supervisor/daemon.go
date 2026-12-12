@@ -127,7 +127,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if config.VMappleDisks != nil {
 		storageBudget = vmapplePreparationBudget(storageBudget)
 	}
-	storageEstimate, err := storage.Preflight(config.Storage.Directory, storageBudget)
+	storageMonitor, storageEstimate, err := storage.NewMonitor(config.Storage.Directory, storageBudget)
 	if err != nil {
 		code := storageReasonCode(err)
 		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
@@ -453,6 +453,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 		return nil
 	}, finishGuestJob)
+	jobService.storageMonitor = storageMonitor
 	defer func() {
 		if err := jobService.close(); err != nil {
 			fmt.Fprintf(os.Stderr, "supervisor daemon: close guest-job store: %v\n", err)

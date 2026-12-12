@@ -5878,5 +5878,66 @@
     ],
     "evidence_note_sha256": "b09cead3bbb4f6f568abf659e79837a4d5a4887076ca9bbca2fc02c274709375",
     "private_log_sha256": "0c937bd0e4358a99f1a9682a2a8bd0b0d2b6fed624c43b1bc3d4d05891655b96"
+  },
+  "mv007_artifact_storage_integration": {
+    "work_item": "D-076",
+    "scope": "Wire run-owned component storage accounting to artifact collection and verify the collector's watched filesystem identity.",
+    "decision": "D-076",
+    "evidence": "reproduced",
+    "source_sha256": {
+      "internal/supervisor/daemon.go": "485e2a33e9a826d3676011a6eac40c372fa3d2e02e9a6259dbc01bf3fd81c117",
+      "internal/supervisor/daemon_job.go": "370bae4117d05cb4b7f153bf99afaee6b5d0dd00a81fc244e97ef2a4cfa55b25",
+      "internal/supervisor/daemon_job_test.go": "91555d37c4b0a95e15824fd262aec245a763a21ffa009c664ed3fe76688fd9f5",
+      "internal/job/artifact.go": "38770225e4bfbe66f06bc09c6ab3c15aa65dd2140fbe6c752aea818f2442f67c",
+      "internal/job/artifact_test.go": "9587ee199ff52ba377692fd185442c567eac49b8ca872751e9a74f8dabee0915",
+      "internal/storage/filesystem_root_unix.go": "789e491eec71dbc9e4475dd772288316c0b0d105c00214bc28ee04901f74f90d",
+      "internal/storage/filesystem_root_other.go": "8d81b7463cf8467a624a6b6a02a3662ea468500c31230075872d8076b4b0177f",
+      "docs/PROGRESS.md": "06d9f68480d2af5dcb3c2d249c6b6a0a5abe84bedb67e60665e194779d2dc167",
+      "docs/DECISIONS.md": "3c1b93482e776e32423854673aba921af297aa88ddaa077cfe7629a65487c898"
+    },
+    "run_id": "mv-007-artifact-storage-integration-2026-12-12-01",
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud runtime reported connected and enforced unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/job ./internal/supervisor ./internal/storage",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/storage",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/job",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor"
+      ],
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for all changed Go packages; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Tests cover measured artifact collection inside a nested same-filesystem job tree, rejection of a symlinked watched path before any output creation, the monitor's terminal phase accounting, and the run-owned monitor being propagated to the daemon collector. Failed initial reuse of the watchdog's injected probe and its correction are retained in the private command log.",
+    "qualification_boundary": "Filesystem allocation evidence is Linux-only. Directory metadata is not counted in artifact phase reports; the configured preflight and emergency reserve remain active. Darwin was compile-only, and no authenticated SSH session, qualified image, actual macOS guest, Apple Silicon execution, or M4 qualification occurred. Remote job-tree cleanup, secrets, assertions, complete cleanup/base integrity, and M4 remain open. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-artifact-storage-integration-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifact-storage-integration-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "90dc7af84e7d4cc618e30128c9676863fc417ea4cc8bf8da6193134e32bad811",
+    "private_log_sha256": "315ae1fcd9d2971a5b1275c3948dd0bd0080f97a5af212841c65a64ec72f2da0"
   }
 }

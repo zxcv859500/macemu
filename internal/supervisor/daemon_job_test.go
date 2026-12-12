@@ -126,6 +126,17 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	reserved := storage.Bound{Bytes: 1 << 20, Known: true}
 	fixture.config.Storage.Budget.JobArtifactBytes = reserved
 	fixture.service.config.Storage.Budget.JobArtifactBytes = reserved
+	knownZero := storage.Bound{Known: true}
+	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
+		JobSourceExtractedBytes: knownZero, JobArtifactBytes: reserved, RetainedFreeSpaceBytes: knownZero,
+	})
+	if err != nil {
+		t.Fatalf("create run artifact storage monitor: %v", err)
+	}
+	fixture.service.storageMonitor = monitor
 	artifactBytes := []byte("collected artifact")
 	digest := sha256.Sum256(artifactBytes)
 	fixture.service.ops.execute = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
@@ -137,8 +148,11 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 		return execution, nil
 	}
 	collectionCalled := false
-	fixture.service.ops.collect = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, outputDirectory string) (job.CollectionResult, error) {
+	fixture.service.ops.collect = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, outputDirectory string, actualMonitor *storage.Monitor) (job.CollectionResult, error) {
 		collectionCalled = true
+		if actualMonitor != monitor {
+			t.Fatal("run artifact storage monitor was not passed to the collector")
+		}
 		if !strings.HasPrefix(outputDirectory, "jobs/job-") {
 			t.Fatalf("artifact output directory=%q", outputDirectory)
 		}
@@ -190,7 +204,7 @@ func TestCollectGuestJobArtifactsRejectsUntrustedOutputDirectory(t *testing.T) {
 	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
 	collection, err := collectGuestJobArtifacts(context.Background(), t.TempDir(), guestprobe.GuestCommandSession{}, job.DispatchTicket{
 		JobID: "job-0123456789abcdef",
-	}, spec, "../../outside")
+	}, spec, "../../outside", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

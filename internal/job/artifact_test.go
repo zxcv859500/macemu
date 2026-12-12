@@ -205,7 +205,7 @@ func TestCollectArtifactsWithMonitorStopsDuringLargeOverBoundTransfer(t *testing
 	}
 }
 
-func TestCollectArtifactsWithMonitorRequiresMatchingDestinationParent(t *testing.T) {
+func TestCollectArtifactsWithMonitorRejectsSymlinkedWatchedFilesystem(t *testing.T) {
 	base := privateTempDir(t)
 	sourceDir := filepath.Join(base, "guest-files")
 	if err := os.Mkdir(sourceDir, 0o700); err != nil {
@@ -218,14 +218,44 @@ func TestCollectArtifactsWithMonitorRequiresMatchingDestinationParent(t *testing
 	defer source.Close()
 	spec := artifactTestSpec(t, Artifact{Path: "missing", Required: false})
 	other := privateTempDir(t)
-	monitor := artifactTestStorageMonitor(t, other, 1<<20)
+	monitorPath := filepath.Join(base, "storage-root-link")
+	if err := os.Symlink(other, monitorPath); err != nil {
+		t.Fatal(err)
+	}
+	monitor := artifactTestStorageMonitor(t, monitorPath, 1<<20)
 	destination := filepath.Join(base, "mismatch")
 	_, err = CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{Path: "missing", Status: ArtifactMissing}}, source, destination, DefaultPolicy(), monitor)
-	if err == nil || !strings.Contains(err.Error(), "exact private destination parent") {
+	if err == nil || !strings.Contains(err.Error(), "does not cover the private destination") {
 		t.Fatalf("mismatched monitor error=%v", err)
 	}
 	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("mismatched monitor created output: %v", err)
+	}
+}
+
+func TestCollectArtifactsWithMonitorAllowsPrivateSubdirectoryOnWatchedFilesystem(t *testing.T) {
+	base := privateTempDir(t)
+	guestRoot := filepath.Join(base, "guest-files")
+	if err := os.Mkdir(guestRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewLocalArtifactSource(guestRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	destinationParent := filepath.Join(base, "jobs", "job-0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(destinationParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	monitor := artifactTestStorageMonitor(t, base, 1<<20)
+	spec := artifactTestSpec(t, Artifact{Path: "missing", Required: false})
+	result, err := CollectArtifactsWithMonitor(context.Background(), spec, []ArtifactEvidence{{Path: "missing", Status: ArtifactMissing}}, source, filepath.Join(destinationParent, "artifacts"), DefaultPolicy(), monitor)
+	if err != nil || result.Status != "complete" {
+		t.Fatalf("collection result=%+v error=%v", result, err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobArtifacts, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("artifact storage phase was not completed: %v", err)
 	}
 }
 

@@ -179,7 +179,7 @@ func CollectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 
 // CollectArtifactsWithMonitor tracks physical allocation while temporary artifact files are
 // written, and completes the SPEC §5.3 job-artifact phase after verified files are published.
-// The monitor must target the exact private destination parent.
+// The monitor may watch another private directory on the same filesystem.
 func CollectArtifactsWithMonitor(ctx context.Context, spec Spec, evidence []ArtifactEvidence, source ArtifactSource, destination string, policy Policy, monitor *storage.Monitor) (CollectionResult, error) {
 	return collectArtifacts(ctx, spec, evidence, source, destination, policy, monitor)
 }
@@ -203,8 +203,10 @@ func collectArtifacts(ctx context.Context, spec Spec, evidence []ArtifactEvidenc
 		return CollectionResult{}, errors.New("job artifacts: destination must be a clean absolute path")
 	}
 	destinationParent := filepath.Dir(destinationAbs)
-	if monitor != nil && filepath.Clean(monitor.Directory()) != destinationParent {
-		return CollectionResult{}, errors.New("job artifacts: storage monitor must target the exact private destination parent")
+	if monitor != nil {
+		if err := storage.ValidateSameFilesystem(filepath.Clean(monitor.Directory()), destinationParent); err != nil {
+			return CollectionResult{}, fmt.Errorf("job artifacts: storage monitor does not cover the private destination: %w", err)
+		}
 	}
 	destinationBase := filepath.Base(destinationAbs)
 	if destinationBase == "." || destinationBase == string(filepath.Separator) || destinationBase == "" {

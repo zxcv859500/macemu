@@ -1,9 +1,9 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-007 (artifact manifest and safe result export, D-075)
+**Active work item:** MV-007 (run-owned artifact storage accounting, D-076)
 **Status:** `in_progress`
-**Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap. D-074 connects ticket-bound guest artifact reads to bounded host streaming, digest-verified collection, job-result persistence, CLI submission, and the 512 MiB run-storage reservation. D-075 adds per-job manifests and an allowlisted archive export tied back to finalized run results. Both are host-side implementation evidence, not macOS guest execution.
+**Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap. D-074 connects ticket-bound guest artifact reads to bounded host streaming, digest-verified collection, job-result persistence, CLI submission, and the 512 MiB run-storage reservation. D-075 adds per-job manifests and an allowlisted archive export tied back to finalized run results. D-076 connects collection to actual allocated-storage monitoring. These are host-side implementation results, not macOS guest execution.
 
 ## MV-003 · Versioned image tuple manifest and pinned aux adapter — partial implementation
 
@@ -153,7 +153,17 @@ Job output now follows the SPEC layout `jobs/<job-id>/`. After collection, the s
 
 **Verification (D-075):** focused package tests passed for manifest creation, CLI behavior, allowlist exclusions, identity and digest checks, symlink rejection, and no archive publication after an export error. The full pinned `go test -race -timeout=180s ./...`, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 test-binary compilation for all changed Go packages passed; Darwin checks are compile-only. Formatting and `git diff --check` passed. Tests use synthetic run data and local filesystems; no guest or SSH session ran.
 
-**Boundary:** export makes host-side results portable and reviewable; it does not qualify a guest or satisfy M4. Remote job-tree cleanup, artifact storage-monitor integration, secret delivery, assertion execution, complete cleanup/base-integrity evidence, and three clean guest runs remain open. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.
+**Boundary:** export makes host-side results portable and reviewable; it does not qualify a guest or satisfy M4. D-076 connects artifact collection to the run-owned storage monitor; only regular-file allocation is measured, so directory metadata and other run components remain separately budgeted. Remote job-tree cleanup, secret delivery, assertion execution, complete cleanup/base-integrity evidence, and three clean guest runs remain open. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.
+
+### MV-007 · Run-owned artifact storage accounting — partial implementation (D-076)
+
+`RunDaemon` now creates its component `storage.Monitor` as part of initial storage admission and passes it to the run-owned guest-job service. Artifact collection reports cumulative allocated file blocks against the reserved `job_artifacts` component, completes the phase after verified files are committed, and resets progress after cleanup on failure. This replaces maximum-only artifact reservation with measured file allocation while preserving the separate emergency free-space watchdog.
+
+The storage monitor may observe a different directory on the same filesystem as the job output. The collector verifies filesystem identity before writing and rejects symlinked watched paths, symlinked destinations, and mount boundaries. This allows the monitor to remain anchored at the run storage root even though output lives under `jobs/<job-id>/artifacts/`.
+
+**Verification (D-076):** job tests verify nested same-filesystem collection, reject a symlinked monitor path before output creation, and check phase completion and failure cleanup. Supervisor tests verify the run-owned monitor reaches the collector. The full pinned race suite, vet, Linux build, Darwin/arm64 cross-build and changed-package Darwin test compilation passed; Darwin is compile-only. Formatting and diff checks passed.
+
+**Boundary:** file allocation is measured on Linux; directory metadata and artifact-directory metadata are not included in phase reports, although the preflight bound and emergency margin remain active. No macOS guest or Darwin runtime was available. Full run cleanup/base-integrity evidence, remote job-tree cleanup, secret delivery, assertions, and M4 qualification remain open.
 
 ### MV-007 · Sequential command execution and bounded output capture — partial implementation
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const guestJobDeploymentTimeout = 30 * time.Second
@@ -21,21 +22,22 @@ type daemonGuestJobOps struct {
 	deploy   func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
 	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
 	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec) (job.CommandExecutionSummary, error)
-	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string) (job.CollectionResult, error)
+	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
 }
 
 type daemonGuestJobService struct {
-	ctx      context.Context
-	config   DaemonConfig
-	runDir   string
-	start    func() error
-	finish   func(*job.JobResultDocument, error) error
-	ops      daemonGuestJobOps
-	mu       sync.Mutex
-	store    *job.Store
-	activeID string
-	cancel   context.CancelFunc
-	done     chan struct{}
+	ctx            context.Context
+	config         DaemonConfig
+	runDir         string
+	storageMonitor *storage.Monitor
+	start          func() error
+	finish         func(*job.JobResultDocument, error) error
+	ops            daemonGuestJobOps
+	mu             sync.Mutex
+	store          *job.Store
+	activeID       string
+	cancel         context.CancelFunc
+	done           chan struct{}
 }
 
 func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
@@ -206,7 +208,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		collectionResult := job.CollectionResult{}
 		var collectionErr error
 		if guestSession != nil && execution.OutputDirectory != "" {
-			collectionResult, collectionErr = service.ops.collect(jobContext, service.runDir, *guestSession, ticket, spec, execution.OutputDirectory)
+			collectionResult, collectionErr = service.ops.collect(jobContext, service.runDir, *guestSession, ticket, spec, execution.OutputDirectory, service.storageMonitor)
 		} else {
 			reasonCode := job.ArtifactReasonGuestUnknown
 			if jobContext.Err() != nil {
@@ -259,7 +261,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	service.mu.Unlock()
 }
 
-func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, ticket job.DispatchTicket, spec job.Spec, outputDirectory string) (job.CollectionResult, error) {
+func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, ticket job.DispatchTicket, spec job.Spec, outputDirectory string, monitor *storage.Monitor) (job.CollectionResult, error) {
 	if ticket.JobID == "" || outputDirectory != job.JobOutputDirectory(ticket) {
 		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
 	}
@@ -276,7 +278,7 @@ func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestp
 		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonTransferFailed)
 	}
 	destination := filepath.Join(runDir, filepath.FromSlash(outputDirectory), "artifacts")
-	collection, err := job.CollectArtifacts(ctx, spec, evidence, source, destination, job.DefaultPolicy())
+	collection, err := job.CollectArtifactsWithMonitor(ctx, spec, evidence, source, destination, job.DefaultPolicy(), monitor)
 	if err != nil {
 		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
 	}
