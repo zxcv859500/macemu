@@ -427,6 +427,86 @@ func TestRunDaemonPersistsRunDeadlineAndCleanupOutcome(t *testing.T) {
 	}
 }
 
+func TestRunDaemonRegistersJobControlHandlers(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runDaemonForTest(ctx, configPath) }()
+	completed := false
+	defer func() {
+		cancel()
+		if !completed {
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Error("RunDaemon did not stop after job-handler test cleanup")
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		requestCtx, requestCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		status, err := Control(requestCtx, config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: "status",
+		})
+		requestCancel()
+		if err == nil && status.OperationStatus == "succeeded" && status.ProcessRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon did not become ready: response=%+v error=%v", status, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	jobID := "job-0123456789abcdef0123456789abcdef"
+	for _, operation := range []string{"job_status", "job_cancel"} {
+		response, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+			Version: controlProtocolVersion, RunID: config.RunID, Operation: operation, JobID: jobID,
+		})
+		if err != nil || response.OperationStatus != "failed" || !strings.Contains(response.Error, "job not found") {
+			t.Fatalf("%s handler response=%+v error=%v, want wired handler returning job not found", operation, response, err)
+		}
+	}
+	runResponse, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "job_run",
+		Job: &ControlJobRequest{
+			SpecJSON: []byte(`{"schema_version":1}`), SourceArchivePath: filepath.Join(filepath.Dir(configPath), "source.tar"),
+			RunnerBinaryPath: filepath.Join(filepath.Dir(configPath), "runner"), RunnerSHA256: strings.Repeat("a", 64),
+		},
+	})
+	if err != nil || runResponse.OperationStatus != "failed" || !strings.Contains(runResponse.Error, "native-smoke validation profile") {
+		t.Fatalf("job_run handler response=%+v error=%v, want run readiness precondition", runResponse, err)
+	}
+
+	stopped, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
+	})
+	if err != nil || stopped.OperationStatus != "succeeded" || stopped.StopResult == nil || !stopped.StopResult.ProcessExited {
+		t.Fatalf("control stop=%+v error=%v", stopped, err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		completed = true
+		if err != nil {
+			t.Fatalf("RunDaemon: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunDaemon did not exit after control stop")
+	}
+
+	completedRun, err := ReadJournal(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal"), config.RunID)
+	if err != nil || completedRun.State != StateFinished || completedRun.Outcome != OutcomeCancelled ||
+		completedRun.Finalization != "complete" || completedRun.Result == nil {
+		t.Fatalf("stopped run journal=%+v error=%v, want complete CANCELLED result", completedRun, err)
+	}
+}
+
 func TestRunDaemonSerializesControlStopWithCancellation(t *testing.T) {
 	config, configPath := launchTestDaemonConfig(t, "graceful-delay")
 	if err := WriteDaemonConfig(configPath, config); err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -320,7 +321,94 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		nativeReadiness = cloneNativeReadinessEvidence(&evidence)
 		return nil
 	}
+	var jobService *daemonGuestJobService
+	finishGuestJob := func(document *job.JobResultDocument, jobErr error) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if journal.State() == StateFinished {
+			return nil
+		}
+		if journal.State() == StateJobRunning {
+			if err := journal.Transition(StateCollecting, "guest command sequence completed; no artifact declarations were submitted"); err != nil {
+				jobErr = errors.Join(jobErr, fmt.Errorf("journal COLLECTING: %w", err))
+			}
+		}
+		if journal.State() == StateCollecting {
+			if err := journal.Transition(StateStopping, "job execution finished; stopping the run-owned VM"); err != nil {
+				jobErr = errors.Join(jobErr, fmt.Errorf("journal STOPPING: %w", err))
+			}
+		} else if journal.State() != StateStopping {
+			jobErr = errors.Join(jobErr, fmt.Errorf("cannot finalize guest job from lifecycle state %s", journal.State()))
+		}
+		if readinessCancel != nil {
+			readinessCancel()
+		}
+		if validationCancel != nil {
+			validationCancel()
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), qemuStopBound(config.QEMU))
+		defer cancel()
+		shutdownErr := process.Stop(shutdownCtx)
+		if !shutdownErr.ProcessExited {
+			<-process.done
+			shutdownErr = process.Stop(context.Background())
+		}
+		stopErr := errors.Join(jobErr, stopResultError(shutdownErr))
+		cleanup := daemonCleanupEvidence(config, shutdownErr, false, stopErr)
+		evidence := phaseRecorder.evidence(cleanup)
+		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
+		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
+		evidence.JobResult = document
+		evidence.Limitations = append(evidence.Limitations,
+			"The control socket and writable disk overlay are removed during supervisor shutdown; final cleanup and base-integrity evidence is not yet available to the job finalizer.")
+		outcome := OutcomeInfrastructureError
+		reasonCode := "JOB_RESULT_UNAVAILABLE"
+		reason := "guest job result was not durably produced"
+		if document != nil {
+			outcome = RunOutcome(document.Outcome)
+			reasonCode = document.PrimaryReasonCode
+			reason = "guest job completed with outcome " + string(document.Outcome)
+			if document.TransportError {
+				evidence.TransportError = boolPointer(true)
+			}
+			if document.Outcome == job.OutcomeTimedOut {
+				evidence.TimeoutPhase = stringPointer("guest_job")
+			}
+			if document.Outcome == job.OutcomeCancelled {
+				evidence.CancellationPhase = stringPointer("guest_job")
+			}
+			if document.Outcome == job.OutcomeResultUnknown {
+				evidence.UncertaintyReason = stringPointer(document.PrimaryReasonCode)
+			}
+		}
+		if jobErr != nil || !shutdownErr.ProcessExited {
+			if outcome != OutcomeTimedOut && outcome != OutcomeCancelled && outcome != OutcomeResultUnknown {
+				outcome = OutcomeInfrastructureError
+				reasonCode = "JOB_FINALIZATION_FAILED"
+			}
+			evidence.InfrastructureError = stringPointer(errors.Join(jobErr, stopResultError(shutdownErr)).Error())
+			reason = describeStop(reason+"; job or QEMU finalization failed", shutdownErr)
+		}
+		if outcome == OutcomePassed {
+			outcome = OutcomeInfrastructureError
+			reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
+			evidence.InfrastructureError = stringPointer("job commands passed, but whole-run cleanup and base-integrity checks are not yet integrated")
+			reason = "job commands passed; required whole-run cleanup and base-integrity evidence is incomplete"
+		}
+		if reasonCode == "" {
+			reasonCode = defaultRunReasonCode(outcome)
+		}
+		evidence.PrimaryReasonCode = reasonCode
+		if err := journal.FinishWithEvidence(outcome, reason, evidence); err != nil {
+			return errors.Join(fmt.Errorf("finalize guest-job run result: %w", err), stopErr)
+		}
+		close(journalFinished)
+		return stopErr
+	}
 	stopHandler := func() (StopResult, error) {
+		if jobService != nil {
+			jobService.cancelAndWait()
+		}
 		stopMu.Lock()
 		defer stopMu.Unlock()
 		if journal.State() == StateFinished {
@@ -354,7 +442,23 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		close(journalFinished)
 		return result, nil
 	}
-	server, err := NewControlServerWithStopHandler(ctx, config.RunID, config.ControlSocketPath, process, stopHandler)
+	jobService = newDaemonGuestJobService(ctx, config, func() error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if journal.State() != StateValidationReady {
+			return fmt.Errorf("ordinary user jobs require VALIDATION_READY; run is %s", journal.State())
+		}
+		if err := journal.Transition(StateJobRunning, "durable user-job start intent recorded"); err != nil {
+			return fmt.Errorf("journal JOB_RUNNING: %w", err)
+		}
+		return nil
+	}, finishGuestJob)
+	defer func() {
+		if err := jobService.close(); err != nil {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: close guest-job store: %v\n", err)
+		}
+	}()
+	server, err := NewControlServerWithHandlers(ctx, config.RunID, config.ControlSocketPath, process, stopHandler, jobService.handlers())
 	if err != nil {
 		if readinessCancel != nil {
 			readinessCancel()
@@ -463,6 +567,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	if validationCancel != nil {
 		validationCancel()
+	}
+	if jobService != nil {
+		jobService.cancelAndWait()
 	}
 	if readinessPending != nil {
 		<-readinessPending

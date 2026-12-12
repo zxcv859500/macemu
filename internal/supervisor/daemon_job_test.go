@@ -1,0 +1,241 @@
+package supervisor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/job"
+)
+
+func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil || response.JobID == "" || response.State == "" {
+		t.Fatalf("submit response=%+v err=%v", response, err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	select {
+	case err := <-fixture.finishErrors:
+		if err != nil {
+			t.Fatalf("job finalization error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("job finalization error was not reported")
+	}
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil || status.State != string(job.StateCompleted) || len(status.Result) == 0 {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.RunID != fixture.config.RunID || result.JobID != response.JobID || result.Outcome != job.OutcomePassed || result.GuestExitCode == nil || *result.GuestExitCode != 0 {
+		t.Fatalf("job result=%+v", result)
+	}
+	if !fixture.started.Load() {
+		t.Fatal("run journal JOB_RUNNING transition was not invoked")
+	}
+	select {
+	case finished := <-fixture.finished:
+		if finished == nil || finished.Outcome != job.OutcomePassed {
+			t.Fatalf("finalizer result=%+v", finished)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run finalizer was not invoked")
+	}
+}
+
+func TestDaemonGuestJobServiceExplicitCancelIsDurable(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, true)
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil || response.JobID == "" {
+		t.Fatalf("submit response=%+v err=%v", response, err)
+	}
+	select {
+	case <-fixture.commandStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not start")
+	}
+	if _, err := fixture.service.cancelJob(context.Background(), response.JobID); err != nil {
+		t.Fatalf("cancel job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil || status.State != string(job.StateCompleted) {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != job.OutcomeCancelled || result.PrimaryReasonCode != job.ExecutionReasonCancelled {
+		t.Fatalf("cancelled result=%+v", result)
+	}
+}
+
+func TestDaemonGuestJobServiceRejectsUnsupportedSecretsAndArtifactsBeforeAccept(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*job.Spec)
+	}{
+		{name: "secret refs", mutate: func(spec *job.Spec) { spec.SecretRefs = []string{"secret/test"} }},
+		{name: "artifacts", mutate: func(spec *job.Spec) { spec.Artifacts = []job.Artifact{{Path: "project/output", Required: true}} }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newDaemonGuestJobServiceFixture(t, false)
+			spec := daemonGuestJobTestSpec()
+			test.mutate(&spec)
+			identity, err := spec.CanonicalIdentity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.request.SpecJSON = identity.JSON
+			if _, err := fixture.service.submit(context.Background(), fixture.request); err == nil {
+				t.Fatal("unsupported job feature was accepted")
+			}
+			if fixture.service.store != nil {
+				t.Fatal("unsupported job feature was durably accepted")
+			}
+		})
+	}
+}
+
+type daemonGuestJobServiceFixture struct {
+	service        *daemonGuestJobService
+	config         DaemonConfig
+	request        ControlJobRequest
+	started        *atomic.Bool
+	finished       chan *job.JobResultDocument
+	finishErrors   chan error
+	commandStarted chan struct{}
+}
+
+func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGuestJobServiceFixture {
+	t.Helper()
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{
+		RunID:   "run-daemon-job-001",
+		QEMU:    Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+		Network: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 12022},
+		GuestReadiness: &GuestReadinessConfig{
+			SSHProgram: guestprobe.DefaultSSHProgram, Username: "builder", IdentityFile: filepath.Join(runDir, "identity"),
+			KnownHostsFile: filepath.Join(runDir, "known_hosts"), HostKeyAlias: "guest-test", TimeoutSeconds: 10,
+		},
+		ValidationReadiness: &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60},
+	}
+	archive := []byte("source archive fixture")
+	archivePath := filepath.Join(runDir, "source.tar")
+	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runnerPath := filepath.Join(runDir, "runner")
+	if err := os.WriteFile(runnerPath, []byte("runner fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerDigest := sha256.Sum256([]byte("runner fixture"))
+	spec := daemonGuestJobTestSpec()
+	archiveDigest := sha256.Sum256(archive)
+	spec.Source.SHA256 = hex.EncodeToString(archiveDigest[:])
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := daemonGuestJobServiceFixture{
+		config: config, started: &atomic.Bool{}, finished: make(chan *job.JobResultDocument, 1), finishErrors: make(chan error, 1), commandStarted: make(chan struct{}),
+		request: ControlJobRequest{
+			SpecJSON: specJSON, SourceArchivePath: archivePath,
+			RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:]),
+		},
+	}
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-v1-test", RemoteRunnerPath: "/private/tmp/macemu-runner-v1-test/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("b", 64), KnownHostsSHA256: strings.Repeat("c", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			if waitForCancel {
+				close(fixture.commandStarted)
+				<-ctx.Done()
+				return notStartedExecution(spec, job.ExecutionReasonCancelled), nil
+			}
+			return passedDaemonCommandExecution(spec), nil
+		},
+	}
+	fixture.service = newDaemonGuestJobServiceWithOps(context.Background(), config, func() error {
+		fixture.started.Store(true)
+		return nil
+	}, func(result *job.JobResultDocument, finishErr error) error {
+		fixture.finished <- result
+		fixture.finishErrors <- finishErr
+		return nil
+	}, ops)
+	t.Cleanup(func() {
+		if err := fixture.service.close(); err != nil {
+			t.Errorf("close job service: %v", err)
+		}
+	})
+	return fixture
+}
+
+func daemonGuestJobTestSpec() job.Spec {
+	archive := []byte("source archive fixture")
+	digest := sha256.Sum256(archive)
+	return job.Spec{
+		SchemaVersion: job.SchemaVersion, RequestID: "request-daemon-job-001",
+		Profile:          job.Profile{Name: "native-cli", Version: 1},
+		Source:           job.Source{Archive: "source.tar", SHA256: hex.EncodeToString(digest[:])},
+		WorkingDirectory: "project", Commands: []job.Command{{Argv: []string{"./tool"}, TimeoutSeconds: 30}},
+		Environment: map[string]string{}, SecretRefs: []string{}, Artifacts: []job.Artifact{},
+		ArtifactLimitMiB: 1, TimeoutSeconds: 60,
+	}
+}
+
+func passedDaemonCommandExecution(spec job.Spec) job.CommandExecutionSummary {
+	now := time.Now().UTC()
+	exitCode := 0
+	command := job.CommandRecord{
+		Index: 0, Status: job.CommandExited, TimeoutSeconds: spec.Commands[0].TimeoutSeconds, ExitCode: &exitCode,
+		StartedAtUTC: now.Format(time.RFC3339Nano), EndedAtUTC: now.Format(time.RFC3339Nano), DurationNanos: 0,
+	}
+	return job.CommandExecutionSummary{
+		State: job.ExecutionCompleted, GuestExitCode: &exitCode, Commands: []job.CommandRecord{command},
+		InfrastructureReasons: []string{},
+	}
+}
+
+func waitDaemonGuestJob(t *testing.T, service *daemonGuestJobService) {
+	t.Helper()
+	service.mu.Lock()
+	done := service.done
+	service.mu.Unlock()
+	if done == nil {
+		t.Fatal("job service has no active completion channel")
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("guest job did not complete")
+	}
+}

@@ -99,7 +99,7 @@ The `ArtifactSource` interface is ready for an authenticated transport adapter; 
 
 **Verification (D-069):** focused `go test -race` passed for `internal/guestprotocol`, `internal/guestprobe`, and `cmd/macemu-guest-runner`. Tests cover actual archive extraction, canonical ticket binding, private staging, SFTP quoting/modes and cleanup, partial upload failure, pinned SSH framing, and rejected/mismatched extraction evidence. The runner's space preflight requires 1 GiB retained free space; tests used a 2 GiB executable tmpfs because the default container filesystem exposed only about 600 MiB to the test process. Full-repository checks, cross-builds, and exact hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-guest-source-transfer-2026-12-12-01.md` and `.log`.
 
-**Boundary:** this is a host-callable helper, not yet wired into `RunDaemon` or the CLI. SFTP/SSH use process shims, and archive extraction ran on Linux; no real guest session or macOS extraction occurred. Job-tree cleanup, secret-value delivery, assertion execution, artifact inspection/transfer, and actual macOS execution remain open. This is not M4 evidence.
+**Boundary:** D-071 wires this helper into the run-owned job service, but the CLI still does not stage archives or call it. SFTP/SSH use process shims, and archive extraction ran on Linux; no real guest session or macOS extraction occurred. Job-tree cleanup, secret-value delivery, assertion execution, artifact inspection/transfer, and actual macOS execution remain open. This is not M4 evidence.
 
 ### MV-007 · Run-scoped job control protocol — partial implementation (D-070)
 
@@ -107,7 +107,17 @@ The private supervisor control protocol now defines bounded `job_run`, `job_stat
 
 **Verification (D-070):** focused supervisor race tests passed for strict JSON, request/path/digest validation, callback dispatch, and submission survival after client disconnect. `go vet ./internal/supervisor` and `git diff --check` passed. Hashes and commands are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-control-job-api-2026-12-12-01.md` and `.log`.
 
-**Boundary:** `RunDaemon` does not yet install the job handlers and the CLI does not use them. No user job or guest command ran. Durable job state, guest command execution, cancellation, artifacts, and final run result wiring remain open.
+**Boundary:** D-071 now supplies durable job state, guest-command transport integration, cancellation, and job-result nesting in the run result. The CLI still does not call these handlers and no guest job or command has run. Secret delivery, artifact handling, complete cleanup/base-integrity evidence, and M4 qualification remain open; this API slice is not M4 evidence.
+
+### MV-007 · Run-owned job orchestration — partial implementation (D-071)
+
+`internal/supervisor/daemon_job.go` connects the durable one-job store to runner deployment, ticket-bound source transfer/extraction, authenticated command streaming, and result persistence. `RunDaemon` installs `job_run`, `job_status`, and `job_cancel` on the run control socket. It admits ordinary work only after `VALIDATION_READY`, records dispatch intent before transitioning to `JOB_RUNNING`, then moves through `COLLECTING` and `STOPPING` when the job ends. Cancellation and daemon shutdown wait for the worker before QEMU teardown.
+
+The service currently rejects unresolved secret references and all artifact declarations before durable acceptance. A completed command result is nested in the run result. A job-level `PASSED` is conservatively recorded as run-level `INFRASTRUCTURE_ERROR` because final base-integrity and overlay/socket cleanup evidence is not yet integrated. The caller must stage the archive beneath the private run root; the CLI has not been wired to perform that staging or invoke these operations.
+
+**Verification (D-071):** race tests cover durable pass/cancel outcomes, pre-acceptance rejection for unsupported secrets/artifacts, and actual `RunDaemon` control-socket registration/readiness preconditions. The real QEMU process remains the repository's local QMP shim, and guest transport calls use injected or subprocess-shim tests. Full-repository race tests, vet, Linux and Darwin/arm64 builds, Darwin/arm64 test compilation, formatting, source hashes, and private logs are recorded in `sources.lock.json` and `../macemu-private/evidence/mv007-run-owned-job-service-2026-12-12-01.md`.
+
+**Boundary:** no guest job or macOS command was executed. CLI submission/status/cancel, cleanup of remote runner/source/job-output trees, secret-value delivery, assertion execution, artifact inspection/collection, and final run cleanup/base-integrity verification remain open. This is not M4 evidence. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.
 
 **Boundary:** no guest-side artifact inspector or SSH/SFTP adapter is wired. Transfer of captured command output into artifact records, the full run-level result schema, and cleanup integration remain open. Local fixture collection is not guest artifact evidence.
 

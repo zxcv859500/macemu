@@ -1,0 +1,355 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/job"
+)
+
+const guestJobDeploymentTimeout = 30 * time.Second
+const guestJobCancelMargin = 8 * time.Second
+
+type daemonGuestJobOps struct {
+	deploy   func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
+	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
+	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec) (job.CommandExecutionSummary, error)
+}
+
+type daemonGuestJobService struct {
+	ctx      context.Context
+	config   DaemonConfig
+	runDir   string
+	start    func() error
+	finish   func(*job.JobResultDocument, error) error
+	ops      daemonGuestJobOps
+	mu       sync.Mutex
+	store    *job.Store
+	activeID string
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
+	return newDaemonGuestJobServiceWithOps(ctx, config, start, finish, daemonGuestJobOps{
+		deploy: func(ctx context.Context, request ControlJobRequest, runDir string, credentials guestprobe.Credentials, port int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.DeployGuestRunner(ctx, guestprobe.RunnerDeploymentRequest{
+				SSHProgram: guestprobe.DefaultSSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
+				Port: port, Credentials: credentials, RunDir: runDir,
+				RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: request.RunnerSHA256,
+				Timeout: guestJobDeploymentTimeout,
+			})
+		},
+		transfer: func(ctx context.Context, request ControlJobRequest, deployment guestprobe.RunnerDeployment, runDir string, credentials guestprobe.Credentials, port int, ticket job.DispatchTicket, spec job.Spec) error {
+			_, err := guestprobe.TransferAndExtractGuestSource(ctx, guestprobe.GuestSourceTransferRequest{
+				SSHProgram: guestprobe.DefaultSSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
+				Port: port, Credentials: credentials, RunDir: runDir, Deployment: deployment,
+				Ticket: ticket, Spec: spec, SourceArchivePath: request.SourceArchivePath,
+				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + 5*time.Second,
+			})
+			return err
+		},
+		execute: func(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+			runner := daemonGuestCommandRunner{session: session, store: store, ticket: ticket}
+			return job.ExecuteCommandSequence(ctx, runDir, spec, ticket, map[string]struct{}{}, runner, job.DefaultPolicy())
+		},
+	})
+}
+
+func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error, ops daemonGuestJobOps) *daemonGuestJobService {
+	return &daemonGuestJobService{
+		ctx: ctx, config: config, runDir: filepath.Dir(config.QEMU.QMPPath), start: start, finish: finish,
+		ops: ops,
+	}
+}
+
+func (service *daemonGuestJobService) handlers() ControlJobHandlers {
+	return ControlJobHandlers{Run: service.submit, Status: service.status, Cancel: service.cancelJob}
+}
+
+func (service *daemonGuestJobService) submit(ctx context.Context, request ControlJobRequest) (ControlJobResponse, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return ControlJobResponse{}, errors.New("job submission context is unavailable")
+	}
+	if service.ctx.Err() != nil {
+		return ControlJobResponse{}, errors.New("supervisor is stopping")
+	}
+	if service.config.GuestReadiness == nil || service.config.ValidationReadiness == nil || service.config.Network.Mode != NetworkModeOfflineValidation {
+		return ControlJobResponse{}, errors.New("job execution requires the configured native-smoke validation profile and loopback SSH")
+	}
+	spec, err := job.Decode(request.SpecJSON)
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if err := spec.ValidateResolvedSecretRefs(map[string]struct{}{}); err != nil {
+		return ControlJobResponse{}, errors.New("job secret-value delivery is unavailable")
+	}
+	if len(spec.Artifacts) != 0 {
+		return ControlJobResponse{}, errors.New("job artifact inspection and collection are not configured")
+	}
+	if err := sourceArchiveMustBeRunPrivate(service.runDir, request.SourceArchivePath); err != nil {
+		return ControlJobResponse{}, err
+	}
+
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.store == nil {
+		store, err := job.OpenStore(service.runDir, service.config.RunID)
+		if err != nil {
+			return ControlJobResponse{}, fmt.Errorf("open durable guest-job store: %w", err)
+		}
+		service.store = store
+	}
+	submission, err := service.store.Accept(spec, job.DefaultPolicy())
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if submission.Existing {
+		if service.activeID == submission.Record.JobID {
+			return controlJobResponseForRecord(submission.Record), nil
+		}
+		switch submission.Record.State {
+		case job.StateCompleted, job.StateResultUnknown:
+			return controlJobResponseForRecord(submission.Record), nil
+		case job.StateAccepted:
+			// An accepted record has no durable dispatch intent and is safe to start.
+		default:
+			return controlJobResponseForRecord(submission.Record), nil
+		}
+	}
+	ticket, err := service.store.BeginDispatch(submission.Record.JobID)
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if service.start != nil {
+		if err := service.start(); err != nil {
+			_, _ = service.store.MarkUnknown(ticket.JobID, ticket.Nonce, "JOB_START_STATE_UNAVAILABLE")
+			return ControlJobResponse{}, err
+		}
+	}
+	jobContext, cancel := context.WithCancel(service.ctx)
+	service.activeID = ticket.JobID
+	service.cancel = cancel
+	service.done = make(chan struct{})
+	go service.execute(jobContext, cancel, request, spec, ticket)
+	record, _, err := service.store.Get()
+	if err != nil {
+		cancel()
+		return ControlJobResponse{}, err
+	}
+	return controlJobResponseForRecord(record), nil
+}
+
+func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket) {
+	started := time.Now()
+	jobContext, cancelDeadline := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
+	defer cancelDeadline()
+	defer cancel()
+
+	credentials := guestprobe.Credentials{
+		Username: service.config.GuestReadiness.Username, IdentityFile: service.config.GuestReadiness.IdentityFile,
+		KnownHostsFile: service.config.GuestReadiness.KnownHostsFile, HostKeyAlias: service.config.GuestReadiness.HostKeyAlias,
+	}
+	var execution job.CommandExecutionSummary
+	var executionErr error
+	deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
+	if deployErr != nil {
+		execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
+	} else {
+		transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
+		if transferErr != nil {
+			execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
+		} else {
+			session := guestprobe.GuestCommandSession{
+				SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
+				Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
+				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
+			}
+			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec)
+		}
+	}
+	if executionErr != nil {
+		execution = notStartedExecution(spec, service.executionInterruption(jobContext, executionErr))
+	}
+	completedAt := time.Now()
+	input := job.OutcomeInput{Execution: &execution, ExpectedArtifacts: []job.Artifact{}}
+	_, document, persistErr := service.store.CompleteOutcome(ticket, spec, input, completedAt, completedAt.Sub(started))
+	if persistErr != nil {
+		_, unknownErr := service.store.MarkUnknown(ticket.JobID, ticket.Nonce, "JOB_RESULT_PERSIST_FAILED")
+		persistErr = errors.Join(persistErr, unknownErr)
+		document = job.JobResultDocument{}
+	}
+	var result *job.JobResultDocument
+	if document.RunID != "" {
+		result = &document
+	}
+	if service.finish != nil {
+		if err := service.finish(result, persistErr); err != nil {
+			persistErr = errors.Join(persistErr, err)
+		}
+	}
+	service.mu.Lock()
+	if service.activeID == ticket.JobID {
+		service.activeID = ""
+		service.cancel = nil
+		close(service.done)
+	}
+	service.mu.Unlock()
+}
+
+func (service *daemonGuestJobService) preDispatchFailure(spec job.Spec, ctx context.Context, cause error, fallback string) (job.CommandExecutionSummary, error) {
+	if ctx.Err() != nil {
+		return notStartedExecution(spec, service.executionInterruption(ctx, ctx.Err())), nil
+	}
+	var probeErr *guestprobe.ProbeError
+	if errors.As(cause, &probeErr) && validJobReasonCode(probeErr.Code) {
+		fallback = probeErr.Code
+	}
+	return notStartedExecution(spec, fallback), nil
+}
+
+func (service *daemonGuestJobService) executionInterruption(ctx context.Context, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return job.ExecutionReasonJobTimeout
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return job.ExecutionReasonCancelled
+	}
+	return job.ExecutionReasonTransportError
+}
+
+func notStartedExecution(spec job.Spec, reason string) job.CommandExecutionSummary {
+	state := job.ExecutionInfrastructureError
+	switch reason {
+	case job.ExecutionReasonJobTimeout:
+		state = job.ExecutionTimedOut
+	case job.ExecutionReasonCancelled:
+		state = job.ExecutionCancelled
+	}
+	commands := make([]job.CommandRecord, len(spec.Commands))
+	for index, command := range spec.Commands {
+		commands[index] = job.CommandRecord{Index: index, Status: job.CommandNotStarted, TimeoutSeconds: command.TimeoutSeconds}
+	}
+	infrastructure := []string{}
+	if state == job.ExecutionInfrastructureError {
+		infrastructure = append(infrastructure, reason)
+	}
+	return job.CommandExecutionSummary{
+		State: state, PrimaryReasonCode: reason, InfrastructureReasons: infrastructure,
+		Commands: commands,
+	}
+}
+
+func sourceArchiveMustBeRunPrivate(runDir, sourcePath string) error {
+	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath {
+		return errors.New("source archive path must be absolute and clean")
+	}
+	relative, err := filepath.Rel(runDir, sourcePath)
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return errors.New("source archive must be staged beneath the private run directory")
+	}
+	return nil
+}
+
+func validJobReasonCode(value string) bool {
+	if value == "" || len(value) > 128 {
+		return false
+	}
+	for _, char := range value {
+		if char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (service *daemonGuestJobService) status(ctx context.Context, jobID string) (ControlJobResponse, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return ControlJobResponse{}, errors.New("job status context is unavailable")
+	}
+	service.mu.Lock()
+	store := service.store
+	service.mu.Unlock()
+	if store == nil {
+		return ControlJobResponse{}, job.ErrJobNotFound
+	}
+	record, exists, err := store.Get()
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if !exists || record.JobID != jobID {
+		return ControlJobResponse{}, job.ErrJobNotFound
+	}
+	return controlJobResponseForRecord(record), nil
+}
+
+func (service *daemonGuestJobService) cancelJob(ctx context.Context, jobID string) (ControlJobResponse, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return ControlJobResponse{}, errors.New("job cancellation context is unavailable")
+	}
+	service.mu.Lock()
+	store := service.store
+	cancel := service.cancel
+	activeID := service.activeID
+	service.mu.Unlock()
+	if store == nil {
+		return ControlJobResponse{}, job.ErrJobNotFound
+	}
+	record, exists, err := store.Get()
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if !exists || record.JobID != jobID {
+		return ControlJobResponse{}, job.ErrJobNotFound
+	}
+	if activeID == jobID && cancel != nil {
+		cancel()
+	}
+	return controlJobResponseForRecord(record), nil
+}
+
+func (service *daemonGuestJobService) cancelAndWait() {
+	service.mu.Lock()
+	cancel, done := service.cancel, service.done
+	service.mu.Unlock()
+	if cancel == nil || done == nil {
+		return
+	}
+	cancel()
+	<-done
+}
+
+func (service *daemonGuestJobService) close() error {
+	service.cancelAndWait()
+	service.mu.Lock()
+	store := service.store
+	service.store = nil
+	service.mu.Unlock()
+	if store == nil {
+		return nil
+	}
+	return store.Close()
+}
+
+func controlJobResponseForRecord(record job.Record) ControlJobResponse {
+	return ControlJobResponse{JobID: record.JobID, State: string(record.State), Result: append(json.RawMessage(nil), record.Result...)}
+}
+
+type daemonGuestCommandRunner struct {
+	session guestprobe.GuestCommandSession
+	store   *job.Store
+	ticket  job.DispatchTicket
+}
+
+func (runner daemonGuestCommandRunner) RunCommand(ctx context.Context, request job.CommandRequest, stdout, stderr io.Writer) (job.CommandTermination, error) {
+	return guestprobe.RunGuestCommand(ctx, runner.session, request, stdout, stderr, guestprobe.DurableJobAcknowledger(runner.store, runner.ticket))
+}
