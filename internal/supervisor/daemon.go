@@ -66,11 +66,32 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if err != nil {
 		return fmt.Errorf("supervisor daemon: configure network policy: %w", err)
 	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	journalRoot := filepath.Join(runDir, "journal")
+	runRoot := filepath.Dir(runDir)
+	startupLock, lockErr := acquireActiveRunRootLock(runRoot)
+	if lockErr == nil {
+		priorRun, recoveryErr := recoverRunRoot(context.Background(), runRoot, config.RunID)
+		lockErr = startupLock.Close()
+		if recoveryErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: recover prior runs: %w", recoveryErr), lockErr)
+		}
+		if lockErr != nil {
+			return fmt.Errorf("supervisor daemon: release startup recovery lock: %w", lockErr)
+		}
+		if priorRun != nil {
+			if priorRun.wasFinalized {
+				return fmt.Errorf("supervisor daemon: run %q is already finalized with outcome %s; run IDs cannot be reused", config.RunID, priorRun.run.Outcome)
+			}
+			return fmt.Errorf("supervisor daemon: run %q was recovered as %s; use a new run ID to start another VM", config.RunID, priorRun.run.Outcome)
+		}
+	} else if !errors.Is(lockErr, ErrVMAlreadyActive) {
+		return fmt.Errorf("supervisor daemon: acquire startup recovery lock: %w", lockErr)
+	}
 	phaseRecorder := newDaemonPhaseRecorder(config.QEMU)
 	if deadline, ok := ctx.Deadline(); ok {
 		phaseRecorder.recordDeadline("supervisor_lifetime", deadline, time.Until(deadline))
 	}
-	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
 	journal, err := NewJournal(journalRoot, config.RunID)
 	if err != nil {
 		return fmt.Errorf("supervisor daemon: create lifecycle journal: %w", err)
@@ -80,7 +101,6 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: close lifecycle journal: %w", err))
 		}
 	}()
-	runDir := filepath.Dir(config.QEMU.QMPPath)
 	activeLock, err := acquireActiveRunLock(runDir)
 	if err != nil {
 		reasonCode := "ACTIVE_RUN_LOCK_UNAVAILABLE"

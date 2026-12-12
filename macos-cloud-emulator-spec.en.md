@@ -787,9 +787,10 @@ Do not use process-name-wide commands such as `killall qemu`. Validate PID, proc
 ### 14.2 Cloud interruption and supervisor recovery
 
 - Do not promise automatic restoration of a running VM after Cloud interruption. V1 does not support RAM-snapshot resume.
-- On startup, read durable journals and check the owned processes of active runs.
+- Before admitting a VM, hold the shared run-root lock, scan its unfinished journals, and check each run's owned processes.
 - If a process disappeared, record `HOST_INTERRUPTED` and preserve existing logs. Do not infer success. If a dispatched guest job's completion cannot be established, use `RESULT_UNKNOWN` as the outcome and retain `HOST_INTERRUPTED` in the interruption reason, as required by section 10.1.
 - A verified orphan belonging to the same run MAY be adopted or stopped. Unrelated processes MUST remain untouched.
+- After QMP stop, verify the dedicated process group has no live members before finalizing recovery or admitting another run. If a member remains, leave it untouched and block new-run admission.
 - Distinguish reconnecting to preserved workspace files from loss of the workspace itself. Do not promise permanent evidence retention without durable storage.
 - Ambiguous job execution after recovery MUST NOT be redispatched automatically; apply section 10.1.
 
@@ -1060,3 +1061,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-095 replaces the ambiguous guest-permission boolean with separate technical-readiness and undetermined Apple image-use fields, and clarifies that image-use uncertainty does not gate independent engineering work.
 - **2026-12-12:** D-096 adds `HOST_INTERRUPTED` to the run-outcome enum required by §14.2 and clarifies its precedence against an ambiguous guest job's `RESULT_UNKNOWN` outcome.
 - **2026-12-12:** D-098 removes host-authorization investigation language as an implementation instruction; image-use status stays separate from technical feasibility, with any verified restriction scoped to actual macOS execution.
+- **2026-12-12:** D-099 scans unfinished run journals before admitting a VM, stops only a process with a verified run-owned identity and QMP socket, and preserves interruption or unknown-job outcomes without redispatch.

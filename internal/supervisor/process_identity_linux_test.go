@@ -3,8 +3,11 @@
 package supervisor
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +18,48 @@ import (
 
 func TestQEMUProcessIdentityHelper(t *testing.T) {
 	if os.Getenv("MACEMU_QEMU_IDENTITY_HELPER") != "1" {
+		return
+	}
+	if qmpPath := os.Getenv("MACEMU_QEMU_IDENTITY_QMP"); qmpPath != "" {
+		listener, err := net.Listen("unix", qmpPath)
+		if err != nil {
+			t.Fatalf("listen helper QMP socket: %v", err)
+		}
+		defer func() {
+			_ = listener.Close()
+			_ = os.Remove(qmpPath)
+		}()
+		conn, err := listener.Accept()
+		if err != nil {
+			t.Fatalf("accept helper QMP connection: %v", err)
+		}
+		defer conn.Close()
+		if _, err := fmt.Fprintln(conn, `{"QMP":{"version":{"qemu":{"major":11,"minor":1,"micro":50},"package":"test"},"capabilities":[]}}`); err != nil {
+			t.Fatalf("write helper QMP greeting: %v", err)
+		}
+		scanner := bufio.NewScanner(conn)
+		for scanner.Scan() {
+			var request struct {
+				Execute string          `json:"execute"`
+				ID      json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
+				t.Fatalf("decode helper QMP request: %v", err)
+			}
+			response, err := json.Marshal(map[string]any{"return": map[string]any{}, "id": request.ID})
+			if err != nil {
+				t.Fatalf("encode helper QMP response: %v", err)
+			}
+			if _, err := fmt.Fprintln(conn, string(response)); err != nil {
+				t.Fatalf("write helper QMP response: %v", err)
+			}
+			if request.Execute == "quit" {
+				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatalf("read helper QMP request: %v", err)
+		}
 		return
 	}
 	select {}
