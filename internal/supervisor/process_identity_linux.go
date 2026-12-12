@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const qemuProcessIdentityVersion = 1
@@ -155,13 +156,9 @@ func captureQEMUProcessIdentity(pid, expectedProcessGroup int, executable string
 	if actualExecutable != executablePath {
 		return qemuProcessIdentity{}, errors.New("supervisor: launched executable does not match the process executable")
 	}
-	commandLine, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	actualArgs, err := readLinuxProcessCommandLine(pid)
 	if err != nil {
 		return qemuProcessIdentity{}, fmt.Errorf("read QEMU argument identity: %w", err)
-	}
-	actualArgs, err := splitLinuxCommandLine(commandLine)
-	if err != nil {
-		return qemuProcessIdentity{}, err
 	}
 	if argumentsDigest(actualArgs) != argumentsDigest(args) {
 		return qemuProcessIdentity{}, errors.New("supervisor: launched arguments do not match the process command line")
@@ -171,6 +168,33 @@ func captureQEMUProcessIdentity(pid, expectedProcessGroup int, executable string
 		StartTimeTicks: stat.startTimeTicks, BootID: bootIDText, Executable: executablePath,
 		ArgumentsSHA256: argumentsDigest(actualArgs), QMPPath: qmpPath,
 	}, nil
+}
+
+func readLinuxProcessCommandLine(pid int) ([]string, error) {
+	return readLinuxProcessCommandLineWith(func() ([]byte, error) {
+		return os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	})
+}
+
+func readLinuxProcessCommandLineWith(read func() ([]byte, error)) ([]string, error) {
+	if read == nil {
+		return nil, errors.New("supervisor: Linux process command-line reader is required")
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		commandLine, err := read()
+		if err != nil {
+			return nil, err
+		}
+		args, err := splitLinuxCommandLine(commandLine)
+		if err == nil {
+			return args, nil
+		}
+		if !time.Now().Before(deadline) {
+			return nil, err
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qemuProcessIdentityStatus, error) {
@@ -234,16 +258,12 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 	if executable != identity.Executable {
 		return identity, qemuProcessMismatch, nil
 	}
-	commandLine, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", identity.PID))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return identity, qemuProcessGone, nil
-		}
-		return identity, "", fmt.Errorf("read process arguments: %w", err)
+	args, err := readLinuxProcessCommandLine(identity.PID)
+	if errors.Is(err, os.ErrNotExist) {
+		return identity, qemuProcessGone, nil
 	}
-	args, err := splitLinuxCommandLine(commandLine)
 	if err != nil {
-		return identity, qemuProcessMismatch, nil
+		return identity, "", fmt.Errorf("read process arguments: %w", err)
 	}
 	if argumentsDigest(args) != identity.ArgumentsSHA256 {
 		return identity, qemuProcessMismatch, nil

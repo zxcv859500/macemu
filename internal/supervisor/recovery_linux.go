@@ -4,9 +4,12 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,7 +34,7 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 	if snapshot.Finalization == "complete" {
 		return snapshot, nil
 	}
-	if snapshot.Finalization != "in_progress" {
+	if snapshot.Finalization != "in_progress" && snapshot.Finalization != "uncommitted_result" {
 		return RecoveredRun{}, fmt.Errorf("supervisor recovery: journal finalization is %q; refusing to rewrite it", snapshot.Finalization)
 	}
 
@@ -120,6 +123,15 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 		},
 	}
 	evidence.PhaseTimeoutsMS = cloneTimeouts(newDaemonPhaseRecorder(config.QEMU).timeoutsMS)
+	if snapshot.Finalization == "uncommitted_result" {
+		digest, err := preserveUncommittedResult(filepath.Join(journalRoot, config.RunID), config.RunID)
+		if err != nil {
+			return RecoveredRun{}, fmt.Errorf("supervisor recovery: preserve uncommitted result: %w", err)
+		}
+		if digest != "" {
+			evidence.Limitations = append(evidence.Limitations, "An uncommitted prior result was preserved separately and its outcome was not used to infer success (sha256:"+digest+").")
+		}
+	}
 
 	journal, err := openJournalForRecovery(journalRoot, config.RunID, snapshot)
 	if err != nil {
@@ -259,6 +271,121 @@ func waitForLinuxProcessGroupExit(processGroupID int, timeout time.Duration) err
 		}
 		<-ticker.C
 	}
+}
+
+func preserveUncommittedResult(runDir, runID string) (string, error) {
+	if !validRunID(runID) {
+		return "", errors.New("invalid run ID")
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return "", fmt.Errorf("run directory: %w", err)
+	}
+	resultPath := filepath.Join(runDir, "result.json")
+	data, err := readPrivateRecoveryResult(resultPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var result FinalRunResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return "", fmt.Errorf("decode prior result: %w", err)
+	}
+	if result.RunID != runID || result.Version != journalVersion || result.SchemaVersion != finalRunSchemaVersion {
+		return "", errors.New("prior result identity or schema does not match this run")
+	}
+	if err := validateFinalRunResult(result); err != nil {
+		return "", fmt.Errorf("validate prior result: %w", err)
+	}
+	digest := sha256.Sum256(data)
+	digestText := hex.EncodeToString(digest[:])
+	backupPath := filepath.Join(runDir, "result.uncommitted-"+digestText+".json")
+	if existing, err := readPrivateRecoveryResult(backupPath); err == nil {
+		if string(existing) != string(data) {
+			return "", errors.New("existing uncommitted-result backup has different content")
+		}
+		return digestText, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("inspect existing backup: %w", err)
+	}
+	if err := createPrivateRecoveryBackup(runDir, backupPath, data); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			existing, readErr := readPrivateRecoveryResult(backupPath)
+			if readErr == nil && string(existing) == string(data) {
+				return digestText, nil
+			}
+		}
+		return "", err
+	}
+	return digestText, nil
+}
+
+func readPrivateRecoveryResult(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || info.Size() > maxFinalRunResultBytes {
+		return nil, errors.New("result evidence must be a bounded private regular file")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Getuid()) {
+		return nil, errors.New("result evidence is not owned by this user")
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || opened.Mode().Perm()&0o077 != 0 || !os.SameFile(info, opened) || opened.Size() > maxFinalRunResultBytes {
+		return nil, errors.New("result evidence changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxFinalRunResultBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFinalRunResultBytes || int64(len(data)) != opened.Size() {
+		return nil, errors.New("result evidence size changed while reading")
+	}
+	return data, nil
+}
+
+func createPrivateRecoveryBackup(runDir, path string, data []byte) error {
+	temp, err := os.CreateTemp(runDir, ".uncommitted-result-*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	n, err := temp.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = temp.Sync()
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Link(tempPath, path); err != nil {
+		return err
+	}
+	if err := syncDirectory(runDir); err != nil {
+		return err
+	}
+	return nil
 }
 
 func recoverGuestJobState(runDir, runID string) (*job.JobResultDocument, bool, bool, error) {

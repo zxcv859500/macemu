@@ -792,6 +792,7 @@ Do not use process-name-wide commands such as `killall qemu`. Validate PID, proc
 - A verified orphan belonging to the same run MAY be adopted or stopped. Unrelated processes MUST remain untouched.
 - After QMP stop, verify the dedicated process group has no live members before finalizing recovery or admitting another run. If a member remains, leave it untouched and block new-run admission.
 - After process-group exit is verified, remove stale QMP/control Unix socket paths only when a local connection probe reports the path absent or connection-refused. Leave paths that accept connections, non-socket files, and paths that cannot be safely inspected untouched and record cleanup as unverified.
+- If `result.json` exists without a committed `FINISHED` journal record, validate its schema and run identity, preserve the original under a content-addressed uncommitted-result name, and do not use its outcome to infer success. Finalize the run as `HOST_INTERRUPTED` or `RESULT_UNKNOWN` as applicable. Malformed or mismatched uncommitted results MUST remain untouched and block admission.
 - Distinguish reconnecting to preserved workspace files from loss of the workspace itself. Do not promise permanent evidence retention without durable storage.
 - Ambiguous job execution after recovery MUST NOT be redispatched automatically; apply section 10.1.
 
@@ -1064,3 +1065,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-098 removes host-authorization investigation language as an implementation instruction; image-use status stays separate from technical feasibility, with any verified restriction scoped to actual macOS execution.
 - **2026-12-12:** D-099 scans unfinished run journals before admitting a VM, stops only a process with a verified run-owned identity and QMP socket, and preserves interruption or unknown-job outcomes without redispatch.
 - **2026-12-12:** D-101 removes inactive run-owned QMP/control sockets after recovery while preserving active or unsafe paths and recording unverified cleanup.
+- **2026-12-12:** D-102 preserves valid uncommitted result files as separate evidence and recovers the run as interrupted without treating the uncommitted outcome as success.
+- **2026-12-12:** D-103 retries Linux process command-line inspection across brief QEMU exec/exit transitions while retaining fail-closed identity checks.

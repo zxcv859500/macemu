@@ -981,8 +981,8 @@ This file records consequential implementation choices. Each decision lists its 
 - **Decision:** for directly executed Linux QEMU binaries, atomically persist a private identity record with PID/process group, `/proc` start-time ticks, kernel boot ID, resolved executable path, argv digest, and run-owned QMP path. Inspection reports active, gone, or identity mismatch; it never signals a process. Script wrappers and non-Linux hosts do not produce this record.
 - **Reason:** PID alone cannot safely identify an orphan after a daemon or Cloud interruption. Binding PID reuse checks to process start time, boot identity, executable, argv, and the private QMP path gives future recovery logic a fail-closed ownership check.
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
-- **Verification:** Linux race tests validate private atomic persistence, exact active identity, changed-start-time rejection, QMP-path binding, and gone status after process exit. The pinned QEMU 11.1.50/Ambrosia probe verified identity while active and gone after QMP exit. Full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compile passed.
-- **Open evidence:** startup recovery does not yet call the inspector, no orphan is adopted or safely stopped, process-group descendants are not scanned, and no Cloud interruption or Darwin runtime recovery test has run. This is not T19 acceptance.
+- **Verification:** Linux race tests validate private atomic persistence, exact active identity, changed-start-time rejection, QMP-path binding, transient `/proc/PID/cmdline` retry during exec/exit transitions, and gone status after process exit. The pinned QEMU 11.1.50/Ambrosia probe verified identity while active and gone after QMP exit. Full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compile passed.
+- **Open evidence:** D-099 wires the inspector into Linux startup recovery, but process-group descendants are not signaled or discovered, and no full Cloud interruption or Darwin runtime recovery test has run. This is not T19 acceptance.
 
 ## D-098 · Remove image-use investigation as an implementation instruction
 
@@ -1012,7 +1012,7 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** supervisor restart must recover durable run state without treating an unrelated or PID-reused process as owned or converting an interrupted guest operation into success.
 - **Affected contracts:** SPEC §§10.1, 13.1, 14.2; MV-006, T19.
 - **Verification:** Linux race regressions cover QMP-only orphan stop, gone and mismatched identity, journal recovery wiring, preservation of prior logs, guest-job uncertainty precedence, and durable job-store transition to unknown. The pinned QEMU/Ambrosia blank-flash probe closed the previous controller QMP connection, recovered the live QEMU process over its run-owned socket, confirmed process exit, and finalized `HOST_INTERRUPTED`. Full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed.
-- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers or discover detached descendants. D-101 adds bounded stale-socket cleanup; uncommitted results remain refused and recovery is unsupported on non-Linux hosts. No full Cloud machine restart test ran. This is not T19 acceptance.
+- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers or discover detached descendants. D-101 adds bounded stale-socket cleanup; D-102 recovers valid uncommitted results and still refuses malformed or mismatched ones. Recovery is unsupported on non-Linux hosts, and no full Cloud machine restart test ran. This is not T19 acceptance.
 
 ## D-101 · Remove inactive run-owned sockets after supervisor recovery
 
@@ -1022,4 +1022,24 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** stale run-owned sockets otherwise survive recovery and can block future socket creation. Active or untrusted paths must not be removed based on a missing QEMU identity alone.
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** focused race regressions passed for stale socket removal, active socket preservation, and non-socket path preservation. Pinned QEMU orphan recovery and prelaunch resume probes passed. The full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed.
-- **Open evidence:** live group members still block admission without being signaled; detached descendants are not discovered, uncommitted results are refused, non-Linux recovery is unsupported, and no full Cloud restart test has run. This is not T19 acceptance.
+- **Open evidence:** live group members still block admission without being signaled; detached descendants are not discovered; malformed, mismatched, or unsafe uncommitted results still block admission; non-Linux recovery is unsupported; and no full Cloud restart test has run. D-102 later preserves valid uncommitted results. This is not T19 acceptance.
+
+## D-102 · Preserve and recover uncommitted result files
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with recovery fixtures and full Linux race suite.
+- **Decision:** when a valid `result.json` exists without a committed `FINISHED` record, validate its private regular-file properties, schema, and run identity; preserve the exact bytes under a SHA-256-addressed filename; then finalize recovery as `HOST_INTERRUPTED` or `RESULT_UNKNOWN`. Never use the uncommitted outcome to infer success. Leave malformed, mismatched, or unsafe files untouched and block admission.
+- **Reason:** `FinishWithEvidence` durably writes `result.json` before appending the `FINISHED` record, so a supervisor crash can leave a useful but uncommitted result. Preserve that evidence without treating it as authoritative.
+- **Affected contracts:** SPEC §§10.1, 13.1, 14.2; MV-006, T19.
+- **Verification:** recovery tests cover valid uncommitted-result preservation through `RunDaemon` startup, reuse of an existing durable backup, backup-content collision, malformed content, and run-ID mismatch. Full race tests, pinned QEMU probes, vet, Linux/Darwin builds, and Darwin compile checks passed.
+- **Open evidence:** full Cloud restart survival, detached-descendant handling, and non-Linux recovery remain open; this is not T19 acceptance.
+
+## D-103 · Retry Linux process identity across exec transitions
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a deterministic race regression and pinned QEMU.
+- **Decision:** when `/proc/PID/cmdline` is temporarily empty or incomplete while a directly launched QEMU enters or exits `exec`, retry reads for at most 250 ms. Treat a vanished PID as gone; if the command line remains malformed or disagrees with the persisted argv digest, fail closed without signaling it.
+- **Reason:** `cmd.Start` can return before the child exec has populated `/proc/PID/cmdline`, and the kernel can clear command-line memory during process exit. A single immediate read made an otherwise valid QEMU identity intermittently fail.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** a deterministic test returns an incomplete command line once and a complete one on retry. An initial pinned QEMU probe exposed the exec-transition race; after the bounded retry was added, pinned QEMU orphan recovery and prelaunch resume probes passed, as did the full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile.
+- **Open evidence:** this Linux `/proc` behavior is compile-only on Darwin and does not establish Cloud machine restart survival or T19 acceptance.

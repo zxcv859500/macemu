@@ -74,7 +74,7 @@ func recoverRunRoot(ctx context.Context, root, currentRunID string) (*startupRun
 				}
 				continue
 			}
-			if snapshot.Finalization != "in_progress" {
+			if snapshot.Finalization != "in_progress" && snapshot.Finalization != "uncommitted_result" {
 				return nil, fmt.Errorf("supervisor recovery: run %q has finalization state %q", runID, snapshot.Finalization)
 			}
 			configPath := filepath.Join(runDir, "daemon.json")

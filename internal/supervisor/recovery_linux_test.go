@@ -4,6 +4,8 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -304,6 +306,153 @@ func TestRunDaemonRecoversSiblingOrphanBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestRunDaemonPreservesUncommittedResultAndRecoversAsInterrupted(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "run-root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config, configPath := launchTestDaemonConfigAtRoot(t, root, "run-uncommitted-result-001", "exit")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	originalResult := createUncommittedBlockedResult(t, runDir, config.RunID)
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || snapshot.Finalization != "uncommitted_result" {
+		t.Fatalf("before recovery snapshot=%+v error=%v; want uncommitted result", snapshot, err)
+	}
+
+	availableCalls := 0
+	err = runDaemonWithPreflightProbes(context.Background(), configPath, time.Second,
+		func(string) (uint64, error) { availableCalls++; return 1 << 40, nil },
+		func() (runtimeconfig.HostLimits, error) {
+			return runtimeconfig.HostLimits{EffectiveVCPUs: 4, AvailableMemoryBytes: 8 << 30}, nil
+		},
+	)
+	if err == nil || !strings.Contains(err.Error(), "was recovered as HOST_INTERRUPTED") {
+		t.Fatalf("RunDaemon error=%v; want interrupted recovery with a new run ID required", err)
+	}
+	if availableCalls != 0 {
+		t.Fatalf("storage preflight was called %d times after recovering the prior result", availableCalls)
+	}
+	recovered, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
+		t.Fatalf("recovered journal=%+v error=%v; want finalized HOST_INTERRUPTED", recovered, err)
+	}
+	if len(recovered.Result.Limitations) == 0 || !strings.Contains(strings.Join(recovered.Result.Limitations, " "), "not used to infer success") {
+		t.Fatalf("recovery limitations=%v; want uncommitted-result warning", recovered.Result.Limitations)
+	}
+	journalDir := filepath.Join(runDir, "journal", config.RunID)
+	backups, err := filepath.Glob(filepath.Join(journalDir, "result.uncommitted-*.json"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("uncommitted backups=%v error=%v; want exactly one preserved file", backups, err)
+	}
+	backupResult, err := os.ReadFile(backups[0])
+	if err != nil || string(backupResult) != string(originalResult) {
+		t.Fatalf("preserved result length=%d error=%v; want exact prior bytes", len(backupResult), err)
+	}
+	var prior FinalRunResult
+	if err := json.Unmarshal(backupResult, &prior); err != nil || prior.Outcome != OutcomeBlocked {
+		t.Fatalf("prior uncommitted result=%+v error=%v; want preserved blocked result", prior, err)
+	}
+}
+
+func TestRecoverExistingRunReusesDurableUncommittedBackup(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	const runID = "run-recover-existing-backup-001"
+	original := createUncommittedBlockedResult(t, runDir, runID)
+	digest := sha256.Sum256(original)
+	backupPath := filepath.Join(runDir, "journal", runID, "result.uncommitted-"+hex.EncodeToString(digest[:])+".json")
+	if err := os.WriteFile(backupPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{RunID: runID, QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")}}
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil || recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("recovered run=%+v error=%v; want HOST_INTERRUPTED with a preexisting durable backup", recovered, err)
+	}
+	if got, err := os.ReadFile(backupPath); err != nil || string(got) != string(original) {
+		t.Fatalf("existing backup changed: length=%d error=%v", len(got), err)
+	}
+}
+
+func TestRecoverExistingRunRefusesConflictingUncommittedBackup(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	const runID = "run-recover-conflicting-backup-001"
+	original := createUncommittedBlockedResult(t, runDir, runID)
+	digest := sha256.Sum256(original)
+	backupPath := filepath.Join(runDir, "journal", runID, "result.uncommitted-"+hex.EncodeToString(digest[:])+".json")
+	conflicting := []byte("different backup content\n")
+	if err := os.WriteFile(backupPath, conflicting, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{RunID: runID, QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")}}
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "backup has different content") {
+		t.Fatalf("recovery error=%v; want conflicting backup to fail closed", err)
+	}
+	resultPath := filepath.Join(runDir, "journal", runID, "result.json")
+	if got, err := os.ReadFile(resultPath); err != nil || string(got) != string(original) {
+		t.Fatalf("prior uncommitted result changed: length=%d error=%v", len(got), err)
+	}
+	if got, err := os.ReadFile(backupPath); err != nil || string(got) != string(conflicting) {
+		t.Fatalf("conflicting backup changed: %q error=%v", got, err)
+	}
+}
+
+func TestRecoverExistingRunFailsClosedOnMalformedUncommittedResult(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	const runID = "run-recover-malformed-result-001"
+	createUncommittedBlockedResult(t, runDir, runID)
+	resultPath := filepath.Join(runDir, "journal", runID, "result.json")
+	if err := os.WriteFile(resultPath, []byte("{broken result\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{RunID: runID, QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")}}
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "preserve uncommitted result") {
+		t.Fatalf("recovery error=%v; want fail-closed invalid uncommitted result", err)
+	}
+	if got, err := os.ReadFile(resultPath); err != nil || string(got) != "{broken result\n" {
+		t.Fatalf("malformed prior result=%q error=%v; want unchanged", got, err)
+	}
+	journalDir := filepath.Join(runDir, "journal", runID)
+	backups, err := filepath.Glob(filepath.Join(journalDir, "result.uncommitted-*.json"))
+	if err != nil || len(backups) != 0 {
+		t.Fatalf("uncommitted backups=%v error=%v; malformed content must not be retained as a valid result", backups, err)
+	}
+}
+
+func TestRecoverExistingRunFailsClosedOnMismatchedUncommittedResult(t *testing.T) {
+	sourceDir := newRecoveryRunDir(t)
+	const sourceRunID = "run-source-uncommitted-001"
+	priorBytes := createUncommittedBlockedResult(t, sourceDir, sourceRunID)
+	var prior FinalRunResult
+	if err := json.Unmarshal(priorBytes, &prior); err != nil {
+		t.Fatal(err)
+	}
+	const targetRunID = "run-target-uncommitted-001"
+	mismatchedBytes, err := json.Marshal(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := newRecoveryRunDir(t)
+	createRecoveryJournal(t, targetDir, targetRunID, StatePreflight)
+	resultPath := filepath.Join(targetDir, "journal", targetRunID, "result.json")
+	if err := os.WriteFile(resultPath, mismatchedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{RunID: targetRunID, QEMU: Config{QMPPath: filepath.Join(targetDir, "qmp.sock")}}
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "identity or schema") {
+		t.Fatalf("recovery error=%v; want mismatched result identity to fail closed", err)
+	}
+	if got, err := os.ReadFile(resultPath); err != nil || string(got) != string(mismatchedBytes) {
+		t.Fatalf("mismatched prior result changed: length=%d error=%v", len(got), err)
+	}
+	backups, err := filepath.Glob(filepath.Join(targetDir, "journal", targetRunID, "result.uncommitted-*.json"))
+	if err != nil || len(backups) != 0 {
+		t.Fatalf("uncommitted backups=%v error=%v; mismatched content must not be retained", backups, err)
+	}
+}
+
 func TestRecoverExistingRunLeavesMismatchedProcessUntouched(t *testing.T) {
 	runDir := newRecoveryRunDir(t)
 	config := DaemonConfig{RunID: "run-recover-mismatch-001", QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")}}
@@ -461,6 +610,42 @@ func createRecoveryJournal(t *testing.T, runDir, runID string, finalState Lifecy
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func createUncommittedBlockedResult(t *testing.T, runDir, runID string) []byte {
+	t.Helper()
+	journal, err := NewJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(StatePreflight, "test fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Finish(OutcomeBlocked, "test fixture was blocked"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(runDir, "journal", runID)
+	resultPath := filepath.Join(journalDir, "result.json")
+	result, err := os.ReadFile(resultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventPath := filepath.Join(journalDir, "events.jsonl")
+	events, err := os.ReadFile(eventPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := strings.Split(strings.TrimSuffix(string(events), "\n"), "\n")
+	if len(records) != 3 {
+		t.Fatalf("fixture event records=%d; want CREATED, PREFLIGHT, FINISHED", len(records))
+	}
+	if err := os.WriteFile(eventPath, []byte(strings.Join(records[:2], "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return result
 }
 
 func startRecoveryIdentityHelper(t *testing.T, runDir, qmpPath string, withQMP bool) *exec.Cmd {

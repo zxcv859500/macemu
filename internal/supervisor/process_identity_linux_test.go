@@ -16,6 +16,20 @@ import (
 	"time"
 )
 
+func TestReadLinuxProcessCommandLineRetriesIncompleteExecState(t *testing.T) {
+	attempts := 0
+	args, err := readLinuxProcessCommandLineWith(func() ([]byte, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, nil
+		}
+		return []byte("qemu\x00-S\x00"), nil
+	})
+	if err != nil || fmt.Sprint(args) != "[qemu -S]" || attempts < 2 {
+		t.Fatalf("command-line args=%v error=%v attempts=%d; want bounded retry through exec transition", args, err, attempts)
+	}
+}
+
 func TestQEMUProcessIdentityHelper(t *testing.T) {
 	if os.Getenv("MACEMU_QEMU_IDENTITY_HELPER") != "1" {
 		return

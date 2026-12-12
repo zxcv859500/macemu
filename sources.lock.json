@@ -7116,7 +7116,11 @@
         "argv_sha256",
         "run_owned_qmp_path"
       ],
-      "inspection_states": ["active", "gone", "identity_mismatch"],
+      "inspection_states": [
+        "active",
+        "gone",
+        "identity_mismatch"
+      ],
       "process_signals_sent_by_inspector": false,
       "script_wrapper_recording": "skipped",
       "non_linux_recording": "unsupported"
@@ -7174,7 +7178,11 @@
     "evidence": "source-inspected",
     "scope": "Remove host-authorization investigation as an implementation instruction while keeping image-use status separate from engineering readiness.",
     "runtime_behavior_changed": false,
-    "verification": ["reviewed edited scope wording", "jq -e . sources.lock.json", "git diff --check"],
+    "verification": [
+      "reviewed edited scope wording",
+      "jq -e . sources.lock.json",
+      "git diff --check"
+    ],
     "source_sha256": {
       "AGENTS.md": "f310e73e03ef63bbc75e92ccb958041fad6bf62f6c5d844041d121b20cfd2439",
       "macos-cloud-emulator-spec.en.md": "688ed84a9fcf873302d1c92acdb9db9bb15af0594a9acea5d5a153092902a521",
@@ -7197,7 +7205,10 @@
       "orphan_action": "bounded QMP quit followed by identity reinspection; no process-name scan or blind PID signal",
       "process_group": "remaining live members in the dedicated QEMU process group block finalization and admission; no leftover is signaled and detached descendants are not discovered",
       "job_state": "dispatching/running records become durable RESULT_UNKNOWN and are never automatically redispatched",
-      "outcomes": ["HOST_INTERRUPTED", "RESULT_UNKNOWN"],
+      "outcomes": [
+        "HOST_INTERRUPTED",
+        "RESULT_UNKNOWN"
+      ],
       "log_retention": "existing run logs are left in place",
       "mismatch_behavior": "fail closed without touching process or journal",
       "socket_behavior": "remaining QMP/control socket paths are recorded as cleanup-unverified and left untouched",
@@ -7291,7 +7302,10 @@
       "version": "11.1.50",
       "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
       "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
-      "probes": ["TestPinnedQEMUOrphanRecovery", "TestPinnedQEMUControlResumeFromPrelaunch"],
+      "probes": [
+        "TestPinnedQEMUOrphanRecovery",
+        "TestPinnedQEMUControlResumeFromPrelaunch"
+      ],
       "guest_scope": "blank pflash, -S, TCG, -nic none; no macOS image or guest instructions"
     },
     "commands": {
@@ -7325,6 +7339,83 @@
       "docs/DECISIONS.md": "f3a27c21b5a9fd0e903dc8e3437780a3125c8365502eb250fe1c8a45a17f6c9b",
       "docs/PROGRESS.md": "80648adbe85c255ac2ee66dc2b7be5d7223df740a58f13373379735c8b64616a",
       "macos-cloud-emulator-spec.en.md": "887ab0111b7b69c7dbc09de1952c0d033f7f817a11b5568bd12b18ccbe56223d"
+    }
+  },
+  "mv006_supervisor_recovery_hardening_d102_d103": {
+    "run_id": "mv006-supervisor-recovery-hardening-2026-12-12-01",
+    "work_item": "MV-006",
+    "decisions": [
+      "D-102",
+      "D-103"
+    ],
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Preserve validated uncommitted supervisor results without inferring success, and tolerate transient Linux QEMU cmdline transitions without weakening identity checks.",
+    "implementation": {
+      "uncommitted_result": {
+        "validation": "private regular file, bounded size, schema/version, run ID, and final-result validation",
+        "preservation": "exact original bytes under result.uncommitted-<sha256>.json, durable create-only link, directory sync",
+        "finalization": "HOST_INTERRUPTED or RESULT_UNKNOWN; never infer success from the uncommitted outcome",
+        "invalid_evidence": "malformed, mismatched, unsafe, or conflicting files remain untouched and block admission"
+      },
+      "linux_process_identity": {
+        "cmdline_retry": "up to 250 ms for incomplete /proc/PID/cmdline during exec/exit transitions",
+        "disappeared_process": "reported gone",
+        "persistent_malformed_or_mismatched_identity": "fail closed without signaling"
+      }
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "go_version": "go1.26.5 linux/amd64",
+      "test_tmpdir": "/dev/shm"
+    },
+    "pinned_qemu": {
+      "version": "11.1.50",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "probes": [
+        "TestPinnedQEMUOrphanRecovery",
+        "TestPinnedQEMUControlResumeFromPrelaunch"
+      ],
+      "guest_scope": "blank pflash, TCG, -S, -nic none; no macOS image or guest instructions"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run 'TestRunDaemonPreservesUncommittedResult|TestRecoverExistingRun(ReusesDurableUncommittedBackup|RefusesConflictingUncommittedBackup|FailsClosedOn.*UncommittedResult)|TestReadLinuxProcessCommandLineRetriesIncompleteExecState' -count=1 -v",
+      "pinned_qemu_tests": "go test -race ./internal/supervisor -run TestPinnedQEMU(ControlResumeFromPrelaunch|OrphanRecovery)$ -count=1 -v with pinned hashes and LD_LIBRARY_PATH",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 61.330s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor",
+      "format": "gofmt -d on changed Go files",
+      "diff_check": "git diff --check",
+      "initial_environment_attempt": "full suite could not load libfdt.so.1 because LD_LIBRARY_PATH was omitted; rerun with the pinned runtime library directory passed"
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "pinned_qemu_orphan_recovery": "passed",
+      "pinned_qemu_prelaunch_resume": "passed",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-recovery-hardening-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-recovery-hardening-2026-12-12-01.log",
+    "qualification_boundary": "Detached descendants, full Cloud restart survival, and non-Linux runtime recovery remain unverified. Pinned probes executed no guest instructions. This does not satisfy T19 or establish macOS execution.",
+    "source_sha256": {
+      "TODO.md": "f4aa2724b02e107b0a1424c09c1edb3f765d56a12ff5160596d7419895c14006",
+      "docs/DECISIONS.md": "c8dbe9e535490cdaffa3a7b07d916581da7ee62876ae5922402d1ff3643c5edb",
+      "docs/PROGRESS.md": "47e1ff5d507e04174b3bd0deaab09b5c6cfdcb25a302517f431526a91eb3a389",
+      "internal/supervisor/process_identity_linux.go": "3b22d4d6afe660a04cbc4eb62c7ee279444c1ab2ea47e66fdeb0e1143a6cded6",
+      "internal/supervisor/process_identity_linux_test.go": "210fb43cb1e2cafd39adefbcd7c2680d7e730629ae4959859f2487fad0e7bca9",
+      "internal/supervisor/recovery_linux.go": "1ea1f107bfa88d5f172204cdb7704af47875f9b3b5b399453784dee5aadec8f3",
+      "internal/supervisor/recovery_linux_test.go": "9af0fe80a954c7e7e1d6ef5e527a25fafa9c4a0846df9bb52cacf49d3065b5fc",
+      "internal/supervisor/recovery_scan.go": "45fa5209b0720ae3386ee6efa407ff72472c0bb2ccf269375d710bb50548f384",
+      "macos-cloud-emulator-spec.en.md": "5b24006a0ad4d16612d574db32fe0097160305b00b31a7d662b743b343e0e85e"
     }
   }
 }
