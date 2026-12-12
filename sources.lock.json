@@ -7168,5 +7168,19 @@
       "docs/PROGRESS.md": "a909f9f9af30b6a8953a1123ab92c1b93378a52964476904ec1866ac33b92850",
       "TODO.md": "b2e07d771260c5db899aba23efd24de9c3ee22dadf99075a5eeb3fa8aab9e4a4"
     }
+  },
+  "image_use_status_wording_d098": {
+    "decision": "D-098",
+    "evidence": "source-inspected",
+    "scope": "Remove host-authorization investigation as an implementation instruction while keeping image-use status separate from engineering readiness.",
+    "runtime_behavior_changed": false,
+    "verification": ["reviewed edited scope wording", "jq -e . sources.lock.json", "git diff --check"],
+    "source_sha256": {
+      "AGENTS.md": "f310e73e03ef63bbc75e92ccb958041fad6bf62f6c5d844041d121b20cfd2439",
+      "macos-cloud-emulator-spec.en.md": "688ed84a9fcf873302d1c92acdb9db9bb15af0594a9acea5d5a153092902a521",
+      "TODO.md": "89a9b4882ea82fc23d409a88ff680744b3e8420366516d8c4613c422f05badc2",
+      "docs/DECISIONS.md": "03247684643d94832b11bd596673968efd80602b360242022b792db10d661d58",
+      "docs/PROGRESS.md": "a3070f5de353272df331d0ce80caf06044db6e36f9b1254871f8bc9c425d7884"
+    }
   }
 }

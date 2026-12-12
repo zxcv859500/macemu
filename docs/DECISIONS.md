@@ -983,3 +983,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** Linux race tests validate private atomic persistence, exact active identity, changed-start-time rejection, QMP-path binding, and gone status after process exit. The pinned QEMU 11.1.50/Ambrosia probe verified identity while active and gone after QMP exit. Full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compile passed.
 - **Open evidence:** startup recovery does not yet call the inspector, no orphan is adopted or safely stopped, process-group descendants are not scanned, and no Cloud interruption or Darwin runtime recovery test has run. This is not T19 acceptance.
+
+## D-098 · Remove image-use investigation as an implementation instruction
+
+- **Date:** 2026-12-12
+- **Status:** applied to the agent guide, specification, and milestone summary.
+- **Decision:** keep image-use status distinct from technical feasibility, but remove instructions to investigate Cloud host authorization as a prerequisite or routine implementation step. Unknown facts establish neither compliance nor violation; a verified restriction applies only to the actual macOS execution step it affects.
+- **Reason:** the user explicitly directed that Apple licensing status and emulator engineering be handled separately and that technical implementation continue without an authorization gate.
+- **Affected contracts:** AGENTS.md; SPEC §6.1 and change history; MV-001 summary.
+- **Verification:** reviewed the edited scope language and ran JSON/whitespace checks; no runtime behavior changed.
+- **Open evidence:** technical work remains governed by the SPEC's implementation and runtime acceptance criteria. This wording change is not a legal determination or a macOS execution result.

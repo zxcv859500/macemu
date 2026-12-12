@@ -22,7 +22,7 @@ Build a Linux-hosted execution environment that boots **actual ARM macOS**, runs
 5. A preinstalled image may be consumed through a verified supply route. If image preparation or a runtime test requires a local Mac, provide a reproducible script and state that dependency explicitly.
 6. Implement headless boot and native validation first. GUI support is a separate research stage with its own acceptance evidence.
 7. Do not claim physical Apple hardware behavior, encoding performance, GUI support, or security equivalence from headless emulation results.
-8. Treat Apple software-license questions separately from technical feasibility. Inspect Cloud provider and host details when available; if applicable terms or host identity cannot be confirmed, record them as unknown rather than asserting compliance or violation. Continue independent emulator, QEMU, virtual-hardware, IPSW-analysis, restore-protocol, and test work; isolate only an actual macOS execution step that cannot run in the current environment.
+8. Keep image-use status separate from technical feasibility. Unknown terms or host details do not establish compliance or violation and do not gate emulator, QEMU, virtual-hardware, IPSW-analysis, restore-protocol, or test work. Scope any verified restriction to the actual macOS execution step it affects.
 
 The original specification records **no macOS boot reproduction in this Cloud environment**. Check the implementation evidence ledger for subsequent results; do not assume either success or permanent impossibility.
 
