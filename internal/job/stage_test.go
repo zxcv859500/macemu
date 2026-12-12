@@ -1,6 +1,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestStageSourceArchiveCopiesAndReusesVerifiedPrivateCopy(t *testing.T) {
@@ -109,4 +112,78 @@ func TestStageSourceArchiveRejectsUnsafeRunOrRequestInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStageSourceArchiveWithMonitorAccountsAllocationAndCompletesAfterCleanup(t *testing.T) {
+	runDir := privateTempDir(t)
+	sourcePath := filepath.Join(t.TempDir(), "source.tar")
+	data := bytes.Repeat([]byte("archive-data-"), 1<<10)
+	if err := os.WriteFile(sourcePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	monitor := stageStorageMonitor(t, runDir, 1<<20)
+
+	destination, err := StageSourceArchiveWithMonitor(context.Background(), sourcePath, runDir, "request-stage-monitored", hex.EncodeToString(digest[:]), monitor)
+	if err != nil {
+		t.Fatalf("stage monitored source archive: %v", err)
+	}
+	if destination != filepath.Join(runDir, ".macemu-source-request-stage-monitored.archive") {
+		t.Fatalf("staged archive path=%q", destination)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceArchive, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("source archive allocation was not recorded: %v", err)
+	}
+	if err := os.Remove(sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StageSourceArchiveWithMonitor(context.Background(), sourcePath, runDir, "request-stage-monitored", hex.EncodeToString(digest[:]), stageStorageMonitor(t, runDir, 1<<20)); err != nil {
+		t.Fatalf("reuse verified staged archive without original source: %v", err)
+	}
+	if err := RemoveStagedSourceArchive(runDir, "request-stage-monitored"); err != nil {
+		t.Fatalf("remove staged archive: %v", err)
+	}
+	if _, err := monitor.CompletePhase(storage.ComponentJobSourceArchive, 0); err != nil {
+		t.Fatalf("complete cleaned source archive phase: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceArchive, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("completed source archive phase accepted another update: %v", err)
+	}
+}
+
+func TestStageSourceArchiveWithMonitorRejectsOverBoundAllocationAndCleansPartialFile(t *testing.T) {
+	runDir := privateTempDir(t)
+	sourcePath := filepath.Join(t.TempDir(), "source.tar")
+	data := []byte("archive exceeds zero-byte component bound")
+	if err := os.WriteFile(sourcePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	monitor := stageStorageMonitor(t, runDir, 0)
+
+	_, err := StageSourceArchiveWithMonitor(context.Background(), sourcePath, runDir, "request-stage-overbound", hex.EncodeToString(digest[:]), monitor)
+	if !errors.Is(err, storage.ErrComponentLimitExceeded) {
+		t.Fatalf("staging error=%v, want source archive component limit error", err)
+	}
+	assertDestinationAbsent(t, filepath.Join(runDir, ".macemu-source-request-stage-overbound.archive"))
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceArchive, 0); err != nil {
+		t.Fatalf("source archive monitor was not reset after cleanup: %v", err)
+	}
+}
+
+func stageStorageMonitor(t *testing.T, directory string, archiveBound uint64) *storage.Monitor {
+	t.Helper()
+	knownZero := storage.Bound{Known: true}
+	monitor, _, err := storage.NewMonitor(directory, storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		RunWritableGrowthBytes:  knownZero,
+		JobSourceArchiveBytes:   storage.Bound{Bytes: archiveBound, Known: true},
+		JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero,
+		RetainedFreeSpaceBytes: knownZero,
+	})
+	if err != nil {
+		t.Fatalf("create stage storage monitor: %v", err)
+	}
+	return monitor
 }

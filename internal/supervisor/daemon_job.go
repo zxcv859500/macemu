@@ -177,14 +177,6 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 			return ControlJobResponse{}, fmt.Errorf("job artifact limit requires %d bytes of reserved run storage; configured bound is %d bytes (known=%t)", requested, reserved.Bytes, reserved.Known)
 		}
 	}
-	expectedArchivePath, err := job.StagedSourceArchivePath(service.runDir, spec.RequestID)
-	if err != nil {
-		return ControlJobResponse{}, err
-	}
-	if request.SourceArchivePath != expectedArchivePath {
-		return ControlJobResponse{}, errors.New("source archive path does not match the request-scoped private staging path")
-	}
-
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	if service.store == nil {
@@ -210,9 +202,6 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 		default:
 			return controlJobResponseForRecord(submission.Record), nil
 		}
-	}
-	if _, err := job.StageSourceArchive(ctx, request.SourceArchivePath, service.runDir, spec.RequestID, spec.Source.SHA256); err != nil {
-		return ControlJobResponse{}, err
 	}
 	ticket, err := service.store.BeginDispatch(submission.Record.JobID)
 	if err != nil {
@@ -252,21 +241,28 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	var execution job.CommandExecutionSummary
 	var executionErr error
 	var guestSession *guestprobe.GuestCommandSession
-	deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
-	if deployErr != nil {
-		execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
+	stagedArchivePath, stageErr := job.StageSourceArchiveWithMonitor(jobContext, request.SourceArchivePath, service.runDir, spec.RequestID, spec.Source.SHA256, service.storageMonitor)
+	archiveStaged := stageErr == nil
+	if stageErr != nil {
+		execution, executionErr = service.preDispatchFailure(spec, jobContext, stageErr, "JOB_SOURCE_ARCHIVE_STAGE_FAILED")
 	} else {
-		session := guestprobe.GuestCommandSession{
-			SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
-			Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
-			Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
-		}
-		guestSession = &session
-		transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
-		if transferErr != nil {
-			execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
+		request.SourceArchivePath = stagedArchivePath
+		deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
+		if deployErr != nil {
+			execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
 		} else {
-			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec, resolvedSecrets)
+			session := guestprobe.GuestCommandSession{
+				SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
+				Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
+				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
+			}
+			guestSession = &session
+			transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
+			if transferErr != nil {
+				execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
+			} else {
+				execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec, resolvedSecrets)
+			}
 		}
 	}
 	wipeSecretValueMap(resolvedSecrets)
@@ -277,6 +273,24 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	sourceCleanupErr := job.RemoveStagedSourceArchive(service.runDir, spec.RequestID)
 	if sourceCleanupErr != nil {
 		cleanupReasons = append(cleanupReasons, "JOB_SOURCE_CLEANUP_FAILED")
+	}
+	var sourceStorageErr error
+	if service.storageMonitor != nil && archiveStaged {
+		if sourceCleanupErr == nil {
+			_, sourceStorageErr = service.storageMonitor.CompletePhase(storage.ComponentJobSourceArchive, 0)
+		} else {
+			stagedPath, pathErr := job.StagedSourceArchivePath(service.runDir, spec.RequestID)
+			if pathErr != nil {
+				sourceStorageErr = pathErr
+			} else if allocated, measureErr := storage.AllocatedBytes(stagedPath); measureErr != nil {
+				sourceStorageErr = measureErr
+			} else {
+				_, sourceStorageErr = service.storageMonitor.ReportAllocated(storage.ComponentJobSourceArchive, allocated)
+			}
+		}
+		if sourceStorageErr != nil {
+			cleanupReasons = append(cleanupReasons, "JOB_SOURCE_STORAGE_ACCOUNTING_FAILED")
+		}
 	}
 	var collection *job.CollectionResult
 	if len(spec.Artifacts) != 0 {
@@ -326,7 +340,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		persistErr = errors.Join(persistErr, unknownErr)
 		document = job.JobResultDocument{}
 	}
-	persistErr = errors.Join(persistErr, sourceCleanupErr, guestTreeCleanupErr)
+	persistErr = errors.Join(persistErr, sourceCleanupErr, sourceStorageErr, guestTreeCleanupErr)
 	var result *job.JobResultDocument
 	if document.RunID != "" {
 		result = &document

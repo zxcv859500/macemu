@@ -48,8 +48,15 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	if !fixture.started.Load() {
 		t.Fatal("run journal JOB_RUNNING transition was not invoked")
 	}
-	if _, err := os.Lstat(fixture.request.SourceArchivePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("source archive was not removed after job completion: %v", err)
+	stagedPath, err := job.StagedSourceArchivePath(fixture.service.runDir, "request-daemon-job-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(stagedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private staged source archive was not removed after job completion: %v", err)
+	}
+	if _, err := os.Stat(fixture.request.SourceArchivePath); err != nil {
+		t.Fatalf("caller-owned source archive was changed or removed: %v", err)
 	}
 	if err := fixture.service.finalize(context.Background()); err != nil {
 		t.Fatalf("finalize completed job run: %v", err)
@@ -61,6 +68,44 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("run finalizer was not invoked")
+	}
+}
+
+func TestDaemonGuestJobServiceAccountsAndReleasesSourceArchiveStorage(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	knownZero := storage.Bound{Known: true}
+	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: storage.Bound{Bytes: 1 << 20, Known: true},
+		JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero, RetainedFreeSpaceBytes: knownZero,
+	})
+	if err != nil {
+		t.Fatalf("create source archive storage monitor: %v", err)
+	}
+	fixture.service.storageMonitor = monitor
+	stagedPath, err := job.StagedSourceArchivePath(fixture.service.runDir, "request-daemon-job-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.ops.transfer = func(_ context.Context, request ControlJobRequest, _ guestprobe.RunnerDeployment, _ string, _ guestprobe.Credentials, _ int, _ job.DispatchTicket, _ job.Spec) error {
+		if request.SourceArchivePath != stagedPath {
+			return errors.New("guest transfer did not receive the private staged source path")
+		}
+		if _, err := os.Stat(stagedPath); err != nil {
+			return err
+		}
+		return nil
+	}
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err != nil {
+		t.Fatalf("submit monitored job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	if _, err := os.Lstat(stagedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged source archive remains after job cleanup: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceArchive, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("source archive phase was not completed after cleanup: %v", err)
 	}
 }
 
@@ -278,7 +323,7 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
 		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
-		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: storage.Bound{Bytes: 1 << 20, Known: true},
 		JobSourceExtractedBytes: knownZero, JobArtifactBytes: reserved, RetainedFreeSpaceBytes: knownZero,
 	})
 	if err != nil {
@@ -398,11 +443,8 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 	}
 	archive := []byte("source archive fixture")
 	spec := daemonGuestJobTestSpec()
-	archivePath, err := job.StagedSourceArchivePath(runDir, spec.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+	sourcePath := filepath.Join(t.TempDir(), "source.tar")
+	if err := os.WriteFile(sourcePath, archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runnerPath := filepath.Join(runDir, "runner")
@@ -419,7 +461,7 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 	fixture := daemonGuestJobServiceFixture{
 		config: config, started: &atomic.Bool{}, finished: make(chan *job.JobResultDocument, 1), finishErrors: make(chan error, 1), commandStarted: make(chan struct{}),
 		request: ControlJobRequest{
-			SpecJSON: specJSON, SourceArchivePath: archivePath,
+			SpecJSON: specJSON, SourceArchivePath: sourcePath,
 			RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:]),
 		},
 	}

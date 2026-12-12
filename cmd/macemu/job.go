@@ -262,29 +262,12 @@ func runJobAndWait(ctx context.Context, parsed jobCLIArgs, config supervisor.Dae
 		response.Error = fmt.Sprintf("resolve source archive: %v", err)
 		return encodeResponse(stdout, response, 2)
 	}
-	runDir := filepath.Dir(config.QEMU.QMPPath)
-	stagedSource, err := job.StagedSourceArchivePath(runDir, spec.RequestID)
-	if err != nil {
-		response.Error = err.Error()
-		return encodeResponse(stdout, response, 2)
-	}
-	if recovered.State != supervisor.StateJobRunning {
-		stagedSource, err = job.StageSourceArchive(ctx, sourcePath, runDir, spec.RequestID, spec.Source.SHA256)
-		if err != nil {
-			response.Error = err.Error()
-			if errors.Is(err, context.Canceled) {
-				return encodeResponse(stdout, response, 7)
-			}
-			return encodeResponse(stdout, response, 2)
-		}
-	}
 	if ctx.Err() != nil {
 		response.Error = "job submission was cancelled before dispatch"
-		_ = job.RemoveStagedSourceArchive(runDir, spec.RequestID)
 		return encodeResponse(stdout, response, operationErrorCode(ctx, ctx.Err()))
 	}
 	jobRequest := &supervisor.ControlJobRequest{
-		SpecJSON: identity.JSON, SourceArchivePath: stagedSource,
+		SpecJSON: identity.JSON, SourceArchivePath: sourcePath,
 		RunnerBinaryPath: runnerPath, RunnerSHA256: runnerDigest,
 	}
 	control, err := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{

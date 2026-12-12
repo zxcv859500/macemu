@@ -866,3 +866,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6, 9, 19–20; MV-001/M0.
 - **Verification:** `scripts/probe-ipsw-object-metadata.sh` passed Bash syntax validation and a live HEAD plus three conditional one-byte ranges. Total response-body bytes read were 3. See `m0_apple_cdn_ipsw_digest_metadata` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-ipsw-digest-metadata-2026-12-12-01.md` and `.log`.
 - **Open evidence:** the full body was not downloaded, so the advertised SHA-256 was not independently verified. No restore output tuple or digest-to-output relationship exists; M0 remains incomplete on TSS, storage, bootstrap, and use conditions. Cloud host identity/applicable Apple authorization remain undetermined.
+
+
+## D-087 · Account job source-archive staging against run storage
+
+- **Date:** 2026-12-12
+- **Status:** supervisor staging and allocation accounting implemented and verified on Linux; macOS guest execution remains unverified.
+- **Decision:** have `macemu job run` pass the caller-owned archive path to the run-owned supervisor instead of copying it before the control request. The supervisor stages the archive asynchronously in the durable job worker, verifies its exact size and SHA-256, and reports physical allocated blocks to `ComponentJobSourceArchive` while copying. Require the monitor and private run directory to share a filesystem. Reuse only a private staged file whose bytes match the durable request digest, including when the original source has since disappeared. Remove the staged file after transfer/job work and complete the component reservation only after removal; on partial-copy errors, remove the output and reset progress.
+- **Reason:** pre-control CLI staging consumed run storage without reporting the `job_source_archive` component. Moving the copy into the run-owned worker lets it use the already configured monitor and keeps large archive copies outside the control socket's bounded response window.
+- **Affected contracts:** SPEC §§5.3, 10, 11, 13, 14; MV-007.
+- **Verification:** see `mv007_job_source_archive_storage` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-job-source-archive-storage-2026-12-12-01.md` and `.log`.
+- **Open evidence:** tests use synthetic archives, local filesystems, and the existing supervisor/job fixtures. They do not establish guest SSH/SFTP, Darwin runtime behavior, a macOS boot, or M4 qualification. M0/M2/M3/M4 remain open, and Cloud host identity/applicable Apple authorization remain undetermined.

@@ -6597,5 +6597,69 @@
     "evidence_note_sha256": "9e0d1192e79d262c9d953f694d1701d38393d848d396dea09d6e16c4393fd8ed",
     "private_log": "../macemu-private/evidence/mv001-ipsw-digest-metadata-2026-12-12-01.log",
     "private_log_sha256": "0c23815c774e51564f2349be3466dc0459884cdb7d5f1dc9c6312538c9a56ea5"
+  },
+  "mv007_job_source_archive_storage": {
+    "run_id": "mv-007-job-source-archive-storage-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-087",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "host": {
+      "os": "linux",
+      "architecture": "x86_64",
+      "workspace_free_bytes_after_verification": 1505415168,
+      "restore_minimum_free_bytes": 21965008714,
+      "restore_minimum_shortfall_bytes": 20459593546
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "test_tmpdir": "/dev/shm",
+      "gocache": "/dev/shm/macemu-go-cache"
+    },
+    "scope": "Move source-archive staging into the run-owned supervisor, measure physical allocated blocks while copying against ComponentJobSourceArchive, and release the component after private-copy cleanup.",
+    "commands": {
+      "focused_tests": "go test ./internal/job ./internal/supervisor ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_job_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-job-darwin.test ./internal/job",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor",
+      "darwin_arm64_cli_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-cli-darwin.test ./cmd/macemu",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed all packages; internal/supervisor 59.926s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_job_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "darwin_arm64_cli_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Tests cover monitored archive staging, physical-allocation overrun rejection and partial-file cleanup, digest-verified reuse after the original source disappears, supervisor transfer of only the private staged path, and component reservation release after cleanup.",
+    "qualification_boundary": "Synthetic archive and local supervisor/control fixtures only. No actual SSH/SFTP guest session, Darwin execution, macOS boot, restore output, or M4 acceptance. Cloud status does not expose physical host identity or applicable Apple authorization; compliance and violation are both undetermined.",
+    "source_sha256": {
+      "TODO.md": "5f24f27eb9336266ad1e019ef0eb4958d015aeb9400ecbd54a80313bf9c532f8",
+      "cmd/macemu/job.go": "4662710ad1ffbf11a0e4625c4842afa6889221911f48872a26fcf0cf8e7eab49",
+      "cmd/macemu/main_test.go": "5caddbb31e29bd354ed4af20dddb4241b79d4e5ec2c4fd1eab275f91e1a2883f",
+      "docs/DECISIONS.md": "3608f6b6d879a836e1247841d46dc14fde28d18dc19482cded362ab8522957f1",
+      "docs/PROGRESS.md": "554876de802ee1c905c123f56e01839bcc9d79cde177db76cf9ecb4a0a8e1ec5",
+      "docs/guest-runner-protocol.md": "7d620491ee9230e74f383dea9c4410b30f668189e233270fa86fa7e0338f565c",
+      "internal/job/stage.go": "643cea7f4ce202ebbd201999252d0efc8cf05b6d8be1c61411319e95d63f9a3a",
+      "internal/job/stage_test.go": "60735f77c3a3fd60d1f1e74be60e682dc9b00bb9927e8bf23bc1b8829c8bd50c",
+      "internal/supervisor/daemon_job.go": "e9c9d83ae7e4c97cf1b1939ef7cc94b46cd50d56fbc439a96ff43bf050ffe081",
+      "internal/supervisor/daemon_job_test.go": "29227df72fff02aa5630455993c3b06a6fc44092981e422315122cc40a7463fb",
+      "macos-cloud-emulator-spec.en.md": "af57a401619bb411e42d6ccded50ed6287ac54968658828affce816b29e734d2"
+    },
+    "evidence_note": "../macemu-private/evidence/mv007-job-source-archive-storage-2026-12-12-01.md",
+    "evidence_note_sha256": "d5ccc139374c017cdbb4766e82e197cb81615c26528a8750bd6e0f147d76b83c",
+    "private_log": "../macemu-private/evidence/mv007-job-source-archive-storage-2026-12-12-01.log",
+    "private_log_sha256": "62069fe821f4bd619c8429c890615efd082dd00309c10b82860465ac1d234c55"
   }
 }

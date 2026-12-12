@@ -6,9 +6,9 @@ it over strict SFTP/SSH. `guestprobe.RunGuestCommand` now streams commands over
 the same pinned SSH policy, validates ACK/result frames, and sends COMMIT only
 after `DurableJobAcknowledger` records the matching job identity. A separate
 SFTP/SSH operation transfers a spec-bound source archive and asks the runner
-to verify and safely extract it. `RunDaemon`, CLI job execution, secret-value
-delivery, artifact collection, and whole-run remote cleanup remain follow-up
-work; this document describes the current protocol contract.
+to verify and safely extract it. The run-owned supervisor and CLI now coordinate
+job dispatch, secrets, artifact collection, and remote job-tree cleanup. Those
+host-side integrations still require actual macOS guest evidence.
 
 ## Handshake
 
@@ -21,11 +21,13 @@ host checks both before reporting deployment success.
 
 ## Source archive transfer
 
-The host copies the source archive into its private run directory while
-checking the file type, size, and spec-declared SHA-256. It uploads that copy
-through batch SFTP to the nonce-derived runner directory, creating private
-parent directories and setting the archive to mode 0600. Source paths are
-relative, traversal-free, and cannot collide with the runner or `.macemu-job`.
+The CLI passes the caller-owned archive path to the run-owned supervisor. The
+supervisor checks its file type, size, and spec-declared SHA-256 while copying
+it into the request-scoped private run directory. It reports the staged file's
+physical block allocation against the configured run storage budget during
+the copy, then uploads it through batch SFTP to the nonce-derived runner
+directory with mode 0600. Source paths inside the archive are relative,
+traversal-free, and cannot collide with the runner or `.macemu-job`.
 
 The host invokes `macemu-guest-runner --extract RUN_ROOT` through the pinned
 SSH session and sends a bounded JSON request containing the dispatch ticket
@@ -82,10 +84,9 @@ The runner rejects duplicate/unknown JSON fields, invalid ticket values,
 traversal paths, symlink-resolved working directories or relative executables
 outside the private job root, reserved environment keys, and unresolved secret
 references. It does not invoke a shell. Source archive transfer and safe guest
-extraction are implemented as a host-callable helper, but they are not yet
-connected to supervisor or CLI job orchestration. Secret-value delivery,
-artifact inspection/collection, whole-run remote cleanup, and actual macOS
-execution are also outside this protocol slice.
+extraction are connected to supervisor and CLI orchestration. Host-side secret
+delivery, artifact inspection/collection, and remote job-tree cleanup are also
+integrated; actual macOS execution remains unverified.
 
 Linux subprocess shims exercise strict host SSH flags, structured request
 framing, durable ACK-before-COMMIT ordering, ABORT on mismatch or storage
@@ -95,5 +96,5 @@ Darwin/arm64 checks are compile-only and do not qualify the runner on a macOS
 guest. Source transfer tests use SFTP/SSH subprocess shims; the runner's local
 extraction-mode test exercises the real safe archive extractor. No SFTP/SSH
 guest connection occurred. Supervisor/CLI wiring, artifact transfer, remote
-job-tree cleanup, secret-value delivery, and actual macOS execution remain
-unimplemented.
+job-tree cleanup, and secret-value delivery have host-side tests but remain
+unqualified on a real macOS guest.

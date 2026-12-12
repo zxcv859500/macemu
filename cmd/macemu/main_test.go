@@ -258,7 +258,7 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 			}
 			var response supervisor.ControlResponse
 			if index == 0 {
-				if request.Operation != "job_run" || request.Job == nil || request.Job.SourceArchivePath != filepath.Join(filepath.Dir(config.QEMU.QMPPath), ".macemu-source-"+spec.RequestID+".archive") {
+				if request.Operation != "job_run" || request.Job == nil || request.Job.SourceArchivePath != filepath.Join(sourceDir, spec.Source.Archive) {
 					_ = conn.Close()
 					serverDone <- os.ErrInvalid
 					return
@@ -269,15 +269,10 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 					serverDone <- errors.Join(err, os.ErrInvalid)
 					return
 				}
-				staged, err := os.ReadFile(request.Job.SourceArchivePath)
-				if err != nil || string(staged) != "CLI source archive fixture" {
+				archive, err := os.ReadFile(request.Job.SourceArchivePath)
+				if err != nil || string(archive) != "CLI source archive fixture" {
 					_ = conn.Close()
 					serverDone <- errors.Join(err, os.ErrInvalid)
-					return
-				}
-				if err := job.RemoveStagedSourceArchive(filepath.Dir(config.QEMU.QMPPath), spec.RequestID); err != nil {
-					_ = conn.Close()
-					serverDone <- err
 					return
 				}
 				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
