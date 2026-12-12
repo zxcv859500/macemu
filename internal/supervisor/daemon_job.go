@@ -29,20 +29,21 @@ type daemonGuestJobOps struct {
 }
 
 type daemonGuestJobService struct {
-	ctx            context.Context
-	config         DaemonConfig
-	runDir         string
-	storageMonitor *storage.Monitor
-	admit          func() error
-	ready          func() error
-	start          func() error
-	finish         func(*job.JobResultDocument, error) error
-	ops            daemonGuestJobOps
-	mu             sync.Mutex
-	store          *job.Store
-	activeID       string
-	cancel         context.CancelFunc
-	done           chan struct{}
+	ctx              context.Context
+	config           DaemonConfig
+	runDir           string
+	storageMonitor   *storage.Monitor
+	admit            func() error
+	ready            func() error
+	start            func() error
+	finish           func(*job.JobResultDocument, error) error
+	deadlineObserver func(string, time.Time, time.Duration)
+	ops              daemonGuestJobOps
+	mu               sync.Mutex
+	store            *job.Store
+	activeID         string
+	cancel           context.CancelFunc
+	done             chan struct{}
 }
 
 func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
@@ -250,7 +251,12 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 
 func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket, resolvedSecrets map[string][]byte) {
 	started := time.Now()
-	jobContext, cancelDeadline := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
+	jobTimeout := time.Duration(spec.TimeoutSeconds) * time.Second
+	jobDeadline := started.Add(jobTimeout)
+	if service.deadlineObserver != nil {
+		service.deadlineObserver("guest_job", started, jobTimeout)
+	}
+	jobContext, cancelDeadline := context.WithDeadline(ctx, jobDeadline)
 	defer cancelDeadline()
 	defer cancel()
 	defer wipeSecretValueMap(resolvedSecrets)

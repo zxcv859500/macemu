@@ -93,6 +93,64 @@ func TestDaemonGuestJobServiceRejectsNewJobBeforeReadinessWithoutDispatchIntent(
 	}
 }
 
+func TestDaemonGuestJobServiceRecordsAndEnforcesGlobalJobDeadline(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	spec := daemonGuestJobTestSpec()
+	spec.TimeoutSeconds = 1
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.SpecJSON = identity.JSON
+	fixture.service.ops.deploy = func(ctx context.Context, _ ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+		<-ctx.Done()
+		return guestprobe.RunnerDeployment{}, ctx.Err()
+	}
+	phaseRecorder := newDaemonPhaseRecorder(fixture.config.QEMU)
+	type observedDeadline struct {
+		name    string
+		started time.Time
+		timeout time.Duration
+	}
+	observed := make(chan observedDeadline, 1)
+	fixture.service.deadlineObserver = func(name string, started time.Time, timeout time.Duration) {
+		phaseRecorder.record(name, started, timeout)
+		observed <- observedDeadline{name: name, started: started, timeout: timeout}
+	}
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err != nil {
+		t.Fatalf("submit deadline-bound job: %v", err)
+	}
+	var phase observedDeadline
+	select {
+	case phase = <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("global job deadline was not recorded")
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	select {
+	case err := <-fixture.finishErrors:
+		if err != nil {
+			t.Fatalf("timed-out job finalization error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed-out job was not finalized")
+	}
+	select {
+	case result := <-fixture.finished:
+		if result == nil || result.Outcome != job.OutcomeTimedOut || result.PrimaryReasonCode != job.ExecutionReasonJobTimeout {
+			t.Fatalf("job result=%+v; want timeout from global job deadline", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed-out job result was not observed")
+	}
+	evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+	recordedDeadline, parseErr := time.Parse(time.RFC3339Nano, evidence.PhaseDeadlinesUTC["guest_job"])
+	if phase.name != "guest_job" || phase.timeout != time.Second || parseErr != nil ||
+		evidence.PhaseTimeoutsMS["guest_job"] != 1_000 || !recordedDeadline.Equal(phase.started.Add(phase.timeout)) {
+		t.Fatalf("job deadline evidence=%+v observed=%+v parseErr=%v", evidence, phase, parseErr)
+	}
+}
+
 func TestDaemonGuestJobServiceKeepsActiveRetryIdempotentBeforeReadiness(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, true)
 	response, err := fixture.service.submit(context.Background(), fixture.request)

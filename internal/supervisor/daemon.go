@@ -600,6 +600,7 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 		}
 		return nil
 	}, finishGuestJob)
+	jobService.deadlineObserver = phaseRecorder.record
 	jobService.admit = func() error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -1028,7 +1029,12 @@ func startQEMUWithReadinessDeadline(
 		if readiness.TimeoutSeconds <= 0 {
 			return nil, nil, nil, errors.New("supervisor daemon: guest OS_READY timeout must be positive")
 		}
-		bootCtx, cancel = context.WithTimeout(ctx, time.Duration(readiness.TimeoutSeconds)*time.Second)
+		timeout := time.Duration(readiness.TimeoutSeconds) * time.Second
+		started := time.Now()
+		if observe != nil {
+			observe("guest_os_ready", started, timeout)
+		}
+		bootCtx, cancel = context.WithDeadline(ctx, started.Add(timeout))
 	}
 	process, err := startWithPhaseObserver(bootCtx, qemuConfig, observe)
 	return process, bootCtx, cancel, err

@@ -1083,3 +1083,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8.1, 8.3, 10, 14; MV-006.
 - **Verification:** the end-to-end `RunDaemon` fixture reached synthetic `OS_READY`, expired its one-second idle budget, finalized `TIMED_OUT`/`VM_IDLE_TIMEOUT` with the `pre_job_idle` deadline, and confirmed QEMU helper exit. The regression passed three repeated race-instrumented runs and the full repository race suite. Vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
 - **Open evidence:** the readiness callback and QMP endpoint are synthetic; no macOS guest ran and actual SSH readiness remains untested. Cloud supervisor lifetime and native Darwin execution remain unqualified.
+
+## D-108 · Record configured readiness and job deadlines
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with deadline regressions and the full host-side suite.
+- **Decision:** record `guest_os_ready` and `guest_job` in run phase-deadline evidence. Build the OS_READY context and its recorded UTC deadline from the same host `time.Time`; do the same for the global user-job context. The user-job deadline covers archive staging, runner deployment, transfer, commands, and collection. Existing native-readiness and pre-job-idle deadlines retain their current monotonic contexts and evidence.
+- **Reason:** configured readiness and job deadlines already bounded execution, but their final run record omitted the phase deadline and duration, making timeout evidence incomplete.
+- **Affected contracts:** SPEC §§8.3, 11.1–11.2, 13.2; MV-006/MV-007.
+- **Verification:** regression tests compare the serialized OS_READY deadline with the actual context deadline, verify the synthetic daemon result includes its configured OS_READY timeout, and force a job to time out during runner deployment while checking the job result and recorded global deadline. Three race-instrumented repeats, the full repository race suite, vet, Linux builds, Darwin/arm64 cross-builds, Darwin supervisor test compilation, formatting, and diff checks pass.
+- **Open evidence:** the job timeout test uses a synthetic deploy operation and ends before guest dispatch; no macOS guest, SSH readiness, Darwin runtime, or Cloud restart-resumption behavior was exercised.

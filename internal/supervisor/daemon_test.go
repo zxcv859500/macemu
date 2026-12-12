@@ -376,7 +376,8 @@ func TestQEMUStartupConsumesGuestReadinessDeadline(t *testing.T) {
 	}
 	config.QEMU.Program = delayedQEMU
 	config.QEMU.ConnectTimeout = 5 * time.Second
-	process, bootCtx, cancelBoot, err := startQEMUWithReadinessDeadline(context.Background(), &GuestReadinessConfig{TimeoutSeconds: 1}, config.QEMU, nil)
+	phaseRecorder := newDaemonPhaseRecorder(config.QEMU)
+	process, bootCtx, cancelBoot, err := startQEMUWithReadinessDeadline(context.Background(), &GuestReadinessConfig{TimeoutSeconds: 1}, config.QEMU, phaseRecorder.record)
 	if cancelBoot != nil {
 		defer cancelBoot()
 	}
@@ -391,6 +392,15 @@ func TestQEMUStartupConsumesGuestReadinessDeadline(t *testing.T) {
 	}
 	if got := bootCtx.Err(); got != context.DeadlineExceeded {
 		t.Fatalf("boot context error=%v, want deadline exceeded during QMP startup", got)
+	}
+	evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+	bootDeadline, parseErr := time.Parse(time.RFC3339Nano, evidence.PhaseDeadlinesUTC["guest_os_ready"])
+	if parseErr != nil || evidence.PhaseTimeoutsMS["guest_os_ready"] != 1000 {
+		t.Fatalf("guest OS readiness phase evidence=%+v parseErr=%v", evidence, parseErr)
+	}
+	contextDeadline, ok := bootCtx.Deadline()
+	if !ok || !bootDeadline.Equal(contextDeadline) {
+		t.Fatalf("recorded boot deadline=%s context deadline=%s ok=%t; want one shared deadline", bootDeadline, contextDeadline, ok)
 	}
 }
 
@@ -545,7 +555,8 @@ func TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline(t *testing.T) {
 	completed, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
 	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeTimedOut || completed.Result == nil ||
 		completed.Result.PrimaryReasonCode != "VM_IDLE_TIMEOUT" || completed.Result.TimeoutPhase == nil || *completed.Result.TimeoutPhase != "pre_job_idle" ||
-		completed.Result.PhaseDeadlinesUTC["pre_job_idle"] == "" || completed.Result.PhaseTimeoutsMS["pre_job_idle"] != int64(time.Second/time.Millisecond) {
+		completed.Result.PhaseDeadlinesUTC["pre_job_idle"] == "" || completed.Result.PhaseTimeoutsMS["pre_job_idle"] != int64(time.Second/time.Millisecond) ||
+		completed.Result.PhaseDeadlinesUTC["guest_os_ready"] == "" || completed.Result.PhaseTimeoutsMS["guest_os_ready"] != 5_000 {
 		t.Fatalf("pre-job idle lifecycle=%+v error=%v; want TIMED_OUT/VM_IDLE_TIMEOUT with the configured phase deadline", completed, err)
 	}
 	if completed.Result.Cleanup.StopResult == nil || !completed.Result.Cleanup.StopResult.GuestShutdown ||

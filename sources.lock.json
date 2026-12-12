@@ -7659,5 +7659,59 @@
       "internal/supervisor/daemon_test.go": "2ceac8cb6b1ec2d1d8d4d3b1a45473a75ed358213083ff9632ceae8bc029790e",
       "macos-cloud-emulator-spec.en.md": "00cd3b43cbe69e5217d3f2b567f47c9bfa1b2256c2e6f26d016ffe87d5b6c1e7"
     }
+  },
+  "mv006_supervisor_deadline_evidence_d108": {
+    "run_id": "mv006-supervisor-deadline-evidence-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-108",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Persist the configured OS_READY and global user-job deadlines in the run result using the same host time anchors as their execution contexts.",
+    "implementation": {
+      "guest_os_ready": "startQEMUWithReadinessDeadline creates one host deadline, passes it to context.WithDeadline, and records its UTC deadline and timeout through daemonPhaseRecorder.",
+      "guest_job": "daemonGuestJobService.execute shares one host deadline between context.WithDeadline and the run phase evidence; it bounds source staging, runner deployment, source transfer, commands, and artifact collection.",
+      "schema": "No daemon config or result schema change. Native readiness and pre-job idle keep their existing host-monotonic contexts and recorded evidence."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused": "go test -race ./internal/supervisor -run 'Test(QEMUStartupConsumesGuestReadinessDeadline|RunDaemonStopsReadyQEMUAtPreJobIdleDeadline|DaemonGuestJobServiceRecordsAndEnforcesGlobalJobDeadline)$' -count=1",
+      "focused_repeat": "same focused supervisor regressions with -count=3",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c ./internal/supervisor",
+      "pinned_qemu_probes": "go test -race ./internal/supervisor -run '^TestPinnedQEMU(OrphanRecovery|ControlResumeFromPrelaunch)$' -count=1 -v"
+    },
+    "result": {
+      "focused": "passed",
+      "focused_repeat": "passed three consecutive runs",
+      "full_race_suite": "passed all packages; internal/supervisor 65.166s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "pinned_qemu_probes": "orphan recovery and prelaunch resume passed; blank flash, no guest instructions",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "initial_failure_and_correction": "The first gofmt invocation lacked the pinned Go directory on PATH; it passed after exporting the configured GOROOT/bin path.",
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-deadline-evidence-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-deadline-evidence-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic timeout fixtures plus pinned QEMU process/QMP probes with blank flash. No guest SSH, macOS guest execution, native Darwin execution, or Cloud executor-restart survival was tested.",
+    "source_sha256": {
+      "TODO.md": "6d7ef2f849372619905d953962f12ddbd047c65b7732a328caee447f4ca19e80",
+      "docs/DECISIONS.md": "d4cff9455ee31e6971162d1db02eab9cdab17a156cf0a00cff353eede3168705",
+      "docs/PROGRESS.md": "d3af5f71f378604dd17a28b601e5247b8878cf305f87331598a25933296001f8",
+      "internal/supervisor/daemon.go": "d534a5b88a4b833578f113a6b2024b612f9b42c65cff9a65d791deee0255d967",
+      "internal/supervisor/daemon_job.go": "d5a57ba6a3f7b3ddc9164ff82644fe9d98e65c76193fbd3212ce13fe9c61cf1d",
+      "internal/supervisor/daemon_test.go": "d0fd655f76074e965593707f67da1b5ff533d47f2a47ba9ebc468cae1d15fe55",
+      "internal/supervisor/daemon_job_test.go": "5701d1a0f318ba4def401848473f9fd08db6d7a916152fbad17f20ee47c5eb00",
+      "macos-cloud-emulator-spec.en.md": "58736c8640ccda40b22890fdb13b385115a22b80c3ade2c909ae469d5d44c796"
+    }
   }
 }
