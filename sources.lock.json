@@ -1152,7 +1152,7 @@
         "reported_total_note": "about 40 GB in all",
         "evidence": "source-inspected",
         "verified_with_apple": false,
-        "sha256": null,
+        "sha256": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
         "head_status": 200,
         "full_body_downloaded": false,
         "head_content_length_bytes": 14790601661,
@@ -1166,6 +1166,18 @@
           "method": "HEAD",
           "content_body_downloaded": false,
           "private_log": "../macemu-private/evidence/m0-ipsw-head-details-2026-12-10-01.log"
+        },
+        "sha256_source": "Apple CDN HTTPS response header x-amz-meta-digest-sha256",
+        "sha256_status": "cdn_published_not_independently_recomputed",
+        "sha256_independently_computed": false,
+        "apple_cdn_metadata_verified": true,
+        "metadata_probe_run_id": "mv001-ipsw-digest-metadata-2026-12-12-01",
+        "metadata_probe_body_bytes_read": 3,
+        "sha256_evidence": {
+          "run_id": "mv001-ipsw-digest-metadata-2026-12-12-01",
+          "source_header": "x-amz-meta-digest-sha256",
+          "body_bytes_read": 3,
+          "independently_recomputed": false
         }
       },
       "usage_conditions": "source_inspected_authorization_unresolved",
@@ -6521,5 +6533,69 @@
     "evidence_note_sha256": "c7059072a70e0e474765fc20856c3b058e08481c074389b818b7afb013d6a5c9",
     "private_log": "../macemu-private/evidence/mv006-run-overlay-storage-accounting-2026-12-12-01.log",
     "private_log_sha256": "1194fb18af09287b268e1085af1892204921c489f409915f11dc578e861f1676"
+  },
+  "m0_apple_cdn_ipsw_digest_metadata": {
+    "run_id": "mv001-ipsw-digest-metadata-2026-12-12-01",
+    "work_item": "MV-001",
+    "decision": "D-086",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "network": {
+      "connectivity": "connected",
+      "policy": "unrestricted",
+      "policy_state": "enforced"
+    },
+    "host": "Linux x86_64",
+    "url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+    "content_length_bytes": 14790601661,
+    "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+    "head_status": 200,
+    "tls_verification": "curl default verification; no certificate bypass",
+    "sha256_metadata": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
+    "sha256_header": "x-amz-meta-digest-sha256",
+    "sha256_status": "cdn_published_not_independently_recomputed",
+    "range_probes": [
+      {
+        "range": "0-0",
+        "http_status": 206,
+        "content_range": "bytes 0-0/14790601661",
+        "body_bytes": 1
+      },
+      {
+        "range": "1048576-1048576",
+        "http_status": 206,
+        "content_range": "bytes 1048576-1048576/14790601661",
+        "body_bytes": 1
+      },
+      {
+        "range": "14790601660-14790601660",
+        "http_status": 206,
+        "content_range": "bytes 14790601660-14790601660/14790601661",
+        "body_bytes": 1
+      }
+    ],
+    "total_ipsw_body_bytes_read": 3,
+    "ipsw_body_saved": false,
+    "script": "scripts/probe-ipsw-object-metadata.sh",
+    "script_sha256": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8",
+    "commands": {
+      "syntax": "bash -n scripts/probe-ipsw-object-metadata.sh",
+      "live": "TMPDIR=/dev/shm scripts/probe-ipsw-object-metadata.sh"
+    },
+    "result": "HEAD metadata and all three conditional byte ranges matched the pinned URL object; CDN SHA-256 metadata is not a recomputed body hash.",
+    "qualification_boundary": "This is an HTTPS CDN-published digest claim. The full object was not read, so body integrity and digest-to-restore-output correspondence are not independently verified. This does not complete M0.",
+    "source_sha256": {
+      "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8",
+      "TODO.md": "76ec3900689a69a2dca9be2c4b2f1b00c6f4c9082ba606640ed355bb8ec10db6",
+      "docs/m0-inputs.md": "1c7956de1e6c36db5d98a8866fe90635270b9c51698688a512d3f9c95951154b",
+      "docs/DECISIONS.md": "a6c8124f9293a5975e4169ceaac0d27090f3f7a0299ae33a8aa4eee5734b3eaa",
+      "docs/PROGRESS.md": "eeec8f25090165493e228a77af6a2ead6e2bf4d1a7d4f87619ed34056353d7b5",
+      "macos-cloud-emulator-spec.en.md": "5d5e2ed12da90cdaf3d580117c3cc8cc609e2b5e85bb8477b896184704282dd1"
+    },
+    "evidence_note": "../macemu-private/evidence/mv001-ipsw-digest-metadata-2026-12-12-01.md",
+    "evidence_note_sha256": "9e0d1192e79d262c9d953f694d1701d38393d848d396dea09d6e16c4393fd8ed",
+    "private_log": "../macemu-private/evidence/mv001-ipsw-digest-metadata-2026-12-12-01.log",
+    "private_log_sha256": "0c23815c774e51564f2349be3466dc0459884cdb7d5f1dc9c6312538c9a56ea5"
   }
 }

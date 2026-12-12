@@ -855,3 +855,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 9, 10, 14; MV-006 and MV-007.
 - **Verification:** see `mv006_run_overlay_storage_accounting` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-overlay-storage-accounting-2026-12-12-01.md` and `.log`.
 - **Open evidence:** synthetic disk/process integration does not establish macOS boot or guest workload behavior. Measurements are sampled once per supervisor storage tick, so an allocation can overshoot between checks; configure allowance for the expected QCOW2 overhead. M0/M2/M3/M4 remain open, and Cloud host identity/applicable Apple authorization remain undetermined.
+
+
+## D-086 · Pin the Apple CDN-published IPSW SHA-256 metadata
+
+- **Date:** 2026-12-12
+- **Status:** the target IPSW's CDN-published SHA-256 value is recorded and reproducibly observed; it has not been recomputed from the full object body.
+- **Decision:** pin the exact URL, length, strong ETag, and `x-amz-meta-digest-sha256` response value as source metadata. Provide a small probe that validates the HEAD metadata and repeats it on three one-byte `If-Match` ranges. Report this as a CDN-published digest claim, never as a locally verified hash. Do not fetch or store the full IPSW for this check.
+- **Reason:** the strong multipart ETag is an object validator, not a SHA-256. The CDN exposes a 64-hex SHA-256 metadata value, allowing the candidate input reference to be more precise while respecting the bounded-range workflow.
+- **Affected contracts:** SPEC §§6, 9, 19–20; MV-001/M0.
+- **Verification:** `scripts/probe-ipsw-object-metadata.sh` passed Bash syntax validation and a live HEAD plus three conditional one-byte ranges. Total response-body bytes read were 3. See `m0_apple_cdn_ipsw_digest_metadata` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-ipsw-digest-metadata-2026-12-12-01.md` and `.log`.
+- **Open evidence:** the full body was not downloaded, so the advertised SHA-256 was not independently verified. No restore output tuple or digest-to-output relationship exists; M0 remains incomplete on TSS, storage, bootstrap, and use conditions. Cloud host identity/applicable Apple authorization remain undetermined.
