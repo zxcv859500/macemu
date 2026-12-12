@@ -1,0 +1,331 @@
+// Package guestprotocol implements the bounded stdin/stdout protocol used by
+// the pinned macOS guest command runner.
+package guestprotocol
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+const (
+	Version              = 1
+	Preamble             = "MACEMU-GUEST-RUNNER/1\n"
+	FrameStdout     byte = 1
+	FrameStderr     byte = 2
+	FrameAck        byte = 3
+	FrameResult     byte = 4
+	FrameError      byte = 5
+	ControlCommit   byte = 1
+	ControlAbort    byte = 2
+	ControlCancel   byte = 3
+	MaxRequestBytes      = 1 << 20
+	MaxFrameBytes        = 64 << 10
+	MaxOutputBytes       = 64 << 20
+)
+
+type Request struct {
+	Version          int               `json:"version"`
+	RunID            string            `json:"run_id"`
+	JobID            string            `json:"job_id"`
+	RequestID        string            `json:"request_id"`
+	Nonce            string            `json:"nonce"`
+	SpecDigest       string            `json:"spec_digest"`
+	Index            int               `json:"index"`
+	Argv             []string          `json:"argv"`
+	WorkingDirectory string            `json:"working_directory"`
+	Environment      map[string]string `json:"environment"`
+	SecretRefs       []string          `json:"secret_refs"`
+	TimeoutSeconds   int               `json:"timeout_seconds"`
+}
+
+type Ack struct {
+	Version    int    `json:"version"`
+	RunID      string `json:"run_id"`
+	JobID      string `json:"job_id"`
+	RequestID  string `json:"request_id"`
+	Nonce      string `json:"nonce"`
+	SpecDigest string `json:"spec_digest"`
+	Index      int    `json:"index"`
+}
+
+type Result struct {
+	Version        int    `json:"version"`
+	RunID          string `json:"run_id"`
+	JobID          string `json:"job_id"`
+	RequestID      string `json:"request_id"`
+	Nonce          string `json:"nonce"`
+	SpecDigest     string `json:"spec_digest"`
+	Index          int    `json:"index"`
+	Status         string `json:"status"`
+	ExitCode       *int   `json:"exit_code"`
+	Signal         string `json:"signal"`
+	CapturedBytes  int64  `json:"captured_bytes"`
+	DiscardedBytes int64  `json:"discarded_bytes"`
+	ReasonCode     string `json:"reason_code,omitempty"`
+}
+
+// ReadFrame reads one length-bounded protocol frame. It rejects unknown frame
+// types and oversized lengths before allocating the payload.
+func ReadFrame(r io.Reader) (byte, []byte, error) {
+	var header [5]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return 0, nil, err
+	}
+	typ := header[0]
+	if typ < FrameStdout || typ > FrameError {
+		return 0, nil, errors.New("guest protocol: unknown frame type")
+	}
+	size := binary.BigEndian.Uint32(header[1:])
+	if size > MaxFrameBytes {
+		return 0, nil, errors.New("guest protocol: frame exceeds size limit")
+	}
+	payload := make([]byte, int(size))
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return 0, nil, err
+	}
+	return typ, payload, nil
+}
+
+// WriteFrame writes one frame with a bounded payload.
+func WriteFrame(w io.Writer, typ byte, payload []byte) error {
+	if typ < FrameStdout || typ > FrameError || len(payload) > MaxFrameBytes {
+		return errors.New("guest protocol: invalid frame type or size")
+	}
+	var header [5]byte
+	header[0] = typ
+	binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
+	if err := writeAll(w, header[:]); err != nil {
+		return err
+	}
+	return writeAll(w, payload)
+}
+
+func ReadRequest(reader *bufio.Reader) (Request, error) {
+	var data []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(data)+len(part) > MaxRequestBytes+1 {
+			return Request{}, errors.New("guest protocol: request is empty or oversized")
+		}
+		data = append(data, part...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			return Request{}, err
+		}
+		break
+	}
+	if len(data) <= 1 || len(data) > MaxRequestBytes+1 {
+		return Request{}, errors.New("guest protocol: request is empty or oversized")
+	}
+	data = bytes.TrimSuffix(data, []byte{'\n'})
+	if err := rejectDuplicateKeys(data); err != nil {
+		return Request{}, fmt.Errorf("guest protocol: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var request Request
+	if err := decoder.Decode(&request); err != nil {
+		return Request{}, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Request{}, errors.New("guest protocol: request has trailing JSON data")
+	}
+	if err := request.Validate(); err != nil {
+		return Request{}, err
+	}
+	return request, nil
+}
+
+func (r Request) Ack() Ack {
+	return Ack{Version: Version, RunID: r.RunID, JobID: r.JobID, RequestID: r.RequestID, Nonce: r.Nonce, SpecDigest: r.SpecDigest, Index: r.Index}
+}
+
+func (r Request) Result(status string) Result {
+	return Result{Version: Version, RunID: r.RunID, JobID: r.JobID, RequestID: r.RequestID, Nonce: r.Nonce, SpecDigest: r.SpecDigest, Index: r.Index, Status: status}
+}
+
+func (r Request) Validate() error {
+	if r.Version != Version || !safeIdentifier(r.RunID, 128) || !strings.HasPrefix(r.JobID, "job-") || len(r.JobID) <= len("job-") || !safeIdentifier(r.JobID, 128) || !safeIdentifier(r.RequestID, 128) {
+		return errors.New("guest protocol: invalid version or identity")
+	}
+	if !hexValue(r.Nonce, 64) || !strings.HasPrefix(r.SpecDigest, "sha256:") || !hexValue(strings.TrimPrefix(r.SpecDigest, "sha256:"), 64) {
+		return errors.New("guest protocol: invalid nonce or specification digest")
+	}
+	if r.Index < 0 || r.Index >= 64 || r.TimeoutSeconds < 1 || r.TimeoutSeconds > 1800 {
+		return errors.New("guest protocol: command index or timeout is out of range")
+	}
+	if len(r.Argv) == 0 || len(r.Argv) > 128 {
+		return errors.New("guest protocol: argv is empty or too large")
+	}
+	total := 0
+	for _, arg := range r.Argv {
+		if arg == "" || strings.ContainsRune(arg, 0) || len(arg) > 32<<10 {
+			return errors.New("guest protocol: argv contains an empty, NUL, or oversized value")
+		}
+		total += len(arg)
+	}
+	if total > 128<<10 {
+		return errors.New("guest protocol: total argv exceeds size limit")
+	}
+	if !strings.HasPrefix(r.Argv[0], "/") {
+		if strings.Contains(r.Argv[0], "\\") {
+			return errors.New("guest protocol: relative executable contains a backslash")
+		}
+		for index, part := range strings.Split(r.Argv[0], "/") {
+			if part == ".." || part == "" || part == "." && index != 0 {
+				return errors.New("guest protocol: relative executable path is unsafe")
+			}
+		}
+	}
+	if !safeRelativePath(r.WorkingDirectory) {
+		return errors.New("guest protocol: working directory is not a safe relative path")
+	}
+	if len(r.SecretRefs) != 0 {
+		return errors.New("guest protocol: secret delivery channel is unavailable")
+	}
+	if len(r.Environment) > 64 {
+		return errors.New("guest protocol: environment exceeds entry limit")
+	}
+	envBytes := 0
+	for key, value := range r.Environment {
+		if !validEnvKey(key) || strings.ContainsRune(value, 0) || len(value) > 16<<10 || reservedEnvKey(key) {
+			return errors.New("guest protocol: environment contains an invalid or reserved entry")
+		}
+		envBytes += len(key) + len(value)
+	}
+	if envBytes > 64<<10 {
+		return errors.New("guest protocol: environment exceeds byte limit")
+	}
+	return nil
+}
+
+func safeIdentifier(s string, limit int) bool {
+	if s == "" || s == "." || s == ".." || len(s) > limit {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func hexValue(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func safeRelativePath(s string) bool {
+	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsRune(s, 0) || strings.Contains(s, "\\") {
+		return false
+	}
+	for _, part := range strings.Split(s, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validEnvKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, c := range s {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func reservedEnvKey(s string) bool {
+	return s == "PATH" || s == "HOME" || s == "TMPDIR" || s == "SSH_AUTH_SOCK" || strings.HasPrefix(s, "DYLD_") || strings.HasPrefix(s, "MACEMU_")
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) != 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+func rejectDuplicateKeys(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var value func() error
+	value = func() error {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := map[string]struct{}{}
+			for d.More() {
+				keyToken, err := d.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return errors.New("invalid object key")
+				}
+				if _, exists := seen[key]; exists {
+					return errors.New("duplicate object key")
+				}
+				seen[key] = struct{}{}
+				if err := value(); err != nil {
+					return err
+				}
+			}
+			_, err := d.Token()
+			return err
+		case '[':
+			for d.More() {
+				if err := value(); err != nil {
+					return err
+				}
+			}
+			_, err := d.Token()
+			return err
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	}
+	if err := value(); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing JSON data")
+	}
+	return nil
+}

@@ -5307,5 +5307,62 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-native-smoke-validation-ready-2026-12-12-01.log"
     ]
+  },
+  "mv007_guest_runner_protocol": {
+    "run_id": "mv-007-guest-runner-protocol-2026-12-12-01",
+    "work_item": "D-066",
+    "decision": "D-066",
+    "evidence": "reproduced",
+    "scope": "Add a strict framed protocol and pinned Darwin/arm64 Go helper for argv-only guest commands, with two-phase durable acknowledgment, process-group cancellation, path containment, bounded output, and no implicit secret delivery.",
+    "source_sha256": {
+      "cmd/macemu-guest-runner/main.go": "ff0b909108e5ceb034e8a92cb55298f8ad2ebea45ace7b1128eb23e64e6aa58f",
+      "internal/guestprotocol/protocol.go": "0215117a47bc301f84bee40a0ce9876d0107081fe9ac548ef278f3be2a81b9d7",
+      "internal/guestprotocol/runner.go": "5a86232c1b193618d5db1e54d9a1d4ca0ca61b3b7a7ce18a2dfe9b7544e83be0",
+      "internal/guestprotocol/protocol_test.go": "a5f42c31266c88e1b563a9a3c3441d1b1ac2a7a70e8f6b5706c23199903fcb7c",
+      "docs/guest-runner-protocol.md": "fbd11164263bfd8a1c4a8585fca87f855067dd7c19f9c741b82bcd08e19298cb",
+      "docs/PROGRESS.md": "6bfd5607c3e50898e8dc87e34ee1ad49ec48cc56edae8f9a35575b100b5ef738",
+      "docs/DECISIONS.md": "81924456c145577d24991966218d4e20234044b6cda79978b2ba29db4d269b50"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_protocol_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol",
+      "pinned_guest_runner": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -o ../macemu-private/build/macemu-guest-runner-darwin-arm64 ./cmd/macemu-guest-runner",
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages; supervisor 53.709s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_protocol_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff": "passed",
+      "guest_runner_artifact": {
+        "path": "../macemu-private/build/macemu-guest-runner-darwin-arm64",
+        "bytes": 3486514,
+        "mode": "0755",
+        "sha256": "71d6b90f796b59f4b784ad7d51129f3e15041be76afe6145a9c958580c845ea7",
+        "macho_magic": "0xfeedfacf",
+        "macho_cputype": "0x0100000c",
+        "macho_filetype": 2
+      }
+    },
+    "test_coverage": "Local executable shim verifies ticket ACK and COMMIT before argv execution, ABORT without execution, stdout/stderr frames, nonzero exit preservation, deadline cancellation, symlink escape and traversal rejection, bounded early rejection of oversized request streams, strict duplicate/unknown request parsing, frame bounds, output cap/discard accounting, and handshake nonce echo.",
+    "qualification_boundary": "The Darwin/arm64 binary is cross-compiled and Mach-O-header-checked, not executed on macOS. Host-side SSH/SFTP deployment, supervisor acknowledgment persistence and COMMIT adapter, source/archive transfer, job CLI integration, artifact collection, macOS process-group behavior, and actual guest execution remain open. No qualified macOS tuple is available, so this is not M4 acceptance evidence.",
+    "evidence_note": "../macemu-private/evidence/mv007-guest-runner-protocol-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-guest-runner-protocol-2026-12-12-01.log"
+    ]
   }
 }

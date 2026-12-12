@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** D-065 (native-smoke validation readiness)
+**Active work item:** MV-007 (guest runner deployment and job integration)
 **Status:** `in_progress`
 **Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
 
@@ -38,6 +38,14 @@
 **Verification:** pinned Go 1.26.5 race tests cover source transfer and SSH settings, response bounds and parsing, guest executable validation, successful and failed fixed assertions, artifact persistence/tampering, journal transition/recovery, timeout handling, profile-to-daemon resolution, `vm start` target selection, and CLI evidence. These use local SSH/QMP shims and a synthetic Mach-O header only to verify host control logic; no fake guest result is counted as macOS readiness evidence. Full-suite verification is recorded with this work item before commit.
 
 **Boundary:** the private Cloud image store has no qualified guest tuple. No macOS compiler, native program, actual guest SSH, QEMU macOS boot, or Apple Silicon runtime was available, so M3 remains unaccepted. Run `native-smoke` against a qualifying guest when image/bootstrap supply is resolved; meanwhile continue independent SPEC work.
+
+### MV-007 · Pinned macOS guest command runner — partial implementation (D-066)
+
+`cmd/macemu-guest-runner` is a Go ARM64/macOS helper that accepts a strict bounded command request, validates the private job root and relative paths, and executes the exact argv vector without a shell. Its versioned framed protocol repeats the run/job/request/nonce/spec identity in both acknowledgment and result. The supervisor can persist the acknowledgment before sending COMMIT; ABORT runs no command. The runner creates a process group, bounds command duration and combined output, and reports actual exit/signal and discarded output. Secret references are rejected until a separate secret-value channel exists. See [guest runner protocol](guest-runner-protocol.md).
+
+**Verification:** full pinned Go race suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 protocol test-binary compilation passed. Linux integration tests exercise ACK/COMMIT, ABORT, argv execution, output framing, timeout, path traversal, symlink escape, bounded request parsing, and strict JSON. The retained Darwin executable is a 3,486,514-byte ARM64 Mach-O with SHA-256 `71d6b90f796b59f4b784ad7d51129f3e15041be76afe6145a9c958580c845ea7`; its private build path is `../macemu-private/build/macemu-guest-runner-darwin-arm64`.
+
+**Boundary:** this runner is not yet copied through SFTP or invoked by the host, `RunDaemon`, or `job run`; source transfer, guest artifact inspection, cleanup integration, and the result aggregation path remain open. Tests use a local executable fixture on Linux. Darwin checks are compile-only; no actual macOS process group, guest runner, job, or Apple Silicon runtime was exercised. M0's missing qualified guest tuple remains the environment gate, not a determination of technical impossibility or Apple license status.
 
 ## MV-007 · Job request validation — partial implementation
 
