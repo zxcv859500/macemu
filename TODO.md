@@ -73,6 +73,7 @@
 - D-110 connects job cancellation to SPEC shutdown ordering by keeping bounded artifact collection available after command cancellation; run cleanup failure integration and actual guest transfer remain open.
 - D-118 covers T25 at the production RunDaemon control socket: a dropped job-run response followed by an identical retry returns the original running job, completes its durable record, and does not execute twice. The fixture is synthetic; real guest command transport and macOS execution remain open.
 - D-119 covers T26: an exit-zero native-smoke result with an incorrect stdout token fails readiness and retains the `success_token_exact` assertion in the run result. Existing T27 tests cover successful commands, early nonzero exit, and signal termination, including per-command results and `not_started` later commands. Host-side verification passed; macOS native-smoke execution remains open.
+- D-122 exercises T27 command sequences through `RunDaemon`: successful commands, early nonzero exit, and signal termination retain per-command output digests and leave later commands `not_started`. The synthetic QEMU helper exits through forced shutdown, so only the durable job result is T27 evidence; macOS command execution remains open.
 - [ ] **MV-008 · V1 repeated validation and delivery documentation** · `대기`
   - Depends on MV-007. Requires all applicable T01–T27 checks and three independent clean runs from one baseline.
 - [ ] **MV-009 · CPU graphics backend research** · `대기` (optional after MV-004)

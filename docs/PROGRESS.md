@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 T24 forced-shutdown run integration (D-121; image-preparation promotion and actual macOS boot remain open)
+**Active work item:** MV-007 T27 RunDaemon command-sequence integration (D-122; macOS execution and M4 acceptance remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -669,3 +669,12 @@ A production `RunDaemon` fixture now reaches synthetic `VALIDATION_READY` with p
 **Verification:** the focused race regression passed three repetitions. The full Cloud script passed the repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Commands and digests are in D-121, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.md` and `.log`.
 
 **Boundary:** fixtures are synthetic. No macOS guest or real guest powerdown was tested; an end-to-end baseline promotion/sealing path and verified backend disk-flush contract remain open. T24/M2 acceptance is not claimed.
+
+
+### MV-007 · T27 command sequences through RunDaemon (D-122)
+
+A regression submits three argv-only commands through the production `RunDaemon` control socket and `ExecuteCommandSequence` path. It covers all-success, an early nonzero exit, and a signal termination. Finalized job results preserve each command's status and stdout/stderr output hashes; later commands remain `not_started` after failure, and the aggregate exit or signal matches the first failing command.
+
+**Verification:** all three cases passed three repeated race-instrumented runs. The full Cloud suite passed the repository race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Evidence and source digests are in D-122, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-rundaemon-t27-command-sequences-2026-12-12-01.md` and `.log`.
+
+**Boundary:** command runner and QMP are synthetic. The helper QEMU requires forced QMP exit after emitting its shutdown event, so the run itself is `INFRASTRUCTURE_ERROR`; the test verifies durable job-level T27 behavior only. No macOS guest command or M4 acceptance is claimed.

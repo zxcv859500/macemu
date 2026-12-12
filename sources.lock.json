@@ -8445,5 +8445,62 @@
       "internal/supervisor/daemon_test.go": "4768b6501b9fb425d3e5683288f919d86814be75360b9eba761c575851a594c9",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv007_rundaemon_t27_sequences_d122": {
+    "run_id": "mv007-rundaemon-t27-command-sequences-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-122",
+    "spec_test": "T27",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "ae6ddc6",
+    "scope": "Exercise T27 command sequencing through the production RunDaemon control socket and verify durable per-command records, aggregate outcomes, output digests, and early stop behavior.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "fixture": {
+      "runner": "synthetic argv-only guest command runner called by production ExecuteCommandSequence path",
+      "qemu": "local QMP helper; SHUTDOWN guest=true followed by forced QMP escalation",
+      "cases": [
+        "three commands exit 0",
+        "command 2 exits 17; command 3 not_started",
+        "command 2 terminates with SIGTERM; command 3 not_started"
+      ],
+      "run_outcome": "INFRASTRUCTURE_ERROR because helper shutdown is forced; durable job result is the T27 assertion target"
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run '^TestRunDaemonT27PersistsMultiCommandSequenceResults$' -count=3",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <tmpfs>/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "focused_race_regression": "passed three repetitions; supervisor 13.527s",
+      "cloud_validation_suite": "passed; supervisor package 76.804s, remaining packages passed or used valid cache entries",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_evidence_sha256": "6849d02c32833901458a58a79912a64f7368c6027f5bc8c003972946bc787277",
+      "private_log_sha256": "fdfb742a06729b5265b5143e595bdcde64927e253fe3154861d1d4177b06d127"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-rundaemon-t27-command-sequences-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv007-rundaemon-t27-command-sequences-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic guest command runner and QMP only. Run-level result is INFRASTRUCTURE_ERROR after forced helper shutdown. No macOS guest execution or M4 acceptance is established.",
+    "source_sha256": {
+      "TODO.md": "2b3eb482a1e609025f76e64809b93a84feacb833d7acc56c547ac1c4444533a5",
+      "docs/DECISIONS.md": "fbe31b4c362b03783c893de98d5d520bfcf3d80fb484f3b2436384cf3546dc07",
+      "docs/PROGRESS.md": "589b4ba5f8cad06d9c9bbc3f827fce602cb4dd703a22fa3defd30ebb67035f5b",
+      "internal/supervisor/daemon_t27_test.go": "b74a1d7bf97dcb74d912440765a03f19f507ad63e092b858264147e5fc683cb6",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

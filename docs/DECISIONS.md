@@ -1224,3 +1224,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§14.1, 16.1; MV-006; T24.
 - **Verification:** the production daemon integration reached synthetic `VALIDATION_READY`, injected passing native-smoke evidence, sent `stop`, and verified the finalized journal and `StopResult`. It passed three consecutive race-instrumented runs. The full host race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.md` and `.log`.
 - **Open evidence:** all readiness/QEMU behavior was synthetic. No macOS guest or real guest powerdown was tested; end-to-end baseline promotion/sealing and the backend disk-flush contract remain unimplemented/unverified, so T24/M2 acceptance remains open.
+
+
+## D-122 · Exercise T27 command sequences through RunDaemon
+
+- **Date:** 2026-12-12
+- **Status:** implemented and race-tested through the production run control socket with a synthetic guest command runner.
+- **Decision:** cover successful multi-command execution, early nonzero exit, and signal termination at the durable `RunDaemon` result boundary. Require per-command states and captured output digests to survive finalization, and require later commands to remain `not_started` after failure.
+- **Reason:** T27's job-package tests verified sequencing, but did not exercise the production supervisor dispatch, result persistence, and run-journal handoff together.
+- **Affected contracts:** SPEC §§13.1, 14.1; MV-007; T27.
+- **Verification:** all three cases pass through the Unix control socket and persist expected job outcomes, aggregate exit/signal data, individual statuses, and retained stdout/stderr bytes and digests. The focused race test passed three repetitions. The full host race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Details and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-rundaemon-t27-command-sequences-2026-12-12-01.md` and `.log`.
+- **Boundary:** the QMP and guest runner are synthetic. The QEMU helper's shutdown escalates through forced QMP quit, so the run-level result is `INFRASTRUCTURE_ERROR` while the durable job result preserves the tested T27 outcomes. This does not establish macOS execution or M4 acceptance.
