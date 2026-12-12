@@ -6661,5 +6661,58 @@
     "evidence_note_sha256": "d5ccc139374c017cdbb4766e82e197cb81615c26528a8750bd6e0f147d76b83c",
     "private_log": "../macemu-private/evidence/mv007-job-source-archive-storage-2026-12-12-01.log",
     "private_log_sha256": "62069fe821f4bd619c8429c890615efd082dd00309c10b82860465ac1d234c55"
+  },
+  "mv007_source_archive_sampling": {
+    "run_id": "mv-007-source-archive-sampling-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-088",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "host": {
+      "os": "linux",
+      "architecture": "x86_64",
+      "workspace_free_bytes_after_verification": 1505009664
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "test_tmpdir": "/dev/shm",
+      "gocache": "/dev/shm/macemu-go-cache"
+    },
+    "scope": "Reduce monitored source-archive physical-allocation sampling interval from 4 MiB to 1 MiB, and verify early stop/cleanup on a streaming component overrun.",
+    "commands": {
+      "focused_race_test": "go test -race -count=1 -run 'TestStageSourceArchiveWithMonitor' ./internal/job",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_job_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-job-darwin.test ./internal/job",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_test": "passed",
+      "full_race_tests": "passed all packages; internal/supervisor 60.087s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_job_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "A synthetic 16 MiB archive is staged with a 1 MiB component bound. The writer detects the overrun during copying, before the full source is copied; the partial private file is removed and the storage phase is reset.",
+    "qualification_boundary": "Local synthetic Linux file only. No Darwin runtime, guest SSH/SFTP, macOS boot, or restore operation. Sampling reduces but does not eliminate overshoot between filesystem measurements.",
+    "source_sha256": {
+      "TODO.md": "5af3635b18ab898e36487f10b18c527ff851ae3c6d63e702ab87cd0c57b0b729",
+      "docs/DECISIONS.md": "ce6f42663804693f0046c03fbecf31ad00c9739698ef056b3670c508de4a0f2e",
+      "docs/PROGRESS.md": "fc53c3e285faab83469dc49035442525e2bf76e37ef3da6d11a37902f423daa8",
+      "internal/job/stage.go": "9854facd1c4bfcaa7b56f73535eb89b9244bfbcf6ec132463e2a6e8c59786172",
+      "internal/job/stage_test.go": "5c3e6c3c89dd53145fb93e045c21f6a95467cde95a7948cc57968d2d0e8f730d",
+      "macos-cloud-emulator-spec.en.md": "fa65c9b1ca61c0ea8b866fec7bdda7887bb5f525929a2b8b8030ad43c71f1525"
+    },
+    "evidence_note": "../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.md",
+    "evidence_note_sha256": "7b6bda3277bc062d733c54462923216c1f3cce00ebfd7651322c03d6bb9c3811",
+    "private_log": "../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.log",
+    "private_log_sha256": "25c19a431880e4aef20d66afcfdc70a4ee2401227077b86847f6c616302b44e6"
   }
 }

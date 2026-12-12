@@ -877,3 +877,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 10, 11, 13, 14; MV-007.
 - **Verification:** see `mv007_job_source_archive_storage` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-job-source-archive-storage-2026-12-12-01.md` and `.log`.
 - **Open evidence:** tests use synthetic archives, local filesystems, and the existing supervisor/job fixtures. They do not establish guest SSH/SFTP, Darwin runtime behavior, a macOS boot, or M4 qualification. M0/M2/M3/M4 remain open, and Cloud host identity/applicable Apple authorization remain undetermined.
+
+
+## D-088 · Sample source-archive allocation at 1 MiB intervals
+
+- **Date:** 2026-12-12
+- **Status:** implemented and race-tested on Linux; Darwin runtime and macOS guest execution remain unverified.
+- **Decision:** measure physical staged-archive allocation after each 1 MiB written and after the final write, reducing the previous 4 MiB sampling interval. If a sample exceeds the configured component bound, stop copying, remove the partial private archive, and reset monitor progress.
+- **Reason:** D-087 connected archive staging to the monitor, but a large 4 MiB interval allowed an avoidable amount of unaccounted data to be written before detecting a bound overrun. One MiB gives a tighter overshoot bound while keeping the filesystem probes bounded to 4096 samples for a 4 GiB archive.
+- **Affected contracts:** SPEC §§5.3, 11, 14; MV-007.
+- **Verification:** see `mv007_source_archive_sampling` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.md` and `.log`.
+- **Open evidence:** tests use a synthetic 16 MiB Linux file and local storage accounting; they do not measure Darwin block allocation, actual guest execution, or macOS restore behavior.

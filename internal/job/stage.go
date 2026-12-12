@@ -157,7 +157,7 @@ func stageSourceArchive(ctx context.Context, sourcePath, runDir, requestID, expe
 	return destination, nil
 }
 
-const sourceArchiveMonitorInterval = 4 << 20
+const sourceArchiveMonitorInterval = 1 << 20
 
 type sourceArchiveWriter struct {
 	destination io.Writer

@@ -171,6 +171,30 @@ func TestStageSourceArchiveWithMonitorRejectsOverBoundAllocationAndCleansPartial
 	}
 }
 
+func TestStageSourceArchiveWithMonitorStopsOnStreamingAllocationOverrun(t *testing.T) {
+	runDir := privateTempDir(t)
+	sourcePath := filepath.Join(t.TempDir(), "source.tar")
+	data := bytes.Repeat([]byte{0x5a}, 16<<20)
+	if err := os.WriteFile(sourcePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	monitor := stageStorageMonitor(t, runDir, 1<<20)
+
+	_, err := StageSourceArchiveWithMonitor(context.Background(), sourcePath, runDir, "request-stage-stream-overrun", hex.EncodeToString(digest[:]), monitor)
+	var limitErr *storage.ComponentLimitExceededError
+	if !errors.As(err, &limitErr) || limitErr.Component != storage.ComponentJobSourceArchive {
+		t.Fatalf("staging error=%v, want source archive allocation limit error", err)
+	}
+	if limitErr.LimitBytes != 1<<20 || limitErr.AllocatedBytes >= uint64(len(data)) {
+		t.Fatalf("streaming limit error=%+v; want 1 MiB limit detected before the 16 MiB source finished", limitErr)
+	}
+	assertDestinationAbsent(t, filepath.Join(runDir, ".macemu-source-request-stage-stream-overrun.archive"))
+	if _, err := monitor.ReportAllocated(storage.ComponentJobSourceArchive, 0); err != nil {
+		t.Fatalf("source archive monitor was not reset after partial-copy cleanup: %v", err)
+	}
+}
+
 func stageStorageMonitor(t *testing.T, directory string, archiveBound uint64) *storage.Monitor {
 	t.Helper()
 	knownZero := storage.Bound{Known: true}
