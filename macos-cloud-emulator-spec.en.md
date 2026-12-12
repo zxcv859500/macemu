@@ -219,7 +219,7 @@ Required free space = upper bound for newly stored base image data
 
 The initial backend boots an installed macOS system. An IPSW or recovery image alone is not a bootable VM input; an installation/restore pipeline must produce the root disk, corresponding aux/NVRAM state, matching ECID, and any required firmware configuration. The input MUST contain a bootable tuple.
 
-Candidate source categories, subject to source and use-condition verification, are:
+Candidate source categories, subject to technical source and provenance verification, are:
 
 1. A public preinstalled VM artifact whose provenance and usage conditions have been evaluated.
 2. An artifact repository containing a VM bundle the user is authorized to use.
@@ -227,7 +227,7 @@ Candidate source categories, subject to source and use-condition verification, a
 
 The inspected `reims-restore` flow first boots the guest to create its Data volume, resets, runs `finish-eacs`, and then proceeds to Setup Assistant [S16]. No headless account or Remote Login provisioning path was found in the inspected utility. This route does not meet the initial-image requirement until a no-Mac, no-GPU path completes Setup Assistant and configures the initial account and SSH state.
 
-Apple's official macOS Sonoma Software License Agreement says it is for use on Apple-branded systems. Sections 2A, 2B(iii), and 2J describe hardware and virtualization restrictions; Section 3 defines conditional leasing for permitted developer services [S18]. A public IPSW URL does not establish authorization. M0 MUST establish the Cloud host's applicable ownership/control or developer-service lease conditions, or another written Apple permission, before image restore or execution.
+Apple's official macOS Sonoma Software License Agreement says it is for use on Apple-branded systems. Sections 2A, 2B(iii), and 2J describe hardware and virtualization restrictions; Section 3 defines conditional leasing for permitted developer services [S18]. A public IPSW URL does not establish authorization. The Cloud host identity and applicable authorization are currently unknown, so neither compliance nor violation can be concluded. Record this as a separate external status; it MUST NOT block emulator implementation, QEMU and virtual-hardware work, IPSW analysis, restore-protocol implementation, or technical tests. If authoritative terms and verified host facts constrain actual macOS execution, isolate that execution step while continuing independent work.
 
 A workflow that requires the user to install macOS on a separate Mac and copy the files fails the project's operating constraint and MUST be reported as `BOOTSTRAP_BLOCKED`. Reusing an externally prepared image does not mean this project has reimplemented the official macOS installation process or created macOS from scratch.
 
@@ -237,7 +237,7 @@ The initial image MUST have Setup Assistant completed, a clean shutdown, a known
 
 ```text
 Resolve source URI and immutable digest
-  -> preflight provenance, usage conditions, size, and network access
+  -> preflight provenance, size, and network access; record external use-status separately
   -> download into a bounded temporary directory
   -> validate archive entries, expansion limits, and digests
   -> identify root, aux, ECID, and OS metadata
@@ -931,7 +931,7 @@ These IDs belong to this standalone project and do not reuse application-specifi
 
 | Work item | Scope | Dependencies | Completion evidence |
 |---|---|---|---|
-| MV-001 | Resources, sources, image supply, permissions, digests, bootstrap | None | M0 checklist, storage estimate, supply route requiring no user-operated Mac |
+| MV-001 | Resources, sources, image supply, digests, bootstrap, external use-status record | None | M0 technical checklist, storage estimate, supply route requiring no user-operated Mac, and a separate documented use-status assessment |
 | MV-002 | Pinned QEMU/Ambrosia Linux build | MV-001 source/resource findings | M1 manifest, features, no-GPU machine path |
 | MV-003 | Image importer, aux normalization, tuple manifest | MV-001 | Importer tests, immutability, normalization provenance |
 | MV-004 | Actual macOS P0 boot | MV-002, MV-003 | M2 serial, SSH, OS identity, file I/O |
@@ -944,7 +944,7 @@ These IDs belong to this standalone project and do not reuse application-specifi
 
 ### M0 — Inputs available
 
-Resolve source pins, a candidate matched image tuple, authentication and SSH preparation, usage conditions, network access, and storage estimates. Missing inputs block boot commitments. Public source access alone does not complete M0. Compatibility remains to be demonstrated in M2.
+Resolve source pins, a candidate matched image tuple, authentication and SSH preparation, network access, and storage estimates; record external image-use status separately. Missing technical inputs block boot commitments. An unknown legal status is not a technical blocker for source analysis, restore implementation, or non-execution tests. Public source access alone does not complete M0. Compatibility remains to be demonstrated in M2.
 
 ### M1 — Backend built on Linux
 
@@ -973,7 +973,7 @@ Implementation agents MUST work through these gates in dependency order. They MA
 | Item | Current status | Decision gate | If unresolved or failed |
 |---|---|---|---|
 | Compatible 14.6.1 image, exact build/digest | Unresolved | M0 | Block or explicitly revise target; another version is not equivalent |
-| Image usage conditions and continued availability | Official macOS Sonoma terms source-inspected; applicability to this Cloud host/use unresolved | M0 | Do not restore or execute until host/use authorization is established |
+| Image usage conditions and continued availability | Official macOS Sonoma terms source-inspected; applicability to this Cloud host/use unresolved | Separate external-status record | Record as undetermined; do not infer compliance or violation. Continue technical restore work and tests. If verified facts constrain actual guest execution, isolate only that execution step |
 | Headless Setup Assistant and initial account | No path identified for the `reims-restore` candidate | M0 | Keep the candidate open; do not count the image route as complete |
 | SSH and trustworthy host-key enrollment | Unverified; the restore candidate ends at Setup Assistant before a known account/Remote Login state | M0/M2 | Exclude a route that requires user-operated Mac preparation or an unsupported GUI step |
 | QEMU fork's no-GPU build/runtime | Source-supported candidate | M1 | Isolate headless components or reassess backend |
@@ -1042,7 +1042,7 @@ The original design research and the subsequent implementation status are distin
 
 ## Change history
 
-- **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 usage-condition evidence and candidate-route constraints are clarified. M0 remains incomplete on use-condition evidence, functional personalization, headless bootstrap, image digest and tuple, and storage. Cloud host identity and applicable authorization remain unknown.
+- **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 technical evidence and candidate-route constraints are clarified. M0 remains incomplete on functional personalization, headless bootstrap, image digest and tuple, and storage. Cloud host identity and applicable authorization remain unknown as a separate external status.
 - **2026-12-12:** D-080 defines V1 job-secret bindings and delivery: references bind to environment variables, values come from a private indexed file store, travel in a separate authenticated runner frame after durable ACK, and are redacted from persisted command logs. This completes the previously unspecified connection between `secret_refs` and command environments; it does not change the macOS guest target.
 - **2026-12-12:** D-081 clarifies that `artifacts export` materializes the SPEC per-job directory from the finalized result, including an artifact manifest for pre-execution failures. When collection did not run, each declared artifact is marked `GUEST_ARTIFACT_STATE_UNKNOWN`; an empty declaration produces an empty complete collection. This defines result projection only and does not change runtime qualification criteria.
 - **2026-12-12:** D-082 specifies the `gc` deletion path: dry-run is the default, and deletion requires an explicit single finalized run with no active lock or managed-config reference. Immutable image and backend stores are not GC targets.
@@ -1052,4 +1052,6 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-086 records the SHA-256 value published in Apple CDN object metadata and adds a probe that confirms it across conditional one-byte ranges without downloading the IPSW. The value is not a locally recomputed body hash and does not establish restore-output provenance.
 - **2026-12-12:** D-087 moves source-archive staging into the run-owned supervisor so physical allocation can be checked against the configured job-source storage bound during copying and released after cleanup. This implements existing SPEC §5.3 accounting; it does not change M4 guest-execution acceptance.
 - **2026-12-12:** D-088 measures staged source-archive allocation every 1 MiB, reducing the maximum unmeasured copy interval after D-087. A synthetic regression test confirms that a component overrun stops and cleans a partial copy.
+- **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
+- **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
 d

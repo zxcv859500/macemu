@@ -888,3 +888,25 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 11, 14; MV-007.
 - **Verification:** see `mv007_source_archive_sampling` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.md` and `.log`.
 - **Open evidence:** tests use a synthetic 16 MiB Linux file and local storage accounting; they do not measure Darwin block allocation, actual guest execution, or macOS restore behavior.
+
+
+## D-089 · Separate Apple image-use status from technical work gates
+
+- **Date:** 2026-12-12
+- **Status:** SPEC and M0 guidance updated; Cloud host identity and applicable authorization remain unknown.
+- **Decision:** record Apple image-use terms and the Cloud host/use facts as a separate external status. Do not make unresolved authorization a prerequisite for emulator implementation, QEMU or virtual-hardware work, IPSW analysis, restore-protocol implementation, or technical tests. If authoritative terms and verified host facts constrain actual macOS execution, scope that constraint to the execution step and continue independent work.
+- **Reason:** the prior SPEC language made unresolved host authorization a hard stop for image restoration and execution. The user explicitly directed that licensing status and technical feasibility be handled separately, without inferring either compliance or violation from missing facts.
+- **Affected contracts:** SPEC §§6, 19–20; MV-001/M0 and M2.
+- **Verification:** source search confirms the SPEC no longer requires authorization before restore or execution; `git diff --check` and the JSON source-lock validation pass. This is a policy/documentation change and does not claim a restore, guest execution, or licensing determination.
+- **Open evidence:** Cloud status does not expose host identity or applicable authorization. TSS currently returns an upstream HTTP 503 through the Cloud proxy and available workspace storage is below restore preflight. No restore output or macOS guest execution is evidenced.
+
+
+## D-089 · Separate Apple image-use status from technical work gates
+
+- **Date:** 2026-12-12
+- **Status:** SPEC and M0 guidance updated; Cloud host identity and applicable authorization remain unknown.
+- **Decision:** record Apple image-use terms and the Cloud host/use facts as a separate external status. Do not make unresolved authorization a prerequisite for emulator implementation, QEMU or virtual-hardware work, IPSW analysis, restore-protocol implementation, or technical tests. If authoritative terms and verified host facts constrain actual macOS execution, scope that constraint to the execution step and continue independent work.
+- **Reason:** the prior SPEC language made unresolved host authorization a hard stop for image restoration and execution. The user explicitly directed that licensing status and technical feasibility be handled separately, without inferring either compliance or violation from missing facts.
+- **Affected contracts:** SPEC §§6, 19–20; MV-001/M0 and M2.
+- **Verification:** source search confirms the SPEC no longer requires authorization before restore or execution; `git diff --check` and the JSON source-lock validation pass. This is a policy/documentation change and does not claim a restore, guest execution, or licensing determination.
+- **Open evidence:** Cloud status does not expose host identity or applicable authorization. TSS currently returns an upstream HTTP 503 through the Cloud proxy and available workspace storage is below restore preflight. No restore output or macOS guest execution is evidenced.

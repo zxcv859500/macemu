@@ -6714,5 +6714,36 @@
     "evidence_note_sha256": "7b6bda3277bc062d733c54462923216c1f3cce00ebfd7651322c03d6bb9c3811",
     "private_log": "../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.log",
     "private_log_sha256": "25c19a431880e4aef20d66afcfdc70a4ee2401227077b86847f6c616302b44e6"
+  },
+  "m0_separate_apple_use_status": {
+    "run_id": "mv-001-apple-use-status-separation-2026-12-12-01",
+    "work_item": "MV-001",
+    "decision": "D-089",
+    "evidence": "reproduced",
+    "scope": "Remove unresolved Apple image-use authorization as a prerequisite for technical implementation, IPSW analysis, restore-protocol work, and tests; retain actual macOS execution as separately assessable.",
+    "cloud_status": {
+      "provider": "cloud",
+      "host_identity_exposed": false,
+      "applicable_authorization_exposed": false,
+      "license_compliance_or_violation": "undetermined"
+    },
+    "verification": {
+      "source_search": "passed; no current restore/execution hard stop based on unresolved authorization",
+      "diff_check": "passed",
+      "source_lock_json": "passed",
+      "restore_or_guest_execution": "not performed"
+    },
+    "technical_blockers": [
+      "Cloud TSS proxy returned HTTP 503 before an Apple application response",
+      "workspace free storage is below the restore preflight minimum"
+    ],
+    "qualification_boundary": "Documentation and workflow guidance only. No image restore, macOS guest execution, or licensing determination is evidenced.",
+    "source_sha256": {
+      "TODO.md": "85f1b1d11da229c70eedbef61c5841f6dd17be41d1283dad20e614bf13191a3a",
+      "docs/DECISIONS.md": "82937b7212d2d90020f06dcd596656afe53841d845950bce49293d2bbce5f881",
+      "docs/PROGRESS.md": "059e6546c58d10aface489380099f0ff4c31c29c3e9df4eb5919588bfa534f0c",
+      "docs/m0-inputs.md": "25903b3c1e6f87563fc17d2a5eaf44bad5a9a8abeea9ed7a681e2c2180c0fab1",
+      "macos-cloud-emulator-spec.en.md": "57f80d8f3f5d2106f1c02f43f748aa7e0f1368adc8d41f37dca66ee1523a3f3d"
+    }
   }
 }
