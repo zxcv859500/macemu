@@ -973,3 +973,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§13.1, 14.2; MV-006/MV-007, T19.
 - **Verification:** the focused result regression builds, checks, and validates a `HOST_INTERRUPTED` run result without guest-success evidence; the full Go race suite, `go vet ./...`, Linux build, and Darwin/arm64 cross-build pass. The cross-build is compile-only.
 - **Open evidence:** process adoption/termination and startup recovery remain unimplemented; this schema support alone does not satisfy T19 or claim interruption recovery.
+
+## D-097 · Persist and verify Linux QEMU process identity
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a direct Linux process fixture and the pinned QEMU resume probe.
+- **Decision:** for directly executed Linux QEMU binaries, atomically persist a private identity record with PID/process group, `/proc` start-time ticks, kernel boot ID, resolved executable path, argv digest, and run-owned QMP path. Inspection reports active, gone, or identity mismatch; it never signals a process. Script wrappers and non-Linux hosts do not produce this record.
+- **Reason:** PID alone cannot safely identify an orphan after a daemon or Cloud interruption. Binding PID reuse checks to process start time, boot identity, executable, argv, and the private QMP path gives future recovery logic a fail-closed ownership check.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** Linux race tests validate private atomic persistence, exact active identity, changed-start-time rejection, QMP-path binding, and gone status after process exit. The pinned QEMU 11.1.50/Ambrosia probe verified identity while active and gone after QMP exit. Full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compile passed.
+- **Open evidence:** startup recovery does not yet call the inspector, no orphan is adopted or safely stopped, process-group descendants are not scanned, and no Cloud interruption or Darwin runtime recovery test has run. This is not T19 acceptance.

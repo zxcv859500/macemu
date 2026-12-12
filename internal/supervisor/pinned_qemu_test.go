@@ -262,6 +262,7 @@ func TestPinnedQEMUControlResumeFromPrelaunch(t *testing.T) {
 	qemu := os.Getenv("MACEMU_QEMU_BINARY")
 	firmware := os.Getenv("MACEMU_AMBROSIA_FIRMWARE")
 	dataDir := os.Getenv("MACEMU_QEMU_DATA_DIR")
+	runtimeLibDir := os.Getenv("MACEMU_QEMU_RUNTIME_LIB_DIR")
 	expectedQEMU := os.Getenv("MACEMU_QEMU_EXPECTED_SHA256")
 	expectedFirmware := os.Getenv("MACEMU_AMBROSIA_EXPECTED_SHA256")
 	if qemu == "" || firmware == "" || dataDir == "" || expectedQEMU == "" || expectedFirmware == "" {
@@ -298,8 +299,16 @@ func TestPinnedQEMUControlResumeFromPrelaunch(t *testing.T) {
 	qmpPath := filepath.Join(runDir, "qmp.sock")
 	processCtx, cancelProcess := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelProcess()
+	var qemuEnv []string
+	if runtimeLibDir != "" {
+		if !filepath.IsAbs(runtimeLibDir) || strings.ContainsRune(runtimeLibDir, os.PathListSeparator) {
+			t.Fatalf("runtime library directory must be one absolute path: %s", runtimeLibDir)
+		}
+		qemuEnv = []string{"LD_LIBRARY_PATH=" + runtimeLibDir}
+	}
 	process, err := Start(processCtx, Config{
 		Program: qemu,
+		Env:     qemuEnv,
 		Args: []string{
 			"-L", dataDir,
 			"-machine", "vmapple,uuid=1,graphics=off",
@@ -319,6 +328,11 @@ func TestPinnedQEMUControlResumeFromPrelaunch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start pinned QEMU: %v; stdout=%s; stderr=%s", err,
 			readFile(filepath.Join(runDir, "qemu.stdout")), readFile(filepath.Join(runDir, "qemu.stderr")))
+	}
+	identity, identityStatus, err := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil || identityStatus != qemuProcessActive || identity.PID != process.PID() || identity.ProcessGroup != process.ProcessGroupID() {
+		process.Stop(context.Background())
+		t.Fatalf("pinned QEMU process identity=%+v status=%q error=%v", identity, identityStatus, err)
 	}
 	server, err := NewControlServer(processCtx, "run-pinned-resume-001", filepath.Join(runDir, "control.sock"), process)
 	if err != nil {
@@ -346,6 +360,10 @@ func TestPinnedQEMUControlResumeFromPrelaunch(t *testing.T) {
 	})
 	if err != nil || stop.OperationStatus != "succeeded" || stop.StopResult == nil || !stop.StopResult.ProcessExited {
 		t.Fatalf("pinned QEMU stop after resume=%+v error=%v, want confirmed process exit", stop, err)
+	}
+	_, identityStatus, err = inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil || identityStatus != qemuProcessGone {
+		t.Fatalf("stopped pinned QEMU identity status=%q error=%v, want gone", identityStatus, err)
 	}
 }
 

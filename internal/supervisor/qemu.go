@@ -224,6 +224,16 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 		_ = qmpLog.Close()
 		return nil, fmt.Errorf("start QEMU: %w", err)
 	}
+	if _, err := persistQEMUProcessIdentity(privateRunDir, cmd, conf.QMPPath); err != nil {
+		killErr := cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		_ = output.close()
+		if serial != nil {
+			_ = serial.close()
+		}
+		_ = qmpLog.Close()
+		return nil, errors.Join(fmt.Errorf("record QEMU process identity: %w", err), killErr, waitErr)
+	}
 
 	p := &Process{
 		cmd:           cmd,

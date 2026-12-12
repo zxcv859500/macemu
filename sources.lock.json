@@ -7094,5 +7094,79 @@
       "docs/PROGRESS.md": "c59b50f7d2ee00e3fc5911e267550f1d58024872a3c43d37dd5d7a57c33345b6",
       "TODO.md": "04b43778f971887c1839593400ac88f6b1732bc82623971309b36f8e28290e45"
     }
+  },
+  "mv006_linux_qemu_process_identity": {
+    "run_id": "mv006-qemu-process-identity-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-097",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Persist and fail-closed verify the identity of a directly executed Linux QEMU process for future run recovery.",
+    "implementation": {
+      "identity_file": "qemu-process.json",
+      "mode": "0600",
+      "persistence": "fsynced temporary file, exclusive hard-link commit, and run-directory sync",
+      "fields": [
+        "pid",
+        "process_group",
+        "proc_start_time_ticks",
+        "kernel_boot_id",
+        "resolved_executable_path",
+        "argv_sha256",
+        "run_owned_qmp_path"
+      ],
+      "inspection_states": ["active", "gone", "identity_mismatch"],
+      "process_signals_sent_by_inspector": false,
+      "script_wrapper_recording": "skipped",
+      "non_linux_recording": "unsupported"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "go_version": "go1.26.5 linux/amd64",
+      "compiler": "gcc 14.2.0",
+      "test_tmpdir": "/dev/shm"
+    },
+    "pinned_qemu": {
+      "version": "11.1.50",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "probe": "TestPinnedQEMUControlResumeFromPrelaunch",
+      "result": "QEMU identity matched PID/group while active; after QMP quit the identity inspector reported gone",
+      "guest_scope": "blank 1 MiB pflash only; no macOS image or macOS user-space guest result"
+    },
+    "commands": {
+      "identity_regression": "go test -race ./internal/supervisor -run 'TestQEMUProcessIdentity(PersistsAndRejectsPIDReuse|RejectsWrongQMPPath)$' -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "identity_regression": "passed",
+      "pinned_qemu_identity_integration": "passed",
+      "full_race_suite": "passed all packages; internal/supervisor 59.340s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-process-identity-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-process-identity-2026-12-12-01.log",
+    "qualification_boundary": "The inspector is not wired to startup recovery and does not adopt or stop orphans, scan descendants, establish Cloud interruption survival, run macOS, or satisfy T19.",
+    "source_sha256": {
+      "internal/supervisor/qemu.go": "37a98bc428884ccce02d3d7a9c8ea35d782cf976e804e8a8883ec0fb6e4af20e",
+      "internal/supervisor/process_identity_linux.go": "6f7ef48a8d06c6741bde6633edb77dc3118f6ec82002dd5cf5443e38c824ea91",
+      "internal/supervisor/process_identity_other.go": "914ab6bb57ca1ba61805deb2062b87cf3e208c2caf640b725cdc9f61c2824f86",
+      "internal/supervisor/process_identity_linux_test.go": "fcc323ded2dd336b6b2f64462242f6676c194005404f47554b275b4fb8c6d517",
+      "internal/supervisor/pinned_qemu_test.go": "69d57a7c09efbe4a94ad78b7782bdaf8db1a0aa5b044a68c364932abfe9b1b9d",
+      "docs/DECISIONS.md": "4bfd008f694252cb44b6707720894f910b9b06adf5a01a66d3b6d9399d6ff296",
+      "docs/PROGRESS.md": "a909f9f9af30b6a8953a1123ab92c1b93378a52964476904ec1866ac33b92850",
+      "TODO.md": "b2e07d771260c5db899aba23efd24de9c3ee22dadf99075a5eeb3fa8aab9e4a4"
+    }
   }
 }
