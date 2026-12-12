@@ -7558,5 +7558,55 @@
       "internal/supervisor/vmapple_disks_integration_test.go": "321be672d90eb4315dec51b1432b1a76d5cc3c2a5064064be44e07fb5fe6fcd9",
       "macos-cloud-emulator-spec.en.md": "ae741b349f75916b9f149bcaa7bf549604c27b66764111960fb5105c231970c0"
     }
+  },
+  "mv006_supervisor_job_readiness_admission_d106": {
+    "run_id": "mv006-supervisor-job-readiness-admission-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-106",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Reject new job requests before durable acceptance or dispatch until the run reaches VALIDATION_READY, while preserving idempotent responses for existing jobs.",
+    "implementation": {
+      "new_job": "Read current durable job state; for a new request, require VALIDATION_READY before Store.Accept creates an accepted record.",
+      "dispatch": "Recheck readiness after acceptance and before dispatch intent; the lifecycle transition remains serialized with idle expiry.",
+      "existing_job": "Return active, completed, uncertain, or safely accepted existing records without applying the new-job gate."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run 'TestDaemonGuestJobService(RejectsNewJobBeforeReadinessWithoutDispatchIntent|KeepsActiveRetryIdempotentBeforeReadiness|PersistsAndCompletesTicketBoundJob|FinalizeWaitsForTerminalJobState)' -count=1 -v",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 62.053s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-d106-darwin/supervisor.test ./internal/supervisor",
+      "format": "gofmt -d on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-job-readiness-admission-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-job-readiness-admission-2026-12-12-01.log",
+    "qualification_boundary": "Tests use synthetic job operations; no guest execution occurred. Actual macOS readiness, job dispatch, and Cloud process survival are unqualified.",
+    "source_sha256": {
+      "TODO.md": "73696e48ba0de782546beae880fd482a438f88b68c22711450bffac935098242",
+      "docs/DECISIONS.md": "1d36cc35584a1f688b89ce0f7f65ebabf564570629a3a5907191a83f9f034939",
+      "docs/PROGRESS.md": "7cb43beec5092d91ac588ca71bb1c68d16cb6de74cda41b75d982e3d4e56cfb7",
+      "internal/supervisor/daemon.go": "b3481376c809305549bd947c4081458d551ca7d289812afb472d157836d9b6a3",
+      "internal/supervisor/daemon_job.go": "e7fd2a717642cbb15a8309101a0ff2db28253e7f780063aedc829f46ceff124c",
+      "internal/supervisor/daemon_job_test.go": "c7f6c0619c249353d2f06c0573518d06b999c936abb0e814de67fa049866dbfe",
+      "macos-cloud-emulator-spec.en.md": "930995ddd08044f9b55330181060c2edaabe0b1519714d1d5ef42e6b0550bd9d"
+    }
   }
 }

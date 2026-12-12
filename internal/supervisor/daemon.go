@@ -462,6 +462,15 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 		return true
 	}
+	validateJobReadiness := func() error {
+		if expirePreJobIdleIfNeeded() {
+			return errors.New("VM pre-job idle deadline expired before job dispatch")
+		}
+		if journal.State() != StateValidationReady {
+			return fmt.Errorf("ordinary user jobs require VALIDATION_READY; run is %s", journal.State())
+		}
+		return nil
+	}
 	finishGuestJob := func(document *job.JobResultDocument, jobErr error) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -578,11 +587,8 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	jobService = newDaemonGuestJobService(ctx, config, func() error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
-		if expirePreJobIdleIfNeeded() {
-			return errors.New("VM pre-job idle deadline expired before job dispatch")
-		}
-		if journal.State() != StateValidationReady {
-			return fmt.Errorf("ordinary user jobs require VALIDATION_READY; run is %s", journal.State())
+		if err := validateJobReadiness(); err != nil {
+			return err
 		}
 		if err := journal.Transition(StateJobRunning, "durable user-job start intent recorded"); err != nil {
 			return fmt.Errorf("journal JOB_RUNNING: %w", err)
@@ -596,6 +602,11 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			return errors.New("VM pre-job idle deadline expired before job acceptance")
 		}
 		return nil
+	}
+	jobService.ready = func() error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		return validateJobReadiness()
 	}
 	jobService.storageMonitor = storageMonitor
 	defer func() {

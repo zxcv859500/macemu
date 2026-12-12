@@ -71,6 +71,54 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServiceRejectsNewJobBeforeReadinessWithoutDispatchIntent(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	readyErr := errors.New("ordinary user jobs require VALIDATION_READY; run is BOOTING")
+	var readyCalls atomic.Int32
+	fixture.service.ready = func() error {
+		readyCalls.Add(1)
+		return readyErr
+	}
+	if _, err := fixture.service.submit(context.Background(), fixture.request); !errors.Is(err, readyErr) {
+		t.Fatalf("submit before readiness error=%v, want readiness rejection", err)
+	}
+	if readyCalls.Load() != 1 || fixture.started.Load() {
+		t.Fatalf("readiness calls=%d started=%t; want one pre-acceptance check and no dispatch", readyCalls.Load(), fixture.started.Load())
+	}
+	if fixture.service.store == nil {
+		t.Fatal("job store was not opened for inspection")
+	}
+	if record, exists, err := fixture.service.store.Get(); err != nil || exists {
+		t.Fatalf("pre-readiness job record=%+v exists=%t error=%v; want no durable acceptance", record, exists, err)
+	}
+}
+
+func TestDaemonGuestJobServiceKeepsActiveRetryIdempotentBeforeReadiness(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, true)
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit active job: %v", err)
+	}
+	select {
+	case <-fixture.commandStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not start")
+	}
+	var readyCalls atomic.Int32
+	fixture.service.ready = func() error {
+		readyCalls.Add(1)
+		return errors.New("run is no longer accepting new jobs")
+	}
+	retry, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil || retry.JobID != response.JobID || (retry.State != string(job.StateDispatching) && retry.State != string(job.StateRunning)) || readyCalls.Load() != 0 {
+		t.Fatalf("idempotent active retry=%+v error=%v; want existing durable job response %+v", retry, err, response)
+	}
+	if _, err := fixture.service.cancelJob(context.Background(), response.JobID); err != nil {
+		t.Fatalf("cancel active job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+}
+
 func TestDaemonGuestJobServiceAccountsAndReleasesSourceArchiveStorage(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	knownZero := storage.Bound{Known: true}

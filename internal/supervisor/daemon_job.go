@@ -34,6 +34,7 @@ type daemonGuestJobService struct {
 	runDir         string
 	storageMonitor *storage.Monitor
 	admit          func() error
+	ready          func() error
 	start          func() error
 	finish         func(*job.JobResultDocument, error) error
 	ops            daemonGuestJobOps
@@ -192,6 +193,15 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 		}
 		service.store = store
 	}
+	_, hasExisting, err := service.store.Get()
+	if err != nil {
+		return ControlJobResponse{}, err
+	}
+	if !hasExisting && service.ready != nil {
+		if err := service.ready(); err != nil {
+			return ControlJobResponse{}, err
+		}
+	}
 	submission, err := service.store.Accept(spec, job.DefaultPolicy())
 	if err != nil {
 		return ControlJobResponse{}, err
@@ -207,6 +217,11 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 			// An accepted record has no durable dispatch intent and is safe to start.
 		default:
 			return controlJobResponseForRecord(submission.Record), nil
+		}
+	}
+	if service.ready != nil {
+		if err := service.ready(); err != nil {
+			return ControlJobResponse{}, err
 		}
 	}
 	ticket, err := service.store.BeginDispatch(submission.Record.JobID)

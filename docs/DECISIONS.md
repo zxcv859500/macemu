@@ -1063,3 +1063,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8.1, 8.3, 13.2; MV-006/MV-008.
 - **Verification:** daemon-config validation/round-trip tests cover the required timeout field and bounds, including rejection of a missing value; run-config resolution checks transfer of the configured idle value; monotonic-deadline tests prove time elapsed since readiness is consumed even if the timer is started later; a journal regression confirms expiry durably moves a ready run to `STOPPING`; state tests ensure a running job is not expired as idle. The full Linux race suite, pinned QEMU orphan-recovery/resume probes, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
 - **Open evidence:** Cloud supervisor survival across CLI disconnect/restart and actual macOS readiness were not qualified. Recovery after a supervisor/Cloud interruption still finalizes the run as interrupted; it does not resume an old VM or reset its idle budget.
+
+## D-106 · Admit new guest jobs only after validation readiness
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with service regressions and the full host-side suite.
+- **Decision:** before creating a durable job acceptance, require the run to be in `VALIDATION_READY`. Recheck readiness after acceptance and immediately before recording `JOB_RUNNING`/dispatch intent. Existing accepted, active, completed, or uncertain jobs retain their idempotent response behavior.
+- **Reason:** a control request arriving before readiness could previously create a durable dispatch intent and then fail the lifecycle transition, classifying work that never reached the guest as uncertain.
+- **Affected contracts:** SPEC §§8.1, 8.2, 10, 12; MV-006/MV-007.
+- **Verification:** service tests confirm that a pre-readiness request leaves no job record or dispatch intent, and that an active retry still returns the existing job while readiness no longer admits new jobs. The full Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
+- **Open evidence:** no guest executed; actual macOS readiness and Cloud supervisor lifetime remain unqualified.
