@@ -494,6 +494,7 @@ macemu gc --dry-run --json
 
 - `--json` MUST produce one versioned final JSON object on stdout. Progress belongs on stderr.
 - Operations MUST be scoped to a run ID or explicit image/backend identity.
+- `gc` MUST default to dry-run. Deletion requires an explicit single-run selection and `--delete`; only complete finalized journals with no active run-root lock or managed-config reference are eligible. GC MUST NOT delete immutable image or backend stores.
 - Successful `vm start` means the configured readiness target was reached; PID creation is insufficient.
 - Ordinary `job run` requires `VALIDATION_READY`. Internal capability discovery uses a separate path.
 - `job run` completion, failure, timeout, or cancellation MUST trigger collection and VM shutdown. V1 does not reuse the same run for another user job.
@@ -1039,4 +1040,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 usage-condition evidence and candidate-route constraints are clarified. M0 remains incomplete on use-condition evidence, functional personalization, headless bootstrap, image digest and tuple, and storage. Cloud host identity and applicable authorization remain unknown.
 - **2026-12-12:** D-080 defines V1 job-secret bindings and delivery: references bind to environment variables, values come from a private indexed file store, travel in a separate authenticated runner frame after durable ACK, and are redacted from persisted command logs. This completes the previously unspecified connection between `secret_refs` and command environments; it does not change the macOS guest target.
 - **2026-12-12:** D-081 clarifies that `artifacts export` materializes the SPEC per-job directory from the finalized result, including an artifact manifest for pre-execution failures. When collection did not run, each declared artifact is marked `GUEST_ARTIFACT_STATE_UNKNOWN`; an empty declaration produces an empty complete collection. This defines result projection only and does not change runtime qualification criteria.
+- **2026-12-12:** D-082 specifies the `gc` deletion path: dry-run is the default, and deletion requires an explicit single finalized run with no active lock or managed-config reference. Immutable image and backend stores are not GC targets.
 d

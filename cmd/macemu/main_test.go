@@ -442,6 +442,74 @@ func TestParseArtifactsCLIArgs(t *testing.T) {
 	}
 }
 
+func TestParseGarbageCollectionArgs(t *testing.T) {
+	parsed, err := parseGarbageCollectionArgs([]string{"gc", "--json"})
+	if err != nil || parsed.delete || parsed.runID != "" {
+		t.Fatalf("default gc parse=%+v err=%v", parsed, err)
+	}
+	parsed, err = parseGarbageCollectionArgs([]string{"gc", "--run", "run-001", "--delete", "--json"})
+	if err != nil || !parsed.delete || parsed.runID != "run-001" {
+		t.Fatalf("explicit delete parse=%+v err=%v", parsed, err)
+	}
+	for _, args := range [][]string{
+		{"gc"},
+		{"gc", "--delete", "--json"},
+		{"gc", "--run", "", "--json"},
+		{"gc", "--run", "../escape", "--json"},
+		{"gc", "--run", "run-001", "--delete", "--dry-run", "--json"},
+		{"gc", "--run", "run-001", "--run", "run-002", "--json"},
+	} {
+		if _, err := parseGarbageCollectionArgs(args); err == nil {
+			t.Errorf("accepted invalid gc args %v", args)
+		}
+	}
+}
+
+func TestRunGarbageCollectionDefaultsToDryRunAndDeletesOnlySelectedRun(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	if err := journal.Transition(supervisor.StateStopping, "gc CLI finalized fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Finish(supervisor.OutcomeCancelled, "gc CLI finalized fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	var stdout strings.Builder
+	if code := run(context.Background(), []string{"gc", "--json"}, &stdout); code != 0 {
+		t.Fatalf("gc dry-run exit=%d response=%s", code, stdout.String())
+	}
+	var dryResponse cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &dryResponse); err != nil {
+		t.Fatal(err)
+	}
+	if dryResponse.OperationStatus != "succeeded" || dryResponse.GarbageCollection == nil || !dryResponse.GarbageCollection.DryRun ||
+		len(dryResponse.GarbageCollection.Runs) != 1 || dryResponse.GarbageCollection.Runs[0].RunID != config.RunID ||
+		dryResponse.GarbageCollection.Runs[0].Status != "eligible" {
+		t.Fatalf("gc dry-run response=%+v", dryResponse)
+	}
+	if _, err := os.Stat(filepath.Join(root, config.RunID)); err != nil {
+		t.Fatalf("dry-run removed selected run: %v", err)
+	}
+	stdout.Reset()
+	if code := run(context.Background(), []string{"gc", "--run", config.RunID, "--delete", "--json"}, &stdout); code != 0 {
+		t.Fatalf("gc explicit delete exit=%d response=%s", code, stdout.String())
+	}
+	var deleteResponse cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &deleteResponse); err != nil {
+		t.Fatal(err)
+	}
+	if deleteResponse.OperationStatus != "succeeded" || deleteResponse.GarbageCollection == nil || deleteResponse.GarbageCollection.DryRun ||
+		len(deleteResponse.GarbageCollection.Deleted) != 1 || deleteResponse.GarbageCollection.Deleted[0] != config.RunID {
+		t.Fatalf("gc delete response=%+v", deleteResponse)
+	}
+	if _, err := os.Lstat(filepath.Join(root, config.RunID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected run still exists after gc: %v", err)
+	}
+}
+
 func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing.T) {
 	config, root, journal := testCLIValidationReadyRun(t)
 	t.Setenv("MACEMU_RUN_ROOT", root)

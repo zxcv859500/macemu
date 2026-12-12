@@ -1,0 +1,105 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/zxcv859500/macemu/internal/supervisor"
+)
+
+type garbageCollectionArgs struct {
+	runID       string
+	delete      bool
+	dryRunGiven bool
+}
+
+func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
+	response := cliResponse{SchemaVersion: cliSchemaVersion, Operation: "gc", OperationStatus: "failed"}
+	parsed, err := parseGarbageCollectionArgs(args)
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, 2)
+	}
+	response.RunID = parsed.runID
+	root := os.Getenv("MACEMU_RUN_ROOT")
+	if root == "" {
+		response.Error = "MACEMU_RUN_ROOT must name the private run root"
+		return encodeResponse(stdout, response, 3)
+	}
+	deleteID := ""
+	if parsed.delete {
+		deleteID = parsed.runID
+	}
+	result, err := supervisor.GarbageCollect(root, deleteID)
+	response.GarbageCollection = &result
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, 4)
+	}
+	if parsed.runID != "" && !parsed.delete {
+		filtered := make([]supervisor.GarbageCollectionRun, 0, 1)
+		for _, run := range result.Runs {
+			if run.RunID == parsed.runID {
+				filtered = append(filtered, run)
+			}
+		}
+		if len(filtered) == 0 {
+			response.Error = "requested run is not a managed run under MACEMU_RUN_ROOT"
+			return encodeResponse(stdout, response, 3)
+		}
+		result.Runs = filtered
+	}
+	response.GarbageCollection = &result
+	response.OperationStatus = "succeeded"
+	return encodeResponse(stdout, response, 0)
+}
+
+func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
+	parsed := garbageCollectionArgs{}
+	if len(args) == 0 || args[0] != "gc" {
+		return parsed, errors.New("usage: macemu gc [--dry-run] [--run RUN_ID] [--delete] --json")
+	}
+	jsonRequested := false
+	for index := 1; index < len(args); index++ {
+		switch args[index] {
+		case "--run":
+			if parsed.runID != "" || index+1 >= len(args) || args[index+1] == "" {
+				return parsed, errors.New("--run must be provided at most once with a run ID")
+			}
+			index++
+			parsed.runID = args[index]
+		case "--delete":
+			if parsed.delete {
+				return parsed, errors.New("--delete may be provided only once")
+			}
+			parsed.delete = true
+		case "--dry-run":
+			if parsed.dryRunGiven {
+				return parsed, errors.New("--dry-run may be provided only once")
+			}
+			parsed.dryRunGiven = true
+		case "--json":
+			if jsonRequested {
+				return parsed, errors.New("--json may be provided only once")
+			}
+			jsonRequested = true
+		default:
+			return parsed, fmt.Errorf("unsupported argument %q", args[index])
+		}
+	}
+	if !jsonRequested {
+		return parsed, errors.New("--json is required")
+	}
+	if parsed.runID != "" && !validRunID(parsed.runID) {
+		return parsed, errors.New("--run must be a path-safe run ID")
+	}
+	if parsed.delete && parsed.runID == "" {
+		return parsed, errors.New("--delete requires exactly one --run target")
+	}
+	if parsed.delete && parsed.dryRunGiven {
+		return parsed, errors.New("--delete cannot be combined with --dry-run")
+	}
+	return parsed, nil
+}

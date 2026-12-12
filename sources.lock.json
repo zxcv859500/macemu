@@ -6260,5 +6260,69 @@
     ],
     "evidence_note_sha256": "0538cea2918e1db2cd546c40c1c67a61bd5d1f9fe94b393069ee33aec5acc9fe",
     "private_log_sha256": "a338e24cbe277e08d76957632b5c638746e94c826cac92a4ceb7a51c65cf10e2"
+  },
+  "mv007_safe_run_gc": {
+    "run_id": "mv-007-safe-run-gc-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-082",
+    "evidence": "reproduced",
+    "scope": "Add dry-run-first run cleanup with shared active-root locking, finalized-journal checks, managed-config reference checks, and root-confined explicit single-run deletion.",
+    "source_sha256": {
+      "cmd/macemu/gc.go": "bbec03e12491d7820b74c442232d131fe3dd6a334126f7b5375c47a308f7979f",
+      "cmd/macemu/main.go": "11ff0c20cc0399aa0c784a0394f8993d6ee3079b3d8026c84c55e93705da4750",
+      "cmd/macemu/main_test.go": "c90f17e8f1b382a739cef492d9444f97ff17af23cf4d1736cd10972651f1f8a2",
+      "docs/DECISIONS.md": "2cd4efd25ce2e77efb14cf01ccbf4365d2949a62c6a926af7a05bd15c7a73df8",
+      "docs/PROGRESS.md": "b62cce66e912d2841f7ca8f627bde46a9d75aac7461586f852d8a055cfd498c3",
+      "docs/gc.md": "c625316f81107b301c652f1b66d3c375cbf05fe6099700cdd0a70cfeebc7eca0",
+      "internal/supervisor/active_run_lock_other.go": "23b95d3d8ccaa26868a071d1331934917c3cb6fec7d0d8e37d78ce740ec63289",
+      "internal/supervisor/active_run_lock_unix.go": "2b7b5d3cf476b8c07ec9f615678004e1d9f2bb9f529f1b16847e78676e5c631d",
+      "internal/supervisor/gc.go": "1887630aa0a90c40c7d976c56f7bb58e9c507347023f717908f73f34bea7e14d",
+      "internal/supervisor/gc_test.go": "a78591a6fa20d59b1207731180055efdd82ea070cba2070af98302a681ff9187",
+      "macos-cloud-emulator-spec.en.md": "f82cbdb7a336a0c862b9fa97f85b16fe9a33472a81a6186dab5a293753cbc8eb"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "workspace_free_storage_bytes_at_verification": 565989376,
+      "network": "Cloud runtime status reported connected; unrestricted network policy."
+    },
+    "commands": {
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "focused_race_tests": [
+        "go test -race -count=1 -run 'TestGarbageCollect' ./internal/supervisor",
+        "go test -race -count=1 -run 'TestRunGarbageCollection|TestParseGarbageCollection' ./cmd/macemu"
+      ],
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor -o /tmp/macemu-darwin-arm64-tests/_internal_supervisor_gc.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu -o /tmp/macemu-darwin-arm64-tests/_cmd_macemu_gc.test"
+      ],
+      "format": "gofmt -l all changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all repository packages",
+      "focused_race_tests": "passed both supervisor and CLI GC test groups",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for both changed packages; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Default dry-run preserves run directories; explicit finalized-run deletion; shared active lock refusal; incomplete journal refusal; managed-config reference protection; symlinked root refusal; run-config identity validation; root-confined removal and post-delete verification; CLI flag validation and JSON result.",
+    "qualification_boundary": "Temporary Linux filesystem and flock fixtures only. No actual Darwin lock behavior, guest execution, macOS boot, or M4 acceptance was tested. GC checks managed daemon configs under the selected run root and never deletes immutable image/backend stores.",
+    "evidence_note": "../macemu-private/evidence/mv007-safe-run-gc-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-safe-run-gc-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "7ea03754bf7ced514d7da5071b97cd59d6eaa13630b48b272fb7406d4af05f4c",
+    "private_log_sha256": "4194fd03e29c05458085b7bd5affcfd12347d3f788e1d318a46c9015ee5fd1c9"
   }
 }

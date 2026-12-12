@@ -811,3 +811,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§13.2–13.4; MV-007.
 - **Verification:** see the D-081 entry in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-job-result-bundle-2026-12-12-01.md` and `.log`.
 - **Open evidence:** Linux archive/filesystem tests do not establish guest behavior or macOS execution. No actual macOS job ran; D-081 is delivery-layout implementation evidence, not M4 acceptance. M0 image supply, actual guest execution, three clean guest runs, and Cloud Apple host/use facts remain unresolved.
+
+
+## D-082 · Add dry-run-first, reference-checked run garbage collection
+
+- **Date:** 2026-12-12
+- **Status:** `macemu gc` reports managed run cleanup state by default; deletion is limited to an explicitly named, complete finalized run.
+- **Decision:** share the supervisor's root-wide active-run lock with GC. Validate the private root and daemon configs, read each managed journal, and protect unfinished runs. Treat a finalized run as referenced when another managed daemon config contains a path beneath it. Default to dry-run; require both `--delete` and exactly one `--run RUN_ID` to remove a run with root-confined `os.Root.RemoveAll`, inode recheck, absence verification, and root-directory sync. Never consider immutable image or backend stores as candidates.
+- **Reason:** SPEC §14.3 requires references, active locks, and owned paths to be validated before GC. The CLI contract includes dry-run GC; no deletion path existed.
+- **Affected contracts:** SPEC §§10, 14.3; MV-006, MV-007.
+- **Verification:** see the D-082 entry in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-safe-run-gc-2026-12-12-01.md` and `.log`.
+- **Open evidence:** Linux lock and filesystem tests do not establish Darwin `flock` behavior, actual guest lifecycle cleanup, image retention policy, or M4 acceptance. GC scans valid managed run configs under the selected run root and intentionally does not delete image/backend stores.

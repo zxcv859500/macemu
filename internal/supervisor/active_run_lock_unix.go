@@ -16,7 +16,13 @@ func acquireActiveRunLock(runDir string) (*activeRunLock, error) {
 	if !filepath.IsAbs(runDir) {
 		return nil, errors.New("supervisor: run directory for active lock must be absolute")
 	}
-	root := filepath.Dir(runDir)
+	return acquireActiveRunRootLock(filepath.Dir(runDir))
+}
+
+func acquireActiveRunRootLock(root string) (*activeRunLock, error) {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return nil, errors.New("supervisor: run root for active lock must be absolute and clean")
+	}
 	if err := requirePrivateDirectory(root); err != nil {
 		return nil, fmt.Errorf("supervisor: active run root: %w", err)
 	}
