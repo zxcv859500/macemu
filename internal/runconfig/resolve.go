@@ -21,6 +21,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -344,8 +345,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err := supervisor.ValidateDaemonConfig(config); err != nil {
 		return Resolution{}, fmt.Errorf("run config: generated daemon config is invalid: %w", err)
 	}
-	keepRunDir = true
-	return Resolution{
+	resolution := Resolution{
 		DaemonConfig:         config,
 		RuntimeSHA256:        sha256Hex(runtimeBytes),
 		BackendProfileSHA256: sha256Hex(backendBytes),
@@ -358,7 +358,27 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		BootTimeout:          time.Duration(request.Runtime.Timeouts.Boot) * time.Second,
 		ReadinessTimeout:     time.Duration(request.Runtime.Timeouts.Readiness) * time.Second,
 		IdleTimeout:          time.Duration(request.Runtime.Timeouts.Idle) * time.Second,
-	}, nil
+	}
+	buildIdentity := runevidence.BuildArtifacts{
+		BackendID: request.Backend.ID, BackendProfileSHA256: resolution.BackendProfileSHA256,
+		QEMUProgramSHA256: request.Backend.QEMUProgramSHA256, QEMUImgSHA256: request.Backend.QEMUImgSHA256,
+		QEMUDataDirSHA256:       request.Backend.QEMUDataDirSHA256,
+		QEMURuntimeLibDirSHA256: request.Backend.QEMURuntimeLibDirSHA256,
+		FirmwareSHA256:          request.Backend.FirmwareSHA256,
+	}
+	if err := runevidence.WriteBuildManifest(runDir, runevidence.NewBuildManifest(request.RunID, buildIdentity)); err != nil {
+		return Resolution{}, fmt.Errorf("run config: write build evidence: %w", err)
+	}
+	runtimeEvidence := runevidence.NewRuntimeResolved(request.RunID, request.Runtime,
+		resolution.RuntimeSHA256, resolution.BackendProfileSHA256, resolution.ImageManifestSHA256,
+		resolution.ImageRootSHA256, resolution.ImageAuxSHA256, resolution.RootVirtualBytes,
+		resolution.ReadinessProfile, resolution.ReadinessVersion,
+		int64(resolution.BootTimeout.Seconds()), int64(resolution.ReadinessTimeout.Seconds()), int64(resolution.IdleTimeout.Seconds()))
+	if err := runevidence.WriteRuntimeResolved(runDir, runtimeEvidence); err != nil {
+		return Resolution{}, fmt.Errorf("run config: write runtime evidence: %w", err)
+	}
+	keepRunDir = true
+	return resolution, nil
 }
 
 func verifyBackend(backend Backend) error {

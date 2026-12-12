@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
@@ -87,6 +89,14 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			reasonCode = "VM_ALREADY_ACTIVE"
 			reason = fmt.Sprintf("active VM admission blocked (%s): %v", reasonCode, err)
 		}
+		preflight := runevidence.UnavailableHostPreflight(config.RunID, time.Now().UTC())
+		preflight.Status, preflight.HostOS, preflight.HostArch = "blocked", runtime.GOOS, runtime.GOARCH
+		preflight.Resources = runevidence.ResourcePreflight{Status: "not_checked", Requested: config.Resources}
+		preflight.Storage = runevidence.StoragePreflight{Status: "not_checked"}
+		preflight.ReasonCode = reasonCode
+		if writeErr := runevidence.WriteHostPreflight(runDir, preflight); writeErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: acquire active VM lock: %w", err), fmt.Errorf("supervisor daemon: write host preflight evidence: %w", writeErr))
+		}
 		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
 			return errors.Join(fmt.Errorf("supervisor daemon: acquire active VM lock: %w", err), fmt.Errorf("journal preflight: %w", transitionErr))
 		}
@@ -114,6 +124,22 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			reasonCode = "HOST_CAPACITY_UNAVAILABLE"
 		}
 		reason := fmt.Sprintf("host resource preflight failed (%s): %v", reasonCode, hostCapacityErr)
+		preflight := runevidence.HostPreflight{
+			SchemaVersion: runevidence.SchemaVersion, RunID: config.RunID, ObservedAtUTC: time.Now().UTC(),
+			Status: "blocked", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
+			Resources: runevidence.ResourcePreflight{Status: "blocked", Requested: config.Resources, ReasonCode: reasonCode},
+			Storage:   runevidence.StoragePreflight{Status: "not_checked"}, ReasonCode: reasonCode,
+		}
+		if hostProbeErr != nil {
+			preflight.Resources.Status = "unavailable"
+		} else {
+			preflight.Resources.EffectiveVCPUs = intPointer(hostLimits.EffectiveVCPUs)
+			preflight.Resources.AvailableMemoryBytes = uint64Pointer(hostLimits.AvailableMemoryBytes)
+			preflight.Resources.MeasurementSource = preflightMeasurementSource(hostLimits.Source)
+		}
+		if writeErr := runevidence.WriteHostPreflight(runDir, preflight); writeErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", hostCapacityErr), fmt.Errorf("supervisor daemon: write host preflight evidence: %w", writeErr))
+		}
 		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", hostCapacityErr), fmt.Errorf("journal preflight: %w", transitionErr))
 		}
@@ -145,6 +171,23 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if err != nil {
 		code := storageReasonCode(err)
 		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
+		preflight := runevidence.HostPreflight{
+			SchemaVersion: runevidence.SchemaVersion, RunID: config.RunID, ObservedAtUTC: time.Now().UTC(),
+			Status: "blocked", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
+			Resources: runevidence.ResourcePreflight{Status: "passed", Requested: config.Resources,
+				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
+				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
+			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code}, ReasonCode: code,
+		}
+		if storageEstimate.PlannedPeakBytes != 0 || storageEstimate.AvailableFreeBytes != 0 {
+			preflight.Storage.Estimate = sanitizedStorageEstimate(storageEstimate)
+		}
+		if code == "RESOURCE_ESTIMATE_REQUIRED" {
+			preflight.Storage.Status = "unavailable"
+		}
+		if writeErr := runevidence.WriteHostPreflight(runDir, preflight); writeErr != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), fmt.Errorf("supervisor daemon: write host preflight evidence: %w", writeErr))
+		}
 		if transitionErr := journal.Transition(StatePreflight, reason); transitionErr != nil {
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), fmt.Errorf("journal preflight: %w", transitionErr))
 		}
@@ -157,6 +200,17 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	preflightReason := fmt.Sprintf("private daemon configuration and host resource preflight passed: requested %d vCPUs and %d MiB, effective limit %d vCPUs and %d bytes currently available (%s); storage preflight passed: planned peak %d bytes, available %d bytes, retained margin %d bytes",
 		config.Resources.VCPUs, config.Resources.GuestMemoryMiB, hostLimits.EffectiveVCPUs, hostLimits.AvailableMemoryBytes, hostLimits.Source,
 		storageEstimate.PlannedPeakBytes, storageEstimate.AvailableFreeBytes, storageEstimate.RetainedFreeSpaceBytes)
+	preflight := runevidence.HostPreflight{
+		SchemaVersion: runevidence.SchemaVersion, RunID: config.RunID, ObservedAtUTC: time.Now().UTC(),
+		Status: "passed", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
+		Resources: runevidence.ResourcePreflight{Status: "passed", Requested: config.Resources,
+			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
+			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate)},
+	}
+	if err := runevidence.WriteHostPreflight(runDir, preflight); err != nil {
+		return fmt.Errorf("supervisor daemon: write host preflight evidence: %w", err)
+	}
 	if err := journal.Transition(StatePreflight, preflightReason); err != nil {
 		return fmt.Errorf("supervisor daemon: journal storage preflight: %w", err)
 	}
@@ -990,6 +1044,31 @@ func stopResultError(result StopResult) error {
 		return nil
 	}
 	return fmt.Errorf("supervisor daemon: QEMU exit is unconfirmed: %s", result.Reason)
+}
+
+func intPointer(value int) *int { return &value }
+
+func uint64Pointer(value uint64) *uint64 { return &value }
+
+func preflightMeasurementSource(value string) string {
+	if value == "" || len(value) > 64 {
+		return "other"
+	}
+	for _, char := range value {
+		if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '.' || char == '-') {
+			return "other"
+		}
+	}
+	return value
+}
+
+func sanitizedStorageEstimate(value storage.Estimate) *storage.Estimate {
+	copyEstimate := value
+	copyEstimate.SparseFiles = append([]storage.SparseFileObservation(nil), value.SparseFiles...)
+	for index := range copyEstimate.SparseFiles {
+		copyEstimate.SparseFiles[index].Path = ""
+	}
+	return &copyEstimate
 }
 
 func qemuStopBound(config Config) time.Duration {

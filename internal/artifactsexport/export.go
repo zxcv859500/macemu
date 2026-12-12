@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 )
 
 const maxManifestBytes = 2 << 20
@@ -35,12 +36,18 @@ type Result struct {
 }
 
 type finalizedRunIdentity struct {
-	RunID            string                 `json:"run_id"`
-	JobID            *string                `json:"job_id"`
-	RequestID        *string                `json:"request_id"`
-	JobSpecDigest    *string                `json:"job_spec_digest"`
-	JobResultPayload json.RawMessage        `json:"job_result"`
-	JobResult        *job.JobResultDocument `json:"-"`
+	RunID                 string                 `json:"run_id"`
+	JobID                 *string                `json:"job_id"`
+	RequestID             *string                `json:"request_id"`
+	JobSpecDigest         *string                `json:"job_spec_digest"`
+	CompletedAtUTC        time.Time              `json:"completed_at_utc"`
+	EvidenceLevel         string                 `json:"evidence_level"`
+	GuestPayload          json.RawMessage        `json:"guest"`
+	BackendManifestSHA256 *string                `json:"backend_manifest_sha256"`
+	ImageManifestSHA256   *string                `json:"image_manifest_sha256"`
+	RuntimeSHA256         *string                `json:"runtime_sha256"`
+	JobResultPayload      json.RawMessage        `json:"job_result"`
+	JobResult             *job.JobResultDocument `json:"-"`
 }
 
 // Write creates or atomically replaces output with a deterministic tar of
@@ -175,6 +182,9 @@ func collectEntries(root *os.Root, run finalizedRunIdentity) ([]string, map[stri
 		if name == resultPath && !added {
 			return nil, nil, nil, errors.New("artifact export: finalized run result is missing")
 		}
+	}
+	if err := appendRunEvidenceEntries(root, run, &entries, generated); err != nil {
+		return nil, nil, nil, err
 	}
 	artifactDigests := map[string]string{}
 	jobsInfo, err := root.Lstat("jobs")
@@ -340,6 +350,162 @@ func collectEntries(root *os.Root, run finalizedRunIdentity) ([]string, map[stri
 	}
 	sort.Strings(entries)
 	return entries, artifactDigests, generated, nil
+}
+
+type guestIdentityEvidence struct {
+	OSVersion        *string `json:"os_version"`
+	OSBuild          *string `json:"os_build"`
+	Arch             *string `json:"arch"`
+	BootIdentity     *string `json:"boot_identity"`
+	SSHAuthenticated *bool   `json:"ssh_authenticated"`
+	FileIOVerified   *bool   `json:"file_io_verified"`
+}
+
+type exportedGuestInfo struct {
+	SchemaVersion int                   `json:"schema_version"`
+	RunID         string                `json:"run_id"`
+	RecordedAtUTC time.Time             `json:"recorded_at_utc"`
+	EvidenceLevel string                `json:"evidence_level"`
+	Status        string                `json:"status"`
+	Identity      guestIdentityEvidence `json:"identity"`
+}
+
+func appendRunEvidenceEntries(root *os.Root, run finalizedRunIdentity, entries *[]string, generated map[string]generatedArchiveEntry) error {
+	if run.CompletedAtUTC.IsZero() {
+		return errors.New("artifact export: finalized run result has no completion timestamp")
+	}
+	buildManifest := runevidence.UnavailableBuildManifest(run.RunID, run.CompletedAtUTC)
+	if data, found, err := readPrivateEvidenceFile(root, "build-manifest.json"); err != nil {
+		return err
+	} else if found {
+		buildManifest, err = runevidence.ParseBuildManifest(data)
+		if err != nil {
+			return fmt.Errorf("artifact export: validate build manifest: %w", err)
+		}
+	}
+	if buildManifest.RunID != run.RunID {
+		return errors.New("artifact export: build manifest run ID does not match finalized result")
+	}
+	if buildManifest.Status == "resolved" && run.BackendManifestSHA256 != nil && *run.BackendManifestSHA256 != buildManifest.BackendProfileSHA256 {
+		return errors.New("artifact export: build manifest digest does not match finalized run result")
+	}
+	if err := appendSanitizedEvidence("build-manifest.json", buildManifest, entries, generated); err != nil {
+		return err
+	}
+
+	runtimeResolved := runevidence.UnavailableRuntimeResolved(run.RunID, run.CompletedAtUTC)
+	if data, found, err := readPrivateEvidenceFile(root, "runtime-resolved.json"); err != nil {
+		return err
+	} else if found {
+		runtimeResolved, err = runevidence.ParseRuntimeResolved(data)
+		if err != nil {
+			return fmt.Errorf("artifact export: validate runtime resolution: %w", err)
+		}
+	}
+	if runtimeResolved.RunID != run.RunID {
+		return errors.New("artifact export: runtime resolution run ID does not match finalized result")
+	}
+	if runtimeResolved.Status == "resolved" {
+		if buildManifest.Status == "resolved" && (runtimeResolved.BackendID != buildManifest.BackendID || runtimeResolved.BackendProfileSHA256 != buildManifest.BackendProfileSHA256) {
+			return errors.New("artifact export: runtime and build evidence identify different backends")
+		}
+		for _, pair := range []struct {
+			name               string
+			expected, recorded *string
+		}{
+			{"runtime", run.RuntimeSHA256, &runtimeResolved.RuntimeSHA256},
+			{"image manifest", run.ImageManifestSHA256, &runtimeResolved.ImageManifestSHA256},
+			{"backend", run.BackendManifestSHA256, &runtimeResolved.BackendProfileSHA256},
+		} {
+			if pair.expected != nil && *pair.expected != *pair.recorded {
+				return fmt.Errorf("artifact export: %s digest does not match finalized run result", pair.name)
+			}
+		}
+	}
+	if err := appendSanitizedEvidence("runtime-resolved.json", runtimeResolved, entries, generated); err != nil {
+		return err
+	}
+
+	hostPreflight := runevidence.UnavailableHostPreflight(run.RunID, run.CompletedAtUTC)
+	if data, found, err := readPrivateEvidenceFile(root, "host-preflight.json"); err != nil {
+		return err
+	} else if found {
+		hostPreflight, err = runevidence.ParseHostPreflight(data)
+		if err != nil {
+			return fmt.Errorf("artifact export: validate host preflight: %w", err)
+		}
+	}
+	if hostPreflight.RunID != run.RunID {
+		return errors.New("artifact export: host preflight run ID does not match finalized result")
+	}
+	if err := appendSanitizedEvidence("host-preflight.json", hostPreflight, entries, generated); err != nil {
+		return err
+	}
+
+	guest := guestIdentityEvidence{}
+	if len(run.GuestPayload) > 0 && !bytes.Equal(bytes.TrimSpace(run.GuestPayload), []byte("null")) {
+		if err := json.Unmarshal(run.GuestPayload, &guest); err != nil {
+			return fmt.Errorf("artifact export: decode finalized guest identity: %w", err)
+		}
+	}
+	status := "unavailable"
+	if guest.OSVersion != nil || guest.OSBuild != nil || guest.Arch != nil || guest.BootIdentity != nil || guest.SSHAuthenticated != nil || guest.FileIOVerified != nil {
+		status = "partial"
+	}
+	if guest.OSVersion != nil && guest.OSBuild != nil && guest.Arch != nil && guest.BootIdentity != nil &&
+		guest.SSHAuthenticated != nil && *guest.SSHAuthenticated && guest.FileIOVerified != nil && *guest.FileIOVerified {
+		status = "available"
+	}
+	guestInfo := exportedGuestInfo{SchemaVersion: 1, RunID: run.RunID, RecordedAtUTC: run.CompletedAtUTC.UTC(),
+		EvidenceLevel: run.EvidenceLevel, Status: status, Identity: guest}
+	return appendSanitizedEvidence("guest-info.json", guestInfo, entries, generated)
+}
+
+func appendSanitizedEvidence(name string, value any, entries *[]string, generated map[string]generatedArchiveEntry) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("artifact export: encode %s: %w", name, err)
+	}
+	data = append(data, '\n')
+	if _, exists := generated[name]; exists {
+		return fmt.Errorf("artifact export: duplicate generated evidence %q", name)
+	}
+	generated[name] = generatedArchiveEntry{data: data, size: int64(len(data))}
+	*entries = append(*entries, name)
+	return nil
+}
+
+func readPrivateEvidenceFile(root *os.Root, name string) ([]byte, bool, error) {
+	info, err := root.Lstat(filepath.FromSlash(name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("artifact export: inspect %q: %w", name, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > maxRunResultBytes {
+		return nil, false, fmt.Errorf("artifact export: %q is not a bounded private regular file", name)
+	}
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return nil, false, fmt.Errorf("artifact export: open %q: %w", name, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		if err != nil {
+			return nil, false, fmt.Errorf("artifact export: stat %q: %w", name, err)
+		}
+		return nil, false, fmt.Errorf("artifact export: %q changed while opening", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxRunResultBytes+1))
+	if err != nil || len(data) > maxRunResultBytes {
+		if err == nil {
+			err = errors.New("file exceeds size limit")
+		}
+		return nil, false, fmt.Errorf("artifact export: read %q: %w", name, err)
+	}
+	return data, true, nil
 }
 
 func readFinalizedRunIdentity(root *os.Root, runID string) (finalizedRunIdentity, error) {

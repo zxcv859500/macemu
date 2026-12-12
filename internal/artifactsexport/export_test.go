@@ -13,8 +13,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/runevidence"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
@@ -45,6 +49,7 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 	writeFinalizedExportResultWithCommandLogs(t, runDir, ticket, spec, exportCollection(artifactBytes), [][]byte{
 		[]byte("native output\n"), []byte("second output\n"),
 	}, [][]byte{[]byte(""), []byte("warning\n")})
+	writeRunEvidenceFixtures(t, runDir, ticket.RunID)
 	outputPath := filepath.Join(t.TempDir(), "result.tar")
 	result, err := Write(runDir, ticket.RunID, outputPath)
 	if err != nil {
@@ -111,6 +116,19 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 	if !contains(result.Entries, "result.json") || !contains(result.Entries, "events.jsonl") || !contains(result.Entries, "qemu.stderr.log") || !contains(result.Entries, "qmp-events.jsonl") {
 		t.Fatalf("export entries do not use SPEC result/log paths: %v", result.Entries)
 	}
+	for _, name := range []string{"host-preflight.json", "build-manifest.json", "runtime-resolved.json", "guest-info.json"} {
+		if !contains(result.Entries, name) || len(files[name]) == 0 {
+			t.Fatalf("SPEC run evidence %q is missing: entries=%v files=%v", name, result.Entries, sortedKeys(files))
+		}
+	}
+	if strings.Contains(string(files["build-manifest.json"]), "/workspace/") ||
+		strings.Contains(string(files["runtime-resolved.json"]), "/private/") {
+		t.Fatal("exported run evidence contains local filesystem paths")
+	}
+	var guestInfo exportedGuestInfo
+	if err := json.Unmarshal(files["guest-info.json"], &guestInfo); err != nil || guestInfo.Status != "unavailable" {
+		t.Fatalf("guest info=%+v err=%v, want an explicit unavailable identity", guestInfo, err)
+	}
 	for _, name := range []string{"job.json", "stdout.log", "stderr.log", "exit.json", "assertions.json"} {
 		if !contains(result.Entries, filepath.ToSlash(filepath.Join(jobPath, name))) {
 			t.Fatalf("export is missing required job entry %q: %v", name, result.Entries)
@@ -122,6 +140,127 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 	digest := sha256.Sum256(mustRead(t, outputPath))
 	if result.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatalf("archive digest=%q, want %x", result.SHA256, digest)
+	}
+}
+
+func writeRunEvidenceFixtures(t *testing.T, runDir, runID string) {
+	t.Helper()
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	build := runevidence.BuildArtifacts{
+		BackendID: "backend-test", BackendProfileSHA256: digest,
+		QEMUProgramSHA256: digest, QEMUImgSHA256: digest, QEMUDataDirSHA256: digest,
+		QEMURuntimeLibDirSHA256: digest, FirmwareSHA256: digest,
+	}
+	if err := runevidence.WriteBuildManifest(runDir, runevidence.NewBuildManifest(runID, build)); err != nil {
+		t.Fatal(err)
+	}
+	runtime := runtimeconfig.Runtime{
+		SchemaVersion: 1, BackendID: "backend-test", ImageID: "image-test",
+		Resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 4096}, Graphics: "none",
+		Network:   runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+		Storage:   runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default"},
+		Readiness: runtimeconfig.Readiness{Profile: "os-probe", Version: 1},
+		Timeouts:  runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
+	}
+	runtimeBytes, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDigest := sha256.Sum256(runtimeBytes)
+	runtimeRecord := runevidence.RuntimeResolved{
+		SchemaVersion: runevidence.SchemaVersion, RunID: runID, RecordedAtUTC: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
+		Status: "resolved", RuntimeSHA256: hex.EncodeToString(runtimeDigest[:]), Runtime: &runtime, BackendID: runtime.BackendID,
+		BackendProfileSHA256: digest, ImageID: runtime.ImageID, ImageManifestSHA256: digest,
+		ImageRootSHA256: digest, ImageAuxSHA256: digest, RootVirtualBytes: 4096,
+		ReadinessProfile: "os-probe", ReadinessVersion: 1, BootTimeoutSeconds: 900,
+		ReadinessTimeoutSecs: 600, IdleTimeoutSeconds: 300,
+	}
+	if err := runevidence.WriteRuntimeResolved(runDir, runtimeRecord); err != nil {
+		t.Fatal(err)
+	}
+	effectiveVCPUs := 4
+	availableMemory := uint64(16 << 30)
+	hostPreflight := runevidence.HostPreflight{
+		SchemaVersion: runevidence.SchemaVersion, RunID: runID,
+		ObservedAtUTC: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), Status: "passed",
+		HostOS: "linux", HostArch: "amd64",
+		Resources: runevidence.ResourcePreflight{Status: "passed", Requested: runtime.Resources,
+			EffectiveVCPUs: &effectiveVCPUs, AvailableMemoryBytes: &availableMemory, MeasurementSource: "fixture"},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: &storage.Estimate{PlannedPeakBytes: 1024,
+			RequiredFreeBytes: 1024, AvailableFreeBytes: 4096, RetainedFreeSpaceBytes: 512}},
+	}
+	if err := runevidence.WriteHostPreflight(runDir, hostPreflight); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWriteExportsUnavailableRunEvidenceWithoutInventingMeasurements(t *testing.T) {
+	runDir, ticket, spec, _ := exportFixture(t)
+	writePrivate(t, runDir, "journal/run-export-001/events.jsonl", []byte("event\n"))
+	writeFinalizedExportResult(t, runDir, ticket, spec, exportCollection(nil))
+	output := filepath.Join(t.TempDir(), "result.tar")
+	result, err := Write(runDir, ticket.RunID, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.Open(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	files := map[string][]byte{}
+	reader := tar.NewReader(archive)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == "build-manifest.json" || header.Name == "runtime-resolved.json" || header.Name == "host-preflight.json" || header.Name == "guest-info.json" {
+			files[header.Name], err = io.ReadAll(reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range []string{"build-manifest.json", "runtime-resolved.json", "host-preflight.json", "guest-info.json"} {
+		if !contains(result.Entries, name) || len(files[name]) == 0 {
+			t.Fatalf("missing unavailable evidence record %q: %+v", name, result)
+		}
+	}
+	var build runevidence.BuildManifest
+	if err := json.Unmarshal(files["build-manifest.json"], &build); err != nil || build.Status != "unavailable" || build.BackendID != "" {
+		t.Fatalf("unavailable build record=%+v err=%v", build, err)
+	}
+	var runtimeRecord runevidence.RuntimeResolved
+	if err := json.Unmarshal(files["runtime-resolved.json"], &runtimeRecord); err != nil || runtimeRecord.Status != "unavailable" || runtimeRecord.Runtime != nil {
+		t.Fatalf("unavailable runtime record=%+v err=%v", runtimeRecord, err)
+	}
+	var host runevidence.HostPreflight
+	if err := json.Unmarshal(files["host-preflight.json"], &host); err != nil || host.Status != "unavailable" || host.Resources.EffectiveVCPUs != nil || host.Storage.Estimate != nil {
+		t.Fatalf("unavailable preflight=%+v err=%v", host, err)
+	}
+}
+
+func TestWriteRejectsConflictingBuildAndRuntimeEvidence(t *testing.T) {
+	runDir, ticket, spec, _ := exportFixture(t)
+	writePrivate(t, runDir, "journal/run-export-001/events.jsonl", []byte("event\n"))
+	writeFinalizedExportResult(t, runDir, ticket, spec, exportCollection(nil))
+	writeRunEvidenceFixtures(t, runDir, ticket.RunID)
+	buildPath := filepath.Join(runDir, "build-manifest.json")
+	buildData := mustRead(t, buildPath)
+	buildData = []byte(strings.Replace(string(buildData), `"backend_id": "backend-test"`, `"backend_id": "backend-other"`, 1))
+	if err := os.WriteFile(buildPath, buildData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "conflicting.tar")
+	if _, err := Write(runDir, ticket.RunID, output); err == nil || !strings.Contains(err.Error(), "different backends") {
+		t.Fatalf("conflicting run evidence export error=%v", err)
+	}
+	if _, err := os.Lstat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("conflicting evidence published archive: %v", err)
 	}
 }
 
@@ -256,7 +395,7 @@ func TestWriteRequiresFinalResultAndDoesNotFollowOutputSymlink(t *testing.T) {
 	if _, err := Write(runDir, "run-empty", filepath.Join(t.TempDir(), "empty.tar")); err == nil || !strings.Contains(err.Error(), "finalized run result") {
 		t.Fatalf("missing result error=%v", err)
 	}
-	writePrivate(t, runDir, "journal/run-empty/result.json", []byte(`{"run_id":"run-empty"}`))
+	writePrivate(t, runDir, "journal/run-empty/result.json", []byte(`{"run_id":"run-empty","completed_at_utc":"2026-12-12T00:00:00Z","guest":{}}`))
 	parent := t.TempDir()
 	target := filepath.Join(t.TempDir(), "target")
 	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
@@ -319,14 +458,15 @@ func exportCommandOutput(index int, name string, data []byte) *job.CommandOutput
 func writeFinalizedExportResultDocument(t *testing.T, runDir string, ticket job.DispatchTicket, document job.JobResultDocument) {
 	t.Helper()
 	result := struct {
-		RunID         string                 `json:"run_id"`
-		JobID         *string                `json:"job_id"`
-		RequestID     *string                `json:"request_id"`
-		JobSpecDigest *string                `json:"job_spec_digest"`
-		JobResult     *job.JobResultDocument `json:"job_result"`
+		RunID          string                 `json:"run_id"`
+		JobID          *string                `json:"job_id"`
+		RequestID      *string                `json:"request_id"`
+		JobSpecDigest  *string                `json:"job_spec_digest"`
+		CompletedAtUTC time.Time              `json:"completed_at_utc"`
+		JobResult      *job.JobResultDocument `json:"job_result"`
 	}{
 		RunID: ticket.RunID, JobID: &document.JobID, RequestID: &document.RequestID,
-		JobSpecDigest: &document.JobSpecDigest, JobResult: &document,
+		JobSpecDigest: &document.JobSpecDigest, CompletedAtUTC: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), JobResult: &document,
 	}
 	data, err := json.Marshal(result)
 	if err != nil {

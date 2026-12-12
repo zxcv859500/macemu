@@ -822,3 +822,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§10, 14.3; MV-006, MV-007.
 - **Verification:** see the D-082 entry in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-safe-run-gc-2026-12-12-01.md` and `.log`.
 - **Open evidence:** Linux lock and filesystem tests do not establish Darwin `flock` behavior, actual guest lifecycle cleanup, image retention policy, or M4 acceptance. GC scans valid managed run configs under the selected run root and intentionally does not delete image/backend stores.
+
+
+## D-083 · Export sanitized top-level run evidence
+
+- **Date:** 2026-12-12
+- **Status:** resolved runtime/backend records and measured host preflight evidence are persisted under each run; the archive exporter emits all four SPEC top-level records.
+- **Decision:** `runconfig.Resolve` writes path-free, mode-0600 `build-manifest.json` and `runtime-resolved.json` records after artifact verification and daemon-config validation, before returning a usable resolution. The backend record contains profile and artifact digests and explicitly marks source provenance absent from the profile. The runtime record contains the validated runtime policy and backend/image/root/AUX digests. The supervisor writes `host-preflight.json` on both passed and blocked admissions, retaining requested resources, measured capacity, storage estimate, statuses, and reason codes while omitting private paths and raw errors. `artifacts export` validates and reserializes both persisted records, uses a bounded versioned schema for host preflight, projects only safe guest identity fields from the finalized result, and emits stable `unavailable` records where source evidence is missing.
+- **Reason:** D-081 completed the per-job archive layout, but the minimum root-level evidence files in SPEC §13.4 were absent. Export must preserve resolved values and measured checks without exposing private config paths, credential metadata, or arbitrary private JSON.
+- **Affected contracts:** SPEC §13.4; MV-006, MV-007.
+- **Verification:** focused runevidence, vmstart, supervisor, and artifact-export tests passed. Additional race tests, vet, Linux and Darwin/arm64 builds, changed-package Darwin/arm64 test compilation, and archive safety checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.md` and `.log`.
+- **Open evidence:** a resolved build record confirms only the artifact/profile digests verified at runtime; source revision provenance is explicitly not included by the current backend profile. Unavailable records are layout markers, not gate acceptance. Linux filesystem tests do not establish Darwin runtime, actual macOS boot, or M4 acceptance. M0/M2/M3/M4 remain open.

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 )
 
@@ -150,6 +151,14 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 	if err != nil || active.State != StateBooting || active.Finalization != "in_progress" {
 		t.Fatalf("active lifecycle journal=%+v error=%v, want BOOTING/in_progress", active, err)
 	}
+	preflightBytes, err := os.ReadFile(filepath.Join(runDir, "host-preflight.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight, err := runevidence.ParseHostPreflight(preflightBytes)
+	if err != nil || preflight.Status != "passed" || preflight.Resources.Status != "passed" || preflight.Storage.Status != "passed" {
+		t.Fatalf("pinned-QEMU host preflight=%+v err=%v, want measured passed admission", preflight, err)
+	}
 	daemon, err := os.FindProcess(result.PID)
 	if err != nil {
 		cancel()
@@ -215,10 +224,8 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		t.Fatalf("serial capture reported an error: %s", stopped.StopResult.SerialLogError)
 	}
 	stoppedJournal, err := ReadJournal(journalRoot, config.RunID)
-	if err != nil || stoppedJournal.State != StateFinished || stoppedJournal.Outcome != OutcomeCancelled ||
-		stoppedJournal.Finalization != "complete" || stoppedJournal.Result == nil ||
-		!strings.Contains(stoppedJournal.Result.TerminationReason, "method=qmp-quit forced=true process_exited=true guest_shutdown=false") {
-		t.Fatalf("journal after pinned-QEMU control stop=%+v error=%v, want finalized forced-QMP-quit result", stoppedJournal, err)
+	if err != nil || stoppedJournal.State != StateStopping || stoppedJournal.Finalization != "in_progress" || stoppedJournal.Result != nil {
+		t.Fatalf("journal after pinned-QEMU control stop=%+v error=%v, want STOPPING until finalization", stoppedJournal, err)
 	}
 	if _, err := os.Lstat(serialSocketPath(qmpPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("serial socket remains after stop: %v", err)
@@ -229,8 +236,11 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 			t.Fatalf("private QEMU log %s info=%v error=%v", path, info, err)
 		}
 	}
-	if err := daemon.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("signal supervisor shutdown: %v", err)
+	finalized, err := Control(launchCtx, config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "finalize",
+	})
+	if err != nil || finalized.OperationStatus != "succeeded" {
+		t.Fatalf("pinned-QEMU finalization response=%+v error=%v", finalized, err)
 	}
 	if err := waitProcessGone(result.PID, 25*time.Second); err != nil {
 		t.Fatal(err)

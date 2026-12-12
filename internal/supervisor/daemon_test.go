@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
@@ -67,6 +68,15 @@ func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
 	}
 	if recovered.State != StateFinished || recovered.Outcome != OutcomeBlocked || recovered.Result == nil || recovered.Result.PrimaryReasonCode != "INSUFFICIENT_SPACE" || !strings.Contains(recovered.Result.TerminationReason, "short by") {
 		t.Fatalf("storage-blocked run=%+v, want finalized BLOCKED result with shortfall reason", recovered)
+	}
+	preflightBytes, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "host-preflight.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight, err := runevidence.ParseHostPreflight(preflightBytes)
+	if err != nil || preflight.Status != "blocked" || preflight.Storage.Status != "blocked" ||
+		preflight.Storage.Estimate == nil || preflight.Storage.Estimate.MissingFreeBytes == 0 {
+		t.Fatalf("host preflight=%+v err=%v, want measured storage shortfall", preflight, err)
 	}
 	for _, path := range []string{config.QEMU.QMPPath, config.QEMU.Stdout, config.QEMU.Stderr} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

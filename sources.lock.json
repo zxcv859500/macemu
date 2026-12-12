@@ -6324,5 +6324,76 @@
     ],
     "evidence_note_sha256": "7ea03754bf7ced514d7da5071b97cd59d6eaa13630b48b272fb7406d4af05f4c",
     "private_log_sha256": "4194fd03e29c05458085b7bd5affcfd12347d3f788e1d318a46c9015ee5fd1c9"
+  },
+  "mv007_top_level_run_evidence": {
+    "run_id": "mv-007-top-level-run-evidence-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-083",
+    "evidence": "reproduced",
+    "scope": "Persist sanitized build/runtime identities and measured host preflight data, then materialize all four SPEC §13.4 top-level run evidence records during archive export.",
+    "source_sha256": {
+      "internal/runevidence/records.go": "2d3b3ef58e8cf1d073dcf6ada4ecfe3bfd286347a5157b2c143bfbdc99b6c064",
+      "internal/runevidence/records_test.go": "763a6718573074a30da38fe8d173bb1b346dfda95de54cc791f3e0c53ac25e6b",
+      "internal/runconfig/resolve.go": "609c3b1412334fe5e5b755005c1915ac4ad9ec0aabb401eab1d1761f3bfc6cf4",
+      "internal/runconfig/resolve_test.go": "b4197d7a153729eeaff6dbe3656f06e81725cf231f16fc058928837cb1ea36b3",
+      "internal/vmstart/start.go": "9038f5cd660a8e6c27595063afb1f54b9512a20c0d10e825b3588d5d9c234025",
+      "internal/supervisor/daemon.go": "520b0880bab6247c1d092a55691bf631565bd38a53d6f5a816febb15363df8d9",
+      "internal/supervisor/daemon_test.go": "306bde7755ef756a7103644ad7bad444f5e9a24610ef631fa17c8ac9f1456c6f",
+      "internal/supervisor/pinned_qemu_test.go": "f9de7d8230bf559783bec9705ebe6bda3455868852b42711a9baa22915ed1e82",
+      "internal/artifactsexport/export.go": "5cd8b06c20f57fc40f8eb5dc2cfcb32331739701ad9ae1fec40e73982deda021",
+      "internal/artifactsexport/export_test.go": "acd04154150013759cae79e8fc24e63e8fcafab64950f60f6f5c85a887b5b55f",
+      "docs/artifacts-export.md": "af441e43a129e02f2eac20d41f73c392f1c28790fa3cff40d9815e9aceae099f",
+      "docs/PROGRESS.md": "3104af0d69240f60e692e61e359781ef2287898dbf8b648493ceb68790644cb2",
+      "docs/DECISIONS.md": "ee6611035042ddf30ea092349555bdc857e8b9a02532712adefac49b0b5d14e7",
+      "TODO.md": "2baf7431bf331c00871ffb79623c7593fb8bb845b2665bc4ce4cd52896b7fbe8",
+      "macos-cloud-emulator-spec.en.md": "a90f420ee90ec06306ccd3bc7eb6448d795092fc95d3e2ae21ff581cbf5e456b"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "workspace_free_storage_bytes_at_verification": 418697216,
+      "network": "Cloud status reported connected with unrestricted networking enforced."
+    },
+    "commands": {
+      "focused_race_tests": "go test -race -timeout=180s ./internal/runevidence ./internal/runconfig ./internal/vmstart ./internal/supervisor ./internal/artifactsexport",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/runevidence",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/runconfig",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/vmstart",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/artifactsexport",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu"
+      ],
+      "pinned_qemu_probe": "go test -race -timeout=120s ./internal/supervisor -run ^TestLaunchPinnedQEMUWithRestrictedEnvironment$ -count=1 -v with the profile-pinned QEMU/Ambrosia firmware, runtime libraries, and current supervisor binary",
+      "format": "gofmt -d all changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed all five changed packages after resolver persistence, evidence-write classification, and export conflict tests",
+      "full_race_tests": "passed all repository packages; final output retained, with successful cached results for unchanged package test inputs",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for all six changed Go packages; compile-only",
+      "pinned_qemu_probe": "passed; QMP prelaunch/running=false, host preflight evidence passed, QMP quit confirmed process exit, guest_shutdown=false",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Strict/versioned evidence schemas; private file modes; persistence and digest matching from runconfig.Resolve; infrastructure classification on record-write failure; host-capacity and storage-preflight reporting; path omission; unavailable-state projection; archive top-level run and guest information records; pinned QEMU daemon start, QMP prelaunch, control stop/finalize, and process/socket cleanup.",
+    "qualification_boundary": "Pinned QEMU used blank flash and executed no guest instructions. No macOS guest, Darwin runtime, or Apple Silicon execution occurred. Artifact digests are verified, but source revision provenance is not carried by the backend profile. Unavailable records are not acceptance evidence. Cloud host identity and applicable Apple authorization remain undetermined.",
+    "evidence_note": "../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "8904468af30bb3c68d5b2fc795d368ba8c4b6dd3aa9a3b0d4b8a7560eabe758a",
+    "private_log_sha256": "26c8f3290210d0e9f1ccae07ac959aebb733b9fed9bcc8d2e26e172a61b416c1"
   }
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
@@ -124,6 +125,25 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	if resolved.RuntimeSHA256 == "" || resolved.BackendProfileSHA256 == "" || resolved.ImageManifestSHA256 != wantManifestSHA ||
 		resolved.ImageRootSHA256 != fixture.rootHash || resolved.ImageAuxSHA256 != fixture.auxHash {
 		t.Fatalf("missing or incorrect resolution digests: %+v", resolved)
+	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	buildData, err := os.ReadFile(filepath.Join(runDir, "build-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildEvidence, err := runevidence.ParseBuildManifest(buildData)
+	if err != nil || buildEvidence.RunID != config.RunID || buildEvidence.BackendID != fixture.request.Backend.ID ||
+		buildEvidence.BackendProfileSHA256 != resolved.BackendProfileSHA256 || buildEvidence.QEMUProgramSHA256 != fixture.request.Backend.QEMUProgramSHA256 {
+		t.Fatalf("resolved build evidence=%+v err=%v", buildEvidence, err)
+	}
+	runtimeData, err := os.ReadFile(filepath.Join(runDir, "runtime-resolved.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeEvidence, err := runevidence.ParseRuntimeResolved(runtimeData)
+	if err != nil || runtimeEvidence.RunID != config.RunID || runtimeEvidence.RuntimeSHA256 != resolved.RuntimeSHA256 ||
+		runtimeEvidence.ImageManifestSHA256 != resolved.ImageManifestSHA256 || runtimeEvidence.Runtime == nil || *runtimeEvidence.Runtime != fixture.request.Runtime {
+		t.Fatalf("resolved runtime evidence=%+v err=%v", runtimeEvidence, err)
 	}
 	for i, arg := range config.QEMU.Args {
 		if arg == "-S" {

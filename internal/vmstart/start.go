@@ -16,6 +16,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runconfig"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/secretrefs"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -132,6 +133,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	})
 	if err != nil {
 		_ = portListener.Close()
+		if errors.Is(err, runevidence.ErrWriteFailed) {
+			return Result{RunID: runID}, startError("RUN_EVIDENCE_WRITE_FAILED", 4, err)
+		}
 		return Result{RunID: runID}, startError("RUN_INPUT_UNAVAILABLE", 3, err)
 	}
 	resolution.DaemonConfig.JobSecretStore = &supervisor.JobSecretStoreConfig{
