@@ -84,6 +84,10 @@ func TestStageSourceArchiveRejectsSymlinksDigestMismatchAndCancellation(t *testi
 
 func TestStageSourceArchiveRejectsUnsafeRunOrRequestInputs(t *testing.T) {
 	runDir := privateTempDir(t)
+	sharedRunDir := t.TempDir()
+	if err := os.Chmod(sharedRunDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	sourcePath := filepath.Join(t.TempDir(), "source.tar")
 	if err := os.WriteFile(sourcePath, []byte("archive"), 0o600); err != nil {
 		t.Fatal(err)
@@ -96,7 +100,7 @@ func TestStageSourceArchiveRejectsUnsafeRunOrRequestInputs(t *testing.T) {
 		requestID string
 	}{
 		{name: "relative source", source: "source.tar", runDir: runDir, requestID: "request-stage-005"},
-		{name: "shared run root", source: sourcePath, runDir: t.TempDir(), requestID: "request-stage-006"},
+		{name: "shared run root", source: sourcePath, runDir: sharedRunDir, requestID: "request-stage-006"},
 		{name: "unsafe request ID", source: sourcePath, runDir: runDir, requestID: "../outside"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

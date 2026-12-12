@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC §5.3 component"
+        "known upper bound for every SPEC \u00a75.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -5666,5 +5666,73 @@
     ],
     "evidence_note_sha256": "fee2e0573c83ae81012797480d427aa43b2b89b4da07f547db7f7ade3b21132c",
     "private_log_sha256": "098af46b4e671d47c28ac3699cb1621b13cbbb88cd7ba011253f6693a6d72150"
+  },
+  "mv007_artifact_inspection": {
+    "run_id": "mv-007-artifact-inspection-2026-12-12-01",
+    "work_item": "D-073",
+    "decision": "D-073",
+    "evidence": "reproduced",
+    "scope": "Implement safe guest-side inspection of spec-declared artifacts, ticket-bound request/result framing, the pinned runner inspection mode, and the pinned-SSH host adapter.",
+    "source_sha256": {
+      "cmd/macemu-guest-runner/main.go": "5149ef3a443e38f382642c6496ce57b7d6c0490197eedf78ebd1147296846c38",
+      "cmd/macemu-guest-runner/main_test.go": "4580173fa323801bd81e692385ec8446a26b8860b4a6a555739ee4785095625a",
+      "internal/job/artifact.go": "c64a810a0a7e8fac96e1e8e4766538b5130112c31d210fd327239bed9da212de",
+      "internal/job/artifact_inspect.go": "d93be55b90a0017992b79745c258c87c83079c94f00fc005181e1978d146c5e1",
+      "internal/job/artifact_inspect_test.go": "1587647e511b4c897283121439ee375a1596dc4cb32f84e176322b02cbb1b9bd",
+      "internal/job/stage_test.go": "c63af8c67e822080dcf221210381530de12b8cb51c0edae1d7e633ee3b7c29e2",
+      "internal/guestprotocol/artifact.go": "7ea843b7acff34c582b8afc4df2d0275698e31148a4a0105a5c24354c778a801",
+      "internal/guestprotocol/artifact_test.go": "1c0fb10bb5214502dadedaed62688783099b39806c7a6f48060c9545379503e5",
+      "internal/guestprobe/guest_artifact.go": "e599cba3b279f493664723b80df49bdd35c98c4963f04e1ba8d6233b042f3ecc",
+      "internal/guestprobe/guest_artifact_test.go": "97bf47c9cbacc3544618ea6eae1feef70a52c70760804ad665c13020027671b9",
+      "internal/supervisor/daemon_config_test.go": "41e58d1fdfe651519a5f49d21148bac4a3c8a23b46ac5ec84846bc43334e149d",
+      "docs/DECISIONS.md": "9891b114629f366377390b4c09ddc1ce6146e2790d5a2a7c7574f06c81cffabc",
+      "docs/PROGRESS.md": "6cc73a433858198793f2204bd4e09c2b0940092766f1f86a835f3b6fabf0e32b"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_archive_bytes": 66879095,
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud environment reported connected with enforced unrestricted policy; official Go archive checksum verified"
+    },
+    "commands": {
+      "focused_tests": "go test ./internal/job ./internal/guestprotocol ./internal/guestprobe ./cmd/macemu-guest-runner",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/job",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu-guest-runner",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor"
+      ],
+      "format": "gofmt -l cmd internal",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed all packages after correcting pre-existing mode-0755 test fixtures for the environment umask",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for all changed packages",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Tests verify ticket/spec binding, strict JSON limits and identities, ordered path evidence, present/missing/unknown classification, symlink rejection, aggregate byte limit, cancellation, and the pinned-SSH argument envelope. Host SSH interactions use a local subprocess shim.",
+    "qualification_boundary": "Supervisor and CLI still reject artifact declarations; bytes are not transferred over SFTP or persisted into a run result. No actual SSH/SFTP, qualified macOS guest, Darwin runtime, Apple Silicon run, or M4 acceptance evidence occurred. Cloud physical-host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-artifact-inspection-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifact-inspection-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "37a126204e8ea7a98e154d122ec43afec069207e7a073b474e2170e075e5d258",
+    "private_log_sha256": "c6c2c4590d4f478285c7e4af506c8d7b98353ded994f66587c2d59fdcdfb2eec"
   }
 }

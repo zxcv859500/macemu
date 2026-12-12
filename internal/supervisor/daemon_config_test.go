@@ -90,6 +90,9 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 			if err := os.Mkdir(shared, 0o755); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Chmod(shared, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			c.Storage.Directory = shared
 		},
 		"unknown storage bound": func(c *DaemonConfig) {

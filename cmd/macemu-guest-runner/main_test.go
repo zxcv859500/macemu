@@ -84,6 +84,95 @@ func TestGuestRunnerSourceExtractionRejectsTicketMismatchAndReservedPath(t *test
 	})
 }
 
+func TestGuestRunnerArtifactInspectionReportsPresentMissingAndUnsafePaths(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "project"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("artifact bytes")
+	if err := os.WriteFile(filepath.Join(root, "project", "result.bin"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.bin"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "project", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceExtractionTestSpec(sourceExtractionTestArchive(t))
+	spec.Artifacts = []job.Artifact{
+		{Path: "project/result.bin", Required: true},
+		{Path: "project/missing.bin"},
+		{Path: "project/escape/secret.bin"},
+	}
+	requestLine := artifactInspectionRequestLine(t, spec)
+	var stdout, stderr bytes.Buffer
+	if code := inspectArtifactsWithStreams(root, bytes.NewReader(requestLine), &stdout, &stderr); code != 0 {
+		t.Fatalf("inspect artifacts exit=%d stderr=%q", code, stderr.String())
+	}
+	result, err := guestprotocol.DecodeArtifactInspectResult(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("decode inspection evidence: %v; stdout=%q", err, stdout.String())
+	}
+	if len(result.Evidence) != 3 || result.Evidence[0].Status != job.ArtifactPresent || result.Evidence[0].Size != int64(len(content)) ||
+		result.Evidence[0].SHA256 != artifactDigestForRunner(content) || result.Evidence[1] != (job.ArtifactEvidence{Path: "project/missing.bin", Status: job.ArtifactMissing}) ||
+		result.Evidence[2] != (job.ArtifactEvidence{Path: "project/escape/secret.bin", Status: job.ArtifactUnknown}) {
+		t.Fatalf("inspection evidence=%+v", result.Evidence)
+	}
+	if err := job.ValidateArtifactEvidence(spec, result.Evidence); err != nil {
+		t.Fatalf("validate evidence: %v", err)
+	}
+}
+
+func TestGuestRunnerArtifactInspectionRejectsMismatchedTicketAndUnsafeRoot(t *testing.T) {
+	archiveBytes := sourceExtractionTestArchive(t)
+	spec := sourceExtractionTestSpec(archiveBytes)
+	spec.Artifacts = []job.Artifact{{Path: "project/result.bin", Required: true}}
+	request, _, err := guestprotocol.DecodeArtifactInspectRequest(artifactInspectionRequestLine(t, spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestLine, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		root string
+		data []byte
+	}{
+		{name: "ticket mismatch", root: privateSourceRoot(t, archiveBytes), data: append(requestLine, '\n')},
+		{name: "unsafe root", root: t.TempDir() + "/../unsafe", data: artifactInspectionRequestLine(t, spec)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := test.data
+			if test.name == "ticket mismatch" {
+				var value guestprotocol.ArtifactInspectRequest
+				if err := json.Unmarshal(data, &value); err != nil {
+					t.Fatal(err)
+				}
+				value.SpecDigest = "sha256:" + strings.Repeat("0", 64)
+				data, err = json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = append(data, '\n')
+			}
+			var stdout, stderr bytes.Buffer
+			if code := inspectArtifactsWithStreams(test.root, bytes.NewReader(data), &stdout, &stderr); code == 0 {
+				t.Fatalf("invalid inspection succeeded with %q", stdout.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("invalid inspection returned evidence %q", stdout.String())
+			}
+		})
+	}
+}
+
 func privateSourceRoot(t *testing.T, archiveBytes []byte) string {
 	t.Helper()
 	root := t.TempDir()
@@ -150,4 +239,31 @@ func sourceExtractionRequestLine(t *testing.T, spec job.Spec) []byte {
 		t.Fatal(err)
 	}
 	return encoded
+}
+
+func artifactInspectionRequestLine(t *testing.T, spec job.Spec) []byte {
+	t.Helper()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := job.DispatchTicket{
+		RunID: "run-artifact-inspect", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: spec.RequestID, SpecDigest: identity.Digest,
+		Nonce: strings.Repeat("b", 64), SpecJSON: identity.JSON,
+	}
+	request, err := guestprotocol.NewArtifactInspectRequest(ticket, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := guestprotocol.EncodeArtifactInspectRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func artifactDigestForRunner(data []byte) string {
+	digest := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(digest[:])
 }

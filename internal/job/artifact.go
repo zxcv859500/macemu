@@ -445,6 +445,13 @@ func validateArtifactEvidence(spec Spec, evidence []ArtifactEvidence) (map[strin
 	return observed, nil
 }
 
+// ValidateArtifactEvidence checks that guest inspection evidence contains
+// exactly one valid observation for every artifact declared by spec.
+func ValidateArtifactEvidence(spec Spec, evidence []ArtifactEvidence) error {
+	_, err := validateArtifactEvidence(spec, evidence)
+	return err
+}
+
 func collectOneArtifact(ctx context.Context, source ArtifactSource, outputRoot *os.Root, name string, expected ArtifactEvidence, storageProgress *artifactStorageTracker) (int64, string, error) {
 	reader, err := source.OpenArtifact(ctx, name)
 	if err != nil {
