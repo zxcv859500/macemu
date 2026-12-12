@@ -6823,5 +6823,103 @@
       "internal/job/stage_test.go": "24095104135736cbbc1dcab71fb23add6b6b602f6a12c6ed671ab331e5c7ee3c",
       "macos-cloud-emulator-spec.en.md": "ba1824e408a3d447fd3e4557fe22fc521d70c55b622e743feff835d4b30d2480"
     }
+  },
+  "m0_alternate_storage_inventory": {
+    "run_id": "m0-alternate-storage-inventory-2026-12-12-01",
+    "decision": "D-092",
+    "evidence": "reproduced",
+    "observed_at_utc": "2026-12-12T12:20:32Z",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Inventory all mounted writable filesystems and block-device visibility for an output target meeting the measured range-backed restore preflight.",
+    "restore_minimum_free_bytes": 21965008714,
+    "writable_mounts": [
+      {
+        "target": "/",
+        "source": "overlay",
+        "filesystem": "overlay",
+        "free_bytes": 1503748096,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/dev/shm",
+        "source": "shm",
+        "filesystem": "tmpfs",
+        "free_bytes": 8955854848,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/dev",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 67108864,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/run",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 535564288,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/run/codex-runtime-secrets",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 1044480,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/run/codex",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 2093056,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/run/codex-ssh",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 1048576,
+        "restore_minimum_fit": false
+      },
+      {
+        "target": "/run/lock",
+        "source": "tmpfs",
+        "filesystem": "tmpfs",
+        "free_bytes": 16777216,
+        "restore_minimum_fit": false
+      }
+    ],
+    "workspace_overlay_and_shm_free_bytes": 10459602944,
+    "workspace_overlay_and_shm_shortfall_bytes": 11505405770,
+    "sum_of_all_writable_mounts_free_bytes": 11083239424,
+    "sum_of_all_writable_mounts_shortfall_bytes": 10881769290,
+    "capacity_pooling_note": "Free space across filesystems cannot satisfy the restore preflight because the selected output directory filesystem itself must meet the minimum.",
+    "alternate_device": {
+      "name": "pmem0",
+      "sysfs_size_bytes": 15911092224,
+      "lsblk_type": "disk",
+      "device_node_present": false,
+      "blkid_probe_exit_code": 2,
+      "wipefs_read_only_probe_exit_code": 1,
+      "available_as_output_filesystem": false
+    },
+    "commands": [
+      "date -u",
+      "df -B1 -T",
+      "findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS",
+      "lsblk -b -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS",
+      "test -e /dev/pmem0",
+      "blkid -p /dev/pmem0",
+      "wipefs -n /dev/pmem0"
+    ],
+    "result": "No mounted writable filesystem has the required free capacity. The visible pmem0 sysfs entry has no /dev node. No image restore or filesystem changes were performed.",
+    "source_sha256": {
+      "TODO.md": "1e8aa002889ce9dbbfb4c204ce77caee901d765ab1120d568f42064675ede563",
+      "docs/DECISIONS.md": "d2b5b06cdab201ffb34316f566e668fbce802e88213d72de4634efbea18c0089",
+      "docs/PROGRESS.md": "fb8cf7f89a2d03452ae79f954436358fdc9374cce4f530017687d452d983cf98",
+      "docs/m0-inputs.md": "b539c3cfc8470339edec8f459090801f240681c8d97552168e216ede6a2a4cbc"
+    }
   }
 }

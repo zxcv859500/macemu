@@ -921,3 +921,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 11, 14; MV-007.
 - **Verification:** a regression sends one 16 MiB `Write` call against a 1 MiB component limit and confirms the writer stops at no more than 2 MiB before returning the typed overrun. Focused and full race suites, vet, Linux build, Darwin/arm64 cross-build, and Darwin `internal/job` test compilation pass; the Darwin checks are compile-only.
 - **Open evidence:** the allocation test uses a synthetic Linux file and does not establish Darwin block-allocation behavior, guest transfer, macOS execution, or restore behavior.
+
+## D-092 · Check alternate writable mounts for restore capacity
+
+- **Date:** 2026-12-12
+- **Status:** current container mounts inspected; no writable target can satisfy restore preflight.
+- **Decision:** retain the measured storage requirement of 21,965,008,714 bytes and record each writable target independently. The workspace overlay has 1,503,748,096 bytes free; `/dev/shm` has 8,955,854,848 bytes free on a separate tmpfs. The other writable system tmpfs mounts (`/dev`, `/run`, `/run/codex-runtime-secrets`, `/run/codex`, `/run/codex-ssh`, and `/run/lock`) have 623,636,480 bytes free combined. No single filesystem meets the minimum; all writable mounts together have 11,083,239,424 bytes free, still 10,881,769,290 bytes short. The `pmem0` sysfs device is not exposed as a usable `/dev` block device in this container.
+- **Reason:** range-reading the IPSW avoids its 14.79 GB archive but the actual restore still needs space for the sparse root's allocated system data, copied images, and fixed overhead. A storage inventory checked all mounted writable filesystems and accessible devices before treating the deficit as a blocker.
+- **Affected contracts:** SPEC §§5.3, 6, 19; MV-001/M0.
+- **Verification:** `df -B1 -T`, `findmnt`, `lsblk`, and read-only `blkid -p`/`wipefs -n` checks were run. The overlay and `/dev/shm` total 10,459,602,944 free bytes, still 11,505,405,770 bytes below the minimum; all writable mounts together total 11,083,239,424 free bytes, still 10,881,769,290 bytes short. `/dev/pmem0` is absent, and no image restore was started.
+- **Open evidence:** find or provision a suitable output filesystem, or develop and verify a lower-allocation restore path. `/dev/shm` is memory-backed and does not meet the measured requirement.
