@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006/MV-007 (D-119 closes the host-side T26 exit-zero mismatch assertion path; image-preparation promotion and actual macOS boot remain open)
+**Active work item:** MV-006 validation tooling (D-120 runs Cloud host checks on a short-path tmpfs; image-preparation promotion and actual macOS boot remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -652,3 +652,11 @@ A regression supplies a syntactically valid native-smoke response with executabl
 **Verification:** the focused readiness/journal race tests passed five runs, the production RunDaemon regression passed three runs, and T27 job-package race tests passed three runs. The complete race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Commands and digests are in D-119, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-native-smoke-exit-zero-mismatch-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the test uses a synthetic SSH response and ARM64 executable. It does not establish macOS native compilation or execution; M3/M4 remain open.
+
+### MV-006 · Cloud validation scratch placement (D-120)
+
+`scripts/run-full-suite-cloud.sh` now runs the race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile with `TMPDIR` and `GOTMPDIR` set to a short-path writable tmpfs. It places Go caches on that same scratch filesystem by default and rejects long override paths that could exceed Unix-socket limits.
+
+**Verification:** shell syntax and the script passed in Linux/amd64 with Go 1.26.5. The full host suite, vet, both builds, and Darwin test-binary compilation succeeded. Detailed output and hashes are in D-120, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-cloud-tests-tmpfs-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the script avoids adding Go-generated files to the constrained workspace overlay. Restore capacity and actual macOS guest execution remain separate open gates.

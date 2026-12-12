@@ -8337,5 +8337,55 @@
       "internal/supervisor/native_ready_test.go": "2dde057467d3872360756ba5f48a93c5a07a96ed43330cce6d017c4b90ef73c3",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_cloud_tests_tmpfs_d120": {
+    "run_id": "mv006-cloud-tests-tmpfs-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-120",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "8f3a0a5",
+    "scope": "Run the Cloud Linux validation suite without putting Go compiler/test temporaries and caches on the constrained workspace overlay, while keeping Unix-domain socket paths short.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "scratch": {
+      "path": "/dev/shm",
+      "environment": "TMPDIR=/dev/shm GOTMPDIR=/dev/shm GOCACHE=/dev/shm/macemu-go-cache GOMODCACHE=/dev/shm/macemu-go-modcache",
+      "workspace_overlay_available_bytes_before_script": 25165824
+    },
+    "commands": {
+      "script_syntax": "bash -n scripts/run-full-suite-cloud.sh",
+      "validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <tmpfs>/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "script_syntax": "passed",
+      "validation_suite": "passed twice on Linux/amd64; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile all succeeded",
+      "long_tmpfs_override": "rejected with exit status 2 before tests",
+      "fresh_full_race_suite": "passed all packages; supervisor 70.388s immediately before script runs",
+      "tmpfs_path": "short /dev/shm root accepted by Go test temporary directories and QEMU Unix-socket fixtures",
+      "private_evidence_sha256": "c7a762a7dd514c59d73c4f4aff87f1fb323f42b0fa6de9ca9535b54ab1cfe9e2",
+      "private_log_sha256": "7f3a132041f2b32c977d665f1bd1bc838436418ab200b6d6e5b0d92516f69694"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-cloud-tests-tmpfs-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-cloud-tests-tmpfs-2026-12-12-01.log",
+    "qualification_boundary": "Host-side Linux tests and cross-compiles only; no actual macOS guest was booted and this does not advance M2/M3/M4 acceptance.",
+    "source_sha256": {
+      "TODO.md": "4e8951c20a6fca2f4ad20ef0051e628391794969cd20ab5c070d9d0faa17c375",
+      "docs/DECISIONS.md": "5d77d09b33b87239612391daba9146c33d68565df2131ff644740a51aaad6eb1",
+      "docs/PROGRESS.md": "c1d246eaa9f417705a502f771e300503f336dac26a2887de11261fbef6478738",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }
