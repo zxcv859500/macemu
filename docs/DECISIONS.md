@@ -1183,3 +1183,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§14.1, 16.1; MV-006; T24.
 - **Verification:** the T24 regression supplies passing job and native-smoke evidence plus an otherwise complete cleanup record, then changes the stop result to forced `qmp-quit`; `validatePassedRunEvidence` rejects it with an unforced guest-initiated-exit requirement. The same fully evidenced fixture accepts the unforced `guest-powerdown` stop. The focused race test and final full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Evidence and source digests are recorded in `sources.lock.json` and `../macemu-private/evidence/mv006-forced-stop-pass-guard-2026-12-12-01.md` and `.log`.
 - **Open evidence:** this guards run-level `PASSED` reporting only. There is no end-to-end baseline promotion/sealing command, and the backend disk-flush contract remains unverified; T24/M2 baseline qualification is not accepted.
+
+## D-118 · Recover the original job after a lost control response
+
+- **Date:** 2026-12-12
+- **Status:** implemented and race-tested through the production RunDaemon control socket; guest execution remains synthetic.
+- **Decision:** if the client closes the Unix control connection after sending `job_run`, the supervisor-owned job continues. An identical request returns the original job record; it does not create a second dispatch or execute the command again. The store remains the source of truth after the response is lost.
+- **Reason:** the service-level store already prevented dispatch replay after reopen, but the production control path lacked a regression for the lost-response-and-retry sequence required by T25.
+- **Affected contracts:** SPEC §§10.1, 13.1; MV-006/MV-007; T25.
+- **Verification:** the test closes the client socket after writing the request, waits until the command has been acknowledged and started, retries the exact request, and observes the same running job ID. After release, the durable store is `completed` and the execution adapter was called exactly once. The regression passed five race-instrumented runs; the full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Detailed results and hashes are in `sources.lock.json` and `../macemu-private/evidence/mv006-lost-job-response-2026-12-12-01.md` and `.log`.
+- **Open evidence:** the test uses synthetic QMP and guest operations. Its QEMU helper exits through forced QMP quit, so the run-level result is `INFRASTRUCTURE_ERROR` while the durable job record remains completed. No real macOS command, SSH loss, Cloud process restart, or T25 guest execution was exercised.

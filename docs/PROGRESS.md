@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 (D-117 tightens run success classification for T24 after forced shutdown; the image-preparation promotion path and actual macOS boot remain open)
+**Active work item:** MV-006/MV-007 (D-118 exercises T25 response-loss recovery through RunDaemon; the image-preparation promotion path and actual macOS boot remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -636,3 +636,11 @@ The run-result validator now requires an unforced QEMU exit through the guest-po
 **Verification:** a T24 regression first validates a complete passing fixture with native-smoke evidence, then changes the stop result to forced QMP quit and verifies that the run cannot remain `PASSED`. The focused supervisor race test and full host-side race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Details, source hashes, and logs are in D-117 and private evidence `../macemu-private/evidence/mv006-forced-stop-pass-guard-2026-12-12-01.md` and `.log`.
 
 **Boundary:** this is run-result acceptance logic, not an end-to-end image promotion feature. No baseline preparation/sealing path or qualified disk-flush contract exists; actual macOS shutdown and T24/M2 acceptance remain open.
+
+### MV-006/MV-007 · Lost job response and same-request recovery (D-118, T25)
+
+A regression now drops the client Unix-socket connection immediately after sending `job_run` through the production `RunDaemon` control server. The job continues under the supervisor lifetime. An identical retry receives the original running job ID; after release, the durable store reaches `completed` and the execution adapter's call count remains exactly one.
+
+**Verification:** the supervisor race regression passed five consecutive runs. The full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. This complements the existing store reopen/`RESULT_UNKNOWN` reconciliation tests. Source hashes and logs are recorded in D-118 and `sources.lock.json`.
+
+**Boundary:** QMP, SSH, and guest command operations are synthetic adapters. The QEMU helper escalates shutdown to forced QMP quit, so the run-level outcome is infrastructure error while the durable job remains completed; this does not validate macOS dispatch or guest execution. T25/M2 guest behavior remains open.

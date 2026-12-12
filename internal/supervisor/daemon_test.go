@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -15,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -673,6 +676,18 @@ func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJo
 
 func submitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture) ControlJobResponse {
 	t.Helper()
+	jobRequest := daemonJobRequestForIntegration(t, fixture)
+	response, err := Control(fixture.ctx, fixture.config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "job_run", Job: &jobRequest,
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil {
+		t.Fatalf("job submission response=%+v error=%v", response, err)
+	}
+	return *response.Job
+}
+
+func daemonJobRequestForIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture) ControlJobRequest {
+	t.Helper()
 	archivePath := filepath.Join(fixture.runDir, "source.tar")
 	archive := []byte("source archive fixture")
 	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
@@ -689,14 +704,7 @@ func submitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegration
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := Control(fixture.ctx, fixture.config.ControlSocketPath, ControlRequest{
-		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "job_run",
-		Job: &ControlJobRequest{SpecJSON: identity.JSON, SourceArchivePath: archivePath, RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:])},
-	})
-	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil {
-		t.Fatalf("job submission response=%+v error=%v", response, err)
-	}
-	return *response.Job
+	return ControlJobRequest{SpecJSON: identity.JSON, SourceArchivePath: archivePath, RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:])}
 }
 
 func waitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture, activity string) {
@@ -711,6 +719,93 @@ func waitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFi
 		current, journalErr := ReadJournal(journalRoot, fixture.config.RunID)
 		qmpLog, _ := os.ReadFile(fixture.config.QEMU.QMPLogPath)
 		t.Fatalf("RunDaemon %s did not finalize before the test deadline: journal=%+v journal_error=%v qmp_log=%s", activity, current, journalErr, qmpLog)
+	}
+}
+
+func TestRunDaemonLostJobResponseRetryDoesNotRedispatch(t *testing.T) {
+	commandStarted := make(chan struct{})
+	releaseCommand := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseCommand) }) }
+	t.Cleanup(release)
+	var executeCalls atomic.Int32
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("1", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-lost-response", RemoteRunnerPath: "/private/tmp/macemu-runner-lost-response/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("2", 64), KnownHostsSHA256: strings.Repeat("3", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+			executeCalls.Add(1)
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			close(commandStarted)
+			select {
+			case <-releaseCommand:
+				return passedDaemonCommandExecution(spec), nil
+			case <-ctx.Done():
+				return notStartedExecution(spec, job.ExecutionReasonCancelled), nil
+			}
+		},
+	}
+	fixture := startDaemonJobRunIntegration(t, &ops)
+	jobRequest := daemonJobRequestForIntegration(t, fixture)
+	request := ControlRequest{
+		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "job_run", Job: &jobRequest,
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: fixture.config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(append(data, '\n')); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-commandStarted:
+	case <-fixture.ctx.Done():
+		t.Fatal("job command did not start after the client dropped its response connection")
+	case <-time.After(3 * time.Second):
+		t.Fatal("job command did not start after dispatch")
+	}
+
+	retry, err := Control(fixture.ctx, fixture.config.ControlSocketPath, request)
+	if err != nil || retry.OperationStatus != "succeeded" || retry.Job == nil || retry.Job.JobID == "" || retry.Job.State != string(job.StateRunning) {
+		t.Fatalf("same-request retry response=%+v err=%v, want original running job", retry, err)
+	}
+	if calls := executeCalls.Load(); calls != 1 {
+		t.Fatalf("job execution count after retry=%d, want exactly one", calls)
+	}
+	release()
+	waitDaemonJobRunIntegration(t, fixture, "lost-response retry")
+	if calls := executeCalls.Load(); calls != 1 {
+		t.Fatalf("job execution count after completion=%d, want exactly one", calls)
+	}
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Result == nil || completed.Result.JobResult == nil || completed.Result.JobResult.JobID != retry.Job.JobID {
+		t.Fatalf("lost-response retry final result=%+v err=%v", completed, err)
+	}
+	store, err := job.OpenStore(fixture.runDir, fixture.config.RunID)
+	if err != nil {
+		t.Fatalf("open durable job store after supervisor finalization: %v", err)
+	}
+	defer store.Close()
+	record, exists, err := store.Get()
+	if err != nil || !exists || record.State != job.StateCompleted || record.JobID != retry.Job.JobID {
+		t.Fatalf("durable state after lost-response retry=%+v exists=%t err=%v", record, exists, err)
 	}
 }
 

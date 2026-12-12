@@ -69,6 +69,7 @@
 - D-081 completes the SPEC-shaped per-job archive bundle; D-082 adds explicit dry-run-first run GC. D-083 adds path-free top-level build/runtime evidence, measured host preflight records, and guest info projection in `artifacts export`. Missing run inputs are emitted with `unavailable` status and remain non-acceptance evidence. See [D-083](docs/DECISIONS.md#d-083--export-sanitized-top-level-run-evidence) and [implementation progress](docs/PROGRESS.md).
 - D-084 closes an overlapping-secret log-redaction leak by masking all overlapping matches across output writes. Linux race tests pass; Darwin/arm64 checks are compile-only. This does not close guest execution or M4.
 - D-110 connects job cancellation to SPEC shutdown ordering by keeping bounded artifact collection available after command cancellation; run cleanup failure integration and actual guest transfer remain open.
+- D-118 covers T25 at the production RunDaemon control socket: a dropped job-run response followed by an identical retry returns the original running job, completes its durable record, and does not execute twice. The fixture is synthetic; real guest command transport and macOS execution remain open.
 - [ ] **MV-008 · V1 repeated validation and delivery documentation** · `대기`
   - Depends on MV-007. Requires all applicable T01–T27 checks and three independent clean runs from one baseline.
 - [ ] **MV-009 · CPU graphics backend research** · `대기` (optional after MV-004)

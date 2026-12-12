@@ -8227,5 +8227,59 @@
       "internal/supervisor/journal_test.go": "d29c814d6805c8b210882cdcd0f6dea4983b58d329228834ca44ffbeeb7fb0cc",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_lost_job_response_d118": {
+    "run_id": "mv006-lost-job-response-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-118",
+    "spec_test": "T25",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "81ce33f",
+    "scope": "Drop a job_run response after production RunDaemon dispatch, retry the identical request, recover the original durable job, and prove the command is executed once.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "fixture": {
+      "control_path": "production private Unix control socket and RunDaemon-owned job service",
+      "client_behavior": "write job_run JSON then close the socket without reading the response",
+      "retry": "send the identical run/job request after the command has started",
+      "qemu_guest": "synthetic QMP helper and guest job operations"
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run '^TestRunDaemonLostJobResponseRetryDoesNotRedispatch$' -count=5",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <temporary-path> ./internal/supervisor"
+    },
+    "result": {
+      "focused_race_regression": "passed five consecutive runs; supervisor package 8.323s",
+      "retry_response": "same original JobID returned in running state",
+      "execution_count": "exactly one before and after completion",
+      "durable_job_state": "completed after supervisor finalization with the same JobID",
+      "run_level_outcome": "INFRASTRUCTURE_ERROR because this synthetic QEMU helper escalates to forced QMP quit; guest job record remains available",
+      "full_race_suite": "passed all packages; supervisor 68.632s",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_evidence_sha256": "070f845dff61b402269c007f3effd0586b2617e4fefb1187d59f6348a686a0aa",
+      "private_log_sha256": "4331f8dd5d997f73f57fe04065f3bbe094d4517027fc4b13a5c9a7bd8fbfb8bb"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-lost-job-response-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-lost-job-response-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic QMP, SSH, readiness, and guest job adapters. The test verifies host control-channel response loss, retry identity, durable completion, and at-most-once execution; it does not establish real guest transport, Cloud executor restart, macOS, or M4/T25 guest acceptance.",
+    "source_sha256": {
+      "TODO.md": "40487b6bf9861086267e098bfa75cea9b95957ac561c6af83b47d0615de0a672",
+      "docs/DECISIONS.md": "5c346f740286f29433e8da47e65876bd333ed3fd8891bbf2241b7b3590768b44",
+      "docs/PROGRESS.md": "15d301076be8dce260a97bb90b0b8eac4236670854681f41447055720dc9fd85",
+      "internal/supervisor/daemon_test.go": "d2cd1d84c1aff645c22657ccd7b5f4c8765b62ce8a11e6ca78f2aa63ceaacd1c",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }
