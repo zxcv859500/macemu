@@ -353,14 +353,28 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			<-process.done
 			shutdownErr = process.Stop(context.Background())
 		}
+		var baseIntegrityVerified *bool
+		if overlay != nil && shutdownErr.ProcessExited {
+			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
+			removed, verified, diskCleanupErr := cleanupVMappleRunDisks(baseContext, config, overlay, true)
+			baseCancel()
+			baseIntegrityVerified = verified
+			if removed {
+				overlay = nil
+			}
+			jobErr = errors.Join(jobErr, diskCleanupErr)
+		}
 		stopErr := errors.Join(jobErr, stopResultError(shutdownErr))
 		cleanup := daemonCleanupEvidence(config, shutdownErr, false, stopErr)
+		cleanup.BaseIntegrityVerified = baseIntegrityVerified
+		cleanup.PortCleanupVerified = boolPointer(false)
+		cleanup.Errors = appendUniqueString(cleanup.Errors, "run-owned control socket remains active while job finalization is reported")
 		evidence := phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
 		evidence.JobResult = document
 		evidence.Limitations = append(evidence.Limitations,
-			"The control socket and writable disk overlay are removed during supervisor shutdown; final cleanup and base-integrity evidence is not yet available to the job finalizer.")
+			"The run-owned control socket remains available for status and cancellation after QEMU shutdown; full port cleanup is not complete at job-result finalization.")
 		outcome := OutcomeInfrastructureError
 		reasonCode := "JOB_RESULT_UNAVAILABLE"
 		reason := "guest job result was not durably produced"
@@ -389,11 +403,12 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			evidence.InfrastructureError = stringPointer(errors.Join(jobErr, stopResultError(shutdownErr)).Error())
 			reason = describeStop(reason+"; job or QEMU finalization failed", shutdownErr)
 		}
-		if outcome == OutcomePassed {
+		if jobErr == nil && shutdownErr.ProcessExited && (outcome == OutcomePassed || outcome == OutcomeFailed) &&
+			cleanup.PortCleanupVerified != nil && !*cleanup.PortCleanupVerified {
 			outcome = OutcomeInfrastructureError
 			reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
-			evidence.InfrastructureError = stringPointer("job commands passed, but whole-run cleanup and base-integrity checks are not yet integrated")
-			reason = "job commands passed; required whole-run cleanup and base-integrity evidence is incomplete"
+			evidence.InfrastructureError = stringPointer("guest job completion was known, but run-owned control-socket cleanup is not yet complete")
+			reason = "guest job completed; run-owned control-socket cleanup is incomplete"
 		}
 		if reasonCode == "" {
 			reasonCode = defaultRunReasonCode(outcome)

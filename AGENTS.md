@@ -9,7 +9,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
 - Work directly in the user-selected MacEmu checkout, even when the Cloud shell starts in a different directory. Keep MacEmu source changes in this repository.
 - For this explicitly requested implementation, work in the selected MacEmu repository; complete each coherent work unit with relevant verification, then create a local commit and push it. Do not open a PR or merge unless the user requests it.
-- A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
+- The active project objective authorizes ongoing implementation and technical validation. Continue through its authorized work without asking for confirmation at every milestone; isolate only a concrete step that is technically, environmentally, or externally blocked.
 
 ## Mission and non-negotiable constraints
 

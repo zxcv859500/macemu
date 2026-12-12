@@ -6007,5 +6007,60 @@
     ],
     "evidence_note_sha256": "c29a3128ba627aeb34ed4b13bdeda6e8f305a445fa4d085c7c3db7387b4449d3",
     "private_log_sha256": "e20a316414e71ebfc1bc204032b86b87bbfd001735abcde249ed8efdd98df50b"
+  },
+  "mv007_run_disk_cleanup": {
+    "run_id": "mv-007-run-disk-cleanup-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-078",
+    "evidence": "reproduced",
+    "scope": "Remove per-run writable root/AUX disks after confirmed QEMU exit and reverify the immutable base tuple before run finalization.",
+    "source_sha256": {
+      "AGENTS.md": "a9abdbdb6c50bf6ad3494a9098bf41fa2f24e81cf0eaeb58b3a6b0c3467c099f",
+      "internal/supervisor/daemon.go": "79beb5f82901e8bdb4f4ce1cf2649bcc413105dc4bcf9649b08b3ac676623381",
+      "internal/supervisor/run_disk_cleanup.go": "09ea973118a9a2aa848820f5471a43c1ce760039157f41440cb9e8101be4973d",
+      "internal/supervisor/run_disk_cleanup_test.go": "576293d126fb290fb173d6bebcb3a5441f51a34ed718859e03f8a604b93f2f49",
+      "docs/DECISIONS.md": "3d09e222f9487659addd8a605d191123873e7fd37710c4d725b44338fc0cb9bc",
+      "docs/PROGRESS.md": "d470ce90b808283b7af74001ee40c8025369e1c7051bf260c9ec9c2112f15500"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache"
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/supervisor -run 'TestCleanupVMappleRunDisks' -v",
+      "supervisor_tests": "go test -count=1 ./internal/supervisor",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor -o /tmp/macemu-supervisor-darwin-arm64.test"
+      ],
+      "format": "gofmt -l cmd internal",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed all three cleanup cases",
+      "supervisor_tests": "passed",
+      "full_race_tests": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Synthetic qualified raw tuple with a qemu-img shim verifies writable overlay/AUX deletion after exit, base root and AUX hash revalidation, immutable root tamper detection, and refusal to delete before confirmed QEMU exit. A known guest pass/fail remains infrastructure-incomplete while the control socket is active.",
+    "qualification_boundary": "Tests exercise the Linux supervisor and local filesystem using synthetic image data. They do not establish actual QEMU disk shutdown, macOS guest execution, Darwin runtime behavior, Apple Silicon results, or M4 acceptance. A real guest run, qualified image, three clean runs, secrets, and user assertions remain open. The run control socket remains active after job result finalization, so port cleanup is recorded false. Cloud host identity and applicable Apple authorization are undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-run-disk-cleanup-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-run-disk-cleanup-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "72c43801db6c820594cd0757a3db05a64f91712391a746bdc6408b60db989f1c",
+    "private_log_sha256": "bc6ea41cc7f58ea432b3fa99bf1520a468a2da37bfbb1407d023375e08ce3035"
   }
 }
