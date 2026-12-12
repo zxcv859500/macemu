@@ -8704,5 +8704,91 @@
       "scripts/probe-qemu-guest-poweroff.py": "52bf4bd6ace8b640ab95ed3d93eaa4a5f0318c127b8dd90e767000e0b470a4da",
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     }
+  },
+  "mv006_qemu_guest_poweroff_flush_d126": {
+    "run_id": "mv006-qemu-guest-poweroff-flush-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-126",
+    "related_spec": "SPEC §§14.1/16.1; backend clean-shutdown evidence relevant to T24",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "d857035",
+    "scope": "Combine an actual Alpine guest-initiated poweroff with a QEMU block-device write and normal versus injected flush-error shutdown paths; compare the patched emulator with stock QEMU.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "network_policy": "unrestricted; enforced",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "patched_qemu_version": "11.1.50",
+      "patched_qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "stock_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_shutdown_flush_patch_sha256": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
+      "alpine_kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "alpine_initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "test_initramfs_sha256": "d6a2cfb2cf035001741b3e655ab5c231cc0362897f68c41aad44d03f0593d53f"
+    },
+    "probe": {
+      "guest": "Alpine ARM64 kernel and test initramfs; guest writes serial marker and executes BusyBox poweroff -f.",
+      "storage": "Temporary 4096-byte raw disk attached as blkdebug drive0; QMP HMP qemu-io writes 512 bytes of 0x55 while machine is paused.",
+      "cases": {
+        "normal_flush": {
+          "qmp_shutdown_guest": true,
+          "guest_shutdown_reason": "guest-shutdown",
+          "qemu_exit_code": 0,
+          "test_block_write_persisted": true,
+          "qemu_stderr": ""
+        },
+        "injected_flush_error": {
+          "blkdebug_event": "flush_to_disk",
+          "errno": 5,
+          "qmp_shutdown_guest": true,
+          "guest_shutdown_reason": "guest-shutdown",
+          "qemu_exit_code": 1,
+          "diagnostic_contains": "VM shutdown failed with error -5",
+          "test_block_write_persisted": true
+        },
+        "stock_control": {
+          "normal_flush_exit_code": 0,
+          "injected_flush_exit_code": 0,
+          "injected_flush_stderr": "",
+          "probe_rejected_missing_error_status": true
+        }
+      }
+    },
+    "commands": {
+      "patched_probe": "python3 scripts/probe-qemu-guest-poweroff.py <patched-qemu> --timeout 60",
+      "stock_control": "python3 scripts/probe-qemu-guest-poweroff.py <stock-qemu> --kernel <pinned-kernel> --initramfs <pinned-initramfs> --timeout 60; expect probe failure on injected flush case",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "patched_probe": "passed both normal and EIO injection cases; guest shutdown event observed in both; QEMU exited 0 normally and 1 with VM shutdown failure diagnostic on injected EIO; block write persisted in both cases",
+      "stock_control": "normal case succeeded; injected case exited 0 with empty stderr; probe rejected as expected",
+      "cloud_validation_suite": "passed with exit status 0; race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile; package tests reused valid cache entries",
+      "private_evidence_sha256": "219328c2e401eb1c94878651a672ab1ba1220e4aaf8724a95ffd83b2255aaea6",
+      "private_log_sha256": "a854a37641dbcfd59d7e4c29ec317422be9652a7dd504cf6e5c79de8abb4cb15"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-guest-poweroff-flush-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-guest-poweroff-flush-2026-12-12-01.log",
+    "qualification_boundary": "Alpine Linux guest and temporary synthetic raw disk. Verifies guest shutdown event plus QEMU flush-error reporting, not the macOS guest, the product root/aux tuple, baseline promotion/sealing, or T24/M2/M4 acceptance.",
+    "source_sha256": {
+      "AGENTS.md": "af0f962997cc336da40ba9d9d8c8d590df23718855a7229c54dc3a9e9fc274ed",
+      "TODO.md": "f275b6f8d4a28d54010ab0bde69230f2a2b3cec693784ecfcd5fa696b89cb224",
+      "docs/DECISIONS.md": "7e870d512d1cb5bb57aa0a43c0b93939a7f448dcf5af4a483b926786bacff7f5",
+      "docs/PROGRESS.md": "3914ec061b8b8bdb56c8087a469faec222158ce93790a83a6358902c9c1fd480",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
+      "scripts/probe-qemu-guest-poweroff.py": "f60d8ba014b8a1acbb0025f97cdd5f577a892998e80c53febe2c38f365667bb4",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    }
   }
 }

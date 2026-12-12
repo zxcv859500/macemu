@@ -134,8 +134,11 @@ def qmp_read_lines(connection, pending, timeout):
     return lines
 
 
-def qmp_command(connection, pending, name):
-    connection.sendall((json.dumps({"execute": name}) + "\r\n").encode())
+def qmp_command(connection, pending, name, arguments=None):
+    request = {"execute": name}
+    if arguments is not None:
+        request["arguments"] = arguments
+    connection.sendall((json.dumps(request) + "\r\n").encode())
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         for message in qmp_read_lines(connection, pending, 0.1):
@@ -163,16 +166,20 @@ def connect_qmp(path, process, deadline):
     raise TimeoutError(f"QEMU did not open its QMP socket: {last_error}")
 
 
-def run_probe(qemu, kernel, initramfs, timeout):
+def run_poweroff_case(qemu, kernel, test_initramfs, timeout, inject_flush_error):
     with tempfile.TemporaryDirectory(prefix="macemu-guest-poweroff-") as temp:
         root = Path(temp)
         qmp_path = root / "qmp.sock"
         serial_path = root / "serial.log"
         stdout_path = root / "qemu.stdout"
         stderr_path = root / "qemu.stderr"
-        test_initramfs = root / "initramfs-poweroff"
-        make_poweroff_initramfs(initramfs, test_initramfs)
-        qemu_sha256 = sha256_file(qemu)
+        disk_path = root / "disk.raw"
+        blkdebug_path = root / "blkdebug.conf"
+        disk_path.write_bytes(bytes(4096))
+        if inject_flush_error:
+            blkdebug_path.write_text('[inject-error]\nevent = "flush_to_disk"\nerrno = "5"\n')
+        else:
+            blkdebug_path.write_text("")
         args = [
             str(qemu), "-machine", "virt", "-nodefaults", "-nic", "none",
             "-cpu", "cortex-a57", "-accel", "tcg", "-m", "512M", "-smp", "1",
@@ -180,6 +187,7 @@ def run_probe(qemu, kernel, initramfs, timeout):
             "-append", "console=ttyAMA0,115200 loglevel=0", "-display", "none",
             "-monitor", "none", "-serial", f"file:{serial_path}", "-no-reboot", "-S",
             "-qmp", f"unix:{qmp_path},server=on,wait=off",
+            "-drive", f"if=none,format=raw,cache=writeback,file=blkdebug:{blkdebug_path}:{disk_path},id=drive0",
         ]
         allowed_env = ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LANG", "LC_ALL", "TZ")
         child_env = {key: os.environ[key] for key in allowed_env if key in os.environ}
@@ -197,6 +205,9 @@ def run_probe(qemu, kernel, initramfs, timeout):
                 if not any("QMP" in message for message in greeting):
                     raise RuntimeError(f"unexpected QMP greeting: {greeting}")
                 qmp_command(connection, pending, "qmp_capabilities")
+                qmp_command(connection, pending, "human-monitor-command", {
+                    "command-line": 'qemu-io drive0 "write -P 0x55 0 512"',
+                })
                 qmp_command(connection, pending, "cont")
                 shutdown_deadline = time.monotonic() + timeout
                 qmp_closed = False
@@ -229,26 +240,48 @@ def run_probe(qemu, kernel, initramfs, timeout):
                     process.wait()
 
         serial = serial_path.read_bytes() if serial_path.exists() else b""
-        stdout = stdout_path.read_bytes()[-65536:]
         stderr = stderr_path.read_bytes()[-65536:]
         if event is None or event.get("data", {}).get("guest") is not True:
             raise RuntimeError(f"missing SHUTDOWN guest=true event; serial={serial[-2048:]!r}; stderr={stderr!r}")
-        if process.returncode != 0:
-            raise RuntimeError(f"clean guest shutdown exited with status {process.returncode}; stderr={stderr!r}")
+        expected_exit = 1 if inject_flush_error else 0
+        if process.returncode != expected_exit:
+            raise RuntimeError(f"flush_error={inject_flush_error}: expected QEMU exit {expected_exit}, got {process.returncode}; stderr={stderr!r}")
+        if inject_flush_error and b"VM shutdown failed with error" not in stderr:
+            raise RuntimeError(f"flush failure was not reported by QEMU cleanup: stderr={stderr!r}")
         if b"MACEMU_GUEST_POWEROFF_TEST" not in serial:
             raise RuntimeError(f"guest init marker missing from serial output: {serial[-2048:]!r}")
+        disk_data = disk_path.read_bytes()
+        if disk_data[:512] != bytes([0x55]) * 512:
+            raise RuntimeError("QEMU did not persist the completed 512-byte test write")
+        return {
+            "flush_error_injected": inject_flush_error,
+            "expected_exit_code": expected_exit,
+            "qemu_exit_code": process.returncode,
+            "qmp_shutdown_event": event,
+            "guest_poweroff_marker_observed": True,
+            "test_block_write_persisted": True,
+            "serial_tail": serial[-4096:].decode(errors="replace"),
+            "qemu_stderr_tail": stderr.decode(errors="replace"),
+        }
+
+
+def run_probe(qemu, kernel, initramfs, timeout):
+    with tempfile.TemporaryDirectory(prefix="macemu-guest-poweroff-") as temp:
+        test_initramfs = Path(temp) / "initramfs-poweroff"
+        make_poweroff_initramfs(initramfs, test_initramfs)
+        qemu_sha256 = sha256_file(qemu)
+        cases = {
+            "normal_flush": run_poweroff_case(qemu, kernel, test_initramfs, timeout, False),
+            "injected_flush_error": run_poweroff_case(qemu, kernel, test_initramfs, timeout, True),
+        }
         return {
             "qemu_sha256": qemu_sha256,
             "guest_kernel_sha256": sha256_file(kernel),
             "guest_initramfs_sha256": sha256_file(initramfs),
             "test_initramfs_sha256": sha256_file(test_initramfs),
             "guest": "Alpine Linux ARM64 test initramfs",
-            "qmp_shutdown_event": event,
-            "qemu_exit_code": process.returncode,
-            "guest_poweroff_marker_observed": True,
-            "serial_tail": serial[-4096:].decode(errors="replace"),
-            "qemu_stderr_tail": stderr.decode(errors="replace"),
-            "qualification_boundary": "Linux guest poweroff path only; no macOS guest, storage write, or T24/M2 acceptance",
+            "cases": cases,
+            "qualification_boundary": "Linux guest poweroff and QEMU flush-error status only; no macOS guest, root/aux tuple, or T24/M2 acceptance",
         }
 
 

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 guest-initiated QEMU poweroff probe (D-125; macOS guest shutdown and T24 acceptance remain open)
+**Active work item:** MV-006 guest poweroff with QEMU flush-fault injection (D-126; macOS guest shutdown and T24 acceptance remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -702,3 +702,11 @@ The supervisor now turns any observed nonzero QEMU exit status into an explicit 
 **Verification:** the script passed against QEMU SHA-256 `fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8`. The official kernel and initramfs digests matched the D-114 pins; the generated test initramfs SHA-256 is recorded in D-125. The full Cloud Go suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile also passed. Full command/output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-guest-poweroff-2026-12-12-01.md` and `.log`.
 
 **Boundary:** this proves a Linux guest can request poweroff through the patched QEMU process. It uses no persistent guest disk and does not exercise macOS, a root/aux baseline tuple, or a storage flush. Together with D-123's separate synthetic flush-error injection, it does not establish the complete backend clean-flush contract or T24/M2/M4 acceptance.
+
+### MV-006 · Verify guest poweroff with flush-fault injection (D-126)
+
+The reusable guest-poweroff probe now attaches a synthetic raw block device through QEMU's `blkdebug`, writes a known 512-byte pattern while the VM is paused, then continues the Linux guest and requests guest-initiated poweroff. It runs a normal case and a `flush_to_disk` EIO case. Both cases must preserve the test write and observe `SHUTDOWN guest=true`; the normal case must exit 0, while the injected failure must report QEMU's shutdown-flush diagnostic and exit 1.
+
+**Verification:** the patched QEMU hash from D-123 passed both cases. The stock QEMU control passed the normal case but returned 0 with empty stderr after the injected flush EIO, and the probe rejected it as expected. Pinned Alpine inputs were downloaded and hash-checked. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed; commands, outputs, and hashes are in D-126 and private evidence `../macemu-private/evidence/mv006-qemu-guest-poweroff-flush-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the test exercises Linux guest poweroff plus a synthetic QEMU block device, not macOS or the product's immutable root/aux pair. It verifies backend guest-shutdown error propagation but does not establish real macOS flush completion, baseline promotion/sealing, or T24/M2/M4 acceptance.
