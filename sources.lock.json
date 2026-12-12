@@ -6448,5 +6448,78 @@
     "evidence_note_sha256": "b2ddc64ecfc111dab61c7b42ef06c6430de7dd8f48333a047851ea0d51a2b755",
     "private_log": "../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.log",
     "private_log_sha256": "95678916e983bdb49aee8a6a2bbedba6dfd7ce481be1934b4cd2ff8a0ceb2e46"
+  },
+  "mv006_run_overlay_storage_accounting": {
+    "run_id": "mv006-run-overlay-storage-accounting-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-085",
+    "evidence": "reproduced",
+    "scope": "Enforce per-run VMapple root-overlay allocated-storage bounds, account staged allocations once, and stop/finalize safely on overrun.",
+    "source_sha256": {
+      "internal/storage/monitor.go": "b38ef3c52c8f17eadf695f74bd25fe89ecbec8ed579fd306df768968a425d652",
+      "internal/storage/monitor_test.go": "d7693a8c7d0cfcd4066b83cbcb88350e41b7662cd0aa05444eed8a052dbacf35",
+      "internal/supervisor/daemon.go": "32c373492ccf5ab140c852148237731f32710c697530d4ea0ec040d4df774e71",
+      "internal/supervisor/vmapple_disks.go": "1f56f3ced0257e7aa498008dad62deeff77ca0d5bc05a3b17e555aa1c6a3714f",
+      "internal/supervisor/vmapple_disks_test.go": "ff2ba01b645a5253e9906eeaa8496f483aef6a66b831af41e8c2465fe953a20a",
+      "internal/supervisor/vmapple_disks_integration_test.go": "4eeb750c6ac5f277dc936ba321435b54bccde5ef89bb5a2c4ad467120ddc6e6f",
+      "docs/DECISIONS.md": "7fee0a7098572a0cc206f32a26526bc49539b8a8ea70417e3e965be8d36e077a",
+      "docs/PROGRESS.md": "035dccdcb5b5cef0d75ea83e0729782b0af87b6e3bf8e0f51e98b324e56c71a3",
+      "TODO.md": "4483d2cbb9ed9cdb9d2ef021a4a46535ab4181fae5604760ae302b67d15338e5",
+      "macos-cloud-emulator-spec.en.md": "07b6abd210cbd5907b2577cf54d01cac71bd9e3e135e03c090d01334ca8eaf0f"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "host": "Linux x86_64",
+      "go_version": "go1.26.5 linux/amd64",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "test_temp_directory": "/dev/shm",
+      "workspace_free_storage_bytes_after_verification": 1538625536,
+      "disposable_build_cache_removed_after_verification": true
+    },
+    "policy": {
+      "run_writable_limit": "max(configured RunWritableGrowthBytes, verified root-overlay virtual size)",
+      "staged_component_accounting": "atomically initialize measured AUX-copy and initial overlay allocations before one remaining-capacity check",
+      "overlay_progress_unit": "cumulative physical allocated blocks for the QCOW2 overlay",
+      "overrun_behavior": "stop QEMU; after confirmed exit, remove per-run disks and finalize as infrastructure error",
+      "overrun_reason_code": "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED for the run-writable-root component only",
+      "component_identity": "typed limit errors preserve component; AUX-copy overrun is not mislabeled as root growth",
+      "measurement_failure": "bounded infrastructure stop and finalization",
+      "monitor_interval": "supervisor storage-monitor tick"
+    },
+    "commands": {
+      "focused_race_tests": "TMPDIR=/dev/shm GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -count=1 ./internal/storage ./internal/supervisor -run 'TestMonitor(SetUnstartedLimitReservesDerivedComponentBound|RejectsDerivedBoundThatExceedsAvailableCapacity|InitializesStagedComponentsWithoutDoubleReservingAllocatedBytes|RejectsRegressingUnknownOrOverBoundProgress)|TestVMappleStorageMonitorTracksAndBoundsWritableOverlay|TestStorageReasonCodeDoesNotMislabelAuxCopyLimitAsOverlayGrowth|TestRunDaemonStopsWhenWritableOverlayExceedsComponentBound'",
+      "capacity_sensitive_test": "TMPDIR=/dev/shm GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -count=1 ./internal/imagemanifest -run '^TestImportRestoreOutputConsumesFilesOnSameFilesystem$'",
+      "full_race_tests": "TMPDIR=/dev/shm GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -p=1 -timeout=240s ./...",
+      "static_analysis": "TMPDIR=/dev/shm GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go vet ./...",
+      "linux_build": "TMPDIR=/dev/shm GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go build -buildvcs=false ./...",
+      "darwin_arm64_build": "TMPDIR=/dev/shm GOOS=darwin GOARCH=arm64 GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go build -buildvcs=false ./...",
+      "darwin_arm64_test_compile": "compiled internal/storage and internal/supervisor test binaries into a temporary /dev/shm directory; compile-only",
+      "format": "gofmt changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_storage_supervisor_race_tests": "passed",
+      "atomic_staged_allocation_accounting": "passed; initial AUX and root-overlay physical allocations are reconciled once",
+      "component_limit_error_identity": "passed; only root-overlay growth maps to RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED",
+      "synthetic_overlay_overrun_integration": "passed; QEMU exit confirmed, stable reason recorded, run disks cleaned",
+      "capacity_sensitive_test": "passed with TMPDIR=/dev/shm",
+      "workspace_tempdir_capacity_failures": "two attempts hit image-import test 128 MiB preflight with workspace shortfalls of 1953792 and 33411072 bytes",
+      "serialized_full_race_suite": "passed all repository packages with TMPDIR=/dev/shm",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only, no Darwin runtime",
+      "darwin_arm64_test_binary_compile": "passed for internal/storage and internal/supervisor; compile-only",
+      "format_check": "passed",
+      "diff_check": "passed"
+    },
+    "coverage": "Synthetic integration grows a run overlay beyond its per-component limit and verifies QEMU is stopped, the infrastructure reason is journaled, and run disks are cleaned after confirmed exit. No guest execution is claimed.",
+    "qualification_boundary": "Linux synthetic process and disk tests only. Overlay usage is sampled at supervisor storage-monitor ticks and may overshoot between checks; configured bound should include QCOW2 metadata overhead. No actual macOS boot, Darwin runtime, Apple Silicon execution, or M2/M3/M4 evidence. Cloud host identity and applicable Apple authorization remain undetermined.",
+    "evidence_note": "../macemu-private/evidence/mv006-run-overlay-storage-accounting-2026-12-12-01.md",
+    "evidence_note_sha256": "c7059072a70e0e474765fc20856c3b058e08481c074389b818b7afb013d6a5c9",
+    "private_log": "../macemu-private/evidence/mv006-run-overlay-storage-accounting-2026-12-12-01.log",
+    "private_log_sha256": "1194fb18af09287b268e1085af1892204921c489f409915f11dc578e861f1676"
   }
 }

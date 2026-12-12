@@ -82,6 +82,85 @@ func TestMonitorStopsWhenFreeSpaceFallsBelowRemainingReservation(t *testing.T) {
 	}
 }
 
+func TestMonitorSetUnstartedLimitReservesDerivedComponentBound(t *testing.T) {
+	available := uint64(210)
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available}, nil
+	}
+	monitor, _, err := newMonitor("run", monitorInputs(), probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estimate, err := monitor.SetUnstartedLimit(ComponentRunWritableGrowth, 40)
+	if err != nil || estimate.RequiredFreeBytes != 210 || estimate.AvailableFreeBytes != 210 ||
+		estimate.PlannedPeakBytes != 210 || estimate.RunWritableGrowthBytes != 40 {
+		t.Fatalf("derived run-growth limit estimate=%+v err=%v, want a 210-byte plan and 40-byte component", estimate, err)
+	}
+	if _, err := monitor.ReportAllocated(ComponentRunWritableGrowth, 0); err != nil {
+		t.Fatalf("zero-byte initial report failed: %v", err)
+	}
+	if _, err := monitor.SetUnstartedLimit(ComponentRunWritableGrowth, 50); !errors.Is(err, ErrInvalidProgress) {
+		t.Fatalf("changing a reported component limit error=%v, want invalid progress", err)
+	}
+	available = 200
+	if _, err := monitor.ReportAllocated(ComponentRunWritableGrowth, 10); err != nil {
+		t.Fatalf("report after zero-byte start failed: %v", err)
+	}
+}
+
+func TestMonitorRejectsDerivedBoundThatExceedsAvailableCapacity(t *testing.T) {
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: 209}, nil
+	}
+	monitor, _, err := newMonitor("run", monitorInputs(), probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estimate, err := monitor.SetUnstartedLimit(ComponentRunWritableGrowth, 40)
+	if !errors.Is(err, ErrInsufficientSpace) || estimate.PlannedPeakBytes != 210 || estimate.RequiredFreeBytes != 210 || estimate.MissingFreeBytes != 1 {
+		t.Fatalf("derived bound estimate=%+v error=%v, want one-byte admission shortfall", estimate, err)
+	}
+}
+
+func TestMonitorInitializesStagedComponentsWithoutDoubleReservingAllocatedBytes(t *testing.T) {
+	available := uint64(110)
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available}, nil
+	}
+	input := Inputs{
+		BaseImageDataBytes:          known(0),
+		DownloadExtractionPeakBytes: known(0),
+		BuildToolchainBytes:         known(0),
+		RunRootAuxCopyBytes:         known(50),
+		RunWritableGrowthBytes:      known(0),
+		JobSourceArchiveBytes:       known(0),
+		JobSourceExtractedBytes:     known(0),
+		JobArtifactBytes:            known(0),
+		RetainedFreeSpaceBytes:      known(10),
+	}
+	monitor, _, err := newMonitor("run", input, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Staging has already consumed 50 bytes: 40 for AUX and 10 for the root overlay.
+	available = 60
+	rootLimit := uint64(50)
+	estimate, err := monitor.InitializeProgress(
+		PhaseProgressUpdate{Component: ComponentRunRootAuxCopy, AllocatedBytes: 40, Complete: true},
+		PhaseProgressUpdate{Component: ComponentRunWritableGrowth, Limit: &rootLimit, AllocatedBytes: 10},
+	)
+	if err != nil {
+		t.Fatalf("initialize staged disk accounting: %v", err)
+	}
+	if estimate.PlannedPeakBytes != 110 || estimate.RequiredFreeBytes != 50 || estimate.AvailableFreeBytes != 60 ||
+		estimate.RunRootAuxCopyBytes != 50 || estimate.RunWritableGrowthBytes != 50 {
+		t.Fatalf("staged disk estimate=%+v, want planned=110 and remaining=50 with 60 available", estimate)
+	}
+	if _, err := monitor.SetUnstartedLimit(ComponentRunWritableGrowth, 60); !errors.Is(err, ErrInvalidProgress) {
+		t.Fatalf("changing initialized component limit error=%v, want invalid progress", err)
+	}
+}
+
 func TestMonitorResetsProgressAfterOutputCleanupForRetry(t *testing.T) {
 	available := uint64(170)
 	probe := func(string) (filesystemCapacity, error) {
@@ -124,8 +203,13 @@ func TestMonitorRejectsRegressingUnknownOrOverBoundProgress(t *testing.T) {
 	if _, err := monitor.ReportAllocated(Component("not-a-component"), 0); !errors.Is(err, ErrInvalidProgress) {
 		t.Fatalf("unknown component error = %v", err)
 	}
-	if _, err := monitor.ReportAllocated(ComponentBaseImageData, 101); !errors.Is(err, ErrResourceEstimateRequired) {
+	if _, err := monitor.ReportAllocated(ComponentBaseImageData, 101); !errors.Is(err, ErrResourceEstimateRequired) || !errors.Is(err, ErrComponentLimitExceeded) {
 		t.Fatalf("over-bound progress error = %v", err)
+	} else {
+		var limitErr *ComponentLimitExceededError
+		if !errors.As(err, &limitErr) || limitErr.Component != ComponentBaseImageData || limitErr.LimitBytes != 100 || limitErr.AllocatedBytes != 101 {
+			t.Fatalf("over-bound error component details = %+v, want base image 101/100", limitErr)
+		}
 	}
 	if _, err := monitor.ReportAllocated(ComponentBaseImageData, 60); err != nil {
 		t.Fatal(err)

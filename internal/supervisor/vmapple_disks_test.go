@@ -2,9 +2,13 @@ package supervisor
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -71,5 +75,84 @@ func TestVMappleStorageBudgetsCoverStagingAndFullRootGrowth(t *testing.T) {
 	}
 	if rootBudget.RunWritableGrowthBytes.Bytes != 128<<20 || rootBudget.RunRootAuxCopyBytes.Bytes != 0 {
 		t.Fatalf("runtime root budget=%+v, want full root virtual size without re-counting staged AUX", rootBudget)
+	}
+}
+
+func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	auxPath := filepath.Join(runDir, "aux.img.trimmed")
+	aux, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(32 << 20); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if err := aux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(runDir, "root-overlay.qcow2")
+	overlayFile, err := os.OpenFile(overlayPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := overlayFile.Write(make([]byte, 4<<10)); err != nil {
+		_ = overlayFile.Close()
+		t.Fatal(err)
+	}
+	if err := overlayFile.Sync(); err != nil {
+		_ = overlayFile.Close()
+		t.Fatal(err)
+	}
+	if err := overlayFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	budget := emptyStorageBudget()
+	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
+	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 4 << 10, Known: true}
+	monitor, _, err := storage.NewMonitor(runDir, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := &qcow2overlay.Overlay{Path: overlayPath, AuxPath: auxPath, VirtualBytes: 32 << 10}
+	if err := initializeVMappleStorageProgress(monitor, overlay, budget); err != nil {
+		t.Fatalf("initialize storage progress: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentRunRootAuxCopy, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("AUX component remains open after verified copy: %v", err)
+	}
+	overlayFile, err = os.OpenFile(overlayPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := overlayFile.WriteAt(make([]byte, 64<<10), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := overlayFile.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := overlayFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = reportVMappleWritableGrowth(monitor, overlayPath)
+	if !errors.Is(err, storage.ErrComponentLimitExceeded) || storageReasonCode(err) != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" {
+		t.Fatalf("over-bound run-overlay report=%v, reason=%q", err, storageReasonCode(err))
+	}
+}
+
+func TestStorageReasonCodeDoesNotMislabelAuxCopyLimitAsOverlayGrowth(t *testing.T) {
+	err := &storage.ComponentLimitExceededError{
+		Component: storage.ComponentRunRootAuxCopy, LimitBytes: 32 << 20, AllocatedBytes: 33 << 20,
+	}
+	if !errors.Is(err, storage.ErrComponentLimitExceeded) || !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("component limit error does not preserve sentinel matching: %v", err)
+	}
+	if got := storageReasonCode(err); got != "RESOURCE_ESTIMATE_REQUIRED" {
+		t.Fatalf("AUX component-limit reason code=%q, want RESOURCE_ESTIMATE_REQUIRED", got)
 	}
 }

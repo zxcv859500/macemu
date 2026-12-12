@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -246,6 +247,157 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		t.Fatalf("QEMU did not release its loopback SSH host port after exit: %v", err)
 	}
 	_ = listener.Close()
+}
+
+func TestRunDaemonStopsWhenWritableOverlayExceedsComponentBound(t *testing.T) {
+	baseDir := filepath.Join(t.TempDir(), "images")
+	imageID := "synthetic-growth-bound"
+	imageDir := filepath.Join(baseDir, imageID)
+	if err := os.MkdirAll(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(imageDir, "root.raw")
+	rootFile, err := os.OpenFile(rootPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rootFile.Truncate(4 << 20); err != nil {
+		_ = rootFile.Close()
+		t.Fatal(err)
+	}
+	if err := rootFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rootPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	rootHash := daemonProbeSHA256(t, rootPath)
+	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
+	auxFile, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auxFile.Truncate(32 << 20); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(auxPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	auxHash := daemonProbeSHA256(t, auxPath)
+	sourceHash := sha256.Sum256([]byte("synthetic run writable growth test"))
+	sourceDigest := "sha256:" + hex.EncodeToString(sourceHash[:])
+	zero := uint64(0)
+	sshEnabled := true
+	build, normalizer := "synthetic-test-build", "synthetic-test-normalizer"
+	ecid := "1"
+	credential, hostKey := "secret://synthetic/test", "hostkey://synthetic/test"
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion,
+		ImageID:       imageID,
+		Status:        "qualified",
+		Source:        imagemanifest.Source{Digest: &sourceDigest},
+		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
+		Root:          imagemanifest.Root{Path: "root.raw", Format: "raw", SHA256: &rootHash},
+		Aux: imagemanifest.Aux{
+			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
+			SourceSHA256: &auxHash, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer,
+		},
+		Machine:      imagemanifest.Machine{ECIDDecimal: &ecid, CompatibleBackendIDs: []string{"ambrosia-vmapple-tcg"}},
+		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credential, HostKeyEnrollment: &hostKey},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	manifestBytes, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), manifestBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(t.TempDir(), "run", "root-overlay.qcow2")
+	if err := os.Mkdir(filepath.Dir(overlayPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qemuImgPath := filepath.Join(t.TempDir(), "qemu-img-shim")
+	infoJSON, err := json.Marshal(map[string]any{
+		"filename": overlayPath, "format": "qcow2", "virtual-size": 4 << 20, "cluster-size": 4096,
+		"backing-filename": rootPath, "backing-filename-format": "raw",
+		"format-specific": map[string]any{"type": "qcow2", "data": map[string]any{"compression-type": "zstd", "corrupt": false}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qemuImgScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\n create) : > %s; exit 0 ;;\n info) printf '%%s\\n' %s; exit 0 ;;\nesac\nexit 90\n", shellQuote(overlayPath), shellQuote(string(infoJSON)))
+	if err := os.WriteFile(qemuImgPath, []byte(qemuImgScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	runDir := filepath.Dir(overlayPath)
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	qemuPath := filepath.Join(runDir, "qemu-grow-overlay")
+	qemuScript := fmt.Sprintf("#!/bin/sh\ndd if=/dev/zero of=%s bs=1M count=5 conv=notrunc status=none\nexport MACEMU_QEMU_HELPER=1\nexport MACEMU_QMP_PATH=%s\nexport MACEMU_QEMU_HELPER_MODE=graceful\nexec %s -test.run=^TestQEMUHelperProcess$\n", shellQuote(overlayPath), shellQuote(qmpPath), shellQuote(os.Args[0]))
+	if err := os.WriteFile(qemuPath, []byte(qemuScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sshIdentity := filepath.Join(runDir, "test-client-id_ed25519")
+	if err := os.WriteFile(sshIdentity, []byte("synthetic test-only client identity"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshKnownHosts := filepath.Join(runDir, "test-known-hosts")
+	alias := guestprobe.HostKeyAlias("hostkey://macemu/baseline")
+	if err := os.WriteFile(sshKnownHosts, []byte(alias+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	budget := emptyStorageBudget()
+	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
+	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 4 << 20, Known: true}
+	budget.RetainedFreeSpaceBytes = storage.Bound{Bytes: 4 << 20, Known: true}
+	port := availableLoopbackPort(t)
+	config := DaemonConfig{
+		Version: daemonConfigVersion, RunID: fmt.Sprintf("run-growth-bound-%d", os.Getpid()),
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: port},
+		GuestReadiness: &GuestReadinessConfig{
+			SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: sshIdentity,
+			KnownHostsFile: sshKnownHosts, HostKeyAlias: alias, TimeoutSeconds: 15 * 60,
+		},
+		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: baseDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImgPath},
+		Storage:      StoragePreflightConfig{Directory: runDir, Budget: budget},
+		QEMU: Config{
+			Program: qemuPath,
+			Args:    []string{"-machine", "vmapple,graphics=off", "-accel", "tcg", "-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath)},
+			QMPPath: qmpPath, Stdout: filepath.Join(runDir, "qemu.stdout"),
+			Stderr: filepath.Join(runDir, "qemu.stderr"), QMPLogPath: filepath.Join(runDir, "qmp.jsonl"),
+			ConnectTimeout: 2 * time.Second, CommandTimeout: 500 * time.Millisecond,
+			GracefulStopTimeout: time.Second, QMPQuitTimeout: time.Second,
+			TERMTimeout: time.Second, KILLTimeout: time.Second,
+		},
+	}
+	configPath := filepath.Join(runDir, "daemon.json")
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = runDaemonWithPreflightProbes(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe)
+	if !errors.Is(err, storage.ErrComponentLimitExceeded) {
+		t.Fatalf("RunDaemon error=%v, want writable-growth limit failure", err)
+	}
+	recovered, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || recovered.State != StateFinished || recovered.Outcome != OutcomeInfrastructureError ||
+		recovered.Finalization != "complete" || recovered.Result == nil || recovered.Result.PrimaryReasonCode != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" ||
+		recovered.Result.Cleanup.StopResult == nil || !recovered.Result.Cleanup.StopResult.ProcessExited {
+		t.Fatalf("writable-growth result=%+v error=%v", recovered, err)
+	}
+	for _, name := range []string{"aux.img.trimmed", "root-overlay.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(runDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("run disk %q remains after confirmed QEMU exit: %v", name, err)
+		}
+	}
 }
 
 func availableLoopbackPort(t *testing.T) int {

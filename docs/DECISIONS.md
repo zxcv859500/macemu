@@ -844,3 +844,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§11.2–11.3, 13.2; MV-007.
 - **Verification:** see `mv007_overlapping_secret_redaction` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.md` and `.log`.
 - **Open evidence:** the regression uses synthetic values and Linux log capture. It does not establish guest behavior, Darwin runtime, macOS execution, or M4 acceptance.
+
+
+## D-085 · Enforce the per-run writable root-overlay bound
+
+- **Date:** 2026-12-12
+- **Status:** the VMapple run overlay is measured during supervision; component overrun or measurement failure stops and finalizes the run.
+- **Decision:** before QEMU starts, raise the run-writable component limit to at least the verified overlay virtual size, while retaining a larger configured allowance for QCOW2 metadata and other expected growth. Atomically initialize the measured allocated AUX copy and initial root-overlay allocation so already-staged bytes are not also reserved as future growth. During the daemon's storage-monitor tick, report the overlay's physical allocated high-water usage. Route component-limit errors through the existing bounded QEMU-stop, disk-cleanup, and durable run-finalization path, using `RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED` only for the root-overlay component; preserve typed component identity so an AUX-copy overrun is not mislabeled.
+- **Reason:** the global free-space watchdog protects the retained reserve but did not enforce the planned per-component ceiling on a running root overlay. Disk files are staged before QEMU starts, so the monitor must reconcile their consumed allocation with the remaining bound in one capacity check. Subsequent physical growth must remain covered by a component allowance and trigger cleanup when it exceeds that allowance.
+- **Affected contracts:** SPEC §§5.3, 9, 10, 14; MV-006 and MV-007.
+- **Verification:** see `mv006_run_overlay_storage_accounting` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-overlay-storage-accounting-2026-12-12-01.md` and `.log`.
+- **Open evidence:** synthetic disk/process integration does not establish macOS boot or guest workload behavior. Measurements are sampled once per supervisor storage tick, so an allocation can overshoot between checks; configure allowance for the expected QCOW2 overhead. M0/M2/M3/M4 remain open, and Cloud host identity/applicable Apple authorization remain undetermined.

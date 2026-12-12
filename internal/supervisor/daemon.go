@@ -151,6 +151,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	var process *Process
 	var overlay *qcow2overlay.Overlay
+	overlayMonitorPath := ""
 	defer func() {
 		if overlay == nil {
 			return
@@ -259,6 +260,16 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
+		if err := initializeVMappleStorageProgress(storageMonitor, overlay, storageBudget); err != nil {
+			code := storageReasonCode(err)
+			reason := fmt.Sprintf("vmapple disk storage accounting blocked startup (%s): %v", code, err)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = code
+			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because writable disk allocation could not be admitted against its storage bound.")
+			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
+		}
+		overlayMonitorPath = overlay.Path
 		qemuConfig.Args = preparedArgs
 	}
 	qemuConfig.Args = append(qemuResourceArgs(config.Resources), qemuConfig.Args...)
@@ -606,6 +617,15 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		case <-server.Done():
 			active = false
 		case <-monitorTicker.C:
+			if overlayMonitorPath != "" && !process.exited() {
+				if err := reportVMappleWritableGrowth(storageMonitor, overlayMonitorPath); err != nil {
+					if errors.Is(err, storage.ErrComponentLimitExceeded) || !process.exited() {
+						storageCapacityError = err
+						active = false
+						break
+					}
+				}
+			}
 			availableBytes, probeErr := available(config.Storage.Directory)
 			if probeErr != nil {
 				storageCapacityError = fmt.Errorf("%w: monitor filesystem at %q: %v", storage.ErrResourceEstimateRequired, config.Storage.Directory, probeErr)
@@ -648,7 +668,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	}
 	if storageCapacityError != nil {
 		outcome = OutcomeInfrastructureError
-		terminationReason = fmt.Sprintf("storage reserve monitor stopped QEMU: %v", storageCapacityError)
+		terminationReason = fmt.Sprintf("storage monitor stopped QEMU: %v", storageCapacityError)
 	}
 	if readinessErr != nil {
 		if config.ValidationReadiness != nil && readyEvidence != nil {
@@ -744,6 +764,16 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			evidence.InfrastructureError = stringPointer(errors.Join(previousInfrastructure, cleanupErr).Error())
 			reason = describeStop(reason+"; run finalization failed", result)
 		}
+		if storageCapacityError != nil {
+			outcome = OutcomeInfrastructureError
+			reasonCode = storageReasonCode(storageCapacityError)
+			reason = fmt.Sprintf("run storage monitor stopped QEMU: %v", storageCapacityError)
+			var previousInfrastructure error
+			if evidence.InfrastructureError != nil {
+				previousInfrastructure = errors.New(*evidence.InfrastructureError)
+			}
+			evidence.InfrastructureError = stringPointer(errors.Join(previousInfrastructure, storageCapacityError).Error())
+		}
 		if outcome == OutcomePassed {
 			if err := validatePassedRunEvidence(evidence); err != nil {
 				outcome = OutcomeInfrastructureError
@@ -811,7 +841,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		if storageCapacityError != nil {
 			evidence.PrimaryReasonCode = storageReasonCode(storageCapacityError)
 			evidence.InfrastructureError = stringPointer(storageCapacityError.Error())
-			evidence.Limitations = append(evidence.Limitations, "QEMU was stopped after the filesystem reserve was lost or could no longer be measured.")
+			evidence.Limitations = append(evidence.Limitations, "QEMU was stopped after a managed disk bound was exceeded, the filesystem reserve was lost, or capacity could no longer be measured.")
 		}
 		if readinessErr != nil && config.ValidationReadiness == nil && guestReadinessReasonCode(readinessErr) == "OS_READY_TIMEOUT" {
 			evidence.TimeoutPhase = stringPointer("guest_os_ready")
@@ -868,6 +898,10 @@ func startQEMUWithReadinessDeadline(
 }
 
 func storageReasonCode(err error) string {
+	var limitExceeded *storage.ComponentLimitExceededError
+	if errors.As(err, &limitExceeded) && limitExceeded.Component == storage.ComponentRunWritableGrowth {
+		return "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED"
+	}
 	if errors.Is(err, storage.ErrInsufficientSpace) {
 		return "INSUFFICIENT_SPACE"
 	}

@@ -1048,4 +1048,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-082 specifies the `gc` deletion path: dry-run is the default, and deletion requires an explicit single finalized run with no active lock or managed-config reference. Immutable image and backend stores are not GC targets.
 - **2026-12-12:** D-083 defines sanitized top-level run evidence. Resolved runtime/backend digests and values are persisted, preflight records measured resource/storage checks, and guest information is projected from the final result. Missing evidence is exported as explicitly unavailable and cannot imply acceptance.
 - **2026-12-12:** D-084 hardens persisted command-log redaction so overlapping secret values and matches split across output writes cannot expose unmatched suffix bytes. This does not change the guest target or acceptance criteria.
+- **2026-12-12:** D-085 enforces the VMapple run-root overlay's measured physical allocation against its storage component bound, stopping and finalizing QEMU on an overrun. The synthetic process test does not establish macOS guest execution or change the acceptance criteria.
 d

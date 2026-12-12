@@ -43,6 +43,45 @@ func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64) (stor
 	return result, storage.Validate(result)
 }
 
+func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs) error {
+	if monitor == nil || overlay == nil || overlay.VirtualBytes <= 0 {
+		return errors.New("supervisor storage: monitor and verified vmapple overlay are required")
+	}
+	growthLimit := budget.RunWritableGrowthBytes.Bytes
+	if virtualBytes := uint64(overlay.VirtualBytes); virtualBytes > growthLimit {
+		growthLimit = virtualBytes
+	}
+	auxAllocated, err := storage.AllocatedBytes(overlay.AuxPath)
+	if err != nil {
+		return fmt.Errorf("supervisor storage: measure writable AUX allocation: %w", err)
+	}
+	overlayAllocated, err := storage.AllocatedBytes(overlay.Path)
+	if err != nil {
+		return fmt.Errorf("supervisor storage: measure initial run-overlay allocation: %w", err)
+	}
+	if _, err := monitor.InitializeProgress(
+		storage.PhaseProgressUpdate{Component: storage.ComponentRunRootAuxCopy, AllocatedBytes: auxAllocated, Complete: true},
+		storage.PhaseProgressUpdate{Component: storage.ComponentRunWritableGrowth, Limit: &growthLimit, AllocatedBytes: overlayAllocated},
+	); err != nil {
+		return fmt.Errorf("supervisor storage: initialize staged vmapple disk accounting: %w", err)
+	}
+	return nil
+}
+
+func reportVMappleWritableGrowth(monitor *storage.Monitor, overlayPath string) error {
+	if monitor == nil || overlayPath == "" {
+		return errors.New("supervisor storage: monitor and run-overlay path are required")
+	}
+	allocated, err := storage.AllocatedBytes(overlayPath)
+	if err != nil {
+		return fmt.Errorf("supervisor storage: measure run-overlay allocation: %w", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentRunWritableGrowth, allocated); err != nil {
+		return fmt.Errorf("supervisor storage: report run-overlay allocation: %w", err)
+	}
+	return nil
+}
+
 func validateVMappleDiskArgs(args []string) error {
 	machine := ""
 	machineCount := 0
