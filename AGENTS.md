@@ -74,8 +74,6 @@ Record failures and partial progress. A gate is accepted only when its required 
 | M5 | Qualify GUI capabilities | Actual CPU-only guest desktop, frames, input, and scenario-specific API evidence |
 
 - Follow the detailed dependency graph in specification section 19. Independent work may proceed when its own prerequisites are satisfied.
-- Before M2, prioritize a narrow, reproducible boot experiment over a large product scaffold. Build only the host checks, image handling, and process controls needed to conduct that experiment safely and diagnose it.
-- Do not spend the entire effort implementing interfaces around an untested backend while calling boot feasibility complete.
 - Qualification mode may run an unqualified candidate to collect evidence. Ordinary V1 jobs require a qualified combination. Avoid a circular rule that demands a qualified image before its first qualification boot.
 - Keep GUI work separate from V1 acceptance. Do not quietly weaken the no-GPU condition or move execution to another host.
 
