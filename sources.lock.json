@@ -7807,5 +7807,50 @@
       "internal/supervisor/daemon_job_test.go": "547f1b25a19cc4fb94b4103f80e78b3c03a090eb37ea78fd3ebc9c67f0347c7c",
       "macos-cloud-emulator-spec.en.md": "63922e1fc440f0751f7ef04eac9aceda865b1c18bf5f7e3569b63e6341069c98"
     }
+  },
+  "mv006_cleanup_failure_handoff_d111": {
+    "run_id": "mv006-cleanup-failure-handoff-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-111",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Verify that guest job cleanup failure is passed to run finalization with the durable job result and preserved guest exit evidence.",
+    "implementation": {
+      "job_result": "Guest-tree cleanup failure persists as INFRASTRUCTURE_ERROR with GUEST_JOB_TREE_CLEANUP_FAILED while retaining guest outcome passed and exit code 0.",
+      "run_finalizer_handoff": "The service passes both the durable result and cleanup error to its finalizer callback."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused_repeat": "go test -race ./internal/supervisor -run '^TestDaemonGuestJobServicePersistsGuestTreeCleanupFailure$' -count=5",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin-arm64.test ./internal/supervisor"
+    },
+    "result": {
+      "focused_repeat": "passed five consecutive runs",
+      "full_race_suite": "passed all packages; internal/supervisor 65.028s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-cleanup-failure-handoff-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-cleanup-failure-handoff-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic supervisor service callback only. No complete RunDaemon job journal, guest SSH, macOS execution, or actual artifact transfer was exercised.",
+    "source_sha256": {
+      "TODO.md": "6bb2a6243e43a00985c5d7e8b35dd76322dd1ae877a112105bdd3e30584645d1",
+      "docs/DECISIONS.md": "20bdb695b430174734e4c54dd8338f98010adb892b33b91590fdea256a947c43",
+      "docs/PROGRESS.md": "1dc381015db33d842d637916a1a9a6cc4cfba374d26be21bf3f81811bfd4caf8",
+      "internal/supervisor/daemon_job_test.go": "efcd7f6904b18fc832caf3b380938eadfa131bb29695068b642bce68b86d3d3e",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

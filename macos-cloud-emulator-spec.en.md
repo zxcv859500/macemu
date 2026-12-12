@@ -1075,3 +1075,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-108 records configured OS readiness and global job deadlines alongside their host-monotonic execution contexts.
 - **2026-12-12:** D-109 makes `job cancel` wait for terminal job evidence and run finalization within the bounded shutdown wait.
 - **2026-12-12:** D-110 lets bounded artifact collection continue after user job cancellation while preserving the global job deadline and supervisor shutdown cancellation.
+- **2026-12-12:** D-111 records regression coverage that passes job cleanup failure to run finalization while retaining the observed guest outcome; full run-journal integration remains unqualified.

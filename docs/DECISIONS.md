@@ -1113,3 +1113,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§11.1, 13.1, 14.1; MV-006/MV-007.
 - **Verification:** a race-instrumented service regression cancels a dispatched command, confirms the collector receives a live context, persists a completed collection, and retains `CANCELLED` as the job outcome. The regression passed five consecutive runs. Full Linux race tests, `go vet ./...`, Linux builds, Darwin/arm64 cross-builds, and Darwin supervisor test compilation pass.
 - **Open evidence:** collection uses a synthetic service operation; no guest SSH, actual macOS artifact transfer, Darwin runtime, or Cloud executor lifetime was exercised.
+
+## D-111 · Preserve guest execution evidence through cleanup failure handoff
+
+- **Date:** 2026-12-12
+- **Status:** service-to-run-finalizer handoff is covered by a repeated race regression; full run-journal integration remains open.
+- **Decision:** assert that a guest job cleanup error reaches the run finalizer together with the durable job result, while the job and run outcomes become infrastructure errors and the successful guest exit evidence remains present.
+- **Reason:** an infrastructure failure after command completion must not erase the observed guest outcome; the SPEC requires both a failed overall result and preserved command evidence.
+- **Affected contracts:** SPEC §§13.1, 13.2, 14.1; MV-006/MV-007.
+- **Verification:** the cleanup-failure regression passed five race-instrumented runs and confirms the durable job result and finalizer callback both retain guest outcome `passed`, exit code 0, `GUEST_JOB_TREE_CLEANUP_FAILED`, and the cleanup error. The full host-side race suite, vet, Linux/Darwin builds, and Darwin supervisor test compilation pass.
+- **Open evidence:** this test exercises the supervisor job-service callback boundary, not a complete `RunDaemon` run journal with a failing live guest cleanup. No macOS guest or actual artifact transfer was exercised.

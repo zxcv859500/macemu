@@ -266,6 +266,26 @@ func TestDaemonGuestJobServicePersistsGuestTreeCleanupFailure(t *testing.T) {
 		!containsDaemonJobString(result.CleanupReasonCodes, "GUEST_JOB_TREE_CLEANUP_FAILED") {
 		t.Fatalf("cleanup failure was not retained in the durable outcome: cleanupCalled=%v result=%+v", cleanupCalled, result)
 	}
+	if result.GuestJobOutcome != job.GuestJobPassed || result.GuestExitCode == nil || *result.GuestExitCode != 0 {
+		t.Fatalf("cleanup failure obscured the successful guest execution: %+v", result)
+	}
+	select {
+	case finalized := <-fixture.finished:
+		if finalized == nil || finalized.Outcome != job.OutcomeInfrastructureError ||
+			finalized.GuestJobOutcome != job.GuestJobPassed || finalized.GuestExitCode == nil || *finalized.GuestExitCode != 0 {
+			t.Fatalf("run finalizer did not receive infrastructure failure and preserved guest result: %+v", finalized)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run finalizer did not receive the guest cleanup failure result")
+	}
+	select {
+	case finishErr := <-fixture.finishErrors:
+		if finishErr == nil || !strings.Contains(finishErr.Error(), "remote job tree could not be removed") {
+			t.Fatalf("run finalizer error=%v, want the guest cleanup failure", finishErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run finalizer cleanup error was not reported")
+	}
 }
 
 func TestDaemonGuestJobServiceCleansDeployedRunnerAfterSourceTransferFailure(t *testing.T) {
