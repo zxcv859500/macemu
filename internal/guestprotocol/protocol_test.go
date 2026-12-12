@@ -163,6 +163,38 @@ func TestHandshakeEchoesProtocolAndNonce(t *testing.T) {
 	}
 }
 
+func TestStrictFrameJSONDecodersRejectDuplicateAndUnknownFields(t *testing.T) {
+	validAck, err := json.Marshal(validRequest().Ack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeAck(validAck); err != nil {
+		t.Fatalf("DecodeAck valid payload: %v", err)
+	}
+	if _, err := DecodeAck(bytes.Replace(validAck, []byte(`"run_id"`), []byte(`"run_id":"forged","run_id"`), 1)); err == nil {
+		t.Fatal("DecodeAck accepted duplicate identity fields")
+	}
+	if _, err := DecodeAck(append(validAck[:len(validAck)-1], []byte(`,"extra":true}`)...)); err == nil {
+		t.Fatal("DecodeAck accepted an unknown field")
+	}
+	validResult := validRequest().Result("exited")
+	zero := 0
+	validResult.ExitCode = &zero
+	resultBytes, err := json.Marshal(validResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeResult(resultBytes); err != nil {
+		t.Fatalf("DecodeResult valid payload: %v", err)
+	}
+	if _, err := DecodeResult(bytes.Replace(resultBytes, []byte(`"status"`), []byte(`"status":"aborted","status"`), 1)); err == nil {
+		t.Fatal("DecodeResult accepted duplicate status fields")
+	}
+	if _, err := DecodeErrorFrame([]byte(`{"reason_code":"GUEST_RUNNER_PATH_INVALID","extra":1}`)); err == nil {
+		t.Fatal("DecodeErrorFrame accepted an unknown field")
+	}
+}
+
 type collectedFrames struct {
 	ack, result    []byte
 	stdout, stderr string

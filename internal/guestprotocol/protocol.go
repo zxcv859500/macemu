@@ -70,6 +70,11 @@ type Result struct {
 	ReasonCode     string `json:"reason_code,omitempty"`
 }
 
+// ErrorFrame is the bounded machine-readable failure emitted by the runner.
+type ErrorFrame struct {
+	ReasonCode string `json:"reason_code"`
+}
+
 // ReadFrame reads one length-bounded protocol frame. It rejects unknown frame
 // types and oversized lengths before allocating the payload.
 func ReadFrame(r io.Reader) (byte, []byte, error) {
@@ -104,6 +109,78 @@ func WriteFrame(w io.Writer, typ byte, payload []byte) error {
 		return err
 	}
 	return writeAll(w, payload)
+}
+
+// DecodeAck parses a bounded, strict acknowledgment frame. Duplicate and
+// unknown fields are rejected so a peer cannot provide ambiguous identity.
+func DecodeAck(data []byte) (Ack, error) {
+	var ack Ack
+	if err := decodeStrictFrameJSON(data, &ack); err != nil {
+		return Ack{}, err
+	}
+	if ack.Version != Version || !safeIdentifier(ack.RunID, 128) || !strings.HasPrefix(ack.JobID, "job-") ||
+		!safeIdentifier(ack.JobID, 128) || !safeIdentifier(ack.RequestID, 128) || !hexValue(ack.Nonce, 64) ||
+		!strings.HasPrefix(ack.SpecDigest, "sha256:") || !hexValue(strings.TrimPrefix(ack.SpecDigest, "sha256:"), 64) ||
+		ack.Index < 0 || ack.Index >= 64 {
+		return Ack{}, errors.New("guest protocol: invalid acknowledgment identity")
+	}
+	return ack, nil
+}
+
+// DecodeResult parses a bounded, strict command-result frame.
+func DecodeResult(data []byte) (Result, error) {
+	var result Result
+	if err := decodeStrictFrameJSON(data, &result); err != nil {
+		return Result{}, err
+	}
+	if result.Version != Version || !safeIdentifier(result.RunID, 128) || !strings.HasPrefix(result.JobID, "job-") ||
+		!safeIdentifier(result.JobID, 128) || !safeIdentifier(result.RequestID, 128) || !hexValue(result.Nonce, 64) ||
+		!strings.HasPrefix(result.SpecDigest, "sha256:") || !hexValue(strings.TrimPrefix(result.SpecDigest, "sha256:"), 64) ||
+		result.Index < 0 || result.Index >= 64 || result.CapturedBytes < 0 || result.CapturedBytes > MaxOutputBytes ||
+		result.DiscardedBytes < 0 || result.DiscardedBytes > int64(^uint64(0)>>1)-result.CapturedBytes ||
+		result.ReasonCode != "" && !safeIdentifier(result.ReasonCode, 128) {
+		return Result{}, errors.New("guest protocol: invalid command result")
+	}
+	switch result.Status {
+	case "exited", "signaled", "timed_out", "cancelled", "start_failed", "result_unknown", "aborted":
+	default:
+		return Result{}, errors.New("guest protocol: invalid command status")
+	}
+	if result.ExitCode != nil && (*result.ExitCode < 0 || *result.ExitCode > 255) {
+		return Result{}, errors.New("guest protocol: exit code is out of range")
+	}
+	return result, nil
+}
+
+// DecodeErrorFrame parses a strict runner error frame.
+func DecodeErrorFrame(data []byte) (ErrorFrame, error) {
+	var response ErrorFrame
+	if err := decodeStrictFrameJSON(data, &response); err != nil {
+		return ErrorFrame{}, err
+	}
+	if !safeIdentifier(response.ReasonCode, 128) {
+		return ErrorFrame{}, errors.New("guest protocol: invalid error reason code")
+	}
+	return response, nil
+}
+
+func decodeStrictFrameJSON(data []byte, target any) error {
+	if len(data) == 0 || len(data) > MaxFrameBytes {
+		return errors.New("guest protocol: JSON frame is empty or oversized")
+	}
+	if err := rejectDuplicateKeys(data); err != nil {
+		return fmt.Errorf("guest protocol: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("guest protocol: JSON frame has trailing data")
+	}
+	return nil
 }
 
 func ReadRequest(reader *bufio.Reader) (Request, error) {

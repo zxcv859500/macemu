@@ -5409,5 +5409,54 @@
     "private_logs": [
       "../macemu-private/evidence/mv007-guest-runner-deployment-2026-12-12-01.log"
     ]
+  },
+  "mv007_guest_command_transport": {
+    "run_id": "mv-007-guest-command-transport-2026-12-12-01",
+    "work_item": "D-068",
+    "decision": "D-068",
+    "evidence": "reproduced",
+    "scope": "Add strict pinned-SSH guest command streaming with ticket-bound ACK persistence before COMMIT, independent output frames, validated guest termination, cancellation, and a durable job-store acknowledgment adapter.",
+    "source_sha256": {
+      "internal/guestprobe/guest_command.go": "e387f7864a00a8acb2da80b9d1fe9277703641fd9e7ef169a7cd3a222998d199",
+      "internal/guestprobe/guest_command_test.go": "c84fb3e4c54a1a5a3bc6a11857e389c4e08039713edc4bb80ad30dbba3cf234f",
+      "internal/guestprotocol/protocol.go": "a4ffa5a9118187d93d545776c67ef367d4ed8476f30cd06e27b5ef9ee24ea096",
+      "internal/guestprotocol/protocol_test.go": "5b787b4a455a89412d372b94fdfc6481b8a0605b9b747575cf25a7347e3ba698",
+      "docs/guest-runner-protocol.md": "8a51eb918c56ea93da01e2f0e66095e18874a76f2eca738048f09bb4c68cebd9",
+      "docs/PROGRESS.md": "5ae1950eb1d61bb7ee5c99913810ce80870f185aa2ddfa8b1a522ca46407ca53",
+      "docs/DECISIONS.md": "895a98db71a44940cd00f8fa56da132471de297e75413f284786858213b9e362"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe",
+      "darwin_arm64_guestprotocol_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol",
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages; supervisor 53.438s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_guestprobe_test_compile": "passed; compile-only",
+      "darwin_arm64_guestprotocol_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Linux subprocess shims cover strict SSH flags, bounded strict request framing, full ACK ticket comparison, DurableJobAcknowledger store transition, ACK-before-COMMIT, ABORT on invalid ACK or persistence failure, separated stdout/stderr frames, exit-code and captured-byte validation, context cancellation and CANCEL delivery. Secret references are rejected before opening SSH.",
+    "qualification_boundary": "SSH subprocess shims verify host control flow only. No real SSH/SFTP guest session, guest command, macOS process behavior, or Apple Silicon runtime occurred. RunDaemon/CLI job wiring, source transfer/extraction, secret-value delivery, assertion execution, artifact inspection/collection, remote cleanup, and a qualified macOS tuple remain open. This is not M4 evidence; host identity and Apple authorization remain undetermined.",
+    "evidence_note": "../macemu-private/evidence/mv007-guest-command-transport-2026-12-12-01.md",
+    "evidence_note_sha256": "1f4cc8ef2c43412f99adce3d372dff2e2ff5f2b55b51c9fcdfd8ab16ef797164",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-guest-command-transport-2026-12-12-01.log"
+    ]
   }
 }

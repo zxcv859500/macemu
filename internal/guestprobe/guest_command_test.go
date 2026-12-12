@@ -1,0 +1,342 @@
+package guestprobe
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/guestprotocol"
+	"github.com/zxcv859500/macemu/internal/job"
+)
+
+func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
+	fixture := guestCommandFixture(t, "valid")
+	var stdout, stderr strings.Builder
+	var acknowledged guestprotocol.Ack
+	termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, &stdout, &stderr, func(_ context.Context, ack guestprotocol.Ack) error {
+		acknowledged = ack
+		return os.WriteFile(filepath.Join(fixture.session.RunDir, "ack-marker"), []byte("durable"), 0o600)
+	})
+	if err != nil {
+		t.Fatalf("RunGuestCommand: %v", err)
+	}
+	if termination.Kind != job.TerminationExited || termination.ExitCode == nil || *termination.ExitCode != 17 {
+		t.Fatalf("termination=%+v", termination)
+	}
+	if stdout.String() != "compiled output\n" || stderr.String() != "guest warning\n" {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if acknowledged != fixture.requestProtocol().Ack() {
+		t.Fatalf("durable ACK=%+v", acknowledged)
+	}
+	args := readJSONArgs(t, filepath.Join(fixture.session.RunDir, "guest-command-ssh-args.json"))
+	for _, required := range []string{"/dev/null", "StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "IdentityFile=none", "HostKeyAlias=" + fixture.session.Credentials.HostKeyAlias, fixture.session.Credentials.IdentityFile, "macemu@127.0.0.1"} {
+		if !containsString(args, required) {
+			t.Errorf("SSH arguments omit %q: %q", required, args)
+		}
+	}
+	remote := args[len(args)-1]
+	if remote != "exec "+fixture.session.Deployment.RemoteRunnerPath+" --run "+fixture.session.Deployment.RemoteDirectory || strings.Contains(remote, "argument with spaces") || strings.Contains(remote, ";") {
+		t.Fatalf("SSH remote command includes job values: %q", remote)
+	}
+}
+
+func TestRunGuestCommandAbortsMismatchedAndUnpersistedAcknowledgments(t *testing.T) {
+	for _, mode := range []string{"ack-mismatch", "ack-store-failure"} {
+		t.Run(mode, func(t *testing.T) {
+			fixture := guestCommandFixture(t, mode)
+			callbackCalled := false
+			termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error {
+				callbackCalled = true
+				if mode == "ack-store-failure" {
+					return errors.New("private store write failed")
+				}
+				return nil
+			})
+			if err == nil || termination.Kind != job.TerminationUnknown {
+				t.Fatalf("termination=%+v err=%v; want aborted unknown result", termination, err)
+			}
+			if callbackCalled != (mode == "ack-store-failure") {
+				t.Fatalf("ack callback called=%v", callbackCalled)
+			}
+		})
+	}
+}
+
+func TestRunGuestCommandSendsCancellationAfterCommit(t *testing.T) {
+	fixture := guestCommandFixture(t, "cancel")
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	termination, err := RunGuestCommand(ctx, fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error { return nil })
+	if err != nil {
+		t.Fatalf("RunGuestCommand after cancellation result: %v", err)
+	}
+	if termination.Kind != job.TerminationSignaled || termination.Signal != "SIGTERM" {
+		t.Fatalf("cancellation termination=%+v", termination)
+	}
+}
+
+func TestRunGuestCommandRejectsSecretRefsWithoutOpeningSSH(t *testing.T) {
+	fixture := guestCommandFixture(t, "valid")
+	fixture.request.SecretRefs = []string{"vault://team/token"}
+	termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error { return nil })
+	var probeErr *ProbeError
+	if termination.Kind != job.TerminationUnknown || !errors.As(err, &probeErr) || probeErr.Code != "GUEST_SECRET_DELIVERY_UNAVAILABLE" {
+		t.Fatalf("termination=%+v err=%v", termination, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(fixture.session.RunDir, "guest-command-ssh-args.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("secret rejection opened SSH: %v", statErr)
+	}
+}
+
+func TestDurableJobAcknowledgerPersistsOnlyMatchingTicket(t *testing.T) {
+	fixture := guestCommandFixture(t, "valid")
+	store, err := job.OpenStore(fixture.session.RunDir, fixture.request.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	spec := job.Spec{
+		SchemaVersion: job.SchemaVersion, RequestID: fixture.request.RequestID,
+		Profile:          job.Profile{Name: "native-cli", Version: 1},
+		Source:           job.Source{Archive: "source.tar", SHA256: strings.Repeat("a", 64)},
+		WorkingDirectory: fixture.request.WorkingDirectory,
+		Commands:         []job.Command{{Argv: append([]string(nil), fixture.request.Argv...), TimeoutSeconds: fixture.request.TimeoutSeconds}},
+		Environment:      fixture.request.Environment, SecretRefs: []string{}, Artifacts: []job.Artifact{},
+		ArtifactLimitMiB: 1, TimeoutSeconds: fixture.request.TimeoutSeconds,
+	}
+	submission, err := store.Accept(spec, job.DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := store.BeginDispatch(submission.Record.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.RunID = ticket.RunID
+	fixture.request.JobID = ticket.JobID
+	fixture.request.RequestID = ticket.RequestID
+	fixture.request.Nonce = ticket.Nonce
+	fixture.request.SpecDigest = ticket.SpecDigest
+	acknowledge := DurableJobAcknowledger(store, ticket)
+	wrong := fixture.requestProtocol().Ack()
+	wrong.Nonce = strings.Repeat("e", 64)
+	if err := acknowledge(context.Background(), wrong); err == nil {
+		t.Fatal("acknowledger accepted a mismatched command ticket")
+	}
+	record, _, err := store.Get()
+	if err != nil || record.State != job.StateDispatching {
+		t.Fatalf("store changed after invalid ACK: record=%+v err=%v", record, err)
+	}
+	if err := acknowledge(context.Background(), fixture.requestProtocol().Ack()); err != nil {
+		t.Fatalf("persist matching ACK: %v", err)
+	}
+	record, _, err = store.Get()
+	if err != nil || record.State != job.StateRunning || record.AcknowledgedAt == "" {
+		t.Fatalf("matching ACK was not durable: record=%+v err=%v", record, err)
+	}
+}
+
+func TestGuestCommandSSHShimProcess(t *testing.T) {
+	mode := os.Getenv("MACEMU_GUEST_COMMAND_SHIM")
+	if mode == "" {
+		return
+	}
+	if err := serveGuestCommandSSHShim(mode); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(17)
+	}
+	os.Exit(0)
+}
+
+type guestCommandTestFixture struct {
+	session GuestCommandSession
+	request job.CommandRequest
+}
+
+func (fixture guestCommandTestFixture) requestProtocol() guestprotocol.Request {
+	request := fixture.request
+	return guestprotocol.Request{
+		Version: guestprotocol.Version, RunID: request.RunID, JobID: request.JobID,
+		RequestID: request.RequestID, Nonce: request.Nonce, SpecDigest: request.SpecDigest,
+		Index: request.Index, Argv: request.Argv, WorkingDirectory: request.WorkingDirectory,
+		Environment: request.Environment, SecretRefs: request.SecretRefs, TimeoutSeconds: request.TimeoutSeconds,
+	}
+}
+
+func guestCommandFixture(t *testing.T, mode string) guestCommandTestFixture {
+	t.Helper()
+	probe := newProbeFixture(t, "exit 1")
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := "#!/bin/sh\nMACEMU_GUEST_COMMAND_SHIM=" + mode + " exec " + shellSingleQuote(testBinary) + " -test.run='^TestGuestCommandSSHShimProcess$' -- \"$@\"\n"
+	if err := os.WriteFile(probe.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identitySHA, err := secureFileSHA256(probe.Credentials.IdentityFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knownHostsSHA, err := secureFileSHA256(probe.Credentials.KnownHostsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployNonce := strings.Repeat("b", 64)
+	directory := guestRunnerRemotePrefix + deployNonce
+	return guestCommandTestFixture{
+		session: GuestCommandSession{
+			SSHProgram: probe.SSHProgram, Port: probe.Port, Credentials: probe.Credentials,
+			RunDir: probe.RunDir, Timeout: 60 * time.Second,
+			Deployment: RunnerDeployment{
+				ProtocolVersion: guestprotocol.Version, Nonce: deployNonce,
+				RemoteDirectory: directory, RemoteRunnerPath: directory + "/macemu-guest-runner",
+				RunnerSHA256: strings.Repeat("a", 64), IdentityFileSHA256: identitySHA, KnownHostsSHA256: knownHostsSHA,
+			},
+		},
+		request: job.CommandRequest{
+			RunID: "run-d068", JobID: "job-0123456789abcdef0123456789abcdef", RequestID: "request-d068",
+			Nonce: strings.Repeat("c", 64), SpecDigest: "sha256:" + strings.Repeat("d", 64),
+			Index: 0, Argv: []string{"./tool", "argument with spaces; should remain argv"},
+			WorkingDirectory: "project", Environment: map[string]string{"BUILD_MODE": "debug"}, TimeoutSeconds: 30,
+		},
+	}
+}
+
+func serveGuestCommandSSHShim(mode string) error {
+	args := argsAfterDoubleDash(os.Args)
+	if len(args) == 0 {
+		return errors.New("SSH shim got no command arguments")
+	}
+	if err := jsonWrite(filepath.Join(mustGetwd(), "guest-command-ssh-args.json"), args); err != nil {
+		return err
+	}
+	if !strings.Contains(args[len(args)-1], " --run ") {
+		return fmt.Errorf("unexpected remote command %q", args[len(args)-1])
+	}
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := io.WriteString(os.Stdout, guestprotocol.Preamble); err != nil {
+		return err
+	}
+	request, err := guestprotocol.ReadRequest(reader)
+	if err != nil {
+		return err
+	}
+	ack := request.Ack()
+	if mode == "ack-mismatch" {
+		ack.Nonce = strings.Repeat("e", 64)
+	}
+	ackBytes, err := json.Marshal(ack)
+	if err != nil {
+		return err
+	}
+	if err := guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameAck, ackBytes); err != nil {
+		return err
+	}
+	control, err := reader.ReadByte()
+	if err != nil {
+		return err
+	}
+	if mode == "ack-mismatch" || mode == "ack-store-failure" {
+		if control != guestprotocol.ControlAbort {
+			return fmt.Errorf("unverified ACK received control %d", control)
+		}
+		resultBytes, _ := json.Marshal(request.Result("aborted"))
+		return guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameResult, resultBytes)
+	}
+	if control != guestprotocol.ControlCommit {
+		return fmt.Errorf("guest command received control %d; want commit", control)
+	}
+	if mode == "valid" {
+		if _, err := os.Stat(filepath.Join(mustGetwd(), "ack-marker")); err != nil {
+			return errors.New("command was committed before durable ACK callback")
+		}
+	} else if mode == "cancel" {
+		control, err = reader.ReadByte()
+		if err != nil {
+			return err
+		}
+		if control != guestprotocol.ControlCancel {
+			return fmt.Errorf("guest command received control %d; want cancel", control)
+		}
+		result := request.Result("cancelled")
+		result.Signal = "SIGTERM"
+		resultBytes, _ := json.Marshal(result)
+		return guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameResult, resultBytes)
+	}
+	stdoutPayload := []byte("compiled output\n")
+	stderrPayload := []byte("guest warning\n")
+	if err := guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameStdout, stdoutPayload); err != nil {
+		return err
+	}
+	if err := guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameStderr, stderrPayload); err != nil {
+		return err
+	}
+	code := 17
+	result := request.Result("exited")
+	result.ExitCode = &code
+	result.CapturedBytes = int64(len(stdoutPayload) + len(stderrPayload))
+	result.DiscardedBytes = 3
+	resultBytes, _ := json.Marshal(result)
+	return guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameResult, resultBytes)
+}
+
+func argsAfterDoubleDash(args []string) []string {
+	for index, arg := range args {
+		if arg == "--" {
+			return args[index+1:]
+		}
+	}
+	return nil
+}
+
+func jsonWrite(path string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+func mustGetwd() string {
+	path, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return path
+}
+
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func readJSONArgs(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args []string
+	if err := json.Unmarshal(data, &args); err != nil {
+		t.Fatal(err)
+	}
+	return args
+}

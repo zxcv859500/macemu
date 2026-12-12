@@ -1,10 +1,12 @@
 # Guest command runner protocol
 
 `cmd/macemu-guest-runner` is the pinned ARM64/macOS helper intended for private
-deployment into one run's job directory. The host can now copy and handshake
-with it over strict SFTP/SSH. The command-streaming adapter and supervisor
-integration remain follow-up work; this document describes the runner's
-current protocol contract.
+deployment into one run's job directory. The host can copy and handshake with
+it over strict SFTP/SSH. `guestprobe.RunGuestCommand` now streams commands over
+the same pinned SSH policy, validates ACK/result frames, and sends COMMIT only
+after `DurableJobAcknowledger` records the matching job identity. `RunDaemon`,
+CLI job execution, source transfer, artifact collection, and remote cleanup
+remain follow-up work; this document describes the current protocol contract.
 
 ## Handshake
 
@@ -43,14 +45,31 @@ supervisor signal interrupts the child. The child runs as an argv vector in a
 new process group; timeout and cancellation signal the group, then force-kill
 it after a bounded grace period.
 
+## Host command adapter
+
+The host invokes only the nonce-derived fixed runner and job-root paths in the
+SSH remote command. The bounded command JSON travels on SSH stdin. The adapter
+requires the exact preamble and a strict identity-matching ACK, then calls the
+durable acknowledgment callback before writing `COMMIT`. Invalid ACKs and
+storage failures send `ABORT`. After commit, stdout/stderr frames stream to
+separate host writers; the adapter checks the final ticket and captured-byte
+count before returning the guest exit code or signal. Context cancellation
+sends `CANCEL` and allows bounded guest shutdown before killing the local SSH
+client if the channel does not close.
+
 ## Validation and limits
 
 The runner rejects duplicate/unknown JSON fields, invalid ticket values,
 traversal paths, symlink-resolved working directories or relative executables
 outside the private job root, reserved environment keys, and unresolved secret
 references. It does not invoke a shell. Secret-value delivery, source archive
-transfer/extraction in the guest, host-side command-frame decoding, supervisor
-wiring, and actual macOS execution are not implemented by this protocol slice.
+transfer/extraction in the guest, supervisor wiring, and actual macOS execution
+are not implemented by this protocol slice.
 
-Linux shim tests exercise control flow and command-result framing. Darwin/arm64
-checks are compile-only and do not qualify the runner on a macOS guest.
+Linux subprocess shims exercise strict host SSH flags, structured request
+framing, durable ACK-before-COMMIT ordering, ABORT on mismatch or storage
+failure, output streaming, result validation, and cancellation delivery. They
+do not establish that an actual SSH connection or guest command succeeds.
+Darwin/arm64 checks are compile-only and do not qualify the runner on a macOS
+guest. Supervisor/CLI wiring, source and artifact transfer, remote cleanup,
+secret-value delivery, and actual macOS execution remain unimplemented.
