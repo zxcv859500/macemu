@@ -23,6 +23,7 @@ import (
 
 const (
 	qcow2ProbeQEMUHash     = "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+	qemuFlushPatchHash     = "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8"
 	qcow2ProbeQEMUImgHash  = "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80"
 	qcow2ProbeQEMUIOHash   = "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
 	qcow2ProbeFirmwareHash = "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef"
@@ -48,9 +49,12 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 			t.Fatalf("integration path must be absolute: %s", path)
 		}
 	}
+	if got := fileSHA256(t, qemu); got != qcow2ProbeQEMUHash && got != qemuFlushPatchHash {
+		t.Fatalf("QEMU SHA-256=%s, want stock %s or clean-shutdown-flush patch %s", got, qcow2ProbeQEMUHash, qemuFlushPatchHash)
+	}
 	for _, item := range []struct{ path, want string }{
-		{qemu, qcow2ProbeQEMUHash}, {qemuImg, qcow2ProbeQEMUImgHash},
-		{qemuIO, qcow2ProbeQEMUIOHash}, {firmware, qcow2ProbeFirmwareHash},
+		{qemuImg, qcow2ProbeQEMUImgHash}, {qemuIO, qcow2ProbeQEMUIOHash},
+		{firmware, qcow2ProbeFirmwareHash},
 	} {
 		if got := fileSHA256(t, item.path); got != item.want {
 			t.Fatalf("SHA-256(%s)=%s, want %s", item.path, got, item.want)

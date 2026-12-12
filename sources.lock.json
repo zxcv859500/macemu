@@ -149,7 +149,13 @@
           "commit_available": true
         }
       ],
-      "local_patches": [],
+      "local_patches": [
+        {
+          "path": "patches/qemu-clean-shutdown-flush-status.patch",
+          "sha256": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
+          "purpose": "Propagate vm_shutdown drain/flush failures to the default QEMU process exit status"
+        }
+      ],
       "build_configuration": {
         "target_list": [
           "aarch64-softmmu"
@@ -8501,6 +8507,74 @@
       "docs/PROGRESS.md": "589b4ba5f8cad06d9c9bbc3f827fce602cb4dd703a22fa3defd30ebb67035f5b",
       "internal/supervisor/daemon_t27_test.go": "b74a1d7bf97dcb74d912440765a03f19f507ad63e092b858264147e5fc683cb6",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
+  },
+  "mv006_qemu_clean_shutdown_flush_d123": {
+    "run_id": "mv-006-qemu-clean-shutdown-flush-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-123",
+    "related_spec_test": "T24",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "e539816",
+    "scope": "Patch the pinned QEMU cleanup path to return a failure when vm_shutdown reports a drain/flush error, then verify the status against a blkdebug-injected EIO and recheck the synthetic vmapple prelaunch path.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "qemu_builder_image": "python:3.12-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+      "python": "3.12.16",
+      "ninja": "1.11.1",
+      "go": "go1.26.5"
+    },
+    "source": {
+      "repository": "https://github.com/steelbrain/qemu-reims-vgpu",
+      "commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "archive_sha256": "336fe6c4c1146574be87f7291be00d20ee7b6527fe13fb6fcd0184caff432b06",
+      "patch": "patches/qemu-clean-shutdown-flush-status.patch",
+      "patch_sha256": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e"
+    },
+    "artifacts": {
+      "qemu_version": "11.1.50",
+      "qemu_stock_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_patched_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "qemu_patched_bytes": 123122584,
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267a5a7a44223d80",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "flush_probe_script_sha256": "8fe54d68fdc6ed3284056f709d74ffc09c46b6cfd549218403466a62b504d336",
+      "vmapple_test_binary_sha256": "02e1b9053a27a23b48193b58254b9b40fcf4f215395b67e42d0f002d289c62dd"
+    },
+    "commands": {
+      "patch_check": "Extract system/main.c and system/runstate.c from the exact pinned QEMU archive; patch --dry-run --verbose -p1 -i patches/qemu-clean-shutdown-flush-status.patch",
+      "qemu_build": "docker exec macemu-m1-qemu-build-20261210 ninja -C /private/build/qemu qemu-system-aarch64",
+      "flush_probe": "env TMPDIR=/dev/shm python3 scripts/probe-qemu-clean-shutdown-flush.py /private/build/qemu/qemu-system-aarch64",
+      "stock_control": "Run the same flush probe with the unmodified pinned QEMU binary; expect the script to reject injected flush failure because the process exits 0 without a diagnostic.",
+      "vmapple_prelaunch": "go test -c -o /dev/shm/macemu-vmapple-probe.test ./internal/vmapple; execute TestQCOW2OverlayVMapplePrelaunch with the patched QEMU and pinned firmware/tools in the builder container",
+      "cloud_validation_suite": "env PATH=/dev/shm/macemu-go-root/usr/local/go/bin:$PATH GOROOT=/dev/shm/macemu-go-root/usr/local/go GOTOOLCHAIN=local bash scripts/run-full-suite-cloud.sh"
+    },
+    "result": {
+      "patch_application": "passed on clean files extracted from the exact pinned archive; all five hunks applied at exact locations without fuzz",
+      "qemu_build": "passed; six incremental Ninja actions, no compiler warnings; version 11.1.50",
+      "flush_probe_patched": "normal flush exited 0; injected flush_to_disk EIO logged VM shutdown failure and exited 1; completed 512-byte test pattern was verified",
+      "flush_probe_stock_control": "normal flush exited 0; injected flush_to_disk EIO exited 0 with empty stderr; probe rejected this result as expected",
+      "vmapple_prelaunch": "passed with patched QEMU SHA-256; synthetic QCOW2/AUX graph reached QMP prelaunch with -S; no guest instructions ran",
+      "cloud_validation_suite": "passed; race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile; unchanged packages used valid Go cache entries",
+      "private_evidence_sha256": "e99e72b476d8d6a6d8b78e5d5ba3f72ecc4d09571760df883f25c37f3419af53",
+      "private_log_sha256": "15d06928d48eb4121f164faef510d56de9032db1ea6e72924b005f2aff74ea33"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-clean-shutdown-flush-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-clean-shutdown-flush-2026-12-12-01.log",
+    "qualification_boundary": "The flush test uses -machine none, synthetic storage, blkdebug, and host-issued QMP quit. The vmapple regression stays paused at prelaunch with synthetic disks. These tests verify backend process-status propagation and source/build compatibility only; they do not prove guest-initiated clean shutdown, actual macOS execution, baseline promotion, T24 acceptance, M2, or M4.",
+    "source_sha256": {
+      "AGENTS.md": "af0f962997cc336da40ba9d9d8c8d590df23718855a7229c54dc3a9e9fc274ed",
+      "TODO.md": "cc797bf44fdbb5c5c1027f8d02c3ba56f59d542123ffc7e38c87a44833ba30c0",
+      "docs/DECISIONS.md": "18e36ceb6992424602ad16cd3db68a3de2fb2b04c33d973729dccf68957d9efc",
+      "docs/PROGRESS.md": "72deb2a11d0ab9694839148e84c63987d94e2bb6d1a6006c0522c4bd09e444a7",
+      "internal/vmapple/qcow2_overlay_integration_test.go": "e98128beb3db0ec6cd13f5b71f8babbba38bf6a05493bbfd527e108433f9527f",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
+      "patches/qemu-clean-shutdown-flush-status.patch": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
+      "scripts/probe-qemu-clean-shutdown-flush.py": "8fe54d68fdc6ed3284056f709d74ffc09c46b6cfd549218403466a62b504d336"
     }
   }
 }

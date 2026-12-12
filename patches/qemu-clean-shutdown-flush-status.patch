@@ -1,0 +1,62 @@
+--- a/system/main.c
++++ b/system/main.c
+@@ -28,6 +28,8 @@
+ #include "system/replay.h"
+ #include "system/system.h"
+ 
++extern int qemu_cleanup_with_status(int);
++
+ #ifdef CONFIG_SDL
+ /*
+  * SDL insists on wrapping the main() function with its own implementation on
+@@ -48,7 +50,7 @@
+     replay_mutex_lock();
+     bql_lock();
+     status = qemu_main_loop();
+-    qemu_cleanup(status);
++    status = qemu_cleanup_with_status(status);
+     bql_unlock();
+     replay_mutex_unlock();
+ 
+--- a/system/runstate.c
++++ b/system/runstate.c
+@@ -1157,8 +1157,11 @@
+ }
+ 
+ 
+-void qemu_cleanup(int status)
++int qemu_cleanup_with_status(int);
++
++int qemu_cleanup_with_status(int status)
+ {
++    int shutdown_ret;
+     gdb_exit(status);
+ 
+     /*
+@@ -1177,7 +1180,13 @@
+ 
+ 
+     /* No more vcpu or device emulation activity beyond this point */
+-    vm_shutdown();
++    shutdown_ret = vm_shutdown();
++    if (shutdown_ret != 0) {
++        error_report("VM shutdown failed with error %d", shutdown_ret);
++        if (status == EXIT_SUCCESS) {
++            status = EXIT_FAILURE;
++        }
++    }
+     replay_finish();
+ 
+     /*
+@@ -1202,4 +1211,11 @@
+     qemu_display_cleanup();
+     user_creatable_cleanup();
+     /* TODO: unref root container, check all devices are ok */
++
++    return status;
++}
++
++void qemu_cleanup(int status)
++{
++    (void)qemu_cleanup_with_status(status);
+ }

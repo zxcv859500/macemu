@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-007 T27 RunDaemon command-sequence integration (D-122; macOS execution and M4 acceptance remain open)
+**Active work item:** MV-006 QEMU shutdown flush-error propagation (D-123; actual guest shutdown and T24 acceptance remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -678,3 +678,11 @@ A regression submits three argv-only commands through the production `RunDaemon`
 **Verification:** all three cases passed three repeated race-instrumented runs. The full Cloud suite passed the repository race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Evidence and source digests are in D-122, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-rundaemon-t27-command-sequences-2026-12-12-01.md` and `.log`.
 
 **Boundary:** command runner and QMP are synthetic. The helper QEMU requires forced QMP exit after emitting its shutdown event, so the run itself is `INFRASTRUCTURE_ERROR`; the test verifies durable job-level T27 behavior only. No macOS guest command or M4 acceptance is claimed.
+
+### MV-006 · Propagate QEMU shutdown flush errors (D-123, T24 backend path)
+
+The pinned QEMU `qemu_cleanup()` discarded the return value from `vm_shutdown()`, which includes block-device drain/flush errors. [`patches/qemu-clean-shutdown-flush-status.patch`](../patches/qemu-clean-shutdown-flush-status.patch) routes the default main loop through a status-returning cleanup helper, reports a nonzero shutdown result, and changes a prior success exit to failure. The existing `qemu_cleanup(int)` symbol remains as a compatibility wrapper. The pinned QEMU source patch applies cleanly, and the patched binary hash is recorded in `sources.lock.json`.
+
+**Verification:** the patched Linux QEMU rebuilt with six incremental Ninja actions. A synthetic `blkdebug` `flush_to_disk` EIO probe wrote and verified a test block, then requested QMP `quit`: normal flush exited 0; injected flush failure logged the shutdown error and exited 1. The unmodified binary failed the same test by exiting 0 without a diagnostic. `TestQCOW2OverlayVMapplePrelaunch` also passed with the patched binary. The Cloud Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed with pinned Go 1.26.5. Evidence and hashes are in D-123 and private evidence `../macemu-private/evidence/mv006-qemu-clean-shutdown-flush-2026-12-12-01.md` and `.log`.
+
+**Boundary:** both QEMU tests use synthetic disks. The flush probe uses `-machine none` and host-issued QMP `quit`; the vmapple integration stays at `prelaunch` with `-S`. No guest instructions or macOS ran. This verifies backend error propagation but does not prove guest-initiated shutdown, baseline promotion, T24, M2, or M4 acceptance.
