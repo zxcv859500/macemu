@@ -21,6 +21,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -562,6 +563,176 @@ func TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline(t *testing.T) {
 	if completed.Result.Cleanup.StopResult == nil || !completed.Result.Cleanup.StopResult.GuestShutdown ||
 		completed.Result.Cleanup.QEMUProcessExited == nil || !*completed.Result.Cleanup.QEMUProcessExited {
 		t.Fatalf("pre-job idle cleanup=%+v; want confirmed QEMU exit after graceful test shutdown", completed.Result.Cleanup)
+	}
+}
+
+func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	storeDir := filepath.Join(t.TempDir(), "images")
+	rootBytes := bytes.Repeat([]byte{0x5a}, 4096)
+	auxBytes := make([]byte, vmappleAuxDiskBytes)
+	rootDigest := sha256.Sum256(rootBytes)
+	auxDigest := sha256.Sum256(auxBytes)
+	rootHash := hex.EncodeToString(rootDigest[:])
+	auxHash := hex.EncodeToString(auxDigest[:])
+	manifest := validOSReadyManifest()
+	manifest.Root = imagemanifest.Root{Path: "root.raw", Format: "raw", SHA256: &rootHash}
+	manifest.Aux.Path = "aux.img"
+	manifest.Aux.SHA256 = &auxHash
+	manifest.Aux.SourceSHA256 = &auxHash
+	if _, err := imagemanifest.SavePrivate(storeDir, manifest); err != nil {
+		t.Fatalf("SavePrivate image manifest: %v", err)
+	}
+	imageDir := filepath.Join(storeDir, manifest.ImageID)
+	rootPath := filepath.Join(imageDir, manifest.Root.Path)
+	if err := os.WriteFile(rootPath, rootBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, manifest.Aux.Path), auxBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(runDir, "root-overlay.qcow2")
+	infoJSON, err := json.Marshal(map[string]any{
+		"filename": overlayPath, "format": "qcow2", "virtual-size": len(rootBytes), "cluster-size": 4096,
+		"backing-filename": rootPath, "backing-filename-format": "raw",
+		"format-specific": map[string]any{"type": "qcow2", "data": map[string]any{"compression-type": "zstd", "corrupt": false}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qemuImg := filepath.Join(runDir, "qemu-img-shim")
+	qemuImgScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\n create) : > %s; exit 0 ;;\n info) printf '%%s\\n' %s; exit 0 ;;\nesac\nexit 90\n", shellQuote(overlayPath), shellQuote(string(infoJSON)))
+	if err := os.WriteFile(qemuImg, []byte(qemuImgScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	identityFile := filepath.Join(runDir, "id_ed25519")
+	knownHostsFile := filepath.Join(runDir, "known_hosts")
+	if err := os.WriteFile(identityFile, []byte("synthetic private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := guestprobe.HostKeyAlias("hostkey://macemu/run-cleanup-failure")
+	if err := os.WriteFile(knownHostsFile, []byte(alias+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
+	config.GuestReadiness = &GuestReadinessConfig{
+		SSHProgram: guestprobe.DefaultSSHProgram, Username: "macemu", IdentityFile: identityFile,
+		KnownHostsFile: knownHostsFile, HostKeyAlias: alias, TimeoutSeconds: 5,
+	}
+	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 10}
+	config.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "backend-ready-001", QEMUImg: qemuImg,
+	}
+	config.Storage.Budget.JobSourceArchiveBytes = storage.Bound{Bytes: 1 << 20, Known: true}
+	config.QEMU.Args = []string{"-machine", "vmapple,graphics=off", "-display", "none", "-monitor", "none", "-S"}
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-test", RemoteRunnerPath: "/private/tmp/macemu-runner-test/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("b", 64), KnownHostsSHA256: strings.Repeat("c", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			return passedDaemonCommandExecution(spec), nil
+		},
+		cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error {
+			return errors.New("synthetic guest job tree cleanup failure")
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	probe := func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error) {
+		return validTestOSReadyEvidence(), nil
+	}
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeExecutable := []byte("native-smoke-v1 fixture executable")
+	nativeProbe := func(context.Context, DaemonConfig, OSReadyEvidence, time.Duration) (guestprobe.NativeSmokeResult, error) {
+		return guestprobe.NativeSmokeResult{Observation: nativeEvidence.Observation, Evaluation: nativeEvidence.Evaluation, Executable: nativeExecutable}, nil
+	}
+	go func() {
+		done <- runDaemonWithGuestAndNativeReadinessProbes(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe, probe, nativeProbe, &ops)
+	}()
+
+	journalRoot := filepath.Join(runDir, "journal")
+	readinessDeadline := time.Now().Add(8 * time.Second)
+	for {
+		current, readErr := ReadJournal(journalRoot, config.RunID)
+		if readErr == nil && current.State == StateValidationReady {
+			break
+		}
+		if readErr == nil && current.State == StateFinished {
+			t.Fatalf("run finished before native readiness: %+v", current)
+		}
+		if time.Now().After(readinessDeadline) {
+			t.Fatalf("run did not reach VALIDATION_READY: journal=%+v error=%v", current, readErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	archivePath := filepath.Join(runDir, "source.tar")
+	archive := []byte("source archive fixture")
+	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runnerPath := filepath.Join(runDir, "runner")
+	runner := []byte("runner fixture")
+	if err := os.WriteFile(runnerPath, runner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerDigest := sha256.Sum256(runner)
+	spec := daemonGuestJobTestSpec()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := Control(ctx, config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "job_run",
+		Job: &ControlJobRequest{SpecJSON: identity.JSON, SourceArchivePath: archivePath, RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:])},
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil {
+		t.Fatalf("job submission response=%+v error=%v", response, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunDaemon cleanup-failure shutdown: %v", err)
+		}
+	case <-ctx.Done():
+		current, journalErr := ReadJournal(journalRoot, config.RunID)
+		qmpLog, _ := os.ReadFile(config.QEMU.QMPLogPath)
+		t.Fatalf("RunDaemon did not finalize before the test deadline: journal=%+v journal_error=%v qmp_log=%s", current, journalErr, qmpLog)
+	}
+
+	completed, err := ReadJournal(journalRoot, config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Finalization != "complete" ||
+		completed.Outcome != OutcomeInfrastructureError || completed.Result == nil || completed.Result.JobResult == nil {
+		t.Fatalf("cleanup-failed run journal=%+v error=%v", completed, err)
+	}
+	jobResult := completed.Result.JobResult
+	if jobResult.Outcome != job.OutcomeInfrastructureError || jobResult.PrimaryReasonCode != "GUEST_JOB_TREE_CLEANUP_FAILED" ||
+		jobResult.GuestJobOutcome != job.GuestJobPassed || jobResult.GuestExitCode == nil || *jobResult.GuestExitCode != 0 {
+		t.Fatalf("final run result did not preserve job cleanup failure and guest success evidence: %+v", jobResult)
+	}
+	if completed.Result.Cleanup.ProcessCleanupVerified == nil || !*completed.Result.Cleanup.ProcessCleanupVerified ||
+		completed.Result.Cleanup.PortCleanupVerified == nil || !*completed.Result.Cleanup.PortCleanupVerified ||
+		completed.Result.Cleanup.BaseIntegrityVerified == nil || !*completed.Result.Cleanup.BaseIntegrityVerified ||
+		!containsDaemonJobString(completed.Result.Cleanup.Errors, "synthetic guest job tree cleanup failure") ||
+		completed.Result.InfrastructureError == nil || !strings.Contains(*completed.Result.InfrastructureError, "synthetic guest job tree cleanup failure") {
+		t.Fatalf("run cleanup evidence omitted guest cleanup failure or shutdown verification: %+v", completed.Result)
 	}
 }
 

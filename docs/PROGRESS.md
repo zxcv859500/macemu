@@ -586,3 +586,11 @@ Source-archive staging now samples physical allocation at 1 MiB intervals instea
 **Verification:** the focused source-stage race tests and full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and changed-package Darwin test compilation passed. Exact commands, hashes, and evidence are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-source-archive-sampling-2026-12-12-01.md` and `.log`.
 
 **Boundary:** this bounds measurement granularity; a filesystem allocation may exceed the configured limit by up to the next 1 MiB sample interval before the partial copy is removed. Tests use local Linux filesystem behavior only and do not establish Darwin runtime or guest execution.
+
+### MV-006/MV-007 · Complete cleanup-failure run finalization (D-112)
+
+`RunDaemon` now receives an explicit completion signal after its job finalizer stops QEMU, verifies run-disk cleanup, and stores the pending run result. This moves the event loop out of its ready-VM wait and into run-level journal finalization. Host resource evidence reads from cgroup and procfs pseudo-files are capped; oversized or non-terminating streams become unknown observations instead of blocking result persistence. CPU affinity evidence comes from `/proc/self/status`.
+
+**Verification:** a synthetic image/QMP integration starts `RunDaemon`, reaches synthetic `VALIDATION_READY`, submits `job_run` through the real Unix control socket, and injects a guest job-tree cleanup failure after recording a passing guest command with exit code 0. It verifies a finalized run journal with `INFRASTRUCTURE_ERROR`, nested `GUEST_JOB_TREE_CLEANUP_FAILED`, preserved guest outcome/exit evidence, and confirmed QEMU process, socket, and base-image cleanup. The focused integration passed in 0.16 seconds. `go test -race -timeout=180s ./...`, `go vet ./...`, Linux builds, Darwin/arm64 cross-builds, and Darwin supervisor test compilation passed. Commands, hashes, and retained failure analysis are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-run-finalization-cleanup-failure-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the image, QEMU helper, readiness probes, and job transport are synthetic. No macOS guest, guest SSH, actual artifact transfer, Darwin execution, or M4 acceptance was tested; M0, M2, M3, and M4 remain open.

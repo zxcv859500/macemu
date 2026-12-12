@@ -33,6 +33,7 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 type storageAvailableProbe func(string) (uint64, error)
 type hostLimitsProbe func() (runtimeconfig.HostLimits, error)
 type guestReadinessProbe func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error)
+type nativeReadinessProbe func(context.Context, DaemonConfig, OSReadyEvidence, time.Duration) (guestprobe.NativeSmokeResult, error)
 
 type daemonRunFinalization struct {
 	outcome               RunOutcome
@@ -57,10 +58,18 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 }
 
 func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe, readGuestReadiness guestReadinessProbe) (retErr error) {
+	return runDaemonWithGuestReadinessProbeAndJobOps(ctx, configPath, pollInterval, available, readHostLimits, readGuestReadiness, nil)
+}
+
+func runDaemonWithGuestReadinessProbeAndJobOps(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe, readGuestReadiness guestReadinessProbe, jobOps *daemonGuestJobOps) (retErr error) {
+	return runDaemonWithGuestAndNativeReadinessProbes(ctx, configPath, pollInterval, available, readHostLimits, readGuestReadiness, waitForNativeReadiness, jobOps)
+}
+
+func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe, readGuestReadiness guestReadinessProbe, readNativeReadiness nativeReadinessProbe, jobOps *daemonGuestJobOps) (retErr error) {
 	if ctx == nil {
 		return errors.New("supervisor daemon: nil context")
 	}
-	if pollInterval <= 0 || available == nil || readHostLimits == nil || readGuestReadiness == nil {
+	if pollInterval <= 0 || available == nil || readHostLimits == nil || readGuestReadiness == nil || readNativeReadiness == nil {
 		return errors.New("supervisor daemon: storage and host capacity probes are required")
 	}
 	config, err := ReadDaemonConfig(configPath)
@@ -443,6 +452,7 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 	}
 	var jobService *daemonGuestJobService
 	var pendingFinalization *daemonRunFinalization
+	jobFinalized := make(chan struct{}, 1)
 	var idleTimedOut bool
 	var idleJournalError error
 	expirePreJobIdleIfNeeded := func() bool {
@@ -553,6 +563,7 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 			pending.reasonCode = defaultRunReasonCode(pending.outcome)
 		}
 		pendingFinalization = &pending
+		jobFinalized <- struct{}{}
 		return pending.jobErr
 	}
 	stopHandler := func() (StopResult, error) {
@@ -589,7 +600,7 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 		}
 		return result, nil
 	}
-	jobService = newDaemonGuestJobService(ctx, config, func() error {
+	startGuestJob := func() error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
 		if err := validateJobReadiness(); err != nil {
@@ -599,7 +610,12 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 			return fmt.Errorf("journal JOB_RUNNING: %w", err)
 		}
 		return nil
-	}, finishGuestJob)
+	}
+	if jobOps == nil {
+		jobService = newDaemonGuestJobService(ctx, config, startGuestJob, finishGuestJob)
+	} else {
+		jobService = newDaemonGuestJobServiceWithOps(ctx, config, startGuestJob, finishGuestJob, *jobOps)
+	}
 	jobService.deadlineObserver = phaseRecorder.record
 	jobService.admit = func() error {
 		stopMu.Lock()
@@ -654,7 +670,7 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 				if err != nil {
 					probeErr = err
 				} else {
-					result, nativeErr := waitForNativeReadiness(validationCtx, config, evidence, nativeSmokeRetryInterval)
+					result, nativeErr := readNativeReadiness(validationCtx, config, evidence, nativeSmokeRetryInterval)
 					validationDone()
 					if nativeErr != nil {
 						probeErr = nativeErr
@@ -721,6 +737,8 @@ func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, po
 				active = false
 			}
 		case <-ctx.Done():
+			active = false
+		case <-jobFinalized:
 			active = false
 		case <-processDone:
 			processDone = nil

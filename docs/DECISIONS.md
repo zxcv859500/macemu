@@ -1117,9 +1117,19 @@ This file records consequential implementation choices. Each decision lists its 
 ## D-111 · Preserve guest execution evidence through cleanup failure handoff
 
 - **Date:** 2026-12-12
-- **Status:** service-to-run-finalizer handoff is covered by a repeated race regression; full run-journal integration remains open.
+- **Status:** the service-to-run-finalizer handoff and full synthetic `RunDaemon` journal integration are implemented and verified by D-112.
 - **Decision:** assert that a guest job cleanup error reaches the run finalizer together with the durable job result, while the job and run outcomes become infrastructure errors and the successful guest exit evidence remains present.
 - **Reason:** an infrastructure failure after command completion must not erase the observed guest outcome; the SPEC requires both a failed overall result and preserved command evidence.
 - **Affected contracts:** SPEC §§13.1, 13.2, 14.1; MV-006/MV-007.
 - **Verification:** the cleanup-failure regression passed five race-instrumented runs and confirms the durable job result and finalizer callback both retain guest outcome `passed`, exit code 0, `GUEST_JOB_TREE_CLEANUP_FAILED`, and the cleanup error. The full host-side race suite, vet, Linux/Darwin builds, and Darwin supervisor test compilation pass.
-- **Open evidence:** this test exercises the supervisor job-service callback boundary, not a complete `RunDaemon` run journal with a failing live guest cleanup. No macOS guest or actual artifact transfer was exercised.
+- **Open evidence:** D-112 covers the run journal using synthetic QMP/readiness/job adapters. No macOS guest, actual guest cleanup, or artifact transfer was exercised.
+
+## D-112 · Finalize RunDaemon after guest-job cleanup
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a synthetic `RunDaemon`/QMP integration and the full host-side suite.
+- **Decision:** signal the supervisor event loop when the job finalizer has stopped QEMU, completed run-disk cleanup, and stored the pending run result. Bound reads of cgroup and procfs host-evidence files so unusual pseudo-file read behavior cannot stall durable run-result encoding; obtain the CPU affinity observation from `/proc/self/status`.
+- **Reason:** a job-driven transition to `STOPPING` could stop the VM yet leave `RunDaemon` waiting for another lifecycle event, preventing run-journal finalization. Unbounded reads of kernel pseudo-files could also hold result encoding indefinitely in this Cloud environment.
+- **Affected contracts:** SPEC §§13.1, 13.2, 14.1; MV-006/MV-007.
+- **Verification:** a run-owned integration fixture starts the real daemon with synthetic OS/native readiness and QMP, submits a job over the control socket, records guest success, injects guest-tree cleanup failure, then verifies a finalized `INFRASTRUCTURE_ERROR` run result with `GUEST_JOB_TREE_CLEANUP_FAILED`, guest outcome `passed`, exit code 0, and QEMU/process/socket/base cleanup evidence. The focused test passed in 0.16 seconds. A size-limit test covers bounded host-evidence reads. The full `go test -race -timeout=180s ./...` suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
+- **Open evidence:** the guest and all readiness/QMP/job adapters are synthetic; this does not establish guest SSH, actual macOS execution, native Darwin runtime, real artifact transfer, or M4 acceptance.

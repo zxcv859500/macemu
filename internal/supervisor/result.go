@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"runtime"
@@ -431,7 +432,7 @@ func measureRunHost() RunHostEvidence {
 		Arch: normalizeHostArch(runtime.GOARCH), EffectiveCPUCount: runtime.GOMAXPROCS(0),
 		ResourceObservations: map[string]string{},
 	}
-	if raw, err := os.ReadFile("/sys/fs/cgroup/cpu.max"); err == nil {
+	if raw, err := readHostEvidenceFile("/sys/fs/cgroup/cpu.max", 128); err == nil {
 		fields := strings.Fields(string(raw))
 		if len(fields) == 2 {
 			if fields[0] == "max" {
@@ -453,7 +454,7 @@ func measureRunHost() RunHostEvidence {
 	} else {
 		host.ResourceObservations["cpu_quota"] = "unknown"
 	}
-	if raw, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil {
+	if raw, err := readHostEvidenceFile("/sys/fs/cgroup/memory.max", 128); err == nil {
 		value := strings.TrimSpace(string(raw))
 		if value == "max" {
 			host.ResourceObservations["memory_limit"] = "unlimited"
@@ -466,17 +467,49 @@ func measureRunHost() RunHostEvidence {
 	} else {
 		host.ResourceObservations["memory_limit"] = "unknown"
 	}
-	if raw, err := os.ReadFile("/sys/fs/cgroup/cpuset.cpus.effective"); err == nil {
-		value := strings.TrimSpace(string(raw))
-		if value != "" {
-			host.ResourceObservations["cpuset_cpus"] = value
-		} else {
-			host.ResourceObservations["cpuset_cpus"] = "empty"
-		}
+	if raw, err := readHostEvidenceFile("/proc/self/status", 64<<10); err == nil {
+		host.ResourceObservations["cpuset_cpus"] = cpuSetFromProcStatus(raw)
 	} else {
 		host.ResourceObservations["cpuset_cpus"] = "unknown"
 	}
 	return host
+}
+
+func readHostEvidenceFile(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, errors.New("host evidence file size limit must be positive")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("host evidence file exceeds %d bytes", maxBytes)
+	}
+	return data, nil
+}
+
+func cpuSetFromProcStatus(status []byte) string {
+	for _, line := range strings.Split(string(status), "\n") {
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || name != "Cpus_allowed_list" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return "empty"
+		}
+		if validHostResourceObservation("cpuset_cpus", value) {
+			return value
+		}
+		return "unknown"
+	}
+	return "unknown"
 }
 
 func normalizeHostArch(value string) string {

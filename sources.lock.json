@@ -7852,5 +7852,57 @@
       "internal/supervisor/daemon_job_test.go": "efcd7f6904b18fc832caf3b380938eadfa131bb29695068b642bce68b86d3d3e",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_run_finalization_cleanup_failure_d112": {
+    "run_id": "mv006-run-finalization-cleanup-failure-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-112",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "89ef28c",
+    "scope": "Verify job cleanup failure through the complete RunDaemon finalization and run-journal path.",
+    "implementation": {
+      "job_finalization_signal": "The job finalizer signals the supervisor event loop after stopping QEMU and storing the pending run result, allowing durable run-journal finalization.",
+      "preserved_guest_evidence": "The finalized run result records INFRASTRUCTURE_ERROR and GUEST_JOB_TREE_CLEANUP_FAILED while retaining guest outcome passed and exit code 0.",
+      "cleanup_evidence": "The finalized result confirms QEMU exit and process, control socket, and immutable base cleanup.",
+      "host_evidence_reads": "cgroup and procfs observations use bounded reads; CPU affinity comes from /proc/self/status."
+    },
+    "initial_failure_and_correction": "The first synthetic RunDaemon test reached STOPPING but did not finalize before its deadline because the main event loop waited for another lifecycle event after the job finalizer completed. A job-finalized signal now exits that wait. Diagnostic stack snapshots also showed host evidence pseudo-file reads on the finalization path; those reads are now size-capped.",
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused": "go test ./internal/supervisor -run '^(TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence|TestReadHostEvidenceFileHonorsSizeLimit|TestCPUSetFromProcStatus)$' -count=1 -v",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin-arm64.test ./internal/supervisor"
+    },
+    "result": {
+      "focused": "passed; synthetic RunDaemon integration 0.16s",
+      "full_race_suite": "passed all packages; internal/supervisor 66.499s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-run-finalization-cleanup-failure-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-run-finalization-cleanup-failure-2026-12-12-01.log",
+    "qualification_boundary": "The image, QMP helper, readiness evidence, and job operations are synthetic. No guest SSH, actual macOS execution, Darwin runtime, actual artifact transfer, or M4 acceptance was tested.",
+    "source_sha256": {
+      "TODO.md": "f1b83cad1d8a722981dcbb546222866e1e15090587916821a39aa32e6482cbd1",
+      "docs/DECISIONS.md": "29b838c087844981805f447e2ba91e6c6af9cbba17dd400cbaf0d671e4b1ac08",
+      "docs/PROGRESS.md": "0305c85713af5e97b0e50eac4a5f64e40e654b1d014661580413a010193e5583",
+      "internal/supervisor/daemon.go": "668a8b09571fdd842774b3e49b24effe5eb2b64d1b781005ac47833d5b5608f7",
+      "internal/supervisor/daemon_test.go": "3573284e882f9fd904ba6d8bcadba25c7269f08f17ddb3d061a052c3829571c1",
+      "internal/supervisor/journal_test.go": "fa0c60ed1ba3b624d7b24cb0f391520968d4e47463c04507d8c796dbbba47295",
+      "internal/supervisor/result.go": "4975a1daf9aa17ebde81267a190b33a26eeb773f1628fbbbdf52576f08aefce9",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

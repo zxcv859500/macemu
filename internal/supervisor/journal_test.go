@@ -347,6 +347,39 @@ func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
 	}
 }
 
+func TestCPUSetFromProcStatus(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{name: "allowed ranges", data: "Name:\ttest\nCpus_allowed_list:\t0-4,7\n", want: "0-4,7"},
+		{name: "empty mask", data: "Cpus_allowed_list:\t\n", want: "empty"},
+		{name: "missing field", data: "Name:\ttest\n", want: "unknown"},
+		{name: "invalid mask", data: "Cpus_allowed_list:\t4-1\n", want: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := cpuSetFromProcStatus([]byte(test.data)); got != test.want {
+				t.Fatalf("cpuSetFromProcStatus()=%q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReadHostEvidenceFileHonorsSizeLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host-evidence")
+	if err := os.WriteFile(path, []byte("small"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHostEvidenceFile(path, 5)
+	if err != nil || string(got) != "small" {
+		t.Fatalf("readHostEvidenceFile()=(%q, %v), want %q", got, err, "small")
+	}
+	if _, err := readHostEvidenceFile(path, 4); err == nil {
+		t.Fatal("readHostEvidenceFile accepted a file larger than its limit")
+	}
+}
+
 func TestFinalRunResultRejectsMissingRequiredGroups(t *testing.T) {
 	started := time.Now().UTC()
 	base, err := buildFinalRunResult("run-schema-validation", started, started.Add(time.Second), time.Second,
