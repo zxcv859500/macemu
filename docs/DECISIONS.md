@@ -942,3 +942,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6; MV-001/M0.
 - **Verification:** the patch applies after the pinned range/TSS/QCOW2 series; Rust formatting check passes; the exact overflow regression passes; the pinned Rust 1.99.1 release library suite passes serially (146 passed, 2 Apple-service tests ignored). A parallel run had six existing EACS tests fail to create temporary directories with `ENOSPC`; serial execution passed them.
 - **Open evidence:** no Apple IPSW restore, real-data compression ratio, output allocation peak, EACS guest boot, or macOS execution was tested.
+
+
+## D-094 · Record post-restart TSS upstream recheck
+
+- **Date:** 2026-12-12
+- **Status:** the pinned live client re-read the IPSW manifest by conditional ranges; all five TSS ticket classes again failed at the Cloud proxy with HTTP 503 before an Apple response.
+- **Decision:** keep this as a scoped TSS network blocker. Do not repeat the same live test unless the network path or an upstream condition changes; continue independent restore, emulator, and runner implementation. This result says nothing about image-use authorization.
+- **Reason:** rerunning after the Cloud environment restarted checked whether the earlier upstream failure was transient. The result was unchanged despite valid TLS to the explicitly trusted proxy.
+- **Affected contracts:** SPEC §§6, 19; MV-001/M0.
+- **Verification:** Rust 1.99.1 `tss::tests::live_tickets` used the pinned macOS 14.6.1 range URL and its locked length/ETag. The existing HTTP(S) proxy settings were preserved, the Cloud CA was added without removing Apple Root CA, and hostname verification remained enabled. Five ticket types each received four HTTP 503 attempts (20 attempts total); zero tickets were returned, and no restore output path was configured.
+- **Open evidence:** direct Apple service reachability from a permitted Apple Silicon host, successful TSS tickets, restore output, and macOS guest execution remain unverified. The failed response is from the Cloud proxy, not an Apple application response.

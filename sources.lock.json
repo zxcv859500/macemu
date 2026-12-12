@@ -3300,7 +3300,8 @@
       "../macemu-private/evidence/m0-tss-extra-ca-2026-12-11-01.log"
     ],
     "evidence_note": "../macemu-private/evidence/m0-tss-extra-ca-2026-12-11-01.md",
-    "qualification_boundary": "This establishes the optional trust configuration and successful TLS authentication to the explicitly trusted proxy only. Cloud upstream reachability to Apple, TSS ticket signing, restore, IPSW digest, license status, and actual macOS execution remain unresolved."
+    "qualification_boundary": "This establishes the optional trust configuration and successful TLS authentication to the explicitly trusted proxy only. Cloud upstream reachability to Apple, TSS ticket signing, restore, IPSW digest, license status, and actual macOS execution remain unresolved.",
+    "post_restart_recheck_run_id": "m0-tss-post-restart-2026-12-12-01"
   },
   "mv007_storage_budget_estimator": {
     "run_id": "mv007-storage-budget-2026-12-11-01",
@@ -6969,5 +6970,69 @@
     },
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ"
+  },
+  "m0_tss_post_restart_recheck": {
+    "run_id": "m0-tss-post-restart-2026-12-12-01",
+    "decision": "D-094",
+    "evidence": "reproduced",
+    "observed_at_utc": "2026-12-12T12:51:34Z",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Recheck the pinned live TSS client after Cloud environment restart, preserving the configured proxy and additive TLS trust path.",
+    "source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "tss_patch": "patches/reims-restore-extra-tss-ca.patch",
+      "tss_patch_sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+      "pipeline_sha256_after_D093": "52ce062041427445bc3b4fc42b8782885b0e3d22c00de753c08bd6a30a0a0c77",
+      "tss_client_sha256": "052f0c71459b4d88c51c3c5a95b204d03b07fce4ccc94f251688adb3ddac8f7b"
+    },
+    "builder": {
+      "image": "rust:1.99.1-bookworm@sha256:4715c3ad743951a3cea90e8b432f2a17e0ef5f3f3c3abf75108879e783b396f0",
+      "rustc": "1.99.1 (58cf8f9c3 2026-10-13)",
+      "cargo": "1.99.1 (5f94df478 2026-08-27)",
+      "network": "inherited HTTP(S) proxy; no bypass configured; locked dependencies cached"
+    },
+    "input": {
+      "version": "14.6.1",
+      "build": "23G93",
+      "source": "the pinned URL, length and ETag in image_supply_candidates[0].target_ipsw",
+      "full_ipsw_downloaded": false,
+      "manifest_read": "conditional HTTP ranges"
+    },
+    "trust": {
+      "extra_ca": "/run/codex-proxy-ca.crt, added alongside Apple Root CA",
+      "tls_and_hostname_verification": "enabled",
+      "proxy_settings": "inherited unchanged"
+    },
+    "command": "cargo test --release --locked --manifest-path crates/reims-restore/Cargo.toml --lib tss::tests::live_tickets -- --ignored --exact",
+    "result": {
+      "ticket_classes": [
+        "boot.im4m",
+        "sfr.im4m",
+        "cryptex1.im4m",
+        "lp.im4m",
+        "cryptex1-device.im4m"
+      ],
+      "attempts_per_class": 4,
+      "http_503_responses": 20,
+      "proxy_error": "upstream connect error or disconnect/reset before headers. reset reason: remote connection failure",
+      "tls_to_explicit_proxy": "passed",
+      "apple_application_responses": 0,
+      "tickets_received": 0,
+      "duration_seconds": 98,
+      "ticket_output_directory_configured": false,
+      "restore_output_created": false
+    },
+    "private_evidence": "../macemu-private/evidence/m0-tss-post-restart-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/m0-tss-post-restart-2026-12-12-01.log",
+    "next_action": "Do not repeat the identical test absent a changed network hypothesis; continue independent technical work.",
+    "source_sha256": {
+      "TODO.md": "0330ba1f4ef54f96d1e6e9522736e8efeaaf207a36db39ad31c7c0b92f6c93ee",
+      "docs/DECISIONS.md": "44815c0330b30e6c7af2d1b239a75c431fe81ec0f688349d40417fb66b37e9c3",
+      "docs/PROGRESS.md": "a796fc14e8e611aed2e1afcba751be69a73b5110e7ed4cc0c456ff187c4dbce8",
+      "docs/m0-inputs.md": "49a7611ad0fa6d1c04cb4d6c7d2854ec68590fbc269c5f1fa2a1c28672d506ad"
+    }
   }
 }
