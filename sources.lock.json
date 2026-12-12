@@ -1,7 +1,18 @@
 {
   "schema_version": 1,
   "status": "backend_build_reproduced",
-  "execution_allowed": false,
+  "macos_guest_execution_status": {
+    "decision": "D-095",
+    "attempted": false,
+    "technical_readiness": "not_ready",
+    "technical_blockers": [
+      "Recorded restore storage is below the preflight minimum",
+      "Cloud TSS proxy returns HTTP 503 before an Apple response",
+      "Headless account and SSH bootstrap is unqualified"
+    ],
+    "apple_image_use_status": "undetermined",
+    "qualification": "No guest attempt is recorded. Undetermined image-use status is separate and does not gate independent technical implementation or tests."
+  },
   "host": {
     "os": "linux",
     "architecture": "x86_64",
@@ -1180,8 +1191,7 @@
           "independently_recomputed": false
         }
       },
-      "usage_conditions": "source_inspected_authorization_unresolved",
-      "execution_allowed": false,
+      "apple_image_use_status": "undetermined",
       "source_archive": {
         "url": "https://codeload.github.com/steelbrain/reims-vgpu/tar.gz/a096219de829868f33d649270a6c69d62907efa1",
         "sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
@@ -1849,7 +1859,6 @@
       "private_log": "../macemu-private/evidence/mv001-restore-preflight-integration-2026-12-11-01.log"
     }
   },
-  "execution_allowed_reason": "No macOS guest attempt has been made. Host/use terms are unverified and the current storage/TSS preflight does not pass. This operational status is not a conclusion of license violation and does not block independent technical work.",
   "mv006_supervisor_controller_journal_unit": {
     "run_id": "mv-006-supervisor-controller-2026-12-11-01",
     "evidence": "reproduced",

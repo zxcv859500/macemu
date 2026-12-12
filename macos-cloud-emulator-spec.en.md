@@ -966,7 +966,7 @@ Pass all applicable V1 tests T01–T27 and three independent clean runs from the
 
 Meet section 17's GPU-free GUI criteria and document exact supported OS/API combinations. Each native API claim requires its own relevant evidence.
 
-Implementation agents MUST work through these gates in dependency order. They MAY develop parsers/controller units before successful boot, but MUST NOT label simulated-controller results as M2/M3 evidence. If an input is blocked, record the blocker and continue independent authorized work; do not fabricate replacement evidence or silently weaken the user constraints.
+Implementation agents MUST work through these gates in dependency order. They MAY develop parsers/controller units before successful boot, but MUST NOT label simulated-controller results as M2/M3 evidence. If an input is blocked, record the blocker and continue independent technical work; do not fabricate replacement evidence or silently weaken the user constraints.
 
 ## 20. Open decisions and failure handling
 
@@ -1056,4 +1056,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
 - **2026-12-12:** D-090 adds a pinned local Apple Silicon test script for the host-side Go race suite and static analysis. Its results remain distinct from Cloud guest-execution evidence.
 - **2026-12-12:** D-091 makes the source-archive storage-sampling bound independent of upstream write sizes by splitting large writes at 1 MiB before measuring allocation. The regression uses synthetic Linux data and does not establish guest execution.
-d
+- **2026-12-12:** D-095 replaces the ambiguous guest-permission boolean with separate technical-readiness and undetermined Apple image-use fields, and clarifies that image-use uncertainty does not gate independent engineering work.

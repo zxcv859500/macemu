@@ -33,7 +33,7 @@ The original specification records **no macOS boot reproduction in this Cloud en
 3. Read `docs/PROGRESS.md` and `docs/DECISIONS.md` if they exist. Inspect relevant run manifests and failure logs before repeating an experiment.
 4. Identify the current `MV-###` work item, the next unmet gate, its prerequisites, and the smallest experiment or change that can advance it.
 5. Recheck environment-dependent facts: architecture, effective CPU quota/cpuset, memory limits, free storage, relevant device availability, and outbound access.
-6. Explain the immediate action and expected evidence briefly, then perform the authorized work.
+6. Explain the immediate action and expected evidence briefly, then perform the requested work.
 
 If the specification is missing, search for its filename in the supplied workspace or attachments. Do not replace it with assumptions about an unrelated application. Ask for the missing document only if it cannot be found.
 
@@ -84,7 +84,7 @@ Record failures and partial progress. A gate is accepted only when its required 
 - Distinguish a limitation of the current environment or selected backend from a claim of technical impossibility.
 - Investigate plausible alternatives within the user's constraints. Change one meaningful variable at a time and retain the failing baseline and logs.
 - Do not repeat the same expensive experiment without a new hypothesis or changed input.
-- Continue independent authorized work while a dependent step is blocked. Do not invent evidence or mark the blocked gate complete.
+- Continue independent technical work while a dependent step is blocked. Do not invent evidence or mark the blocked gate complete.
 - When a step requires unavailable credentials or external access, record the exact dependency and continue all work that does not depend on it.
 - A source or target change must be recorded and requalified. Do not silently switch OS versions, image digests, firmware, or backend forks to make a test appear to pass.
 

@@ -953,3 +953,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6, 19; MV-001/M0.
 - **Verification:** Rust 1.99.1 `tss::tests::live_tickets` used the pinned macOS 14.6.1 range URL and its locked length/ETag. The existing HTTP(S) proxy settings were preserved, the Cloud CA was added without removing Apple Root CA, and hostname verification remained enabled. Five ticket types each received four HTTP 503 attempts (20 attempts total); zero tickets were returned, and no restore output path was configured.
 - **Open evidence:** direct Apple service reachability from a permitted Apple Silicon host, successful TSS tickets, restore output, and macOS guest execution remain unverified. The failed response is from the Cloud proxy, not an Apple application response.
+
+## D-095 · Keep guest execution status separate from image-use status
+
+- **Date:** 2026-12-12
+- **Status:** recorded.
+- **Decision:** remove ambiguous guest-permission booleans from the source lock and use explicit actual-guest status, technical readiness, and separate undetermined image-use status. A license-status determination is not a prerequisite for emulator implementation, IPSW analysis, restore-protocol work, or technical tests.
+- **Reason:** the guest has not run because technical prerequisites remain unmet; a boolean named “allowed” can incorrectly imply a licensing determination. Apple use terms remain a separate external fact.
+- **Affected contracts:** SPEC §§19–20; MV-001/M0 and M2.
+- **Verification:** repository search found no code consumer of the old flags. The source lock now records technical reasons for no guest attempt and stores candidate image-use status separately; documentation reflects the same distinction.
+- **Open evidence:** TSS reachability, storage capacity, a qualified bootstrap, actual macOS guest execution, and host/use terms remain unresolved separately.
