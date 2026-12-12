@@ -134,6 +134,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		_ = portListener.Close()
 		return Result{RunID: runID}, startError("RUN_INPUT_UNAVAILABLE", 3, err)
 	}
+	resolution.DaemonConfig.JobSecretStore = &supervisor.JobSecretStoreConfig{
+		Root: filepath.Clean(inputs.SecretRoot), IndexPath: filepath.Clean(inputs.SecretIndexPath),
+	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {
 		_ = portListener.Close()

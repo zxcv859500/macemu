@@ -11,6 +11,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -254,6 +255,15 @@ func (s Spec) Validate(policy Policy) error {
 		}
 		seenSecrets[reference] = struct{}{}
 	}
+	boundSecrets := make(map[string]struct{}, len(s.SecretRefs))
+	for _, reference := range s.Environment {
+		if _, declared := seenSecrets[reference]; declared {
+			boundSecrets[reference] = struct{}{}
+		}
+	}
+	if len(boundSecrets) != len(seenSecrets) {
+		return errors.New("job spec: every secret_refs entry must be bound to an environment value")
+	}
 	if len(s.Artifacts) > policy.MaxArtifacts {
 		return fmt.Errorf("job spec: artifacts contains more than %d entries", policy.MaxArtifacts)
 	}
@@ -294,6 +304,42 @@ func (s Spec) ValidateResolvedSecretRefs(resolved map[string]struct{}) error {
 		}
 	}
 	return nil
+}
+
+// ValidateResolvedJobSecrets requires a bounded private value for every declared
+// reference. Secret material is accepted separately from the canonical job spec.
+func (s Spec) ValidateResolvedJobSecrets(resolved map[string][]byte) error {
+	if err := s.ValidateResolvedSecretRefs(secretReferenceSet(resolved)); err != nil {
+		return err
+	}
+	if len(resolved) != len(s.SecretRefs) {
+		return errors.New("job spec: resolved secret values do not match declared references")
+	}
+	var total int
+	for _, reference := range s.SecretRefs {
+		value := resolved[reference]
+		if len(value) == 0 || len(value) > MaxSecretValueBytes || bytes.IndexByte(value, 0) >= 0 || !utf8.Valid(value) {
+			return fmt.Errorf("job spec: resolved secret reference %q has an invalid value", reference)
+		}
+		total += len(value)
+		if total > MaxSecretValuesBytes {
+			return fmt.Errorf("job spec: resolved secret values exceed %d bytes", MaxSecretValuesBytes)
+		}
+	}
+	return nil
+}
+
+const (
+	MaxSecretValueBytes  = 16 << 10
+	MaxSecretValuesBytes = 64 << 10
+)
+
+func secretReferenceSet(values map[string][]byte) map[string]struct{} {
+	resolved := make(map[string]struct{}, len(values))
+	for reference := range values {
+		resolved[reference] = struct{}{}
+	}
+	return resolved
 }
 
 // CanonicalIdentity returns deterministic JSON and a version-prefixed SHA-256 digest.
@@ -556,6 +602,10 @@ func validSecretReference(value string) bool {
 	}
 	return true
 }
+
+// ValidSecretReference exposes the V1 reference syntax to private secret-store
+// adapters without exposing or handling the referenced value.
+func ValidSecretReference(value string) bool { return validSecretReference(value) }
 
 func validSHA256(value string) bool {
 	if len(value) != sha256.Size*2 {

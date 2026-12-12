@@ -1,6 +1,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -22,6 +23,7 @@ func (f guestRunnerFunc) RunCommand(ctx context.Context, request CommandRequest,
 func TestExecuteCommandSequenceRunsArgvSequentiallyAndCapsOutput(t *testing.T) {
 	spec := executionTestSpec(t)
 	spec.SecretRefs = []string{"vault://team/build-token"}
+	spec.Environment["BUILD_TOKEN"] = spec.SecretRefs[0]
 	policy := DefaultPolicy()
 	policy.MaxCommandOutputBytes = 7
 	var calls []int
@@ -36,6 +38,10 @@ func TestExecuteCommandSequenceRunsArgvSequentiallyAndCapsOutput(t *testing.T) {
 		if request.Environment["LANG"] != "en_US.UTF-8" {
 			t.Fatalf("runner environment=%v", request.Environment)
 		}
+		if _, leakedReference := request.Environment["BUILD_TOKEN"]; leakedReference ||
+			request.SecretEnvironment["BUILD_TOKEN"] != spec.SecretRefs[0] || string(request.SecretValues[spec.SecretRefs[0]]) != "private-token" {
+			t.Fatal("runner request did not separate the secret reference and private value")
+		}
 		if request.Index == 0 {
 			_, _ = io.WriteString(stdout, "OUT")
 			_, _ = io.WriteString(stderr, "ERR")
@@ -46,7 +52,7 @@ func TestExecuteCommandSequenceRunsArgvSequentiallyAndCapsOutput(t *testing.T) {
 		return CommandTermination{Kind: TerminationExited, ExitCode: &zero}, nil
 	})
 	runDir := privateTempDir(t)
-	resolved := map[string]struct{}{spec.SecretRefs[0]: {}}
+	resolved := map[string][]byte{spec.SecretRefs[0]: []byte("private-token")}
 	summary, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), resolved, runner, policy)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +102,7 @@ func TestExecuteCommandSequenceStopsAfterFirstNonzeroExit(t *testing.T) {
 		code := 17
 		return CommandTermination{Kind: TerminationExited, ExitCode: &code}, nil
 	})
-	summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+	summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +123,7 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 			calls++
 			return CommandTermination{Kind: TerminationSignaled, Signal: "SIGTERM"}, nil
 		})
-		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +136,7 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 		runner := guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
 			return CommandTermination{Kind: TerminationUnknown}, errors.New("ssh disconnected")
 		})
-		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +150,7 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 		runner := guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
 			return CommandTermination{Kind: TerminationExited, ExitCode: &code}, errors.New("connection closed after exit response")
 		})
-		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +162,7 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 
 func TestExecuteCommandSequenceRejectsInvalidRunnerTermination(t *testing.T) {
 	spec := executionTestSpec(t)
-	summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
+	summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
 		return CommandTermination{Kind: TerminationExited}, nil
 	}), DefaultPolicy())
 	if err != nil {
@@ -174,7 +180,7 @@ func TestExecuteCommandSequenceCancellationIsNotTransportFailure(t *testing.T) {
 		cancel()
 		return CommandTermination{Kind: TerminationUnknown}, context.Canceled
 	})
-	summary, err := ExecuteCommandSequence(ctx, privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+	summary, err := ExecuteCommandSequence(ctx, privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +198,7 @@ func TestExecuteCommandSequenceUsesCommandAndJobMonotonicDeadlines(t *testing.T)
 			return CommandTermination{Kind: TerminationUnknown}, ctx.Err()
 		})
 		start := time.Now()
-		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +214,7 @@ func TestExecuteCommandSequenceUsesCommandAndJobMonotonicDeadlines(t *testing.T)
 			<-ctx.Done()
 			return CommandTermination{Kind: TerminationUnknown}, ctx.Err()
 		})
-		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,22 +227,61 @@ func TestExecuteCommandSequenceUsesCommandAndJobMonotonicDeadlines(t *testing.T)
 func TestExecuteCommandSequenceRejectsUnresolvedSecretsAndInvalidTickets(t *testing.T) {
 	spec := executionTestSpec(t)
 	spec.SecretRefs = []string{"vault://team/token"}
+	spec.Environment["TOKEN"] = spec.SecretRefs[0]
 	called := false
 	runner := guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
 		called = true
 		return CommandTermination{Kind: TerminationExited, ExitCode: intPointer(0)}, nil
 	})
 	runDir := privateTempDir(t)
-	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy()); err == nil || !strings.Contains(err.Error(), "unresolved secret") {
+	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy()); err == nil || !strings.Contains(err.Error(), "unresolved secret") {
 		t.Fatalf("unresolved secret error=%v", err)
 	}
 	badTicket := executionTestTicket(t, spec)
 	badTicket.SpecDigest = "sha256:" + strings.Repeat("0", 64)
-	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, badTicket, map[string]struct{}{spec.SecretRefs[0]: {}}, runner, DefaultPolicy()); err == nil || !strings.Contains(err.Error(), "does not match") {
+	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, badTicket, map[string][]byte{spec.SecretRefs[0]: []byte("private-token")}, runner, DefaultPolicy()); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("mismatched ticket error=%v", err)
 	}
 	if called {
 		t.Fatal("runner was invoked before preflight passed")
+	}
+}
+
+func TestExecuteCommandSequenceRedactsSecretsAcrossOutputWrites(t *testing.T) {
+	spec := executionTestSpec(t)
+	reference := "vault://team/build-token"
+	spec.SecretRefs = []string{reference}
+	spec.Environment["BUILD_TOKEN"] = reference
+	secret := []byte("private-token")
+	runner := guestRunnerFunc(func(_ context.Context, request CommandRequest, stdout, stderr io.Writer) (CommandTermination, error) {
+		if len(request.SecretValues) != 1 || string(request.SecretValues[reference]) != string(secret) {
+			t.Fatal("runner did not receive the resolved secret")
+		}
+		_, _ = io.WriteString(stdout, "before private-")
+		_, _ = io.WriteString(stdout, "token after")
+		_, _ = io.WriteString(stderr, "private-token")
+		return CommandTermination{Kind: TerminationExited, ExitCode: intPointer(0)}, nil
+	})
+	runDir := privateTempDir(t)
+	summary, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string][]byte{reference: secret}, runner, DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputRoot := filepath.Join(runDir, filepath.FromSlash(summary.OutputDirectory))
+	stdout, err := os.ReadFile(filepath.Join(outputRoot, filepath.FromSlash(summary.Commands[0].Stdout.Path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := os.ReadFile(filepath.Join(outputRoot, filepath.FromSlash(summary.Commands[0].Stderr.Path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(append([]byte("before "), secretLogMarker...), []byte(" after")...)
+	if !bytes.Equal(stdout, want) || !bytes.Equal(stderr, secretLogMarker) {
+		t.Fatalf("stored output was not redacted: stdout=%q stderr=%q", stdout, stderr)
+	}
+	if bytes.Contains(stdout, secret) || bytes.Contains(stderr, secret) {
+		t.Fatal("resolved secret was stored in command logs")
 	}
 }
 
@@ -249,7 +294,7 @@ func TestExecuteCommandSequenceCanceledBeforeStartAndExistingOutput(t *testing.T
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	summary, err := ExecuteCommandSequence(ctx, privateTempDir(t), spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy())
+	summary, err := ExecuteCommandSequence(ctx, privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +309,7 @@ func TestExecuteCommandSequenceCanceledBeforeStartAndExistingOutput(t *testing.T
 	if err := os.Mkdir(filepath.Join(runDir, "jobs", executionTestTicket(t, spec).JobID), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy()); !errors.Is(err, os.ErrExist) {
+	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy()); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("existing output error=%v", err)
 	}
 }

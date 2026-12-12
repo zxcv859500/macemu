@@ -264,6 +264,12 @@ func extractSource(runRoot string) int {
 }
 
 func extractSourceWithStreams(runRoot string, input io.Reader, output, diagnostics io.Writer) int {
+	return extractSourceWithArchiveExtractor(runRoot, input, output, diagnostics, func(ctx context.Context, root, destination string, spec job.Spec) (job.ArchiveResult, error) {
+		return job.ExtractSourceArchive(ctx, root, destination, spec, job.DefaultPolicy())
+	})
+}
+
+func extractSourceWithArchiveExtractor(runRoot string, input io.Reader, output, diagnostics io.Writer, extract func(context.Context, string, string, job.Spec) (job.ArchiveResult, error)) int {
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot || strings.Contains(runRoot, "..") {
 		fmt.Fprintln(diagnostics, "guest runner source extraction rejected an invalid root")
 		return 2
@@ -288,7 +294,7 @@ func extractSourceWithStreams(runRoot string, input io.Reader, output, diagnosti
 	extractCtx, cancel := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
 	defer cancel()
 	jobRoot := filepath.Join(runRoot, guestprotocol.GuestJobRootName)
-	archive, err := job.ExtractSourceArchive(extractCtx, runRoot, jobRoot, spec, job.DefaultPolicy())
+	archive, err := extract(extractCtx, runRoot, jobRoot, spec)
 	if err != nil {
 		fmt.Fprintln(diagnostics, "guest runner source extraction failed")
 		return 4

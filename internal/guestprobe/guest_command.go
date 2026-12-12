@@ -75,12 +75,30 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 		RequestID: request.RequestID, Nonce: request.Nonce, SpecDigest: request.SpecDigest,
 		Index: request.Index, Argv: append([]string(nil), request.Argv...),
 		WorkingDirectory: request.WorkingDirectory, Environment: cloneGuestCommandEnvironment(request.Environment),
-		SecretRefs: append([]string(nil), request.SecretRefs...), TimeoutSeconds: request.TimeoutSeconds,
+		SecretRefs: append([]string(nil), request.SecretRefs...), SecretEnvironment: cloneGuestCommandEnvironment(request.SecretEnvironment),
+		TimeoutSeconds: request.TimeoutSeconds,
+	}
+	var encodedSecrets []byte
+	defer func() { clear(encodedSecrets) }()
+	if len(request.SecretRefs) != 0 {
+		var marshalErr error
+		encodedSecrets, marshalErr = json.Marshal(request.SecretValues)
+		if marshalErr != nil || len(encodedSecrets) == 0 || len(encodedSecrets) > guestprotocol.MaxSecretFrameBytes {
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_INVALID", errors.New("job secret values are not bounded for the private channel"))
+		}
+		validated, validateErr := guestprotocol.DecodeSecretValues(encodedSecrets, protocolRequest)
+		if validateErr != nil {
+			clear(encodedSecrets)
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_INVALID", errors.New("job secret values do not match the declared references"))
+		}
+		for reference, value := range validated {
+			clear(value)
+			delete(validated, reference)
+		}
+	} else if len(request.SecretValues) != 0 || len(protocolRequest.SecretEnvironment) != 0 {
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_INVALID", errors.New("job secret values have no declared references"))
 	}
 	if err := protocolRequest.Validate(); err != nil {
-		if len(request.SecretRefs) != 0 {
-			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_UNAVAILABLE", errors.New("guest secret values have no private delivery channel"))
-		}
 		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", err)
 	}
 	commandTimeout := time.Duration(request.TimeoutSeconds) * time.Second
@@ -214,6 +232,29 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 		return job.CommandTermination{Kind: job.TerminationUnknown}, err
 	}
 	inputMu.Lock()
+	if err := commandContext.Err(); err != nil {
+		_, _ = writeGuestCommandAll(remoteStdin, []byte{guestprotocol.ControlAbort})
+		inputMu.Unlock()
+		_ = remoteStdin.Close()
+		_ = waitProcess()
+		return job.CommandTermination{Kind: job.TerminationUnknown}, err
+	}
+	if len(encodedSecrets) != 0 {
+		if err := guestprotocol.WriteFrame(remoteStdin, guestprotocol.FrameSecrets, encodedSecrets); err != nil {
+			inputMu.Unlock()
+			_ = remoteStdin.Close()
+			_ = waitProcess()
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_FAILED", errors.New("could not send job secret values over the private guest channel"))
+		}
+		clear(encodedSecrets)
+	}
+	if err := commandContext.Err(); err != nil {
+		_, _ = writeGuestCommandAll(remoteStdin, []byte{guestprotocol.ControlAbort})
+		inputMu.Unlock()
+		_ = remoteStdin.Close()
+		_ = waitProcess()
+		return job.CommandTermination{Kind: job.TerminationUnknown}, err
+	}
 	_, err = writeGuestCommandAll(remoteStdin, []byte{guestprotocol.ControlCommit})
 	if err == nil {
 		committed.Store(true)

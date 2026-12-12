@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,22 +58,50 @@ func Serve(parent context.Context, root string, stdin io.Reader, stdout io.Write
 	if err := WriteFrame(stdout, FrameAck, ack); err != nil {
 		return err
 	}
-	control, err := readControl(reader, parent)
+	var secretValues map[string][]byte
+	controlByte, err := reader.ReadByte()
 	if err != nil {
 		return err
 	}
-	if control == ControlAbort {
+	if controlByte == FrameSecrets {
+		if len(request.SecretRefs) == 0 {
+			_ = writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_PROTOCOL_ERROR"})
+			return errors.New("guest protocol: unexpected secret frame")
+		}
+		_, payload, frameErr := ReadFramePayload(reader, controlByte)
+		if frameErr != nil {
+			_ = writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_PROTOCOL_ERROR"})
+			return frameErr
+		}
+		secretValues, err = DecodeSecretValues(payload, request)
+		clear(payload)
+		if err != nil {
+			_ = writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_SECRET_DELIVERY_FAILED"})
+			return err
+		}
+		controlByte, err = reader.ReadByte()
+		if err != nil {
+			wipeSecretValues(secretValues)
+			return err
+		}
+	}
+	defer wipeSecretValues(secretValues)
+	if controlByte == ControlAbort {
 		result := request.Result("aborted")
 		return writeJSONFrame(stdout, FrameResult, result)
 	}
-	if control != ControlCommit {
+	if controlByte != ControlCommit || len(secretValues) != len(request.SecretRefs) {
 		_ = writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_CONTROL_INVALID"})
-		return errors.New("guest protocol: expected commit or abort")
+		return errors.New("guest protocol: expected a complete secret frame and commit or abort")
 	}
-	return runCommand(parent, rootPath, workDir, executable, request, reader, stdout)
+	if len(request.SecretRefs) == 0 && len(secretValues) != 0 {
+		_ = writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_PROTOCOL_ERROR"})
+		return errors.New("guest protocol: secret values were supplied without references")
+	}
+	return runCommand(parent, rootPath, workDir, executable, request, secretValues, reader, stdout)
 }
 
-func runCommand(parent context.Context, root, workDir, executable string, request Request, stdin io.Reader, stdout io.Writer) error {
+func runCommand(parent context.Context, root, workDir, executable string, request Request, secretValues map[string][]byte, stdin io.Reader, stdout io.Writer) error {
 	tempDir, err := os.MkdirTemp(root, ".macemu-tmp-")
 	if err != nil {
 		return writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_TEMP_UNAVAILABLE"})
@@ -86,10 +115,36 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 	command := exec.CommandContext(ctx, executable, request.Argv[1:]...)
 	command.Args = append([]string(nil), request.Argv...)
 	command.Dir = workDir
-	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + root, "TMPDIR=" + tempDir, "LC_ALL=C", "LANG=en_US.UTF-8"}
-	for key, value := range request.Environment {
-		command.Env = append(command.Env, key+"="+value)
+	environment := map[string]string{
+		"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": root,
+		"TMPDIR": tempDir, "LC_ALL": "C", "LANG": "en_US.UTF-8",
 	}
+	clearEnvironment := func() {
+		for key := range environment {
+			delete(environment, key)
+		}
+	}
+	defer clearEnvironment()
+	for key, value := range request.Environment {
+		environment[key] = value
+	}
+	for name, reference := range request.SecretEnvironment {
+		value, ok := secretValues[reference]
+		if !ok {
+			return writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_SECRET_DELIVERY_FAILED"})
+		}
+		environment[name] = string(value)
+	}
+	keys := make([]string, 0, len(environment))
+	for key := range environment {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	command.Env = make([]string, 0, len(keys))
+	for _, key := range keys {
+		command.Env = append(command.Env, key+"="+environment[key])
+	}
+	clearEnvironment()
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error {
 		if command.Process == nil {
@@ -108,6 +163,7 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 	command.Stdout = streamWriter{mux: output, frame: FrameStdout}
 	command.Stderr = streamWriter{mux: output, frame: FrameStderr}
 	if err := command.Start(); err != nil {
+		command.Env = nil
 		result := request.Result("start_failed")
 		result.ReasonCode = "GUEST_COMMAND_START_FAILED"
 		if frameErr := writeJSONFrame(stdout, FrameResult, result); frameErr != nil {
@@ -115,6 +171,7 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 		}
 		return nil
 	}
+	command.Env = nil
 	controlDone := make(chan struct{})
 	go func() {
 		defer close(controlDone)

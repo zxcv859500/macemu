@@ -216,10 +216,6 @@ func runJobAndWait(ctx context.Context, parsed jobCLIArgs, config supervisor.Dae
 		response.Error = err.Error()
 		return encodeResponse(stdout, response, 2)
 	}
-	if err := spec.ValidateResolvedSecretRefs(map[string]struct{}{}); err != nil {
-		response.Error = "job secret-value delivery is not configured"
-		return encodeResponse(stdout, response, 3)
-	}
 	if recovered.Result != nil && recovered.Result.JobResult != nil {
 		if finalRequestMatches(recovered.Result.JobResult, spec.RequestID, identity.Digest) {
 			response.OperationStatus = "succeeded"

@@ -79,6 +79,29 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDaemonConfigRoundTripsPrivateJobSecretStorePaths(t *testing.T) {
+	config, path := testDaemonConfig(t)
+	secretRoot := filepath.Join(t.TempDir(), "secrets")
+	if err := os.Mkdir(secretRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.JobSecretStore = &JobSecretStoreConfig{Root: secretRoot, IndexPath: filepath.Join(secretRoot, "index.json")}
+	if err := WriteDaemonConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDaemonConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.JobSecretStore == nil || *got.JobSecretStore != *config.JobSecretStore {
+		t.Fatalf("job secret store=%+v, want %+v", got.JobSecretStore, config.JobSecretStore)
+	}
+	config.JobSecretStore.IndexPath = filepath.Join(filepath.Dir(secretRoot), "outside-index.json")
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "beneath") {
+		t.Fatalf("ValidateDaemonConfig accepted an index outside the secret root: %v", err)
+	}
+}
+
 func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 	config, path := testDaemonConfig(t)
 	cases := map[string]func(*DaemonConfig){

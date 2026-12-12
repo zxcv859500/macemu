@@ -129,6 +129,7 @@ func TestValidateRejectsUnsafeOrUnboundedFields(t *testing.T) {
 		{name: "invalid environment name", mutate: func(s *Spec) { s.Environment["BAD-NAME"] = "x" }, want: "invalid environment name"},
 		{name: "environment NUL", mutate: func(s *Spec) { s.Environment["LANG"] = "bad\x00value" }, want: "contains NUL"},
 		{name: "duplicate secret reference", mutate: func(s *Spec) { s.SecretRefs = []string{"vault://team/key", "vault://team/key"} }, want: "duplicate secret reference"},
+		{name: "unbound secret reference", mutate: func(s *Spec) { s.SecretRefs = []string{"vault://team/key"} }, want: "must be bound to an environment value"},
 		{name: "artifact traversal", mutate: func(s *Spec) { s.Artifacts[0].Path = "../outside" }, want: "artifacts[0].path"},
 		{name: "duplicate artifact", mutate: func(s *Spec) { s.Artifacts = []Artifact{{Path: "project/smoke"}, {Path: "project/smoke"}} }, want: "duplicate artifact path"},
 		{name: "unknown profile", mutate: func(s *Spec) { s.Profile.Name = "project-tests" }, want: "unsupported profile"},
@@ -153,6 +154,7 @@ func TestPolicyArchiveSizeAndSecretResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.SecretRefs = []string{"vault://team/build-key"}
+	spec.Environment["BUILD_KEY"] = spec.SecretRefs[0]
 	if err := spec.Validate(DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +163,12 @@ func TestPolicyArchiveSizeAndSecretResolution(t *testing.T) {
 	}
 	if err := spec.ValidateResolvedSecretRefs(map[string]struct{}{"vault://team/build-key": {}}); err != nil {
 		t.Fatalf("resolved reference: %v", err)
+	}
+	if err := spec.ValidateResolvedJobSecrets(map[string][]byte{"vault://team/build-key": []byte("synthetic-private-value")}); err != nil {
+		t.Fatalf("resolved secret value: %v", err)
+	}
+	if err := spec.ValidateResolvedJobSecrets(map[string][]byte{"vault://team/build-key": {}}); err == nil || !strings.Contains(err.Error(), "invalid value") {
+		t.Fatalf("empty secret value error=%v", err)
 	}
 	if err := ValidateArchiveSize(1, DefaultPolicy()); err != nil {
 		t.Fatal(err)
@@ -207,6 +215,7 @@ func TestCanonicalIdentityContainsSecretReferencesButNoSecretValues(t *testing.T
 		t.Fatal(err)
 	}
 	spec.SecretRefs = []string{"vault://team/private-key"}
+	spec.Environment["PRIVATE_KEY"] = spec.SecretRefs[0]
 	identity, err := spec.CanonicalIdentity()
 	if err != nil {
 		t.Fatal(err)

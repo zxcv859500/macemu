@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -101,7 +102,7 @@ func TestGuestRunnerCleanupCommandRejectsMismatchedRunRoot(t *testing.T) {
 	}
 }
 
-func TestGuestRunnerSourceExtractionModeUsesBoundedVerifiedArchive(t *testing.T) {
+func TestGuestRunnerSourceExtractionModeEmitsArchiveResult(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
@@ -114,8 +115,22 @@ func TestGuestRunnerSourceExtractionModeUsesBoundedVerifiedArchive(t *testing.T)
 	spec := sourceExtractionTestSpec(archiveBytes)
 	requestLine := sourceExtractionRequestLine(t, spec)
 	var stdout, stderr bytes.Buffer
-	if code := extractSourceWithStreams(root, bytes.NewReader(requestLine), &stdout, &stderr); code != 0 {
+	called := false
+	extract := func(_ context.Context, archiveRoot, destination string, got job.Spec) (job.ArchiveResult, error) {
+		called = true
+		if archiveRoot != root || destination != filepath.Join(root, guestprotocol.GuestJobRootName) {
+			t.Fatalf("extract roots=%q %q", archiveRoot, destination)
+		}
+		if got.Source.SHA256 != spec.Source.SHA256 || got.Source.Archive != spec.Source.Archive {
+			t.Fatalf("extract spec=%+v", got)
+		}
+		return job.ArchiveResult{SHA256: spec.Source.SHA256, ArchiveBytes: int64(len(archiveBytes)), Files: 1}, nil
+	}
+	if code := extractSourceWithArchiveExtractor(root, bytes.NewReader(requestLine), &stdout, &stderr, extract); code != 0 {
 		t.Fatalf("extractSource exit=%d stderr=%q", code, stderr.String())
+	}
+	if !called {
+		t.Fatal("archive extractor was not called")
 	}
 	result, err := guestprotocol.DecodeSourceExtractResult(stdout.Bytes())
 	if err != nil {
@@ -123,14 +138,6 @@ func TestGuestRunnerSourceExtractionModeUsesBoundedVerifiedArchive(t *testing.T)
 	}
 	if result.JobRoot != filepath.Join(root, guestprotocol.GuestJobRootName) || result.Archive.SHA256 != spec.Source.SHA256 || result.Archive.ArchiveBytes != int64(len(archiveBytes)) {
 		t.Fatalf("extraction result=%+v", result)
-	}
-	extracted, err := os.ReadFile(filepath.Join(result.JobRoot, "project", "tool"))
-	if err != nil || string(extracted) != "#!/bin/sh\nprintf ok\n" {
-		t.Fatalf("extracted source=%q err=%v", extracted, err)
-	}
-	jobRootInfo, err := os.Stat(result.JobRoot)
-	if err != nil || jobRootInfo.Mode().Perm() != 0o700 {
-		t.Fatalf("job root mode=%v err=%v", jobRootInfo, err)
 	}
 }
 

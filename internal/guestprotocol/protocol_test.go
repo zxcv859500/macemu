@@ -51,6 +51,47 @@ func TestProtocolAbortAcknowledgedCommandWithoutStartingIt(t *testing.T) {
 	}
 }
 
+func TestProtocolSecretValuesUseSeparateFrameAndBecomeEnvironment(t *testing.T) {
+	secret := []byte("private-job-token")
+	root := runnerRoot(t, "printf '%s' \"$BUILD_TOKEN\"\n")
+	request := validRequest()
+	reference := "vault://team/build-token"
+	request.SecretRefs = []string{reference}
+	request.SecretEnvironment = map[string]string{"BUILD_TOKEN": reference}
+	frames, err := serveAndCollectWithSecrets(t, root, request, ControlCommit, map[string][]byte{reference: secret})
+	if err != nil {
+		t.Fatalf("Serve with secret environment: %v", err)
+	}
+	if frames.stdout != string(secret) {
+		t.Fatalf("guest stdout=%q, want value from separate secret frame", frames.stdout)
+	}
+	if err := request.Validate(); err != nil {
+		t.Fatalf("request validation: %v", err)
+	}
+}
+
+func TestDecodeSecretValuesRejectsMissingExtraAndOversizedValues(t *testing.T) {
+	reference := "vault://team/token"
+	request := validRequest()
+	request.SecretRefs = []string{reference}
+	request.SecretEnvironment = map[string]string{"TOKEN": reference}
+	for name, data := range map[string][]byte{
+		"missing": []byte(`{}`),
+		"extra":   []byte(`{"vault://team/token":"dG9rZW4=","vault://team/other":"b3RoZXI="}`),
+		"oversized": func() []byte {
+			value, _ := json.Marshal(map[string][]byte{reference: bytes.Repeat([]byte("x"), MaxSecretValueBytes+1)})
+			return value
+		}(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if values, err := DecodeSecretValues(data, request); err == nil {
+				wipeSecretValues(values)
+				t.Fatal("DecodeSecretValues accepted invalid input")
+			}
+		})
+	}
+}
+
 func TestProtocolDeadlineTerminatesCommandGroup(t *testing.T) {
 	root := runnerRoot(t, "sleep 5\n")
 	request := validRequest()
@@ -262,6 +303,14 @@ type collectedFrames struct {
 }
 
 func serveAndCollect(t *testing.T, root string, request Request, control byte) (collectedFrames, error) {
+	values := make(map[string][]byte, len(request.SecretRefs))
+	for _, reference := range request.SecretRefs {
+		values[reference] = []byte("test-secret-value")
+	}
+	return serveAndCollectWithSecrets(t, root, request, control, values)
+}
+
+func serveAndCollectWithSecrets(t *testing.T, root string, request Request, control byte, secretValues map[string][]byte) (collectedFrames, error) {
 	t.Helper()
 	requestBytes, err := json.Marshal(request)
 	if err != nil {
@@ -295,6 +344,15 @@ func serveAndCollect(t *testing.T, root string, request Request, control byte) (
 		switch typ {
 		case FrameAck:
 			frames.ack = payload
+			if control == ControlCommit && len(request.SecretRefs) != 0 {
+				secretFrame, err := json.Marshal(secretValues)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := WriteFrame(inWriter, FrameSecrets, secretFrame); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := inWriter.Write([]byte{control}); err != nil {
 				t.Fatal(err)
 			}
@@ -334,7 +392,7 @@ func runnerRoot(t *testing.T, script string) string {
 }
 
 func validRequest() Request {
-	return Request{Version: Version, RunID: "run-1", JobID: "job-1", RequestID: "request-1", Nonce: strings.Repeat("a", 64), SpecDigest: "sha256:" + strings.Repeat("b", 64), Index: 0, Argv: []string{"./tool"}, WorkingDirectory: "project", Environment: map[string]string{"LANG": "en_US.UTF-8"}, SecretRefs: []string{}, TimeoutSeconds: 5}
+	return Request{Version: Version, RunID: "run-1", JobID: "job-1", RequestID: "request-1", Nonce: strings.Repeat("a", 64), SpecDigest: "sha256:" + strings.Repeat("b", 64), Index: 0, Argv: []string{"./tool"}, WorkingDirectory: "project", Environment: map[string]string{"LANG": "en_US.UTF-8"}, SecretRefs: []string{}, SecretEnvironment: map[string]string{}, TimeoutSeconds: 5}
 }
 
 func decodeFrame[T any](t *testing.T, data []byte) T {

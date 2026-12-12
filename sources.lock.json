@@ -6122,5 +6122,86 @@
     ],
     "evidence_note_sha256": "b6b410b08730b8fd96280e301eacabfdda34456dd78d8e9375af1fcd39f96b87",
     "private_log_sha256": "29e10ecd8e4ac47b5acd836fa7dc6e9f7a376b3f7e1a6aee5a81e3740cde5383"
+  },
+  "mv007_job_secret_delivery": {
+    "run_id": "mv-007-job-secret-delivery-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-080",
+    "evidence": "reproduced",
+    "scope": "Resolve exact environment-bound job secret references from the private index, deliver values after durable runner ACK, inject them into guest process environments, and redact persisted command output.",
+    "source_sha256": {
+      "cmd/macemu-guest-runner/main.go": "cea5105c8e57ec3ab334c01c682a3afbbda5b350f4635aefa0746d5fa2f9decf",
+      "cmd/macemu-guest-runner/main_test.go": "9c83f5f5bca23671f5f2ca62224dcd210950f7db7d17ce7ec8e14679e88ad4ae",
+      "cmd/macemu/job.go": "b02ec37d283452daab55ef000969a20ebcf2e8ae5b46024b09ed71919b35d302",
+      "docs/DECISIONS.md": "f8365dd2970c8ca816cb2837aa59b127e56bcff630a0c417d0c6494715764912",
+      "docs/PROGRESS.md": "e48472fbe1d82e2c0a909f9b1f42322824d2e6a67901ac6b6b0bf3daed2ff24b",
+      "internal/guestprobe/guest_command.go": "88e5ca590c90b9fce8ea34e8e6ea934ef82cbd083901a512a1cc776ad44d9f73",
+      "internal/guestprobe/guest_command_test.go": "df5340b8f330fd58dc3854c71d6395cf85f25b938df8a373b2ce3429467fde89",
+      "internal/guestprotocol/protocol.go": "04664eb7500caed64f14f2e7d3f894a56d71ba21a1ba303468e2c6b9f79d78ef",
+      "internal/guestprotocol/protocol_test.go": "e244ad3a05d37e4c09b84ea68754245c36349ce224c56c53a3c213db558dd365",
+      "internal/guestprotocol/runner.go": "b070a0b64099914538ee843fce65509316f5310d5f67250333ee053cdaf8568e",
+      "internal/job/execute.go": "c7406200ecd7f53915b4da2f44b05058440a1b723eccef7e06efeb364acbc8fb",
+      "internal/job/execute_test.go": "32f957183b816bde19870f8382933c5612eaa75b21bdf0935e65d8f1139fca39",
+      "internal/job/secret_redact.go": "16656fd72b6137488223aae241343c20647be31930a99a1f52808f565071b499",
+      "internal/job/spec.go": "21931c67cd94a7e9c22863389a6eeca79ba3b290ea8bdf5c8de84d288a3f96d0",
+      "internal/job/spec_test.go": "26b5f75ddfc85ba06ab8e9994ea038fbd90ac0012ffb47b7cf3cb71fbe752c80",
+      "internal/secretrefs/resolve.go": "b50c929c359f23b06e6f63299cebdfd47f88f9f08ebc2c3f3ee164b28c0f9dbf",
+      "internal/secretrefs/resolve_test.go": "c85a4bdf03734936adbebe1622512fbb362a16bfb3d068fffae362c44ce4f114",
+      "internal/supervisor/daemon_config.go": "089da4bd93efae662c5b60ca0b68e17e826ef04554e70660d02d959e7dfac85f",
+      "internal/supervisor/daemon_config_test.go": "91aa2c58083d74f3d2059c08eadc6deceb1f7f722213267c34ce530bcc7e7d03",
+      "internal/supervisor/daemon_job.go": "737ad708ac87fbea53bd8a21a9cf2e3a8cc47d543a2f5c5f46b852ca0ad8a954",
+      "internal/supervisor/daemon_job_test.go": "3219d37eca5818961db0e873bb25ab42fffcb0bebd916498d78b8796a2cfddd8",
+      "internal/vmstart/start.go": "7128dc9e88798905473854abe4a7078854b2c25f3c2db12ba4d2853905f32dd1",
+      "macos-cloud-emulator-spec.en.md": "5dd848fffdeb8ac448ff8549ecdfc5dfa034720a186e99ab99fb85e208073dfa"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud runtime reported connected and enforced unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./cmd/macemu-guest-runner ./internal/job ./internal/secretrefs ./internal/guestprotocol ./internal/guestprobe ./internal/supervisor ./internal/vmstart ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu-guest-runner -o /tmp/macemu-darwin-arm64-tests/_cmd_macemu-guest-runner.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu -o /tmp/macemu-darwin-arm64-tests/_cmd_macemu.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe -o /tmp/macemu-darwin-arm64-tests/_internal_guestprobe.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol -o /tmp/macemu-darwin-arm64-tests/_internal_guestprotocol.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/job -o /tmp/macemu-darwin-arm64-tests/_internal_job.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/secretrefs -o /tmp/macemu-darwin-arm64-tests/_internal_secretrefs.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor -o /tmp/macemu-darwin-arm64-tests/_internal_supervisor.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/vmstart -o /tmp/macemu-darwin-arm64-tests/_internal_vmstart.test"
+      ],
+      "format": "gofmt -l all changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed all 8 packages",
+      "full_race_tests": "passed all repository packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for every changed Go package; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Exact-reference environment bindings, private indexed-file resolution, file type/mode/path/UTF-8/NUL/size validation, bounded secret frames after durable ACK, commit/abort handling, guest environment injection, transient-buffer wiping, stdout/stderr redaction across frames, durable spec/result exclusion, supervisor and CLI wiring.",
+    "capacity_test_adjustment": "A runner integration test initially exercised the host filesystem reserve and failed below the hard 1-GiB threshold. The command-layer test now injects an archive extractor for request/result wiring while internal/job continues to exercise capacity admission with its package-private probe. The production reserve is unchanged.",
+    "qualification_boundary": "Linux filesystem tests and subprocess shims do not establish actual guest SSH, Darwin runtime behavior, macOS execution, Apple Silicon runtime, or M4 acceptance. No actual macOS guest ran. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-job-secret-delivery-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-secret-delivery-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "6d41b36968de11ae765d1e3f2b0adc560ab0a0efaf09981be3a5a7587c1504c6",
+    "private_log_sha256": "bb5fd781035b12dedb20f019805b23063fbf8d2ef2795c44609dd1a34343a8bc"
   }
 }

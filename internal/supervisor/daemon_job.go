@@ -12,6 +12,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/secretrefs"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
@@ -21,7 +22,8 @@ const guestJobCancelMargin = 8 * time.Second
 type daemonGuestJobOps struct {
 	deploy   func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
 	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
-	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec) (job.CommandExecutionSummary, error)
+	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
+	secrets  func(DaemonConfig, []string) (map[string][]byte, error)
 	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
 	cleanup  func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
 }
@@ -60,9 +62,18 @@ func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start fu
 			})
 			return err
 		},
-		execute: func(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+		execute: func(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, secrets map[string][]byte) (job.CommandExecutionSummary, error) {
 			runner := daemonGuestCommandRunner{session: session, store: store, ticket: ticket}
-			return job.ExecuteCommandSequence(ctx, runDir, spec, ticket, map[string]struct{}{}, runner, job.DefaultPolicy())
+			return job.ExecuteCommandSequence(ctx, runDir, spec, ticket, secrets, runner, job.DefaultPolicy())
+		},
+		secrets: func(config DaemonConfig, references []string) (map[string][]byte, error) {
+			if len(references) == 0 {
+				return map[string][]byte{}, nil
+			}
+			if config.JobSecretStore == nil {
+				return nil, errors.New("private job secret store is not configured")
+			}
+			return secretrefs.ResolveJobValues(config.JobSecretStore.Root, config.JobSecretStore.IndexPath, references)
 		},
 		collect: collectGuestJobArtifacts,
 		cleanup: guestprobe.CleanupGuestJobTree,
@@ -72,6 +83,17 @@ func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start fu
 func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error, ops daemonGuestJobOps) *daemonGuestJobService {
 	if ops.collect == nil {
 		ops.collect = collectGuestJobArtifacts
+	}
+	if ops.secrets == nil {
+		ops.secrets = func(config DaemonConfig, references []string) (map[string][]byte, error) {
+			if len(references) == 0 {
+				return map[string][]byte{}, nil
+			}
+			if config.JobSecretStore == nil {
+				return nil, errors.New("private job secret store is not configured")
+			}
+			return secretrefs.ResolveJobValues(config.JobSecretStore.Root, config.JobSecretStore.IndexPath, references)
+		}
 	}
 	if ops.cleanup == nil {
 		ops.cleanup = guestprobe.CleanupGuestJobTree
@@ -133,9 +155,21 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	if err != nil {
 		return ControlJobResponse{}, err
 	}
-	if err := spec.ValidateResolvedSecretRefs(map[string]struct{}{}); err != nil {
-		return ControlJobResponse{}, errors.New("job secret-value delivery is unavailable")
+	resolvedSecrets, err := service.ops.secrets(service.config, spec.SecretRefs)
+	if err != nil {
+		wipeSecretValueMap(resolvedSecrets)
+		return ControlJobResponse{}, errors.New("job secret references are unresolved or the private store is unavailable")
 	}
+	if err := spec.ValidateResolvedJobSecrets(resolvedSecrets); err != nil {
+		wipeSecretValueMap(resolvedSecrets)
+		return ControlJobResponse{}, err
+	}
+	secretsHandedOff := false
+	defer func() {
+		if !secretsHandedOff {
+			wipeSecretValueMap(resolvedSecrets)
+		}
+	}()
 	if len(spec.Artifacts) != 0 {
 		reserved := service.config.Storage.Budget.JobArtifactBytes
 		requested := uint64(spec.ArtifactLimitMiB) << 20
@@ -194,7 +228,8 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	service.activeID = ticket.JobID
 	service.cancel = cancel
 	service.done = make(chan struct{})
-	go service.execute(jobContext, cancel, request, spec, ticket)
+	secretsHandedOff = true
+	go service.execute(jobContext, cancel, request, spec, ticket, resolvedSecrets)
 	record, _, err := service.store.Get()
 	if err != nil {
 		cancel()
@@ -203,11 +238,12 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	return controlJobResponseForRecord(record), nil
 }
 
-func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket) {
+func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket, resolvedSecrets map[string][]byte) {
 	started := time.Now()
 	jobContext, cancelDeadline := context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
 	defer cancelDeadline()
 	defer cancel()
+	defer wipeSecretValueMap(resolvedSecrets)
 
 	credentials := guestprobe.Credentials{
 		Username: service.config.GuestReadiness.Username, IdentityFile: service.config.GuestReadiness.IdentityFile,
@@ -230,9 +266,10 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		if transferErr != nil {
 			execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
 		} else {
-			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec)
+			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec, resolvedSecrets)
 		}
 	}
+	wipeSecretValueMap(resolvedSecrets)
 	if executionErr != nil {
 		execution = notStartedExecution(spec, service.executionInterruption(jobContext, executionErr))
 	}
@@ -306,6 +343,13 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		close(service.done)
 	}
 	service.mu.Unlock()
+}
+
+func wipeSecretValueMap(values map[string][]byte) {
+	for reference, value := range values {
+		clear(value)
+		delete(values, reference)
+	}
 }
 
 func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, ticket job.DispatchTicket, spec job.Spec, outputDirectory string, monitor *storage.Monitor) (job.CollectionResult, error) {

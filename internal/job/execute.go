@@ -54,17 +54,19 @@ const (
 // CommandRequest is an argv-only request for one guest command. Implementations must not
 // invoke a shell and must resolve all paths below the source extraction root.
 type CommandRequest struct {
-	RunID            string
-	JobID            string
-	RequestID        string
-	Nonce            string
-	SpecDigest       string
-	Index            int
-	Argv             []string
-	WorkingDirectory string
-	Environment      map[string]string
-	SecretRefs       []string
-	TimeoutSeconds   int
+	RunID             string
+	JobID             string
+	RequestID         string
+	Nonce             string
+	SpecDigest        string
+	Index             int
+	Argv              []string
+	WorkingDirectory  string
+	Environment       map[string]string
+	SecretRefs        []string
+	SecretEnvironment map[string]string
+	SecretValues      map[string][]byte
+	TimeoutSeconds    int
 }
 
 // CommandTermination separates a guest process exit from transport/host process failures.
@@ -124,14 +126,15 @@ type CommandExecutionSummary struct {
 
 // ExecuteCommandSequence runs commands sequentially under host-monotonic job and command
 // deadlines, records every command state, stops after the first failure, and keeps bounded logs.
-func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticket DispatchTicket, resolvedSecretRefs map[string]struct{}, runner GuestCommandRunner, policy Policy) (CommandExecutionSummary, error) {
+func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticket DispatchTicket, resolvedSecrets map[string][]byte, runner GuestCommandRunner, policy Policy) (CommandExecutionSummary, error) {
 	if ctx == nil || runner == nil {
 		return CommandExecutionSummary{}, errors.New("job execution: context and guest runner are required")
 	}
+	defer wipeSecretValues(resolvedSecrets)
 	if err := spec.Validate(policy); err != nil {
 		return CommandExecutionSummary{}, err
 	}
-	if err := spec.ValidateResolvedSecretRefs(resolvedSecretRefs); err != nil {
+	if err := spec.ValidateResolvedJobSecrets(resolvedSecrets); err != nil {
 		return CommandExecutionSummary{}, err
 	}
 	if err := validateDispatchTicket(spec, ticket); err != nil {
@@ -218,10 +221,25 @@ func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticke
 		request := CommandRequest{
 			RunID: ticket.RunID, JobID: ticket.JobID, RequestID: ticket.RequestID, Nonce: ticket.Nonce,
 			SpecDigest: ticket.SpecDigest, Index: index, Argv: append([]string(nil), command.Argv...),
-			WorkingDirectory: spec.WorkingDirectory, Environment: cloneEnvironment(spec.Environment),
-			SecretRefs: append([]string(nil), spec.SecretRefs...), TimeoutSeconds: command.TimeoutSeconds,
+			WorkingDirectory: spec.WorkingDirectory, Environment: map[string]string{}, SecretRefs: append([]string(nil), spec.SecretRefs...),
+			SecretEnvironment: map[string]string{}, SecretValues: map[string][]byte{}, TimeoutSeconds: command.TimeoutSeconds,
 		}
-		termination, runnerErr := runner.RunCommand(commandContext, request, stdout, stderr)
+		for key, value := range spec.Environment {
+			if _, secret := resolvedSecrets[value]; secret {
+				request.SecretEnvironment[key] = value
+				if _, copied := request.SecretValues[value]; !copied {
+					request.SecretValues[value] = append([]byte(nil), resolvedSecrets[value]...)
+				}
+				continue
+			}
+			request.Environment[key] = value
+		}
+		stdoutRedactor := newSecretRedactor(stdout, request.SecretValues)
+		stderrRedactor := newSecretRedactor(stderr, request.SecretValues)
+		termination, runnerErr := runner.RunCommand(commandContext, request, stdoutRedactor, stderrRedactor)
+		stdoutRedactErr := stdoutRedactor.Flush()
+		stderrRedactErr := stderrRedactor.Flush()
+		wipeSecretValues(request.SecretValues)
 		ended := time.Now()
 		commandContextErr := commandContext.Err()
 		jobContextErr := jobContext.Err()
@@ -235,7 +253,7 @@ func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticke
 		record.Stderr = &stderrOutput
 		summary.BytesCaptured += stdoutOutput.SizeBytes + stderrOutput.SizeBytes
 		summary.BytesDiscarded += stdoutOutput.DiscardedBytes + stderrOutput.DiscardedBytes
-		captureFailed := stdoutErr != nil || stderrErr != nil || stdoutOutput.CollectionError || stderrOutput.CollectionError
+		captureFailed := stdoutErr != nil || stderrErr != nil || stdoutRedactErr != nil || stderrRedactErr != nil || stdoutOutput.CollectionError || stderrOutput.CollectionError
 		record.OutputCaptureError = captureFailed
 		if captureFailed {
 			appendInfrastructureReason(&summary, ExecutionReasonOutputCapture)

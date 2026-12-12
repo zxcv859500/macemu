@@ -15,9 +15,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 )
 
 const (
@@ -32,6 +34,7 @@ type Index struct {
 	SchemaVersion int                         `json:"schema_version"`
 	Credentials   map[string]CredentialRecord `json:"credentials"`
 	HostKeys      map[string]string           `json:"host_keys"`
+	JobValues     map[string]string           `json:"job_values,omitempty"`
 }
 
 type CredentialRecord struct {
@@ -110,6 +113,112 @@ func Resolve(manifest imagemanifest.Manifest, root, indexPath string) (guestprob
 	return credentials, nil
 }
 
+// ResolveJobValues reads only the explicitly requested values from the shared
+// private secret index. Returned byte slices are transient and callers should
+// wipe them after dispatch.
+func ResolveJobValues(root, indexPath string, references []string) (map[string][]byte, error) {
+	resolved := make(map[string][]byte, len(references))
+	if len(references) == 0 {
+		return resolved, nil
+	}
+	success := false
+	defer func() {
+		if !success {
+			for reference, value := range resolved {
+				clear(value)
+				delete(resolved, reference)
+			}
+		}
+	}()
+	if !filepath.IsAbs(root) || !filepath.IsAbs(indexPath) {
+		return nil, errors.New("secret refs: job secret root and index must be absolute paths")
+	}
+	if err := requirePrivateDirectory(root); err != nil {
+		return nil, fmt.Errorf("secret refs: job secret root: %w", err)
+	}
+	indexRelative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(indexPath))
+	if err != nil || indexRelative == "." || indexRelative == ".." || strings.HasPrefix(indexRelative, ".."+string(filepath.Separator)) {
+		return nil, errors.New("secret refs: job secret index must be located beneath the secret root")
+	}
+	if _, err := resolvePrivateFile(root, filepath.ToSlash(indexRelative)); err != nil {
+		return nil, fmt.Errorf("secret refs: job secret index: %w", err)
+	}
+	data, err := readPrivateFile(indexPath, maxIndexBytes)
+	if err != nil {
+		return nil, fmt.Errorf("secret refs: read job secret index: %w", err)
+	}
+	index, err := ParseIndex(data)
+	clear(data)
+	if err != nil {
+		return nil, err
+	}
+	var total int
+	for _, reference := range references {
+		if !job.ValidSecretReference(reference) {
+			return nil, errors.New("secret refs: job secret reference is invalid")
+		}
+		if _, duplicate := resolved[reference]; duplicate {
+			return nil, errors.New("secret refs: duplicate job secret reference")
+		}
+		relative, ok := index.JobValues[reference]
+		if !ok {
+			return nil, errors.New("secret refs: job secret reference is unresolved")
+		}
+		filename, err := resolvePrivateFile(root, relative)
+		if err != nil {
+			return nil, fmt.Errorf("secret refs: job secret file: %w", err)
+		}
+		value, err := readJobSecretFile(filename, job.MaxSecretValueBytes)
+		if err != nil {
+			return nil, fmt.Errorf("secret refs: read job secret file: %w", err)
+		}
+		if len(value) == 0 || bytes.IndexByte(value, 0) >= 0 || !utf8.Valid(value) {
+			clear(value)
+			return nil, errors.New("secret refs: job secret value must be non-empty UTF-8 without NUL")
+		}
+		total += len(value)
+		if total > job.MaxSecretValuesBytes {
+			clear(value)
+			return nil, fmt.Errorf("secret refs: job secret values exceed %d bytes", job.MaxSecretValuesBytes)
+		}
+		resolved[reference] = value
+	}
+	success = true
+	return resolved, nil
+}
+
+func readJobSecretFile(filename string, limit int64) ([]byte, error) {
+	before, err := os.Lstat(filename)
+	if err != nil {
+		return nil, err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm() != 0o600 || before.Size() <= 0 || before.Size() > limit {
+		return nil, errors.New("job secret file must be non-empty, regular, mode 0600, and within the size limit")
+	}
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || opened.Mode().Perm() != 0o600 || !os.SameFile(before, opened) {
+		return nil, errors.New("job secret file changed while opening or is not mode 0600")
+	}
+	value, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		clear(value)
+		return nil, err
+	}
+	if len(value) == 0 || int64(len(value)) > limit {
+		clear(value)
+		return nil, errors.New("job secret file is empty or exceeds the size limit")
+	}
+	return value, nil
+}
+
 // ParseIndex performs bounded, duplicate-free, strict JSON decoding and
 // validates every reference and relative path before any lookup occurs.
 func ParseIndex(data []byte) (Index, error) {
@@ -132,6 +241,9 @@ func ParseIndex(data []byte) (Index, error) {
 	if index.SchemaVersion != SchemaVersion || index.Credentials == nil || index.HostKeys == nil {
 		return Index{}, errors.New("secret refs: index requires schema_version 1 and credential and host-key maps")
 	}
+	if index.JobValues == nil {
+		index.JobValues = map[string]string{}
+	}
 	for reference, record := range index.Credentials {
 		if err := validateReference(reference, "secret"); err != nil {
 			return Index{}, fmt.Errorf("secret refs: credential map key: %w", err)
@@ -149,6 +261,14 @@ func ParseIndex(data []byte) (Index, error) {
 		}
 		if err := validateRelativePath(filename); err != nil {
 			return Index{}, fmt.Errorf("secret refs: host-key path: %w", err)
+		}
+	}
+	for reference, filename := range index.JobValues {
+		if !job.ValidSecretReference(reference) {
+			return Index{}, errors.New("secret refs: job-value map contains an invalid reference")
+		}
+		if err := validateRelativePath(filename); err != nil {
+			return Index{}, fmt.Errorf("secret refs: job-value path: %w", err)
 		}
 	}
 	return index, nil

@@ -11,37 +11,43 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
-	Version              = 1
-	Preamble             = "MACEMU-GUEST-RUNNER/1\n"
-	FrameStdout     byte = 1
-	FrameStderr     byte = 2
-	FrameAck        byte = 3
-	FrameResult     byte = 4
-	FrameError      byte = 5
-	ControlCommit   byte = 1
-	ControlAbort    byte = 2
-	ControlCancel   byte = 3
-	MaxRequestBytes      = 1 << 20
-	MaxFrameBytes        = 64 << 10
-	MaxOutputBytes       = 64 << 20
+	Version                   = 1
+	Preamble                  = "MACEMU-GUEST-RUNNER/1\n"
+	FrameStdout          byte = 1
+	FrameStderr          byte = 2
+	FrameAck             byte = 3
+	FrameResult          byte = 4
+	FrameError           byte = 5
+	FrameSecrets         byte = 6
+	ControlCommit        byte = 1
+	ControlAbort         byte = 2
+	ControlCancel        byte = 3
+	MaxRequestBytes           = 1 << 20
+	MaxFrameBytes             = 64 << 10
+	MaxSecretFrameBytes       = 128 << 10
+	MaxSecretValueBytes       = 16 << 10
+	MaxSecretValuesBytes      = 64 << 10
+	MaxOutputBytes            = 64 << 20
 )
 
 type Request struct {
-	Version          int               `json:"version"`
-	RunID            string            `json:"run_id"`
-	JobID            string            `json:"job_id"`
-	RequestID        string            `json:"request_id"`
-	Nonce            string            `json:"nonce"`
-	SpecDigest       string            `json:"spec_digest"`
-	Index            int               `json:"index"`
-	Argv             []string          `json:"argv"`
-	WorkingDirectory string            `json:"working_directory"`
-	Environment      map[string]string `json:"environment"`
-	SecretRefs       []string          `json:"secret_refs"`
-	TimeoutSeconds   int               `json:"timeout_seconds"`
+	Version           int               `json:"version"`
+	RunID             string            `json:"run_id"`
+	JobID             string            `json:"job_id"`
+	RequestID         string            `json:"request_id"`
+	Nonce             string            `json:"nonce"`
+	SpecDigest        string            `json:"spec_digest"`
+	Index             int               `json:"index"`
+	Argv              []string          `json:"argv"`
+	WorkingDirectory  string            `json:"working_directory"`
+	Environment       map[string]string `json:"environment"`
+	SecretRefs        []string          `json:"secret_refs"`
+	SecretEnvironment map[string]string `json:"secret_environment"`
+	TimeoutSeconds    int               `json:"timeout_seconds"`
 }
 
 type Ack struct {
@@ -78,16 +84,24 @@ type ErrorFrame struct {
 // ReadFrame reads one length-bounded protocol frame. It rejects unknown frame
 // types and oversized lengths before allocating the payload.
 func ReadFrame(r io.Reader) (byte, []byte, error) {
-	var header [5]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
+	var frameType [1]byte
+	if _, err := io.ReadFull(r, frameType[:]); err != nil {
 		return 0, nil, err
 	}
-	typ := header[0]
-	if typ < FrameStdout || typ > FrameError {
+	return ReadFramePayload(r, frameType[0])
+}
+
+// ReadFramePayload reads a frame after its type byte has already been read.
+func ReadFramePayload(r io.Reader, typ byte) (byte, []byte, error) {
+	if typ < FrameStdout || typ > FrameSecrets {
 		return 0, nil, errors.New("guest protocol: unknown frame type")
 	}
-	size := binary.BigEndian.Uint32(header[1:])
-	if size > MaxFrameBytes {
+	var length [4]byte
+	if _, err := io.ReadFull(r, length[:]); err != nil {
+		return 0, nil, err
+	}
+	size := binary.BigEndian.Uint32(length[:])
+	if size > frameLimit(typ) {
 		return 0, nil, errors.New("guest protocol: frame exceeds size limit")
 	}
 	payload := make([]byte, int(size))
@@ -99,7 +113,7 @@ func ReadFrame(r io.Reader) (byte, []byte, error) {
 
 // WriteFrame writes one frame with a bounded payload.
 func WriteFrame(w io.Writer, typ byte, payload []byte) error {
-	if typ < FrameStdout || typ > FrameError || len(payload) > MaxFrameBytes {
+	if typ < FrameStdout || typ > FrameSecrets || len(payload) > int(frameLimit(typ)) {
 		return errors.New("guest protocol: invalid frame type or size")
 	}
 	var header [5]byte
@@ -150,6 +164,53 @@ func DecodeResult(data []byte) (Result, error) {
 		return Result{}, errors.New("guest protocol: exit code is out of range")
 	}
 	return result, nil
+}
+
+// DecodeSecretValues validates the separate secret frame against the exact
+// references declared in a request. The caller owns and must clear the result.
+func DecodeSecretValues(data []byte, request Request) (map[string][]byte, error) {
+	if len(data) == 0 || len(data) > MaxSecretFrameBytes {
+		return nil, errors.New("guest protocol: secret frame is empty or oversized")
+	}
+	if err := rejectDuplicateKeys(data); err != nil {
+		return nil, fmt.Errorf("guest protocol: secret frame: %w", err)
+	}
+	var values map[string][]byte
+	if err := json.Unmarshal(data, &values); err != nil {
+		wipeSecretValues(values)
+		return nil, fmt.Errorf("guest protocol: decode secret frame: %w", err)
+	}
+	if values == nil {
+		return nil, errors.New("guest protocol: secret frame must be an object")
+	}
+	declared := make(map[string]struct{}, len(request.SecretRefs))
+	for _, reference := range request.SecretRefs {
+		declared[reference] = struct{}{}
+	}
+	if len(values) != len(declared) {
+		return nil, errors.New("guest protocol: secret frame does not match declared references")
+	}
+	var total int
+	for reference, value := range values {
+		if _, ok := declared[reference]; !ok || len(value) == 0 || len(value) > MaxSecretValueBytes ||
+			bytes.IndexByte(value, 0) >= 0 || !utf8.Valid(value) {
+			wipeSecretValues(values)
+			return nil, errors.New("guest protocol: secret frame contains an invalid value or reference")
+		}
+		total += len(value)
+		if total > MaxSecretValuesBytes {
+			wipeSecretValues(values)
+			return nil, errors.New("guest protocol: secret frame exceeds the aggregate byte limit")
+		}
+	}
+	return values, nil
+}
+
+func wipeSecretValues(values map[string][]byte) {
+	for reference, value := range values {
+		clear(value)
+		delete(values, reference)
+	}
 }
 
 // DecodeErrorFrame parses a strict runner error frame.
@@ -266,8 +327,18 @@ func (r Request) Validate() error {
 	if !safeRelativePath(r.WorkingDirectory) {
 		return errors.New("guest protocol: working directory is not a safe relative path")
 	}
-	if len(r.SecretRefs) != 0 {
-		return errors.New("guest protocol: secret delivery channel is unavailable")
+	if len(r.SecretRefs) > 32 {
+		return errors.New("guest protocol: secret reference count exceeds limit")
+	}
+	declaredSecrets := make(map[string]struct{}, len(r.SecretRefs))
+	for _, reference := range r.SecretRefs {
+		if !validSecretReference(reference) {
+			return errors.New("guest protocol: secret reference is invalid")
+		}
+		if _, exists := declaredSecrets[reference]; exists {
+			return errors.New("guest protocol: secret reference is duplicated")
+		}
+		declaredSecrets[reference] = struct{}{}
 	}
 	if len(r.Environment) > 64 {
 		return errors.New("guest protocol: environment exceeds entry limit")
@@ -282,7 +353,42 @@ func (r Request) Validate() error {
 	if envBytes > 64<<10 {
 		return errors.New("guest protocol: environment exceeds byte limit")
 	}
+	if len(r.SecretEnvironment) > 64 {
+		return errors.New("guest protocol: secret environment exceeds entry limit")
+	}
+	boundSecrets := make(map[string]struct{}, len(declaredSecrets))
+	for key, reference := range r.SecretEnvironment {
+		if !validEnvKey(key) || reservedEnvKey(key) || len(key) > 128 {
+			return errors.New("guest protocol: secret environment contains an invalid or reserved name")
+		}
+		if _, collision := r.Environment[key]; collision {
+			return errors.New("guest protocol: environment name is both public and secret")
+		}
+		if _, declared := declaredSecrets[reference]; !declared {
+			return errors.New("guest protocol: secret environment uses an undeclared reference")
+		}
+		boundSecrets[reference] = struct{}{}
+	}
+	if len(boundSecrets) != len(declaredSecrets) {
+		return errors.New("guest protocol: every secret reference must be bound to an environment name")
+	}
+	for _, value := range r.Environment {
+		if _, secret := declaredSecrets[value]; secret {
+			return errors.New("guest protocol: secret reference was included as a public environment value")
+		}
+	}
 	return nil
+}
+
+func frameLimit(frameType byte) uint32 {
+	if frameType == FrameSecrets {
+		return MaxSecretFrameBytes
+	}
+	return MaxFrameBytes
+}
+
+func validSecretReference(value string) bool {
+	return value != "" && len(value) <= 512 && !strings.ContainsAny(value, "\x00\r\n\t ")
 }
 
 func safeIdentifier(s string, limit int) bool {

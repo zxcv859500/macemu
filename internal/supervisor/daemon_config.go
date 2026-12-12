@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 7
+const daemonConfigVersion = 8
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -37,7 +37,15 @@ type DaemonConfig struct {
 	GuestReadiness      *GuestReadinessConfig      `json:"guest_readiness,omitempty"`
 	ValidationReadiness *ValidationReadinessConfig `json:"validation_readiness,omitempty"`
 	VMappleDisks        *VMappleDiskConfig         `json:"vmapple_disks,omitempty"`
+	JobSecretStore      *JobSecretStoreConfig      `json:"job_secret_store,omitempty"`
 	Storage             StoragePreflightConfig     `json:"storage"`
+}
+
+// JobSecretStore points to the private reference index already used for
+// bootstrap credentials. It contains paths and reference names, never values.
+type JobSecretStoreConfig struct {
+	Root      string `json:"root"`
+	IndexPath string `json:"index_path"`
 }
 
 // GuestReadinessConfig names private host-side OpenSSH inputs. The supervisor
@@ -213,6 +221,16 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if err := validateNetworkConfig(config.Network); err != nil {
 		return err
+	}
+	if config.JobSecretStore != nil {
+		store := config.JobSecretStore
+		if !filepath.IsAbs(store.Root) || !filepath.IsAbs(store.IndexPath) || filepath.Clean(store.Root) != store.Root || filepath.Clean(store.IndexPath) != store.IndexPath {
+			return errors.New("supervisor config: job secret root and index paths must be absolute and clean")
+		}
+		relative, err := filepath.Rel(store.Root, store.IndexPath)
+		if err != nil || relative == "." || relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return errors.New("supervisor config: job secret index must be beneath its private root")
+		}
 	}
 	if err := validateManagedResourceArgs(config.QEMU.Args); err != nil {
 		return err

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -168,17 +169,18 @@ func TestDaemonGuestJobServiceExplicitCancelIsDurable(t *testing.T) {
 	}
 }
 
-func TestDaemonGuestJobServiceRejectsUnsupportedSecretsBeforeAccept(t *testing.T) {
+func TestDaemonGuestJobServiceRejectsUnresolvedSecretsBeforeAccept(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		mutate func(*job.Spec)
 	}{
-		{name: "secret refs", mutate: func(spec *job.Spec) { spec.SecretRefs = []string{"secret/test"} }},
+		{name: "missing private store", mutate: func(spec *job.Spec) { spec.SecretRefs = []string{"secret/test"} }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newDaemonGuestJobServiceFixture(t, false)
 			spec := daemonGuestJobTestSpec()
 			test.mutate(&spec)
+			spec.Environment["JOB_TOKEN"] = spec.SecretRefs[0]
 			identity, err := spec.CanonicalIdentity()
 			if err != nil {
 				t.Fatal(err)
@@ -191,6 +193,72 @@ func TestDaemonGuestJobServiceRejectsUnsupportedSecretsBeforeAccept(t *testing.T
 				t.Fatal("unsupported job feature was durably accepted")
 			}
 		})
+	}
+}
+
+func TestDaemonGuestJobServiceResolvesSecretsBeforeDispatchAndKeepsThemOutOfRecords(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	reference := "vault://team/build-token"
+	secret := []byte("synthetic-private-token")
+	spec := daemonGuestJobTestSpec()
+	spec.SecretRefs = []string{reference}
+	spec.Environment["BUILD_TOKEN"] = reference
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.SpecJSON = identity.JSON
+	resolved := map[string][]byte{reference: append([]byte(nil), secret...)}
+	fixture.service.ops.secrets = func(_ DaemonConfig, references []string) (map[string][]byte, error) {
+		if len(references) != 1 || references[0] != reference {
+			return nil, errors.New("unexpected secret references")
+		}
+		return resolved, nil
+	}
+	dispatched := make(chan error, 1)
+	fixture.service.ops.execute = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, values map[string][]byte) (job.CommandExecutionSummary, error) {
+		if string(values[reference]) != string(secret) {
+			dispatched <- errors.New("resolved secret did not reach the command runner")
+			return job.CommandExecutionSummary{}, errors.New("secret delivery failed")
+		}
+		record, _, err := store.Get()
+		if err != nil {
+			dispatched <- err
+			return job.CommandExecutionSummary{}, err
+		}
+		if bytes.Contains(record.SpecJSON, secret) || bytes.Contains(ticket.SpecJSON, secret) {
+			err := errors.New("secret value entered the durable job specification")
+			dispatched <- err
+			return job.CommandExecutionSummary{}, err
+		}
+		if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+			dispatched <- err
+			return job.CommandExecutionSummary{}, err
+		}
+		dispatched <- nil
+		return passedDaemonCommandExecution(spec), nil
+	}
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err != nil {
+		t.Fatalf("submit job with resolvable secret: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	if err := <-dispatched; err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 0 {
+		t.Fatal("resolved secret values remained in the host-side map after completion")
+	}
+	select {
+	case result := <-fixture.finished:
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(encoded, secret) {
+			t.Fatal("secret value entered the durable job result")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("job completion result was not persisted")
 	}
 }
 
@@ -219,7 +287,7 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	fixture.service.storageMonitor = monitor
 	artifactBytes := []byte("collected artifact")
 	digest := sha256.Sum256(artifactBytes)
-	fixture.service.ops.execute = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+	fixture.service.ops.execute = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
 		if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
 			return job.CommandExecutionSummary{}, err
 		}
@@ -366,7 +434,7 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
 			return nil
 		},
-		execute: func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+		execute: func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
 			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
 				return job.CommandExecutionSummary{}, err
 			}

@@ -37,6 +37,7 @@ func TestParseIndexRejectsDuplicateUnknownAndUnsafeEntries(t *testing.T) {
 		"credential traversal":    strings.Replace(valid, `"keys/bootstrap"`, `"../bootstrap"`, 1),
 		"credential wrong scheme": strings.Replace(valid, credentialReference, "hostkey://macemu/bootstrap", 1),
 		"host key traversal":      strings.Replace(valid, `"hostkeys/baseline"`, `"hostkeys/../outside"`, 1),
+		"job-value traversal":     strings.Replace(valid, `"host_keys":{`, `"job_values":{"vault://team/token":"../../outside"},"host_keys":{`, 1),
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -44,6 +45,92 @@ func TestParseIndexRejectsDuplicateUnknownAndUnsafeEntries(t *testing.T) {
 				t.Fatal("ParseIndex accepted invalid input")
 			}
 		})
+	}
+}
+
+func TestResolveJobValuesReadsOnlyRequestedPrivateFiles(t *testing.T) {
+	fixture := newFixture(t)
+	reference := "vault://team/build-token"
+	writeJobSecretStore(t, fixture, reference, "job/build-token", "synthetic-private-token", 0o600)
+	resolved, err := ResolveJobValues(fixture.root, fixture.indexPath, []string{reference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, value := range resolved {
+			clear(value)
+		}
+	}()
+	if len(resolved) != 1 || string(resolved[reference]) != "synthetic-private-token" {
+		t.Fatalf("resolved job values=%v", resolved)
+	}
+}
+
+func TestResolveJobValuesRejectsMissingSymlinkedAndInsecureValues(t *testing.T) {
+	t.Run("unresolved reference", func(t *testing.T) {
+		fixture := newFixture(t)
+		if _, err := ResolveJobValues(fixture.root, fixture.indexPath, []string{"vault://team/missing"}); err == nil || !strings.Contains(err.Error(), "unresolved") {
+			t.Fatalf("ResolveJobValues error=%v", err)
+		}
+	})
+	t.Run("symlink value", func(t *testing.T) {
+		fixture := newFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside")
+		if err := os.WriteFile(outside, []byte("synthetic-private-token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(fixture.root, "job"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(fixture.root, "job", "token")); err != nil {
+			t.Fatal(err)
+		}
+		writeJobSecretIndex(t, fixture, map[string]string{"vault://team/token": "job/token"})
+		if _, err := ResolveJobValues(fixture.root, fixture.indexPath, []string{"vault://team/token"}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("ResolveJobValues error=%v", err)
+		}
+	})
+	t.Run("group-readable value", func(t *testing.T) {
+		fixture := newFixture(t)
+		writeJobSecretStore(t, fixture, "vault://team/token", "job/token", "synthetic-private-token", 0o640)
+		if _, err := ResolveJobValues(fixture.root, fixture.indexPath, []string{"vault://team/token"}); err == nil || !strings.Contains(err.Error(), "private") {
+			t.Fatalf("ResolveJobValues error=%v", err)
+		}
+	})
+}
+
+func writeJobSecretStore(t *testing.T, fixture resolveFixture, reference, relative, value string, mode os.FileMode) {
+	t.Helper()
+	directory := filepath.Join(fixture.root, filepath.Dir(relative))
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, filepath.FromSlash(relative)), []byte(value), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(fixture.root, filepath.FromSlash(relative)), mode); err != nil {
+		t.Fatal(err)
+	}
+	writeJobSecretIndex(t, fixture, map[string]string{reference: relative})
+}
+
+func writeJobSecretIndex(t *testing.T, fixture resolveFixture, values map[string]string) {
+	t.Helper()
+	indexData, err := os.ReadFile(fixture.indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := ParseIndex(indexData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index.JobValues = values
+	data, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.indexPath, data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -579,8 +579,22 @@ The guest's actual exit status MUST appear separately as `guest_exit_code`. SSH 
 - Inspect and record the toolchain selected by `xcrun swiftc` inside the guest. Do not assume it exists.
 - Execute commands sequentially and stop at the first failure. Collection and cleanup still run.
 - Record each command separately: zero-based index, status (`not_started`, `running`, `exited`, `signaled`, or `unknown`), actual exit code or null, termination signal or null, host-observed start/end timestamps and duration, and stdout/stderr artifact paths. Commands after the first failure MUST be recorded as `not_started`.
-- Pass no secrets by default. Only explicit secret references may be resolved through a separate channel; values MUST NOT enter logs.
+- Pass no secrets by default. In V1, each entry in `secret_refs` MUST be used as the exact value of one or more `environment` entries; the environment-variable name is the binding. Reject a reference that is not bound before dispatch.
+- Resolve only the explicitly bound references from the host's private secret store. The private index maps each reference to a relative file below its private root; secret files MUST be regular, non-symlink, mode 0600, UTF-8, non-empty, and bounded to 16 KiB each and 64 KiB total.
+- Keep secret values out of the canonical request, durable job record, QEMU environment, results, and diagnostics. After the guest runner's ACK is durable, deliver values in a separate bounded secret frame over the authenticated SSH runner stream, before command commit. The guest runner MUST expose them only as command environment variables.
+- Redact exact secret values from stdout and stderr before persisting command logs, including values split across protocol frames. Secret bytes MUST NOT enter logs.
 - Validate failure propagation with intentionally broken source, nonzero runtime exit, and artifact-tampering fixtures.
+
+For example, a job binds a reference to an environment variable without placing its value in the job document:
+
+```json
+{
+  "environment": {"BUILD_TOKEN": "vault://team/build-token"},
+  "secret_refs": ["vault://team/build-token"]
+}
+```
+
+The private secret index includes a `job_values` entry that maps this reference to a private relative file, such as `"vault://team/build-token": "job-values/build-token"`. The file contains the value; neither the job document nor the index contains it.
 
 ### 11.3 Schema invariants
 
@@ -1020,5 +1034,6 @@ The original design research and the subsequent implementation status are distin
 
 ## Change history
 
-- **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 usage-condition evidence and candidate-route constraints are clarified. M0 remains blocked on host/use authorization, functional personalization, headless bootstrap, image digest and tuple, and storage.
+- **2026-12-10:** Reconciled the implementation status after the M1 build; added the external Ambrosia 14.6.1 TCG report, built `reims-restore` candidate, official Apple terms, and the candidate's Setup Assistant/bootstrap limitation. The target and user-facing scope did not change; M0 usage-condition evidence and candidate-route constraints are clarified. M0 remains incomplete on use-condition evidence, functional personalization, headless bootstrap, image digest and tuple, and storage. Cloud host identity and applicable authorization remain unknown.
+- **2026-12-12:** D-080 defines V1 job-secret bindings and delivery: references bind to environment variables, values come from a private indexed file store, travel in a separate authenticated runner frame after durable ACK, and are redacted from persisted command logs. This completes the previously unspecified connection between `secret_refs` and command environments; it does not change the macOS guest target.
 d

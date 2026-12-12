@@ -84,16 +84,25 @@ func TestRunGuestCommandSendsCancellationAfterCommit(t *testing.T) {
 	}
 }
 
-func TestRunGuestCommandRejectsSecretRefsWithoutOpeningSSH(t *testing.T) {
-	fixture := guestCommandFixture(t, "valid")
-	fixture.request.SecretRefs = []string{"vault://team/token"}
-	termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error { return nil })
-	var probeErr *ProbeError
-	if termination.Kind != job.TerminationUnknown || !errors.As(err, &probeErr) || probeErr.Code != "GUEST_SECRET_DELIVERY_UNAVAILABLE" {
+func TestRunGuestCommandSendsSecretsInSeparateFrameAfterDurableAck(t *testing.T) {
+	fixture := guestCommandFixture(t, "secret")
+	reference := "vault://team/token"
+	secret := []byte("synthetic-private-token")
+	fixture.request.SecretRefs = []string{reference}
+	fixture.request.SecretEnvironment = map[string]string{"BUILD_TOKEN": reference}
+	fixture.request.SecretValues = map[string][]byte{reference: secret}
+	termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error {
+		return os.WriteFile(filepath.Join(fixture.session.RunDir, "ack-marker"), []byte("durable"), 0o600)
+	})
+	if err != nil || termination.Kind != job.TerminationExited {
 		t.Fatalf("termination=%+v err=%v", termination, err)
 	}
-	if _, statErr := os.Stat(filepath.Join(fixture.session.RunDir, "guest-command-ssh-args.json")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("secret rejection opened SSH: %v", statErr)
+	encodedRequest, err := os.ReadFile(filepath.Join(fixture.session.RunDir, "guest-command-request.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encodedRequest), string(secret)) {
+		t.Fatal("secret value entered the command metadata request")
 	}
 }
 
@@ -168,7 +177,7 @@ func (fixture guestCommandTestFixture) requestProtocol() guestprotocol.Request {
 		Version: guestprotocol.Version, RunID: request.RunID, JobID: request.JobID,
 		RequestID: request.RequestID, Nonce: request.Nonce, SpecDigest: request.SpecDigest,
 		Index: request.Index, Argv: request.Argv, WorkingDirectory: request.WorkingDirectory,
-		Environment: request.Environment, SecretRefs: request.SecretRefs, TimeoutSeconds: request.TimeoutSeconds,
+		Environment: request.Environment, SecretRefs: request.SecretRefs, SecretEnvironment: request.SecretEnvironment, TimeoutSeconds: request.TimeoutSeconds,
 	}
 }
 
@@ -246,6 +255,36 @@ func serveGuestCommandSSHShim(mode string) error {
 	if err != nil {
 		return err
 	}
+	if control == guestprotocol.FrameSecrets {
+		_, payload, frameErr := guestprotocol.ReadFramePayload(reader, control)
+		if frameErr != nil {
+			return frameErr
+		}
+		secretValues, decodeErr := guestprotocol.DecodeSecretValues(payload, request)
+		clear(payload)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		defer func() {
+			for reference, value := range secretValues {
+				clear(value)
+				delete(secretValues, reference)
+			}
+		}()
+		if mode != "secret" || string(secretValues["vault://team/token"]) != "synthetic-private-token" || request.SecretEnvironment["BUILD_TOKEN"] != "vault://team/token" {
+			return errors.New("SSH shim received unexpected secret-frame contents")
+		}
+		requestJSON, _ := json.Marshal(request)
+		if err := os.WriteFile(filepath.Join(mustGetwd(), "guest-command-request.json"), requestJSON, 0o600); err != nil {
+			return err
+		}
+		control, err = reader.ReadByte()
+		if err != nil {
+			return err
+		}
+	} else if mode == "secret" {
+		return errors.New("SSH shim did not receive a separate secret frame")
+	}
 	if mode == "ack-mismatch" || mode == "ack-store-failure" {
 		if control != guestprotocol.ControlAbort {
 			return fmt.Errorf("unverified ACK received control %d", control)
@@ -256,7 +295,7 @@ func serveGuestCommandSSHShim(mode string) error {
 	if control != guestprotocol.ControlCommit {
 		return fmt.Errorf("guest command received control %d; want commit", control)
 	}
-	if mode == "valid" {
+	if mode == "valid" || mode == "secret" {
 		if _, err := os.Stat(filepath.Join(mustGetwd(), "ack-marker")); err != nil {
 			return errors.New("command was committed before durable ACK callback")
 		}
