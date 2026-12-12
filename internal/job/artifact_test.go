@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -357,6 +358,77 @@ func TestArtifactCollectionFailureDoesNotInventMissingFilesAndKeepsCancellation(
 	outcome, err = ResolveOutcome(OutcomeInput{Execution: cancelled, ExpectedArtifacts: spec.Artifacts, Collection: &collection})
 	if err != nil || outcome.Outcome != OutcomeCancelled || len(outcome.InfrastructureReasons) == 0 {
 		t.Fatalf("cancellation lost collection failure: outcome=%+v err=%v", outcome, err)
+	}
+}
+
+func TestWriteArtifactManifestUsesPrivatePerJobPathAndIsCreateOnly(t *testing.T) {
+	spec := artifactTestSpec(t,
+		Artifact{Path: "required.bin", Required: true},
+		Artifact{Path: "optional.log", Required: false},
+	)
+	ticket := executionTestTicket(t, spec)
+	collection := CollectionResult{
+		Status: "complete", BytesCollected: 3, RequiredMissing: []string{},
+		Warnings: []string{"optional.log"}, InfrastructureReasons: []string{},
+		Items: []ArtifactItemResult{
+			{Path: "required.bin", Required: true, Status: ArtifactCollected, Size: 3, SHA256: artifactDigest([]byte("bin"))},
+			{Path: "optional.log", Required: false, Status: ArtifactWarning, ReasonCode: ArtifactReasonOptionalAbsent},
+		},
+	}
+	runDir := privateTempDir(t)
+	if err := WriteArtifactManifest(runDir, ticket, spec, collection); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(runDir, "jobs", ticket.JobID, "artifacts-manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest ArtifactManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SchemaVersion != ArtifactManifestSchemaVersion || manifest.RunID != ticket.RunID || manifest.JobID != ticket.JobID ||
+		manifest.RequestID != spec.RequestID || manifest.JobSpecSHA256 != identity.Digest || len(manifest.ExpectedArtifacts) != 2 ||
+		manifest.Collection.Items[0].SHA256 != artifactDigest([]byte("bin")) {
+		t.Fatalf("artifact manifest=%+v", manifest)
+	}
+	info, err := os.Stat(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("manifest permissions=%v err=%v", info.Mode(), err)
+	}
+	if err := WriteArtifactManifest(runDir, ticket, spec, collection); err == nil {
+		t.Fatal("artifact manifest write replaced an existing index")
+	}
+}
+
+func TestWriteArtifactManifestRejectsSymlinkedJobOutputDirectory(t *testing.T) {
+	spec := artifactTestSpec(t, Artifact{Path: "required.bin", Required: true})
+	ticket := executionTestTicket(t, spec)
+	runDir := privateTempDir(t)
+	if err := os.Mkdir(filepath.Join(runDir, "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := privateTempDir(t)
+	if err := os.Symlink(outside, filepath.Join(runDir, "jobs", ticket.JobID)); err != nil {
+		t.Fatal(err)
+	}
+	collection, err := ArtifactCollectionFailure(spec, ArtifactReasonGuestUnknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteArtifactManifest(runDir, ticket, spec, collection); err == nil {
+		t.Fatal("artifact manifest followed a symlinked job output directory")
+	}
+	if _, err := os.ReadDir(outside); err != nil {
+		t.Fatal(err)
 	}
 }
 

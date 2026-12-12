@@ -161,10 +161,10 @@ func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticke
 		return CommandExecutionSummary{}, fmt.Errorf("job execution: open private run directory: %w", err)
 	}
 	defer runRoot.Close()
-	if err := ensurePrivateSubdirectory(runRoot, "job-output"); err != nil {
+	if err := ensurePrivateSubdirectory(runRoot, "jobs"); err != nil {
 		return CommandExecutionSummary{}, fmt.Errorf("job execution: prepare output root: %w", err)
 	}
-	outputDirectory := filepath.ToSlash(filepath.Join("job-output", ticket.JobID))
+	outputDirectory := JobOutputDirectory(ticket)
 	if err := runRoot.Mkdir(filepath.FromSlash(outputDirectory), 0o700); err != nil {
 		return CommandExecutionSummary{}, fmt.Errorf("job execution: create output directory: %w", err)
 	}

@@ -133,13 +133,13 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 			return job.CommandExecutionSummary{}, err
 		}
 		execution := passedDaemonCommandExecution(spec)
-		execution.OutputDirectory = "job-output/" + ticket.JobID
+		execution.OutputDirectory = job.JobOutputDirectory(ticket)
 		return execution, nil
 	}
 	collectionCalled := false
 	fixture.service.ops.collect = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, outputDirectory string) (job.CollectionResult, error) {
 		collectionCalled = true
-		if !strings.HasPrefix(outputDirectory, "job-output/job-") {
+		if !strings.HasPrefix(outputDirectory, "jobs/job-") {
 			t.Fatalf("artifact output directory=%q", outputDirectory)
 		}
 		return job.CollectionResult{

@@ -258,10 +258,10 @@ func TestExecuteCommandSequenceCanceledBeforeStartAndExistingOutput(t *testing.T
 	}
 
 	runDir := privateTempDir(t)
-	if err := os.Mkdir(filepath.Join(runDir, "job-output"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(runDir, "jobs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(runDir, "job-output", executionTestTicket(t, spec).JobID), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(runDir, "jobs", executionTestTicket(t, spec).JobID), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string]struct{}{}, runner, DefaultPolicy()); !errors.Is(err, os.ErrExist) {

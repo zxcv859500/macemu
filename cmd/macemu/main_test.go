@@ -328,6 +328,63 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 	}
 }
 
+func TestArtifactsExportSucceedsForFailedFinalRun(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	_, spec, identity := writeCLIJobSpec(t, t.TempDir())
+	jobResult := testCLIJobResult(config.RunID, "job-0123456789abcdef", spec, identity.Digest, job.OutcomeFailed, job.GuestJobFailed)
+	jobResult.PrimaryReasonCode = job.ExecutionReasonCommandFailed
+	jobResult.InfrastructureReasons = []string{}
+	if err := journal.Transition(supervisor.StateJobRunning, "CLI test failed job accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(supervisor.StateCollecting, "CLI test failed job collected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(supervisor.StateStopping, "CLI test failed run cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.FinishWithEvidence(supervisor.OutcomeFailed, "guest job failed", supervisor.RunResultEvidence{
+		JobResult: &jobResult, PrimaryReasonCode: job.ExecutionReasonCommandFailed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(t.TempDir(), "result.tar")
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"artifacts", "export", "--run", config.RunID, "--output", outputPath, "--json"}, &stdout)
+	if code != 0 {
+		t.Fatalf("export exit=%d response=%s", code, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Operation != "artifacts_export" || response.OperationStatus != "succeeded" || response.RunOutcome == nil ||
+		*response.RunOutcome != supervisor.OutcomeFailed || response.ArtifactExport == nil || response.ArtifactExport.Path != outputPath {
+		t.Fatalf("artifact export response=%+v", response)
+	}
+	if info, err := os.Stat(outputPath); err != nil || info.Size() == 0 {
+		t.Fatalf("archive info=%v err=%v", info, err)
+	}
+}
+
+func TestParseArtifactsCLIArgs(t *testing.T) {
+	parsed, err := parseArtifactsCLIArgs([]string{"artifacts", "export", "--run", "run-001", "--output", "result.tar", "--json"})
+	if err != nil || parsed.runID != "run-001" || parsed.output != "result.tar" {
+		t.Fatalf("parsed=%+v err=%v", parsed, err)
+	}
+	for _, args := range [][]string{
+		{"artifacts", "export", "--run", "../escape", "--output", "result.tar", "--json"},
+		{"artifacts", "export", "--run", "run-001", "--output", "result.tar"},
+		{"artifacts", "export", "--run", "run-001", "--run", "run-002", "--output", "result.tar", "--json"},
+		{"artifacts", "export", "--run", "run-001", "--output", "result.tar", "--output", "other.tar", "--json"},
+	} {
+		if _, err := parseArtifactsCLIArgs(args); err == nil {
+			t.Fatalf("accepted invalid arguments %v", args)
+		}
+	}
+}
+
 func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing.T) {
 	config, root, journal := testCLIValidationReadyRun(t)
 	t.Setenv("MACEMU_RUN_ROOT", root)

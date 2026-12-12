@@ -5810,5 +5810,73 @@
     ],
     "evidence_note_sha256": "47c661645b89f0e4a18afac74e2a478734c4cf31968861b4310fc177945824b3",
     "private_log_sha256": "701f76673975d04a48aa290e920ce9fd5fb24909d55701be6dab09902d38b57d"
+  },
+  "mv007_artifact_manifest_export": {
+    "work_item": "D-075",
+    "scope": "Persist SPEC-layout per-job artifact manifests and provide an identity- and digest-checked allowlisted run archive export.",
+    "decision": "D-075",
+    "evidence": "reproduced",
+    "source_sha256": {
+      "cmd/macemu/main.go": "0940e43b6e91d4a4b4725380e0bcb8fd295cd117cbbaf029a5c4fa458995cf85",
+      "cmd/macemu/main_test.go": "cdfaa00976272c09438018ac41ea0f2b2f7c72e56212be920b2ebb7febd923df",
+      "cmd/macemu/artifacts.go": "a8676d2e36947812675d6691fe83cd15a3b1e561e7d8ad324a9f6642ef4295d3",
+      "internal/artifactsexport/export.go": "9234bbf9442832315d4e94fea43975e3df086dee7105f6380ae0c44e65fc8c23",
+      "internal/artifactsexport/export_test.go": "1e065ba7a8eae3a1880c1f692079119dcafb5ab9e8dbc9c0cbc6dd9c489dc330",
+      "internal/job/artifact_manifest.go": "7e25d6d139adc666aead9bf9da90338b42056f89416335e709d296bd93f2214f",
+      "internal/job/artifact_test.go": "f5f8d4c7be7a97b19b82837983425fd3052e49015ca7b74fbb8a5a07c145ce43",
+      "internal/job/execute.go": "1cf03ca28d5278a54d562d4a5e1f49c992c9d0afae2261a4fead8bb62c1aff2b",
+      "internal/job/execute_test.go": "f36389692431a73952c46840329dbc26d5c641a7c639585fa26eacc2eb427651",
+      "internal/job/result_test.go": "c511fd7cd7f503fa0d13a9d4030436420d6a2ef5814e61cc4cb3cc32832c9a7a",
+      "internal/supervisor/daemon_job.go": "bf16f1ff0ea49893652e485802953c903110008c19a68b79fed243ef2faeff7c",
+      "internal/supervisor/daemon_job_test.go": "797a690e23f600c50223528bd739a880b788c81c9524ac2fc17f9dd80d22df1f",
+      "docs/artifacts-export.md": "94d357fea6c902a4f45620b7961bc486b3b86a360d8d4836cb119fb97afe5a0e",
+      "docs/PROGRESS.md": "b6cdc990e53924bf1cdf4ffd01ed7a0a77bdcdcfed6ee2f53ce2fc3f9ece5dfa",
+      "docs/DECISIONS.md": "138a0a98fe2df075e7f7e93767f43f570b92cf7e618826ee1af7347a235b2316"
+    },
+    "run_id": "mv-007-artifact-manifest-export-2026-12-12-01",
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud runtime reported connected and enforced unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/job ./internal/artifactsexport ./internal/supervisor ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/job",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/artifactsexport",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu"
+      ],
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for every changed Go package; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Tests cover create-only manifest persistence and SPEC paths; failed-run export management status; root-level result/event archive names; private-input exclusions; run/job/spec and collection identity; artifact hashes; unsafe paths and symlinks; no archive publication after failed validation.",
+    "qualification_boundary": "Synthetic run journals and local filesystem tests verify the host export path only. No authenticated SSH session, qualified image, actual macOS guest, Darwin runtime, Apple Silicon execution, or M4 qualification occurred. Remote job-tree cleanup, artifact component-monitor wiring, secret delivery, assertion execution, full cleanup/base integrity, and three clean guest runs remain open. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-artifact-manifest-export-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifact-manifest-export-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "b09cead3bbb4f6f568abf659e79837a4d5a4887076ca9bbca2fc02c274709375",
+    "private_log_sha256": "0c937bd0e4358a99f1a9682a2a8bd0b0d2b6fed624c43b1bc3d4d05891655b96"
   }
 }

@@ -217,6 +217,14 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		if collectionErr != nil {
 			collectionResult, collectionErr = job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
 		}
+		if execution.OutputDirectory == "" {
+			execution.OutputDirectory = job.JobOutputDirectory(ticket)
+		}
+		if collectionErr == nil {
+			if err := job.WriteArtifactManifest(service.runDir, ticket, spec, collectionResult); err != nil {
+				collectionResult, collectionErr = job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
+			}
+		}
 		if collectionErr == nil {
 			collection = &collectionResult
 		}
@@ -252,7 +260,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 }
 
 func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, ticket job.DispatchTicket, spec job.Spec, outputDirectory string) (job.CollectionResult, error) {
-	if ticket.JobID == "" || outputDirectory != filepath.ToSlash(filepath.Join("job-output", ticket.JobID)) {
+	if ticket.JobID == "" || outputDirectory != job.JobOutputDirectory(ticket) {
 		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
 	}
 	evidence, err := guestprobe.InspectGuestArtifacts(ctx, session, ticket, spec)

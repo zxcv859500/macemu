@@ -233,7 +233,7 @@ func passedResultInput(spec Spec, accepted time.Time) OutcomeInput {
 	stdoutDigest := sha256.Sum256([]byte("swift"))
 	return OutcomeInput{
 		Execution: &CommandExecutionSummary{
-			State: ExecutionCompleted, GuestExitCode: &zero, OutputDirectory: "job-output/job-result",
+			State: ExecutionCompleted, GuestExitCode: &zero, OutputDirectory: "jobs/job-result",
 			BytesCaptured: 5, BytesDiscarded: 7, InfrastructureReasons: []string{},
 			Commands: []CommandRecord{
 				{Index: 0, Status: CommandExited, TimeoutSeconds: spec.Commands[0].TimeoutSeconds, ExitCode: &zero,

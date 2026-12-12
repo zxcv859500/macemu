@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/zxcv859500/macemu/internal/artifactsexport"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 	"github.com/zxcv859500/macemu/internal/vmstart"
 )
@@ -34,6 +35,7 @@ type cliResponse struct {
 	Finalization    string                              `json:"finalization,omitempty"`
 	Result          *supervisor.FinalRunResult          `json:"result,omitempty"`
 	Job             *supervisor.ControlJobResponse      `json:"job,omitempty"`
+	ArtifactExport  *artifactsexport.Result             `json:"artifact_export,omitempty"`
 	Error           string                              `json:"error,omitempty"`
 }
 
@@ -55,6 +57,9 @@ func mainWithSignals() int {
 
 // run emits exactly one versioned JSON object to stdout for every invocation.
 func run(ctx context.Context, args []string, stdout io.Writer) int {
+	if len(args) > 0 && args[0] == "artifacts" {
+		return runArtifactsCLI(args, stdout)
+	}
 	if len(args) > 0 && args[0] == "backend" {
 		return runBackendProfile(args, stdout)
 	}
@@ -176,7 +181,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
