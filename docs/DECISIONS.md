@@ -1133,3 +1133,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§13.1, 13.2, 14.1; MV-006/MV-007.
 - **Verification:** a run-owned integration fixture starts the real daemon with synthetic OS/native readiness and QMP, submits a job over the control socket, records guest success, injects guest-tree cleanup failure, then verifies a finalized `INFRASTRUCTURE_ERROR` run result with `GUEST_JOB_TREE_CLEANUP_FAILED`, guest outcome `passed`, exit code 0, and QEMU/process/socket/base cleanup evidence. The focused test passed in 0.16 seconds. A size-limit test covers bounded host-evidence reads. The full `go test -race -timeout=180s ./...` suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
 - **Open evidence:** the guest and all readiness/QMP/job adapters are synthetic; this does not establish guest SSH, actual macOS execution, native Darwin runtime, real artifact transfer, or M4 acceptance.
+
+## D-113 · Exercise job cancellation through RunDaemon
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a repeated synthetic `RunDaemon`/control-socket cancellation integration and the full host-side suite.
+- **Decision:** exercise cancellation through the production run control socket while a dispatched synthetic guest command is active. Require the durable job result and finalized run journal to retain cancellation as the primary outcome and to confirm run-owned cleanup.
+- **Reason:** service-level cancellation and CLI wait tests did not verify that a live `RunDaemon` stopped the guest process, completed job cleanup, exited its event loop, and recorded the correct run-level cancellation phase.
+- **Affected contracts:** SPEC §§10, 13.1, 13.2, 14.1; MV-006/MV-007; T13.
+- **Verification:** a synthetic QMP/readiness/job fixture submits a job through the control socket, blocks its command adapter until `job_cancel`, then verifies a completed `CANCELLED` job, a `CANCELLED` run journal with `cancellation_phase=guest_job`, and confirmed QEMU process, socket, and base-image cleanup. The new cancellation and D-112 cleanup-failure tests passed five consecutive race-instrumented runs. The full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
+- **Open evidence:** these are host-controller tests with synthetic guest operations. Actual macOS cancellation semantics, SSH loss, guest process cleanup, artifact collection over SSH, and M4 acceptance remain unverified.

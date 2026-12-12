@@ -566,7 +566,15 @@ func TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline(t *testing.T) {
 	}
 }
 
-func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testing.T) {
+type daemonJobRunIntegrationFixture struct {
+	config DaemonConfig
+	runDir string
+	ctx    context.Context
+	done   chan error
+}
+
+func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJobRunIntegrationFixture {
+	t.Helper()
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	storeDir := filepath.Join(t.TempDir(), "images")
@@ -630,7 +638,83 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 	if err := WriteDaemonConfig(configPath, config); err != nil {
 		t.Fatalf("WriteDaemonConfig: %v", err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	probe := func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error) {
+		return validTestOSReadyEvidence(), nil
+	}
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeExecutable := []byte("native-smoke-v1 fixture executable")
+	nativeProbe := func(context.Context, DaemonConfig, OSReadyEvidence, time.Duration) (guestprobe.NativeSmokeResult, error) {
+		return guestprobe.NativeSmokeResult{Observation: nativeEvidence.Observation, Evaluation: nativeEvidence.Evaluation, Executable: nativeExecutable}, nil
+	}
+	go func() {
+		done <- runDaemonWithGuestAndNativeReadinessProbes(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe, probe, nativeProbe, ops)
+	}()
 
+	journalRoot := filepath.Join(runDir, "journal")
+	readinessDeadline := time.Now().Add(8 * time.Second)
+	for {
+		current, readErr := ReadJournal(journalRoot, config.RunID)
+		if readErr == nil && current.State == StateValidationReady {
+			break
+		}
+		if readErr == nil && current.State == StateFinished {
+			t.Fatalf("run finished before native readiness: %+v", current)
+		}
+		if time.Now().After(readinessDeadline) {
+			t.Fatalf("run did not reach VALIDATION_READY: journal=%+v error=%v", current, readErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return daemonJobRunIntegrationFixture{config: config, runDir: runDir, ctx: ctx, done: done}
+}
+
+func submitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture) ControlJobResponse {
+	t.Helper()
+	archivePath := filepath.Join(fixture.runDir, "source.tar")
+	archive := []byte("source archive fixture")
+	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runnerPath := filepath.Join(fixture.runDir, "runner")
+	runner := []byte("runner fixture")
+	if err := os.WriteFile(runnerPath, runner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerDigest := sha256.Sum256(runner)
+	spec := daemonGuestJobTestSpec()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := Control(fixture.ctx, fixture.config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "job_run",
+		Job: &ControlJobRequest{SpecJSON: identity.JSON, SourceArchivePath: archivePath, RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:])},
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil {
+		t.Fatalf("job submission response=%+v error=%v", response, err)
+	}
+	return *response.Job
+}
+
+func waitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture, activity string) {
+	t.Helper()
+	select {
+	case err := <-fixture.done:
+		if err != nil {
+			t.Fatalf("RunDaemon %s shutdown: %v", activity, err)
+		}
+	case <-fixture.ctx.Done():
+		journalRoot := filepath.Join(fixture.runDir, "journal")
+		current, journalErr := ReadJournal(journalRoot, fixture.config.RunID)
+		qmpLog, _ := os.ReadFile(fixture.config.QEMU.QMPLogPath)
+		t.Fatalf("RunDaemon %s did not finalize before the test deadline: journal=%+v journal_error=%v qmp_log=%s", activity, current, journalErr, qmpLog)
+	}
+}
+
+func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testing.T) {
 	ops := daemonGuestJobOps{
 		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.RunnerDeployment{
@@ -652,72 +736,11 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 			return errors.New("synthetic guest job tree cleanup failure")
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	probe := func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error) {
-		return validTestOSReadyEvidence(), nil
-	}
-	nativeEvidence := validTestNativeReadinessEvidence()
-	nativeExecutable := []byte("native-smoke-v1 fixture executable")
-	nativeProbe := func(context.Context, DaemonConfig, OSReadyEvidence, time.Duration) (guestprobe.NativeSmokeResult, error) {
-		return guestprobe.NativeSmokeResult{Observation: nativeEvidence.Observation, Evaluation: nativeEvidence.Evaluation, Executable: nativeExecutable}, nil
-	}
-	go func() {
-		done <- runDaemonWithGuestAndNativeReadinessProbes(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe, probe, nativeProbe, &ops)
-	}()
+	fixture := startDaemonJobRunIntegration(t, &ops)
+	submitDaemonJobRunIntegration(t, fixture)
+	waitDaemonJobRunIntegration(t, fixture, "cleanup-failure")
 
-	journalRoot := filepath.Join(runDir, "journal")
-	readinessDeadline := time.Now().Add(8 * time.Second)
-	for {
-		current, readErr := ReadJournal(journalRoot, config.RunID)
-		if readErr == nil && current.State == StateValidationReady {
-			break
-		}
-		if readErr == nil && current.State == StateFinished {
-			t.Fatalf("run finished before native readiness: %+v", current)
-		}
-		if time.Now().After(readinessDeadline) {
-			t.Fatalf("run did not reach VALIDATION_READY: journal=%+v error=%v", current, readErr)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	archivePath := filepath.Join(runDir, "source.tar")
-	archive := []byte("source archive fixture")
-	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runnerPath := filepath.Join(runDir, "runner")
-	runner := []byte("runner fixture")
-	if err := os.WriteFile(runnerPath, runner, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	runnerDigest := sha256.Sum256(runner)
-	spec := daemonGuestJobTestSpec()
-	identity, err := spec.CanonicalIdentity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := Control(ctx, config.ControlSocketPath, ControlRequest{
-		Version: controlProtocolVersion, RunID: config.RunID, Operation: "job_run",
-		Job: &ControlJobRequest{SpecJSON: identity.JSON, SourceArchivePath: archivePath, RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:])},
-	})
-	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil {
-		t.Fatalf("job submission response=%+v error=%v", response, err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("RunDaemon cleanup-failure shutdown: %v", err)
-		}
-	case <-ctx.Done():
-		current, journalErr := ReadJournal(journalRoot, config.RunID)
-		qmpLog, _ := os.ReadFile(config.QEMU.QMPLogPath)
-		t.Fatalf("RunDaemon did not finalize before the test deadline: journal=%+v journal_error=%v qmp_log=%s", current, journalErr, qmpLog)
-	}
-
-	completed, err := ReadJournal(journalRoot, config.RunID)
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
 	if err != nil || completed.State != StateFinished || completed.Finalization != "complete" ||
 		completed.Outcome != OutcomeInfrastructureError || completed.Result == nil || completed.Result.JobResult == nil {
 		t.Fatalf("cleanup-failed run journal=%+v error=%v", completed, err)
@@ -733,6 +756,60 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 		!containsDaemonJobString(completed.Result.Cleanup.Errors, "synthetic guest job tree cleanup failure") ||
 		completed.Result.InfrastructureError == nil || !strings.Contains(*completed.Result.InfrastructureError, "synthetic guest job tree cleanup failure") {
 		t.Fatalf("run cleanup evidence omitted guest cleanup failure or shutdown verification: %+v", completed.Result)
+	}
+}
+
+func TestRunDaemonFinalizesCancelledJobWithCleanupEvidence(t *testing.T) {
+	commandStarted := make(chan struct{})
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("d", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-cancel-test", RemoteRunnerPath: "/private/tmp/macemu-runner-cancel-test/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("e", 64), KnownHostsSHA256: strings.Repeat("f", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			close(commandStarted)
+			<-ctx.Done()
+			return notStartedExecution(spec, job.ExecutionReasonCancelled), nil
+		},
+		cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error { return nil },
+	}
+	fixture := startDaemonJobRunIntegration(t, &ops)
+	response := submitDaemonJobRunIntegration(t, fixture)
+	select {
+	case <-commandStarted:
+	case <-fixture.ctx.Done():
+		t.Fatal("guest command did not start before the run deadline")
+	}
+	cancelled, err := Control(fixture.ctx, fixture.config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "job_cancel", JobID: response.JobID,
+	})
+	if err != nil || cancelled.OperationStatus != "succeeded" || cancelled.Job == nil {
+		t.Fatalf("job cancellation response=%+v error=%v", cancelled, err)
+	}
+	waitDaemonJobRunIntegration(t, fixture, "cancelled-job")
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Finalization != "complete" ||
+		completed.Outcome != OutcomeCancelled || completed.Result == nil || completed.Result.JobResult == nil {
+		t.Fatalf("cancelled run journal=%+v error=%v", completed, err)
+	}
+	jobResult := completed.Result.JobResult
+	if jobResult.Outcome != job.OutcomeCancelled || jobResult.PrimaryReasonCode != job.ExecutionReasonCancelled ||
+		completed.Result.CancellationPhase == nil || *completed.Result.CancellationPhase != "guest_job" {
+		t.Fatalf("cancelled job evidence was not preserved in final run result: %+v", completed.Result)
+	}
+	if completed.Result.Cleanup.ProcessCleanupVerified == nil || !*completed.Result.Cleanup.ProcessCleanupVerified ||
+		completed.Result.Cleanup.PortCleanupVerified == nil || !*completed.Result.Cleanup.PortCleanupVerified ||
+		completed.Result.Cleanup.BaseIntegrityVerified == nil || !*completed.Result.Cleanup.BaseIntegrityVerified {
+		t.Fatalf("cancelled run cleanup evidence is incomplete: %+v", completed.Result.Cleanup)
 	}
 }
 

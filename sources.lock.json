@@ -7904,5 +7904,53 @@
       "internal/supervisor/result.go": "4975a1daf9aa17ebde81267a190b33a26eeb773f1628fbbbdf52576f08aefce9",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_rundaemon_job_cancel_d113": {
+    "run_id": "mv006-rundaemon-job-cancel-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-113",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "edea622",
+    "scope": "Verify active job cancellation through the real RunDaemon control socket through durable job and run finalization.",
+    "implementation": {
+      "control_cancellation": "An active synthetic command waits for cancellation delivered by the production job_cancel control operation.",
+      "job_result": "The durable nested job result records CANCELLED with the cancellation reason.",
+      "run_result": "The run journal finalizes as CANCELLED with cancellation_phase guest_job.",
+      "cleanup_evidence": "The final run result confirms QEMU process exit, control-socket removal, and immutable base cleanup."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused_repeat": "go test -race ./internal/supervisor -run '^(TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence|TestRunDaemonFinalizesCancelledJobWithCleanupEvidence)$' -count=5",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin-arm64.test ./internal/supervisor"
+    },
+    "result": {
+      "focused_repeat": "passed five consecutive race-instrumented runs; package time 14.908s",
+      "full_race_suite": "passed all packages; internal/supervisor 67.797s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-rundaemon-job-cancel-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-rundaemon-job-cancel-2026-12-12-01.log",
+    "qualification_boundary": "The QEMU helper, readiness records, guest command, and job transport are synthetic. No macOS guest, actual SSH cancellation, Darwin execution, or M4 acceptance was tested.",
+    "source_sha256": {
+      "TODO.md": "4facee2ecab7e2e1432bd1797fdc992f4ecfc394207a2a1343294604d7248949",
+      "docs/DECISIONS.md": "06ebfb35cda8f1a074ae023aeda8cb5093fba5263b1204c89fdf9d671fe9246f",
+      "docs/PROGRESS.md": "1f58db1ee59ff077286ff7188f4bf918fb24e4262dd853cf724e91fb6287ffac",
+      "internal/supervisor/daemon_test.go": "e7bd5ea3d8bebec2477f885410cdc439a0d7b9a1b242ceac888f0f9b3739adf1",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }
