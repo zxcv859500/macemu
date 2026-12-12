@@ -1213,3 +1213,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** MV-006 Cloud-host validation procedure; no SPEC acceptance claim.
 - **Verification:** `bash -n scripts/run-full-suite-cloud.sh` and the script itself pass in Linux/amd64 with Go 1.26.5. The complete race suite passes, vet reports no diagnostics, both Linux and Darwin/arm64 builds pass, and the Darwin supervisor test binary compiles. Detailed output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-cloud-tests-tmpfs-2026-12-12-01.md` and `.log`.
 - **Boundary:** this reduces verification scratch usage on the workspace overlay; it does not increase restore-output capacity, supply Apple TSS responses, boot macOS, or qualify M2/M3/M4.
+
+
+## D-121 · Exercise forced shutdown through RunDaemon after native readiness
+
+- **Date:** 2026-12-12
+- **Status:** implemented and race-tested through the production `RunDaemon` control path with synthetic readiness and QEMU fixtures.
+- **Decision:** retain passing native-smoke evidence while a forced control-socket shutdown finalizes the run as `CANCELLED`; require cleanup evidence to show forced process exit without guest powerdown or guest shutdown.
+- **Reason:** D-117 tested the pass validator in isolation. The run-owned lifecycle also needs to prove that passing readiness cannot turn a forced stop into a successful run.
+- **Affected contracts:** SPEC §§14.1, 16.1; MV-006; T24.
+- **Verification:** the production daemon integration reached synthetic `VALIDATION_READY`, injected passing native-smoke evidence, sent `stop`, and verified the finalized journal and `StopResult`. It passed three consecutive race-instrumented runs. The full host race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.md` and `.log`.
+- **Open evidence:** all readiness/QEMU behavior was synthetic. No macOS guest or real guest powerdown was tested; end-to-end baseline promotion/sealing and the backend disk-flush contract remain unimplemented/unverified, so T24/M2 acceptance remains open.

@@ -8387,5 +8387,63 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_forced_shutdown_rundaemon_d121": {
+    "run_id": "mv006-forced-shutdown-rundaemon-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-121",
+    "spec_test": "T24",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "543854d",
+    "scope": "Verify that passing synthetic native-smoke evidence followed by forced QEMU shutdown through the production RunDaemon control socket is durably recorded as non-passing.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "fixture": {
+      "readiness": "synthetic VALIDATION_READY with passing native-smoke evaluation",
+      "shutdown": "RunDaemon Unix control socket stop with QEMU helper mode forced-shutdown",
+      "expected_run_outcome": "CANCELLED",
+      "expected_stop_result": {
+        "process_exited": true,
+        "forced": true,
+        "method_not": "guest-powerdown",
+        "guest_shutdown": false
+      }
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run '^TestRunDaemonDoesNotPassAfterForcedShutdownWithPassingNativeSmoke$' -count=3",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <tmpfs>/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "focused_race_regression": "passed three repetitions; supervisor 8.763s",
+      "cloud_validation_suite": "passed; supervisor package 72.346s, remaining packages passed or used valid cache entries",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_evidence_sha256": "ae0d7fe82ee640c203c02fe21774e21e20757b0d4a9c700bc9a0ff8152935f0e",
+      "private_log_sha256": "e7b4bf4b912fd0c4ba0e5516e0b5c0d4d12a5ea522bf7a7f54b809d9daa6a750"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic native-readiness evidence and QEMU helper only. No macOS guest, real guest powerdown, baseline promotion/sealing, or backend disk-flush contract was exercised; T24/M2 acceptance remains open.",
+    "source_sha256": {
+      "TODO.md": "c7a4c8c4a2211fd6fe034369c54152a5d477bcf210bd5845278c592c5fb45447",
+      "docs/DECISIONS.md": "c63898d5047c50080a58cb97c6242a3a00593e8da225b9c4ac8a924c91ca9b98",
+      "docs/PROGRESS.md": "7b7287908399dbb1b48a2876218315c37e2963aef472ce8772b54c5c198bb36a",
+      "internal/supervisor/daemon_test.go": "4768b6501b9fb425d3e5683288f919d86814be75360b9eba761c575851a594c9",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

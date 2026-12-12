@@ -574,6 +574,7 @@ type daemonJobRunIntegrationFixture struct {
 	config DaemonConfig
 	runDir string
 	ctx    context.Context
+	cancel context.CancelFunc
 	done   chan error
 }
 
@@ -589,7 +590,12 @@ func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJo
 
 func startDaemonJobRunIntegrationWithNativeResult(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState) daemonJobRunIntegrationFixture {
 	t.Helper()
-	config, configPath := launchTestDaemonConfig(t, "graceful")
+	return startDaemonJobRunIntegrationWithNativeResultAndQEMU(t, ops, nativeResult, expectedState, "graceful")
+}
+
+func startDaemonJobRunIntegrationWithNativeResultAndQEMU(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState, qemuMode string) daemonJobRunIntegrationFixture {
+	t.Helper()
+	config, configPath := launchTestDaemonConfig(t, qemuMode)
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	storeDir := filepath.Join(t.TempDir(), "images")
 	rootBytes := bytes.Repeat([]byte{0x5a}, 4096)
@@ -680,7 +686,7 @@ func startDaemonJobRunIntegrationWithNativeResult(t *testing.T, ops *daemonGuest
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return daemonJobRunIntegrationFixture{config: config, runDir: runDir, ctx: ctx, done: done}
+	return daemonJobRunIntegrationFixture{config: config, runDir: runDir, ctx: ctx, cancel: cancel, done: done}
 }
 
 func TestRunDaemonBlocksOnExitZeroNativeSmokeAssertionMismatchAndRetainsEvidence(t *testing.T) {
@@ -716,6 +722,45 @@ func TestRunDaemonBlocksOnExitZeroNativeSmokeAssertionMismatchAndRetainsEvidence
 		}
 	}
 	t.Fatalf("run result omitted the failed success_token_exact assertion: %+v", observed.Evaluation)
+}
+
+func TestRunDaemonDoesNotPassAfterForcedShutdownWithPassingNativeSmoke(t *testing.T) {
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeResult := guestprobe.NativeSmokeResult{
+		Observation: nativeEvidence.Observation,
+		Evaluation:  nativeEvidence.Evaluation,
+		Executable:  []byte("native-smoke-v1 fixture executable"),
+	}
+	fixture := startDaemonJobRunIntegrationWithNativeResultAndQEMU(t, nil, nativeResult, StateValidationReady, "forced-shutdown")
+	stop, err := Control(fixture.ctx, fixture.config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: fixture.config.RunID, Operation: "stop",
+	})
+	if err != nil || stop.OperationStatus != "succeeded" || stop.StopResult == nil || !stop.StopResult.Forced {
+		t.Fatalf("forced stop response=%+v error=%v", stop, err)
+	}
+	fixture.cancel()
+	select {
+	case err := <-fixture.done:
+		if err != nil {
+			t.Fatalf("RunDaemon forced shutdown finalization: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		current, journalErr := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+		t.Fatalf("RunDaemon did not finalize forced shutdown: journal=%+v error=%v", current, journalErr)
+	}
+
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.State != StateFinished || completed.Outcome != OutcomeCancelled || completed.Result == nil ||
+		completed.Result.NativeReadiness == nil || !completed.Result.NativeReadiness.Evaluation.Passed {
+		t.Fatalf("forced shutdown after passing native smoke was accepted: %+v", completed)
+	}
+	stopResult := completed.Result.Cleanup.StopResult
+	if stopResult == nil || !stopResult.ProcessExited || !stopResult.Forced || stopResult.Method == "guest-powerdown" || stopResult.GuestShutdown {
+		t.Fatalf("forced-shutdown evidence=%+v, want exited forced termination without guest shutdown", stopResult)
+	}
 }
 
 func submitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture) ControlJobResponse {

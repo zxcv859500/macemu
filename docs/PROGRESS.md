@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 validation tooling (D-120 runs Cloud host checks on a short-path tmpfs; image-preparation promotion and actual macOS boot remain open)
+**Active work item:** MV-006 T24 forced-shutdown run integration (D-121; image-preparation promotion and actual macOS boot remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -660,3 +660,12 @@ A regression supplies a syntactically valid native-smoke response with executabl
 **Verification:** shell syntax and the script passed in Linux/amd64 with Go 1.26.5. The full host suite, vet, both builds, and Darwin test-binary compilation succeeded. Detailed output and hashes are in D-120, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-cloud-tests-tmpfs-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the script avoids adding Go-generated files to the constrained workspace overlay. Restore capacity and actual macOS guest execution remain separate open gates.
+
+
+### MV-006 · RunDaemon forced-shutdown result integration (D-121, T24)
+
+A production `RunDaemon` fixture now reaches synthetic `VALIDATION_READY` with passing native-smoke evidence, receives `stop` through the control socket, and runs the QEMU helper's forced-shutdown mode. The finalized journal retains the readiness evidence but reports `CANCELLED` and records forced process exit without guest powerdown or guest shutdown.
+
+**Verification:** the focused race regression passed three repetitions. The full Cloud script passed the repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Commands and digests are in D-121, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-forced-shutdown-rundaemon-2026-12-12-01.md` and `.log`.
+
+**Boundary:** fixtures are synthetic. No macOS guest or real guest powerdown was tested; an end-to-end baseline promotion/sealing path and verified backend disk-flush contract remain open. T24/M2 acceptance is not claimed.
