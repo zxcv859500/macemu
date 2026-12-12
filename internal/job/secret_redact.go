@@ -14,11 +14,13 @@ var secretLogMarker = []byte{0}
 // secretRedactingWriter withholds a bounded suffix so secret values split
 // across guest output frames are still removed before output is persisted.
 type secretRedactingWriter struct {
-	destination io.Writer
-	patterns    [][]byte
-	pending     []byte
-	maxPattern  int
-	closed      bool
+	destination           io.Writer
+	patterns              [][]byte
+	pending               []byte
+	redacted              []bool
+	maxPattern            int
+	redactionContinuation bool
+	closed                bool
 }
 
 func newSecretRedactor(destination io.Writer, values map[string][]byte) *secretRedactingWriter {
@@ -61,6 +63,7 @@ func (writer *secretRedactingWriter) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	writer.pending = append(writer.pending, data...)
+	writer.redacted = append(writer.redacted, make([]bool, len(data))...)
 	if err := writer.process(false); err != nil {
 		return 0, err
 	}
@@ -75,8 +78,11 @@ func (writer *secretRedactingWriter) Flush() error {
 	defer func() {
 		clear(writer.pending)
 		writer.pending = nil
+		clear(writer.redacted)
+		writer.redacted = nil
 		writer.patterns = nil
 		writer.maxPattern = 0
+		writer.redactionContinuation = false
 	}()
 	if writer.maxPattern == 0 {
 		return nil
@@ -85,6 +91,21 @@ func (writer *secretRedactingWriter) Flush() error {
 }
 
 func (writer *secretRedactingWriter) process(final bool) error {
+	// Find every complete occurrence before emitting the safe prefix. Marking all
+	// matches, instead of consuming the first greedy match, redacts overlapping
+	// secret values as one union and carries any masked suffix across writes.
+	for start := 0; start < len(writer.pending); start++ {
+		for _, pattern := range writer.patterns {
+			if !bytes.HasPrefix(writer.pending[start:], pattern) {
+				continue
+			}
+			end := start + len(pattern)
+			for index := start; index < end; index++ {
+				writer.redacted[index] = true
+			}
+		}
+	}
+
 	safeEnd := len(writer.pending)
 	if !final {
 		safeEnd -= writer.maxPattern - 1
@@ -92,55 +113,46 @@ func (writer *secretRedactingWriter) process(final bool) error {
 			safeEnd = 0
 		}
 	}
+	lastEmittedByteRedacted := safeEnd > 0 && writer.redacted[safeEnd-1]
 	output := make([]byte, 0, safeEnd)
-	offset := 0
-	for offset < safeEnd {
-		var match []byte
-		for _, pattern := range writer.patterns {
-			if bytes.HasPrefix(writer.pending[offset:], pattern) {
-				match = pattern
-				break
-			}
-		}
-		if match != nil {
-			output = append(output, secretLogMarker...)
-			offset += len(match)
-			continue
-		}
-		output = append(output, writer.pending[offset])
-		offset++
-	}
-	consumed := offset
-	if final {
-		for offset < len(writer.pending) {
-			var match []byte
-			for _, pattern := range writer.patterns {
-				if bytes.HasPrefix(writer.pending[offset:], pattern) {
-					match = pattern
-					break
-				}
-			}
-			if match != nil {
-				output = append(output, secretLogMarker...)
-				offset += len(match)
-				continue
-			}
+	continuing := writer.redactionContinuation
+	for offset := 0; offset < safeEnd; {
+		if !writer.redacted[offset] {
 			output = append(output, writer.pending[offset])
 			offset++
+			continuing = false
+			continue
 		}
+		start := offset
+		for offset < safeEnd && writer.redacted[offset] {
+			offset++
+		}
+		if start != 0 || !continuing {
+			output = append(output, secretLogMarker...)
+		}
+		continuing = true
 	}
-	consumed = offset
 	if len(output) != 0 {
 		if err := writeFull(writer.destination, output); err != nil {
 			return err
 		}
 	}
-	clear(writer.pending[:consumed])
-	copy(writer.pending, writer.pending[consumed:])
-	writer.pending = writer.pending[:len(writer.pending)-consumed]
+	if safeEnd != 0 {
+		clear(writer.pending[:safeEnd])
+		copy(writer.pending, writer.pending[safeEnd:])
+		writer.pending = writer.pending[:len(writer.pending)-safeEnd]
+		clear(writer.redacted[:safeEnd])
+		copy(writer.redacted, writer.redacted[safeEnd:])
+		writer.redacted = writer.redacted[:len(writer.redacted)-safeEnd]
+	}
 	if final {
 		clear(writer.pending)
 		writer.pending = nil
+		clear(writer.redacted)
+		writer.redacted = nil
+		writer.redactionContinuation = false
+	} else if safeEnd != 0 {
+		writer.redactionContinuation = lastEmittedByteRedacted
 	}
 	return nil
 }

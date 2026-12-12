@@ -285,6 +285,43 @@ func TestExecuteCommandSequenceRedactsSecretsAcrossOutputWrites(t *testing.T) {
 	}
 }
 
+func TestExecuteCommandSequenceRedactsOverlappingSecretsAcrossOutputWrites(t *testing.T) {
+	spec := executionTestSpec(t)
+	firstReference := "vault://team/first-token"
+	secondReference := "vault://team/second-token"
+	spec.SecretRefs = []string{firstReference, secondReference}
+	spec.Environment["FIRST_TOKEN"] = firstReference
+	spec.Environment["SECOND_TOKEN"] = secondReference
+	firstSecret := []byte("abcdef")
+	secondSecret := []byte("defghi")
+	runner := guestRunnerFunc(func(_ context.Context, request CommandRequest, stdout, _ io.Writer) (CommandTermination, error) {
+		if len(request.SecretValues) != 2 {
+			t.Fatalf("runner secret values=%d, want 2", len(request.SecretValues))
+		}
+		_, _ = io.WriteString(stdout, "abcd")
+		_, _ = io.WriteString(stdout, "efghi")
+		return CommandTermination{Kind: TerminationExited, ExitCode: intPointer(0)}, nil
+	})
+	runDir := privateTempDir(t)
+	summary, err := ExecuteCommandSequence(context.Background(), runDir, spec, executionTestTicket(t, spec), map[string][]byte{
+		firstReference: firstSecret, secondReference: secondSecret,
+	}, runner, DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(runDir, filepath.FromSlash(summary.OutputDirectory), filepath.FromSlash(summary.Commands[0].Stdout.Path))
+	output, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(output, secretLogMarker) {
+		t.Fatalf("overlapping secret output=%q, want a single redaction marker", output)
+	}
+	if bytes.Contains(output, firstSecret) || bytes.Contains(output, secondSecret) || bytes.Contains(output, []byte("ghi")) {
+		t.Fatalf("overlapping secret bytes leaked into output: %q", output)
+	}
+}
+
 func TestExecuteCommandSequenceCanceledBeforeStartAndExistingOutput(t *testing.T) {
 	spec := executionTestSpec(t)
 	called := false

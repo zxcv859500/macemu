@@ -524,3 +524,11 @@ Job `secret_refs` now bind to environment names by using the exact reference as 
 **Verification:** runevidence schema/write tests cover digest validation, private file mode, strict unknown-field rejection, runtime identity mismatch, required measured values, and path omission. Export tests verify all four top-level SPEC records, the unavailable guest status, and exclusion of local paths. Supervisor, vmstart, and artifact-export package tests passed with Go 1.26.5. Additional race, vet, build, Darwin/arm64 compile, archive safety, and full-suite checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.md`.
 
 **Boundary:** a resolved build manifest attests only the artifact/profile digests verified at runtime; source revisions remain explicitly absent from the backend profile. `unavailable` placeholders preserve the archive layout but are not acceptance evidence. Linux tests do not establish Darwin runtime behavior or actual macOS boot; M0, M2, M3, and M4 remain open.
+
+### MV-007 · Overlapping job-secret log redaction (D-084)
+
+The command-output redactor now finds all complete secret occurrences in its buffered window, masks their union, and preserves masked suffix bytes across writes. This prevents a greedy match for one secret from leaving bytes that belong to an overlapping second secret. Adjacent and overlapping masked ranges are emitted as one marker, and the transient mask is cleared after flush.
+
+**Verification:** a new regression first reproduced a leaked three-byte suffix from two overlapping synthetic secrets. After the fix, the focused job race tests and full repository race suite passed; `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 test-binary compilation for `internal/job` passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.md` and `.log`.
+
+**Boundary:** all secret values and output were synthetic, and tests ran in Linux. Darwin checks were compile-only. No guest SSH session, macOS execution, or M4 acceptance evidence was produced.

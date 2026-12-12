@@ -833,3 +833,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §13.4; MV-006, MV-007.
 - **Verification:** focused runevidence, vmstart, supervisor, and artifact-export tests passed. Additional race tests, vet, Linux and Darwin/arm64 builds, changed-package Darwin/arm64 test compilation, and archive safety checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.md` and `.log`.
 - **Open evidence:** a resolved build record confirms only the artifact/profile digests verified at runtime; source revision provenance is explicitly not included by the current backend profile. Unavailable records are layout markers, not gate acceptance. Linux filesystem tests do not establish Darwin runtime, actual macOS boot, or M4 acceptance. M0/M2/M3/M4 remain open.
+
+
+## D-084 · Redact overlapping job-secret output
+
+- **Date:** 2026-12-12
+- **Status:** implemented for persisted stdout/stderr capture.
+- **Decision:** identify every complete secret-value occurrence in each buffered window, mask the union of overlapping byte ranges, and carry masked suffix state across output writes. Emit one marker for each contiguous masked run, including when a match spans multiple writes.
+- **Reason:** greedy first-match redaction can remove one value while exposing the suffix of a second secret that overlaps it.
+- **Affected contracts:** SPEC §§11.2–11.3, 13.2; MV-007.
+- **Verification:** see `mv007_overlapping_secret_redaction` in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.md` and `.log`.
+- **Open evidence:** the regression uses synthetic values and Linux log capture. It does not establish guest behavior, Darwin runtime, macOS execution, or M4 acceptance.

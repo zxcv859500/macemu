@@ -6395,5 +6395,58 @@
     ],
     "evidence_note_sha256": "8904468af30bb3c68d5b2fc795d368ba8c4b6dd3aa9a3b0d4b8a7560eabe758a",
     "private_log_sha256": "26c8f3290210d0e9f1ccae07ac959aebb733b9fed9bcc8d2e26e172a61b416c1"
+  },
+  "mv007_overlapping_secret_redaction": {
+    "run_id": "mv-007-overlapping-secret-redaction-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-084",
+    "evidence": "reproduced",
+    "scope": "Prevent persisted command logs from exposing overlapping secret-value bytes, including matches spanning output writes.",
+    "source_sha256": {
+      "internal/job/secret_redact.go": "112499d5b633dbd45580269044fc1c6528b5560567a0d5c23a78d07f78ca8724",
+      "internal/job/execute_test.go": "467c1a5761569a6c4750ec739677574650229034388739835d8a2bca33b857c7",
+      "docs/DECISIONS.md": "eaf33d6d1a2a2efca57f79dfc031c6618718a787e06c8b1b63ec96189764b83b",
+      "docs/PROGRESS.md": "5fa1f860bf5903c4e3411341a4248fb6d477581d05556787ff9cd49743d80327",
+      "TODO.md": "fe5d62cec808575349501c159c6188e33755085178266838fb48bc44ff7d389c",
+      "macos-cloud-emulator-spec.en.md": "dbdf7c88524e4cec8e16da100fcfa504f0ca02269e7a0a65de5939d57f179a7c"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5 linux/amd64",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "workspace_free_storage_bytes_after_verification": 362901504,
+      "network": "Cloud status reported connected; unrestricted networking enforced."
+    },
+    "commands": {
+      "regression_before_fix": "GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -count=1 ./internal/job -run '^TestExecuteCommandSequenceRedactsOverlappingSecretsAcrossOutputWrites$'",
+      "focused_race_tests": "GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -count=1 ./internal/job",
+      "full_race_tests": "GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -race -timeout=180s ./...",
+      "vet": "GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go vet ./...",
+      "linux_build": "GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go build -buildvcs=false ./...",
+      "darwin_arm64_test_compile": "GOOS=darwin GOARCH=arm64 GOCACHE=/tmp/macemu-go-cache /tmp/macemu-go1.26.5/bin/go test -buildvcs=false -c ./internal/job",
+      "format": "gofmt -d internal/job/secret_redact.go internal/job/execute_test.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "regression_before_fix": "reproduced: a three-byte suffix from the second overlapping secret remained after greedy redaction",
+      "focused_race_tests": "passed",
+      "full_race_tests": "passed all repository packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Multiple overlapping and cross-write secret matches are masked as a byte-range union; the test asserts one marker and no synthetic secret suffix remains in the saved stdout.",
+    "qualification_boundary": "Linux synthetic-value log tests only. No guest SSH session, Darwin runtime, actual macOS execution, or M4 acceptance. Cloud host identity and applicable Apple authorization remain undetermined.",
+    "evidence_note": "../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.md",
+    "evidence_note_sha256": "b2ddc64ecfc111dab61c7b42ef06c6430de7dd8f48333a047851ea0d51a2b755",
+    "private_log": "../macemu-private/evidence/mv007-overlapping-secret-redaction-2026-12-12-01.log",
+    "private_log_sha256": "95678916e983bdb49aee8a6a2bbedba6dfd7ce481be1934b4cd2ff8a0ceb2e46"
   }
 }
