@@ -104,11 +104,12 @@ func TestLaunchPinnedQEMUWithRestrictedEnvironment(t *testing.T) {
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
 	}
 	config := DaemonConfig{
-		Version:           daemonConfigVersion,
-		RunID:             fmt.Sprintf("run-pinned-qemu-%d", os.Getpid()),
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           NetworkConfig{Mode: NetworkModeDisabled},
+		Version:            daemonConfigVersion,
+		RunID:              fmt.Sprintf("run-pinned-qemu-%d", os.Getpid()),
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
+		IdleTimeoutSeconds: maxDaemonIdleTimeoutSeconds,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: runDir,
 			Budget:    emptyStorageBudget(),

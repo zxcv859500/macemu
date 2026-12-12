@@ -157,11 +157,12 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
 	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 64 << 20, Known: true}
 	config := DaemonConfig{
-		Version:           daemonConfigVersion,
-		RunID:             fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
+		Version:            daemonConfigVersion,
+		RunID:              fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
+		IdleTimeoutSeconds: maxDaemonIdleTimeoutSeconds,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: sshHostPort},
 		GuestReadiness: &GuestReadinessConfig{
 			SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: sshIdentity,
 			KnownHostsFile: sshKnownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline"), TimeoutSeconds: 15 * 60,
@@ -358,9 +359,10 @@ func TestRunDaemonStopsWhenWritableOverlayExceedsComponentBound(t *testing.T) {
 	port := availableLoopbackPort(t)
 	config := DaemonConfig{
 		Version: daemonConfigVersion, RunID: fmt.Sprintf("run-growth-bound-%d", os.Getpid()),
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: port},
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
+		IdleTimeoutSeconds: maxDaemonIdleTimeoutSeconds,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: port},
 		GuestReadiness: &GuestReadinessConfig{
 			SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: sshIdentity,
 			KnownHostsFile: sshKnownHosts, HostKeyAlias: alias, TimeoutSeconds: 15 * 60,

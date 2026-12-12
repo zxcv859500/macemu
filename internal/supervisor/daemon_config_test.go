@@ -36,11 +36,12 @@ func testDaemonConfig(t *testing.T) (DaemonConfig, string) {
 		t.Fatal(err)
 	}
 	config := DaemonConfig{
-		Version:           daemonConfigVersion,
-		RunID:             "run-daemon-config-001",
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
-		ControlSocketPath: filepath.Join(dir, "control.sock"),
-		Network:           NetworkConfig{Mode: NetworkModeDisabled},
+		Version:            daemonConfigVersion,
+		RunID:              "run-daemon-config-001",
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
+		IdleTimeoutSeconds: maxDaemonIdleTimeoutSeconds,
+		ControlSocketPath:  filepath.Join(dir, "control.sock"),
+		Network:            NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: dir,
 			Budget:    emptyStorageBudget(),
@@ -71,7 +72,7 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDaemonConfig: %v", err)
 	}
-	if got.Version != config.Version || got.RunID != config.RunID || got.Resources != config.Resources || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || got.Network != config.Network || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
+	if got.Version != config.Version || got.RunID != config.RunID || got.Resources != config.Resources || got.IdleTimeoutSeconds != config.IdleTimeoutSeconds || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || got.Network != config.Network || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
 		t.Fatalf("read config=%+v, want %+v", got, config)
 	}
 	if err := WriteDaemonConfig(path, config); err == nil || !strings.Contains(err.Error(), "file exists") {
@@ -126,11 +127,13 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 		"invalid offline network port": func(c *DaemonConfig) {
 			c.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 65536}
 		},
-		"caller network option":   func(c *DaemonConfig) { c.QEMU.Args = []string{"-nic", "none"} },
-		"caller memory option":    func(c *DaemonConfig) { c.QEMU.Args = []string{"-m", "8G"} },
-		"caller CPU count option": func(c *DaemonConfig) { c.QEMU.Args = []string{"-smp", "4"} },
-		"caller QEMU config file": func(c *DaemonConfig) { c.QEMU.Args = []string{"-readconfig", "/tmp/qemu.conf"} },
-		"invalid resources":       func(c *DaemonConfig) { c.Resources = runtimeconfig.Resources{VCPUs: 0, GuestMemoryMiB: 512} },
+		"caller network option":           func(c *DaemonConfig) { c.QEMU.Args = []string{"-nic", "none"} },
+		"caller memory option":            func(c *DaemonConfig) { c.QEMU.Args = []string{"-m", "8G"} },
+		"caller CPU count option":         func(c *DaemonConfig) { c.QEMU.Args = []string{"-smp", "4"} },
+		"caller QEMU config file":         func(c *DaemonConfig) { c.QEMU.Args = []string{"-readconfig", "/tmp/qemu.conf"} },
+		"invalid resources":               func(c *DaemonConfig) { c.Resources = runtimeconfig.Resources{VCPUs: 0, GuestMemoryMiB: 512} },
+		"missing idle timeout":            func(c *DaemonConfig) { c.IdleTimeoutSeconds = 0 },
+		"idle timeout exceeds V1 maximum": func(c *DaemonConfig) { c.IdleTimeoutSeconds = maxDaemonIdleTimeoutSeconds + 1 },
 		"socket directory": func(c *DaemonConfig) {
 			c.ControlSocketPath = filepath.Join(filepath.Dir(c.QEMU.QMPPath), "sub", "control.sock")
 		},
@@ -159,6 +162,11 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 				t.Fatal("WriteDaemonConfig accepted invalid config")
 			}
 		})
+	}
+	invalidIdle := config
+	invalidIdle.IdleTimeoutSeconds = 0
+	if err := ValidateDaemonConfig(invalidIdle); err == nil || !strings.Contains(err.Error(), "idle timeout") {
+		t.Fatalf("ValidateDaemonConfig accepted missing idle timeout: %v", err)
 	}
 	if err := WriteDaemonConfig("relative.json", config); err == nil {
 		t.Fatal("WriteDaemonConfig accepted relative path")

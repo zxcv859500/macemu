@@ -1053,3 +1053,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** a Linux fixture starts a child in a separate session, captures its PID/start-time identity, exits the root process, and confirms recovery detects the surviving child without signaling it. After test cleanup, the same bounded wait passes. The recovery regressions and pinned QEMU orphan/resume probes pass; full repository race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
 - **Open evidence:** descendants already reparented before recovery, or reparented in the interval between the last scan and QEMU exit, cannot be identified through the process tree. This does not discover workspace-wide helpers, satisfy T19, or establish Cloud restart survival.
+
+## D-105 · Enforce the configured pre-job VM idle deadline
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with deadline/config regressions and the full host-side suite.
+- **Decision:** propagate the runtime idle timeout into daemon config v9. Start a host-monotonic deadline when the selected readiness gate becomes durable (`OS_READY` for the OS probe or `VALIDATION_READY` for native-smoke). At expiry, atomically move the run to `STOPPING` so a racing job cannot dispatch, stop QEMU, and finalize `TIMED_OUT` with `VM_IDLE_TIMEOUT` and the recorded `pre_job_idle` deadline/timeout.
+- **Reason:** runtime configuration already requires a bounded idle value, but the run-owned supervisor did not consume it; a ready VM could remain alive indefinitely after `vm start` returned.
+- **Affected contracts:** SPEC §§8.1, 8.3, 13.2; MV-006/MV-008.
+- **Verification:** daemon-config validation/round-trip tests cover the required timeout field and bounds, including rejection of a missing value; run-config resolution checks transfer of the configured idle value; monotonic-deadline tests prove time elapsed since readiness is consumed even if the timer is started later; a journal regression confirms expiry durably moves a ready run to `STOPPING`; state tests ensure a running job is not expired as idle. The full Linux race suite, pinned QEMU orphan-recovery/resume probes, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
+- **Open evidence:** Cloud supervisor survival across CLI disconnect/restart and actual macOS readiness were not qualified. Recovery after a supervisor/Cloud interruption still finalizes the run as interrupted; it does not resume an old VM or reset its idle budget.

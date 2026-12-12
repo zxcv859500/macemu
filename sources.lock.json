@@ -7487,5 +7487,76 @@
       "macos-cloud-emulator-spec.en.md": "d99b488d29ba7d82ea9d25446e47dac65d6bff256af6d7430ac7539d2b74090a"
     },
     "initial_race_failure": "QEMU exited between identity inspection and descendant refresh; added identity recheck and prior-snapshot retention only on confirmed exit; fail closed if no snapshot exists or QEMU remains active."
+  },
+  "mv006_supervisor_pre_job_idle_timeout_d105": {
+    "run_id": "mv006-supervisor-pre-job-idle-timeout-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-105",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Carry the bounded runtime idle timeout into the run-owned supervisor and durably stop an unused VM at the selected readiness gate.",
+    "implementation": {
+      "daemon_config": "Version 9 requires an explicit 1-300 second idle timeout; runtime resolution supplies the configured value.",
+      "deadline": "Host-monotonic deadline is anchored at durable OS_READY or VALIDATION_READY and only the remaining duration is armed.",
+      "expiry": "At expiry, transition to STOPPING under the same lock used for job start; stop owned QEMU and finalize TIMED_OUT/VM_IDLE_TIMEOUT/pre_job_idle.",
+      "recovery": "A supervisor interruption still finalizes the prior run as interrupted; it does not resume the VM or reset its idle budget."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "pinned_qemu": {
+      "version": "11.1.50",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "probes": [
+        "TestPinnedQEMUOrphanRecovery",
+        "TestPinnedQEMUControlResumeFromPrelaunch"
+      ],
+      "guest_scope": "blank pflash, TCG, -S, -nic none; no macOS image or guest instructions"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor ./internal/runconfig -run 'Test(PreJobIdle|ExpirePreJob|DaemonConfig|Resolve)' -count=1 -v",
+      "pinned_qemu_tests": "go test -race ./internal/supervisor -run 'TestPinnedQEMU(OrphanRecovery|ControlResumeFromPrelaunch)$' -count=1 -v with pinned QEMU/firmware hashes and LD_LIBRARY_PATH",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 62.394s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-darwin-final/supervisor.test ./internal/supervisor",
+      "format": "gofmt -d on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "pinned_qemu_orphan_recovery": "passed",
+      "pinned_qemu_prelaunch_resume": "passed",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-pre-job-idle-timeout-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-pre-job-idle-timeout-2026-12-12-01.log",
+    "qualification_boundary": "No macOS guest or native Darwin execution was performed. Readiness-to-idle timeout was verified with deterministic deadline/state/journal regressions, not a live guest. Cloud process survival across executor restart remains unqualified.",
+    "source_sha256": {
+      "TODO.md": "52b83f811a29efc68b4ba791bccf30b4572b3ba4793d4ed2ecf3a20a7ad27fe3",
+      "cmd/macemu/main_test.go": "0b5a03657eec0808963c310fa2a4f04df96b808c4afa94c48e06dbea0961a553",
+      "docs/DECISIONS.md": "c7aee9b8d7129de9f7df083083436a5589b1a7534dc11c28da41b098e63711dc",
+      "docs/PROGRESS.md": "b02ce8e37fe74503ca089723d7483e81a76fa2d2fa7a9b2ef91ba97377267953",
+      "internal/runconfig/resolve.go": "cba4e42fbe3e37f93e1f2ca4e0464971eec6b75ee3fe0177fd058f89a7ed9bbd",
+      "internal/runconfig/resolve_test.go": "32534d6cee1220e1365fd0f1f9462ce9c58c9fc21a258b20e21f6139945a99b1",
+      "internal/supervisor/daemon.go": "4da9823fe937716c98b7a46c3232e3888c2f8073e4ab8e3014c84cadcff009a9",
+      "internal/supervisor/daemon_config.go": "a16de9a593ab810ceee003008457d4a184e720360c86c7dc8f74c4aabe7f4aef",
+      "internal/supervisor/daemon_config_test.go": "132ae55a437c6264bce5184088347fae6262df9ec59993a232cdb937c7720252",
+      "internal/supervisor/daemon_job.go": "fbcc96029200362937abb692be3f768b3c9f925fda014e276927870a34cd031e",
+      "internal/supervisor/daemon_test.go": "a0bf6d3de99d1be1516321479331a7aec423687a4fc36cb7cefae72b829d53f1",
+      "internal/supervisor/pinned_qemu_test.go": "224b873ae2e752df570397c996f2218345075c8b8b1edca363bef4d9a7aa31ad",
+      "internal/supervisor/vmapple_disks_integration_test.go": "321be672d90eb4315dec51b1432b1a76d5cc3c2a5064064be44e07fb5fe6fcd9",
+      "macos-cloud-emulator-spec.en.md": "ae741b349f75916b9f149bcaa7bf549604c27b66764111960fb5105c231970c0"
+    }
   }
 }

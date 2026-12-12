@@ -975,11 +975,12 @@ func testCLIState(t *testing.T, finished bool) (supervisor.DaemonConfig, string,
 		t.Fatal(err)
 	}
 	config := supervisor.DaemonConfig{
-		Version:           supervisor.DaemonConfigVersion,
-		RunID:             "cli-test-run-001",
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeDisabled},
+		Version:            supervisor.DaemonConfigVersion,
+		RunID:              "cli-test-run-001",
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
+		IdleTimeoutSeconds: 300,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            supervisor.NetworkConfig{Mode: supervisor.NetworkModeDisabled},
 		Storage: supervisor.StoragePreflightConfig{
 			Directory: runDir,
 			Budget:    emptyCLIBudget(),
@@ -1099,9 +1100,10 @@ func testCLIValidationReadyRun(t *testing.T) (supervisor.DaemonConfig, string, *
 	}
 	config := supervisor.DaemonConfig{
 		Version: supervisor.DaemonConfigVersion, RunID: runID,
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: 10022},
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
+		IdleTimeoutSeconds: 300,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: 10022},
 		GuestReadiness: &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: "builder", IdentityFile: identityFile,
 			KnownHostsFile: knownHostsFile, HostKeyAlias: hostKeyAlias, TimeoutSeconds: 10,

@@ -33,6 +33,7 @@ type daemonGuestJobService struct {
 	config         DaemonConfig
 	runDir         string
 	storageMonitor *storage.Monitor
+	admit          func() error
 	start          func() error
 	finish         func(*job.JobResultDocument, error) error
 	ops            daemonGuestJobOps
@@ -147,6 +148,11 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	}
 	if service.ctx.Err() != nil {
 		return ControlJobResponse{}, errors.New("supervisor is stopping")
+	}
+	if service.admit != nil {
+		if err := service.admit(); err != nil {
+			return ControlJobResponse{}, err
+		}
 	}
 	if service.config.GuestReadiness == nil || service.config.ValidationReadiness == nil || service.config.Network.Mode != NetworkModeOfflineValidation {
 		return ControlJobResponse{}, errors.New("job execution requires the configured native-smoke validation profile and loopback SSH")

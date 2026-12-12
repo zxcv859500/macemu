@@ -292,11 +292,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
 	}
 	config := supervisor.DaemonConfig{
-		Version:           supervisor.DaemonConfigVersion,
-		RunID:             request.RunID,
-		Resources:         request.Runtime.Resources,
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: request.SSHHostPort},
+		Version:            supervisor.DaemonConfigVersion,
+		RunID:              request.RunID,
+		Resources:          request.Runtime.Resources,
+		IdleTimeoutSeconds: request.Runtime.Timeouts.Idle,
+		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
+		Network:            supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: request.SSHHostPort},
 		GuestReadiness: &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,

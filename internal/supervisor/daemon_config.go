@@ -18,12 +18,13 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 8
+const daemonConfigVersion = 9
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
+const maxDaemonIdleTimeoutSeconds = 300
 
 // DaemonConfig contains the private inputs for one standalone supervisor
 // process. Keep it in a mode-0600 file under a mode-0700 run directory.
@@ -31,6 +32,7 @@ type DaemonConfig struct {
 	Version             int                        `json:"version"`
 	RunID               string                     `json:"run_id"`
 	Resources           runtimeconfig.Resources    `json:"resources"`
+	IdleTimeoutSeconds  int                        `json:"idle_timeout_seconds"`
 	ControlSocketPath   string                     `json:"control_socket_path"`
 	QEMU                Config                     `json:"qemu"`
 	Network             NetworkConfig              `json:"network"`
@@ -199,6 +201,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if err := runtimeconfig.ValidateResources(config.Resources); err != nil {
 		return fmt.Errorf("supervisor config: resources: %w", err)
+	}
+	if config.IdleTimeoutSeconds < 1 || config.IdleTimeoutSeconds > maxDaemonIdleTimeoutSeconds {
+		return fmt.Errorf("supervisor config: idle timeout must be between 1 and %d seconds", maxDaemonIdleTimeoutSeconds)
 	}
 	if !filepath.IsAbs(config.ControlSocketPath) || !filepath.IsAbs(config.QEMU.QMPPath) {
 		return errors.New("supervisor config: control and QMP socket paths must be absolute")

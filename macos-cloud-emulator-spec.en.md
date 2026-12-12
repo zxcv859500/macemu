@@ -1069,3 +1069,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-102 preserves valid uncommitted result files as separate evidence and recovers the run as interrupted without treating the uncommitted outcome as success.
 - **2026-12-12:** D-103 retries Linux process command-line inspection across brief QEMU exec/exit transitions while retaining fail-closed identity checks.
 - **2026-12-12:** D-104 snapshots live Linux QEMU descendants before recovery stop and blocks admission if the same process instances survive after the dedicated process group exits.
+- **2026-12-12:** D-105 propagates the configured idle timeout to the supervisor and stops a ready VM when the bounded pre-job wait expires.

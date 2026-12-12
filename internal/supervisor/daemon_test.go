@@ -389,6 +389,83 @@ func TestQEMUStartupConsumesGuestReadinessDeadline(t *testing.T) {
 	}
 }
 
+func TestPreJobIdleDeadlineUsesOriginalMonotonicReadyTime(t *testing.T) {
+	readyAt := time.Now().Add(-400 * time.Millisecond)
+	timeout := time.Second
+	deadline, remaining, err := preJobIdleDeadline(readyAt, timeout)
+	if err != nil {
+		t.Fatalf("preJobIdleDeadline: %v", err)
+	}
+	if !deadline.Equal(readyAt.Add(timeout)) || remaining < 500*time.Millisecond || remaining > 800*time.Millisecond {
+		t.Fatalf("deadline=%s remaining=%s; want original ready time plus timeout with elapsed time consumed", deadline, remaining)
+	}
+	_, remaining, err = preJobIdleDeadline(time.Now().Add(-time.Second), 100*time.Millisecond)
+	if err != nil || remaining != 0 {
+		t.Fatalf("expired idle deadline remaining=%s error=%v; want immediate expiry", remaining, err)
+	}
+	if _, _, err := preJobIdleDeadline(time.Time{}, timeout); err == nil {
+		t.Fatal("preJobIdleDeadline accepted a zero readiness timestamp")
+	}
+	if _, _, err := preJobIdleDeadline(time.Now(), 0); err == nil {
+		t.Fatal("preJobIdleDeadline accepted a nonpositive timeout")
+	}
+}
+
+func TestPreJobIdleReadyStateMatchesSelectedReadinessGate(t *testing.T) {
+	osProbe := DaemonConfig{}
+	if got := preJobIdleReadyState(osProbe); got != StateOSReady {
+		t.Fatalf("OS probe idle state=%s, want %s", got, StateOSReady)
+	}
+	config := DaemonConfig{ValidationReadiness: &ValidationReadinessConfig{}}
+	if got := preJobIdleReadyState(config); got != StateValidationReady {
+		t.Fatalf("native readiness idle state=%s, want %s", got, StateValidationReady)
+	}
+	if !preJobIdleExpired(osProbe, StateOSReady) || preJobIdleExpired(osProbe, StateJobRunning) {
+		t.Fatal("OS probe idle timeout did not apply only while awaiting the first user job")
+	}
+	if !preJobIdleExpired(config, StateValidationReady) || preJobIdleExpired(config, StateJobRunning) {
+		t.Fatal("native readiness idle timeout did not apply only while awaiting the first user job")
+	}
+	deadline := time.Now().Add(time.Second)
+	if preJobIdleDeadlineExpired(config, StateValidationReady, deadline, time.Now()) ||
+		!preJobIdleDeadlineExpired(config, StateValidationReady, deadline, deadline) ||
+		preJobIdleDeadlineExpired(config, StateJobRunning, deadline, deadline) {
+		t.Fatal("late-job deadline gate did not serialize expiry against job start")
+	}
+}
+
+func TestExpirePreJobIdleDeadlineDurablyStopsReadyRun(t *testing.T) {
+	root := t.TempDir()
+	journal, err := NewJournal(root, "run-idle-timeout-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.TransitionWithOSReady("test readiness", validTestOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{}
+	deadline := time.Now().Add(-time.Second)
+	expired, err := expirePreJobIdleDeadline(journal, config, deadline, time.Now())
+	if err != nil || !expired || journal.State() != StateStopping {
+		t.Fatalf("expired=%t error=%v state=%s; want durable STOPPING", expired, err, journal.State())
+	}
+	if expired, err := expirePreJobIdleDeadline(journal, config, deadline, time.Now()); err != nil || expired {
+		t.Fatalf("second expiry=%t error=%v; want idempotent non-expiry after STOPPING", expired, err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := ReadJournal(root, "run-idle-timeout-001")
+	if err != nil || recovered.State != StateStopping || recovered.Sequence != 6 || recovered.Reason != "VM exceeded the pre-job idle deadline" {
+		t.Fatalf("journal after idle expiry=%+v error=%v; want durable STOPPING reason", recovered, err)
+	}
+}
+
 func TestRunDaemonPersistsRunDeadlineAndCleanupOutcome(t *testing.T) {
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	if err := WriteDaemonConfig(configPath, config); err != nil {
@@ -737,11 +814,12 @@ func launchTestDaemonConfigAtRoot(t *testing.T, root, runID, mode string) (Daemo
 	qmpPath := filepath.Join(dir, "qmp.sock")
 	program := writeQEMUHelperProgram(t, dir, qmpPath, mode, "", "")
 	config := DaemonConfig{
-		Version:           daemonConfigVersion,
-		RunID:             runID,
-		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
-		ControlSocketPath: filepath.Join(dir, "control.sock"),
-		Network:           NetworkConfig{Mode: NetworkModeDisabled},
+		Version:            daemonConfigVersion,
+		RunID:              runID,
+		Resources:          runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024},
+		IdleTimeoutSeconds: maxDaemonIdleTimeoutSeconds,
+		ControlSocketPath:  filepath.Join(dir, "control.sock"),
+		Network:            NetworkConfig{Mode: NetworkModeDisabled},
 		Storage: StoragePreflightConfig{
 			Directory: dir,
 			Budget:    emptyStorageBudget(),

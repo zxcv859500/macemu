@@ -342,6 +342,19 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	var nativeReadiness *NativeReadinessEvidence
 	var validationCancel context.CancelFunc
 	var guestIdentity RunGuestIdentity
+	readyForJob := make(chan time.Time, 1)
+	idleTimeoutTriggered := make(chan struct{}, 1)
+	var idleDeadline time.Time
+	signalReadyForJob := func() {
+		readyAt := time.Now()
+		timeout := time.Duration(config.IdleTimeoutSeconds) * time.Second
+		idleDeadline = readyAt.Add(timeout)
+		phaseRecorder.recordDeadline("pre_job_idle", idleDeadline, timeout)
+		select {
+		case readyForJob <- readyAt:
+		default:
+		}
+	}
 	recordOSReady := func(evidence OSReadyEvidence) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -365,6 +378,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 		readyEvidence = cloneOSReadyEvidence(&evidence)
 		guestIdentity = evidence.runGuestIdentity()
+		if config.ValidationReadiness == nil {
+			signalReadyForJob()
+		}
 		return nil
 	}
 	beginNativeValidation := func() (context.Context, context.CancelFunc, error) {
@@ -417,10 +433,35 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			return fmt.Errorf("supervisor daemon: journal VALIDATION_READY: %w", err)
 		}
 		nativeReadiness = cloneNativeReadinessEvidence(&evidence)
+		signalReadyForJob()
 		return nil
 	}
 	var jobService *daemonGuestJobService
 	var pendingFinalization *daemonRunFinalization
+	var idleTimedOut bool
+	var idleJournalError error
+	expirePreJobIdleIfNeeded := func() bool {
+		if idleTimedOut {
+			select {
+			case idleTimeoutTriggered <- struct{}{}:
+			default:
+			}
+			return true
+		}
+		expired, err := expirePreJobIdleDeadline(journal, config, idleDeadline, time.Now())
+		if !expired {
+			return false
+		}
+		idleTimedOut = true
+		if err != nil {
+			idleJournalError = fmt.Errorf("journal STOPPING after idle timeout: %w", err)
+		}
+		select {
+		case idleTimeoutTriggered <- struct{}{}:
+		default:
+		}
+		return true
+	}
 	finishGuestJob := func(document *job.JobResultDocument, jobErr error) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -537,6 +578,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	jobService = newDaemonGuestJobService(ctx, config, func() error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
+		if expirePreJobIdleIfNeeded() {
+			return errors.New("VM pre-job idle deadline expired before job dispatch")
+		}
 		if journal.State() != StateValidationReady {
 			return fmt.Errorf("ordinary user jobs require VALIDATION_READY; run is %s", journal.State())
 		}
@@ -545,6 +589,14 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 		return nil
 	}, finishGuestJob)
+	jobService.admit = func() error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if expirePreJobIdleIfNeeded() {
+			return errors.New("VM pre-job idle deadline expired before job acceptance")
+		}
+		return nil
+	}
 	jobService.storageMonitor = storageMonitor
 	defer func() {
 		if err := jobService.close(); err != nil {
@@ -611,10 +663,40 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	defer monitorTicker.Stop()
 	var storageCapacityError error
 	var readinessErr error
+	var idleTimer *time.Timer
+	var idleTimerC <-chan time.Time
+	var readyForJobC <-chan time.Time = readyForJob
+	defer func() {
+		if idleTimer != nil {
+			idleTimer.Stop()
+		}
+	}()
 	processDone := (<-chan struct{})(process.done)
 	active := true
 	for active {
 		select {
+		case readyAt := <-readyForJobC:
+			readyForJobC = nil
+			if idleTimer == nil {
+				timeout := time.Duration(config.IdleTimeoutSeconds) * time.Second
+				_, remaining, err := preJobIdleDeadline(readyAt, timeout)
+				if err != nil {
+					readinessErr = err
+					active = false
+					break
+				}
+				idleTimer = time.NewTimer(remaining)
+				idleTimerC = idleTimer.C
+			}
+		case <-idleTimerC:
+			idleTimerC = nil
+			stopMu.Lock()
+			if expirePreJobIdleIfNeeded() {
+				active = false
+			}
+			stopMu.Unlock()
+		case <-idleTimeoutTriggered:
+			active = false
 		case err := <-readinessPending:
 			readinessPending = nil
 			if err != nil && !(errors.Is(err, context.Canceled) && (ctx.Err() != nil || journal.State() != StateBooting)) {
@@ -717,6 +799,18 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		}
 	}
 	stopMu.Lock()
+	if ctx.Err() == nil {
+		expirePreJobIdleIfNeeded()
+	}
+	idleTimedOutAtShutdown := idleTimedOut
+	idleJournalErrorAtShutdown := idleJournalError
+	if idleTimedOutAtShutdown {
+		outcome = OutcomeTimedOut
+		terminationReason = "VM exceeded the pre-job idle deadline before a user job was dispatched"
+		if idleJournalErrorAtShutdown != nil {
+			terminationReason = joinReason(terminationReason, idleJournalErrorAtShutdown.Error())
+		}
+	}
 	if journal.State() != StateStopping && journal.State() != StateFinished {
 		if err := journal.Transition(StateStopping, terminationReason); err != nil {
 			fmt.Fprintf(os.Stderr, "supervisor daemon: could not journal STOPPING; continuing bounded cleanup: %v\n", err)
@@ -867,10 +961,17 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			evidence.TimeoutPhase = stringPointer("guest_os_ready")
 		} else if readinessErr != nil && config.ValidationReadiness != nil && readyEvidence != nil && nativeReadinessReasonCode(readinessErr) == "NATIVE_SMOKE_TIMEOUT" {
 			evidence.TimeoutPhase = stringPointer("guest_validation_ready")
-		} else if outcome == OutcomeTimedOut {
+		} else if outcome == OutcomeTimedOut && !idleTimedOutAtShutdown {
 			evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
 		} else if outcome == OutcomeCancelled {
 			evidence.CancellationPhase = stringPointer("supervisor_lifetime")
+		}
+		if idleTimedOutAtShutdown {
+			evidence.PrimaryReasonCode = "VM_IDLE_TIMEOUT"
+			evidence.TimeoutPhase = stringPointer("pre_job_idle")
+			if idleJournalErrorAtShutdown != nil {
+				evidence.InfrastructureError = stringPointer(idleJournalErrorAtShutdown.Error())
+			}
 		}
 		if err := journal.FinishWithEvidence(outcome, terminationReason, evidence); err != nil {
 			stopMu.Unlock()
@@ -915,6 +1016,43 @@ func startQEMUWithReadinessDeadline(
 	}
 	process, err := startWithPhaseObserver(bootCtx, qemuConfig, observe)
 	return process, bootCtx, cancel, err
+}
+
+func preJobIdleDeadline(readyAt time.Time, timeout time.Duration) (time.Time, time.Duration, error) {
+	if readyAt.IsZero() || timeout <= 0 {
+		return time.Time{}, 0, errors.New("supervisor daemon: readiness time and positive idle timeout are required")
+	}
+	deadline := readyAt.Add(timeout)
+	remaining := time.Until(deadline)
+	if remaining < 0 {
+		remaining = 0
+	}
+	return deadline, remaining, nil
+}
+
+func preJobIdleReadyState(config DaemonConfig) LifecycleState {
+	if config.ValidationReadiness != nil {
+		return StateValidationReady
+	}
+	return StateOSReady
+}
+
+func preJobIdleExpired(config DaemonConfig, state LifecycleState) bool {
+	return state == preJobIdleReadyState(config)
+}
+
+func preJobIdleDeadlineExpired(config DaemonConfig, state LifecycleState, deadline, now time.Time) bool {
+	return preJobIdleExpired(config, state) && !deadline.IsZero() && !now.Before(deadline)
+}
+
+func expirePreJobIdleDeadline(journal *Journal, config DaemonConfig, deadline, now time.Time) (bool, error) {
+	if !preJobIdleDeadlineExpired(config, journal.State(), deadline, now) {
+		return false, nil
+	}
+	if err := journal.Transition(StateStopping, "VM exceeded the pre-job idle deadline"); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func storageReasonCode(err error) string {

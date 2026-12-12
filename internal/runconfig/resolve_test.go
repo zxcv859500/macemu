@@ -92,6 +92,9 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	if config.Resources != fixture.request.Runtime.Resources {
 		t.Fatalf("resources=%+v, want %+v", config.Resources, fixture.request.Runtime.Resources)
 	}
+	if config.IdleTimeoutSeconds != fixture.request.Runtime.Timeouts.Idle {
+		t.Fatalf("daemon idle timeout=%d, want runtime timeout %d", config.IdleTimeoutSeconds, fixture.request.Runtime.Timeouts.Idle)
+	}
 	if config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != fixture.request.SSHHostPort {
 		t.Fatalf("network=%+v", config.Network)
 	}
