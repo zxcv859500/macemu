@@ -7761,5 +7761,51 @@
       "cmd/macemu/main_test.go": "828ce389b3481162d0fac13ee036e45715cc373e8264297bded183fe159ec992",
       "macos-cloud-emulator-spec.en.md": "690eacb9bb806e613a6a2d4ff1177bc87bce7ca26b4c69ced8898e719460f762"
     }
+  },
+  "mv007_cancellation_safe_collection_d110": {
+    "run_id": "mv007-cancellation-safe-collection-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-110",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Keep artifact collection bounded by the original global job deadline and supervisor lifetime while allowing it to continue after explicit user-job cancellation.",
+    "implementation": {
+      "collection_context": "Artifact collection derives from the supervisor context and the original global job deadline, rather than the user-cancellable command context.",
+      "outcome": "Completed collection evidence is retained while cancellation remains the job outcome."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused_repeat": "go test -race ./internal/supervisor -run '^TestDaemonGuestJobServiceCollectsAvailableArtifactsAfterCancellation$' -count=5",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin-arm64.test ./internal/supervisor"
+    },
+    "result": {
+      "focused_repeat": "passed five consecutive runs",
+      "full_race_suite": "passed all packages; internal/supervisor 65.557s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-cancellation-safe-collection-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv007-cancellation-safe-collection-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic guest service operation only. No guest SSH, macOS guest execution, Apple Silicon runtime, or Cloud executor restart behavior was tested.",
+    "source_sha256": {
+      "TODO.md": "400c7faa164147736f2540ef4f177a356929ff2c43b0ccacde1e33aa5805b396",
+      "docs/DECISIONS.md": "3e449de4899f068571900a326dbc3aa6cb1b58df139739d2aec33938a99bcef3",
+      "docs/PROGRESS.md": "1653b5bdced9f8f2c2bfe0c805f192a3773cb2b6d6cdf21407c77348b45709ff",
+      "internal/supervisor/daemon_job.go": "f013e136e619a04417ba975ea5fa86e45c14ed52995b9fe1803deb6c3f14700d",
+      "internal/supervisor/daemon_job_test.go": "547f1b25a19cc4fb94b4103f80e78b3c03a090eb37ea78fd3ebc9c67f0347c7c",
+      "macos-cloud-emulator-spec.en.md": "63922e1fc440f0751f7ef04eac9aceda865b1c18bf5f7e3569b63e6341069c98"
+    }
   }
 }

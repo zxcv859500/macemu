@@ -1103,3 +1103,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§10, 13.2; MV-006/MV-007.
 - **Verification:** a synthetic Unix control-socket regression verifies `job cancel` first requests cancellation, polls the job status, and returns only after a terminal result; the paired `job status` regression still returns the current running state. Existing Ctrl-C and final-run-result tests pass. Full Linux race tests, vet, Linux builds, Darwin/arm64 cross-builds and supervisor test compilation pass.
 - **Open evidence:** the control-socket fixture is synthetic. No guest SSH, actual macOS execution, native Darwin runtime, or Cloud executor lifetime was tested.
+
+## D-110 · Collect available artifacts after job cancellation
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a cancellation regression and the full host-side suite.
+- **Decision:** run artifact collection in a context derived from the supervisor lifetime and bounded by the original global job deadline. Cancelling a user job stops command execution but does not immediately cancel collection of results already available in the guest. Supervisor shutdown and expiry of the global job deadline still cancel collection.
+- **Reason:** the command and collection stages shared the user-cancellable context, so an explicit cancellation could make the collection stage fail immediately even when the guest session and output directory remained available. SPEC §14.1 requires a bounded attempt to collect available results during shutdown.
+- **Affected contracts:** SPEC §§11.1, 13.1, 14.1; MV-006/MV-007.
+- **Verification:** a race-instrumented service regression cancels a dispatched command, confirms the collector receives a live context, persists a completed collection, and retains `CANCELLED` as the job outcome. The regression passed five consecutive runs. Full Linux race tests, `go vet ./...`, Linux builds, Darwin/arm64 cross-builds, and Darwin supervisor test compilation pass.
+- **Open evidence:** collection uses a synthetic service operation; no guest SSH, actual macOS artifact transfer, Darwin runtime, or Cloud executor lifetime was exercised.

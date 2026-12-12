@@ -324,7 +324,13 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		collectionResult := job.CollectionResult{}
 		var collectionErr error
 		if guestSession != nil && execution.OutputDirectory != "" {
-			collectionResult, collectionErr = service.ops.collect(jobContext, service.runDir, *guestSession, ticket, spec, execution.OutputDirectory, service.storageMonitor)
+			// A user cancellation stops the command context, but the SPEC still
+			// requires collecting available results. Keep collection inside the
+			// original global job deadline and the supervisor lifetime while
+			// decoupling it from the per-job cancellation signal.
+			collectionContext, cancelCollection := context.WithDeadline(service.ctx, jobDeadline)
+			collectionResult, collectionErr = service.ops.collect(collectionContext, service.runDir, *guestSession, ticket, spec, execution.OutputDirectory, service.storageMonitor)
+			cancelCollection()
 		} else {
 			reasonCode := job.ArtifactReasonGuestUnknown
 			if jobContext.Err() != nil {

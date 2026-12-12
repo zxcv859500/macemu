@@ -487,6 +487,72 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServiceCollectsAvailableArtifactsAfterCancellation(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	spec := daemonGuestJobTestSpec()
+	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.SpecJSON = identity.JSON
+	fixture.config.Storage.Budget.JobArtifactBytes = storage.Bound{Bytes: 1 << 20, Known: true}
+	fixture.service.config.Storage.Budget.JobArtifactBytes = fixture.config.Storage.Budget.JobArtifactBytes
+
+	commandStarted := make(chan struct{})
+	fixture.service.ops.execute = func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+		if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+			return job.CommandExecutionSummary{}, err
+		}
+		close(commandStarted)
+		<-ctx.Done()
+		execution := notStartedExecution(spec, job.ExecutionReasonCancelled)
+		execution.OutputDirectory = job.JobOutputDirectory(ticket)
+		return execution, nil
+	}
+	collectionContextErrors := make(chan error, 1)
+	fixture.service.ops.collect = func(ctx context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, _ string, _ *storage.Monitor) (job.CollectionResult, error) {
+		collectionContextErrors <- ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return job.CollectionResult{}, err
+		}
+		artifactData := []byte("collected after cancellation")
+		digest := sha256.Sum256(artifactData)
+		return job.CollectionResult{
+			Status: "complete", RequiredMissing: []string{}, Warnings: []string{}, InfrastructureReasons: []string{},
+			Items: []job.ArtifactItemResult{{Path: collectedSpec.Artifacts[0].Path, Required: true, Status: job.ArtifactCollected, Size: int64(len(artifactData)), SHA256: "sha256:" + hex.EncodeToString(digest[:])}},
+		}, nil
+	}
+
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit job: %v", err)
+	}
+	select {
+	case <-commandStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not start")
+	}
+	if _, err := fixture.service.cancelJob(context.Background(), response.JobID); err != nil {
+		t.Fatalf("cancel job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	if err := <-collectionContextErrors; err != nil {
+		t.Fatalf("artifact collection inherited the user cancellation: %v", err)
+	}
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != job.OutcomeCancelled || result.Collection == nil || result.Collection.Status != "complete" || len(result.Collection.Items) != 1 {
+		t.Fatalf("cancelled job did not retain collected artifacts and cancellation outcome: %+v", result)
+	}
+}
+
 func TestDaemonGuestJobServiceRejectsArtifactsBeyondReservedStorage(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	spec := daemonGuestJobTestSpec()
