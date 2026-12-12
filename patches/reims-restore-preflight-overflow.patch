@@ -1,0 +1,79 @@
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -196,14 +196,14 @@
+         .to_owned();
+     let container = image::open_container(&ipsw, &os, &keys)?;
+     let system = container.system_volume()?;
+-    let mut images = 0;
+-    for m in plan::copied_images(&install)? {
+-        images += ipsw.member(&m)?.size;
+-    }
+-    let need = space_needed(
+-        system.sb.alloc_count * u64::from(container.block_size()),
+-        images,
+-    );
++    let images = plan::copied_images(&install)?
++        .into_iter()
++        .try_fold(0u64, |total, member| {
++            let bytes = ipsw.member(&member)?.size;
++            checked_bytes_add(total, bytes, "copied restore image total")
++        })?;
++    let system_bytes = allocated_bytes(system.sb.alloc_count, container.block_size())?;
++    let need = space_needed(system_bytes, images)?;
+     check_space(&r.dir, free_space(&r.dir)?, need)?;
+     cancelled(cancel)?;
+ 
+@@ -435,8 +435,24 @@
+ /// the images it copies whole (`images` bytes, as the IPSW stores them, which an encrypted
+ /// archive's plaintext is within), the rest within [`SLACK`], and the auxiliary storage twice
+ /// over (`aux.img.trimmed` and `aux.img`). Every file is written uncompressed.
+-pub fn space_needed(system: u64, images: u64) -> u64 {
+-    system + images + SLACK + 2 * AUX_SIZE
++pub fn space_needed(system: u64, images: u64) -> Result<u64> {
++    let auxiliary = AUX_SIZE
++        .checked_mul(2)
++        .context("twice the auxiliary size overflows u64")?;
++    let data = checked_bytes_add(system, images, "system and copied restore image total")?;
++    let fixed = checked_bytes_add(SLACK, auxiliary, "fixed restore overhead")?;
++    checked_bytes_add(data, fixed, "total restore space requirement")
++}
++
++fn allocated_bytes(blocks: u64, block_size: u32) -> Result<u64> {
++    blocks
++        .checked_mul(u64::from(block_size))
++        .context("system volume allocation overflows u64")
++}
++
++fn checked_bytes_add(left: u64, right: u64, description: &str) -> Result<u64> {
++    left.checked_add(right)
++        .with_context(|| format!("{description} overflows u64"))
+ }
+ 
+ /// The space free to this user on the file system `path` is on, or would be made on: that of
+@@ -1536,7 +1552,7 @@
+     #[test]
+     fn a_restore_needs_the_space_it_writes() {
+         let d = temp_dir();
+-        let need = space_needed(10 << 30, 8 << 30);
++        let need = space_needed(10 << 30, 8 << 30).unwrap();
+         assert_eq!(need, (20 << 30) + (64 << 20));
+         assert!(check_space(&d, need, need).is_ok());
+         let e = check_space(&d, need - 1, need).unwrap_err().to_string();
+@@ -1546,6 +1562,17 @@
+     }
+ 
+     #[test]
++    fn restore_space_calculation_rejects_overflow() {
++        assert_eq!(allocated_bytes(1024, 4096).unwrap(), 4 << 20);
++        assert!(allocated_bytes(u64::MAX, 4096).is_err());
++        assert!(checked_bytes_add(u64::MAX, 1, "test size").is_err());
++
++        let overhead = SLACK + 2 * AUX_SIZE;
++        assert_eq!(space_needed(u64::MAX - overhead, 0).unwrap(), u64::MAX);
++        assert!(space_needed(u64::MAX - overhead + 1, 0).is_err());
++    }
++
++    #[test]
+     fn secrets_bind_nvram_to_the_disk() {
+         let t = Table::layout(64 << 30).unwrap();
+         let s = Secrets::generate(Some(0xabc), &t).unwrap();

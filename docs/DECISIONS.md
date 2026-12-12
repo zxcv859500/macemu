@@ -931,3 +931,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 19; MV-001/M0.
 - **Verification:** `df -B1 -T`, `findmnt`, `lsblk`, and read-only `blkid -p`/`wipefs -n` checks were run. The overlay and `/dev/shm` total 10,459,602,944 free bytes, still 11,505,405,770 bytes below the minimum; all writable mounts together total 11,083,239,424 free bytes, still 10,881,769,290 bytes short. `/dev/pmem0` is absent, and no image restore was started.
 - **Open evidence:** find or provision a suitable output filesystem, or develop and verify a lower-allocation restore path. `/dev/shm` is memory-backed and does not meet the measured requirement.
+
+
+## D-093 · Reject restore preflight arithmetic overflow
+
+- **Date:** 2026-12-12
+- **Status:** checked arithmetic implemented in the pinned `reims-restore` source patch; formatting and the serial library suite pass.
+- **Decision:** use checked multiplication for APFS allocated blocks, checked addition while summing copied IPSW members, and checked additions for the restore estimate's system, image, fixed-slack, and auxiliary-size terms. Return a descriptive error on overflow before TSS requests or disk creation.
+- **Reason:** unchecked `u64` arithmetic could wrap the estimated requirement to a smaller value and let the restore pass its free-space preflight incorrectly.
+- **Affected contracts:** SPEC §§5.3, 6; MV-001/M0.
+- **Verification:** the patch applies after the pinned range/TSS/QCOW2 series; Rust formatting check passes; the exact overflow regression passes; the pinned Rust 1.99.1 release library suite passes serially (146 passed, 2 Apple-service tests ignored). A parallel run had six existing EACS tests fail to create temporary directories with `ENOSPC`; serial execution passed them.
+- **Open evidence:** no Apple IPSW restore, real-data compression ratio, output allocation peak, EACS guest boot, or macOS execution was tested.

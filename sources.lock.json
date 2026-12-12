@@ -6921,5 +6921,53 @@
       "docs/PROGRESS.md": "fb8cf7f89a2d03452ae79f954436358fdc9374cce4f530017687d452d983cf98",
       "docs/m0-inputs.md": "b539c3cfc8470339edec8f459090801f240681c8d97552168e216ede6a2a4cbc"
     }
+  },
+  "mv001_restore_preflight_checked_arithmetic": {
+    "run_id": "mv001-restore-preflight-overflow-2026-12-12-01",
+    "work_item": "MV-001",
+    "decision": "D-093",
+    "evidence": "reproduced",
+    "scope": "Reject u64 overflow in APFS allocation sizing, copied-image summation, and final restore free-space preflight.",
+    "source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "baseline_after_decision": "D-045",
+      "baseline_pipeline_sha256": "43a7223152b6b07bb051c4f2f6375ba4a0d719aa89da2c21da70d06cf6d61c24",
+      "patch": "patches/reims-restore-preflight-overflow.patch",
+      "patch_sha256": "831073ff7c5a54b33007a94c66cc74628df98abb3791b55c09943740d2804ef6",
+      "resulting_pipeline_sha256": "52ce062041427445bc3b4fc42b8782885b0e3d22c00de753c08bd6a30a0a0c77"
+    },
+    "builder": {
+      "image": "rust:1.99.1-bookworm@sha256:4715c3ad743951a3cea90e8b432f2a17e0ef5f3f3c3abf75108879e783b396f0",
+      "existing_container": "bc32ff249a53357429f24d0ba510f5d89fede1f7223b31f5ef61e959e7f34d16",
+      "rustc": "1.99.1 (58cf8f9c3 2026-10-13)",
+      "cargo": "1.99.1 (5f94df478 2026-08-27)",
+      "network": "none for Cargo validation; locked dependencies were cached"
+    },
+    "commands": {
+      "format": "cargo fmt --manifest-path crates/reims-restore/Cargo.toml --all -- --check",
+      "overflow_regression": "cargo test --release --locked --manifest-path crates/reims-restore/Cargo.toml --lib pipeline::tests::restore_space_calculation_rejects_overflow -- --exact",
+      "library_suite": "cargo test --release --locked --manifest-path crates/reims-restore/Cargo.toml --lib -- --test-threads=1",
+      "patch_apply_check": "patch --dry-run -p1 -d <D-045 source> < patches/reims-restore-preflight-overflow.patch"
+    },
+    "result": {
+      "format": "passed",
+      "overflow_regression": "passed; 1 test",
+      "library_suite": "passed; 146 passed, 0 failed, 2 ignored",
+      "initial_parallel_suite": "six existing EACS tests failed with ENOSPC while creating temporary directories; serial suite passed",
+      "patch_apply_check": "passed"
+    },
+    "qualification_boundary": "Synthetic unit tests only. No Apple IPSW restore, live TSS request, target allocation ratio, output peak, EACS guest boot, or macOS execution was measured.",
+    "private_evidence": "../macemu-private/evidence/mv001-restore-preflight-overflow-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv001-restore-preflight-overflow-2026-12-12-01.log",
+    "source_sha256": {
+      "TODO.md": "541f4209db2361484dc52cf68f0a90eac3608422bec3421a6e0856c62461bfcb",
+      "docs/DECISIONS.md": "160f1f47ed82ff5ae641124c673df62b1596dda8af31f6036abd4b601bee843e",
+      "docs/PROGRESS.md": "6fed7d4f473975ce262efd72ccc17f3ecaeb995111a4290598410dc103268df3",
+      "patches/reims-restore-preflight-overflow.patch": "831073ff7c5a54b33007a94c66cc74628df98abb3791b55c09943740d2804ef6"
+    },
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ"
   }
 }
