@@ -1071,3 +1071,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-104 snapshots live Linux QEMU descendants before recovery stop and blocks admission if the same process instances survive after the dedicated process group exits.
 - **2026-12-12:** D-105 propagates the configured idle timeout to the supervisor and stops a ready VM when the bounded pre-job wait expires.
 - **2026-12-12:** D-106 rejects new job requests before durable acceptance until `VALIDATION_READY`, while preserving idempotent replies for existing jobs.
+- **2026-12-12:** D-107 adds a run-owned supervisor integration regression for idle timeout finalization and QEMU cleanup using synthetic readiness evidence.

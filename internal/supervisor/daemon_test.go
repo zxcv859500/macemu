@@ -3,6 +3,9 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -463,6 +468,89 @@ func TestExpirePreJobIdleDeadlineDurablyStopsReadyRun(t *testing.T) {
 	recovered, err := ReadJournal(root, "run-idle-timeout-001")
 	if err != nil || recovered.State != StateStopping || recovered.Sequence != 6 || recovered.Reason != "VM exceeded the pre-job idle deadline" {
 		t.Fatalf("journal after idle expiry=%+v error=%v; want durable STOPPING reason", recovered, err)
+	}
+}
+
+func TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	storeDir := filepath.Join(t.TempDir(), "images")
+	rootBytes := bytes.Repeat([]byte{0x5a}, 4096)
+	auxBytes := make([]byte, vmappleAuxDiskBytes)
+	rootDigest := sha256.Sum256(rootBytes)
+	auxDigest := sha256.Sum256(auxBytes)
+	rootHash := hex.EncodeToString(rootDigest[:])
+	auxHash := hex.EncodeToString(auxDigest[:])
+	manifest := validOSReadyManifest()
+	manifest.Root = imagemanifest.Root{Path: "root.raw", Format: "raw", SHA256: &rootHash}
+	manifest.Aux.Path = "aux.img"
+	manifest.Aux.SHA256 = &auxHash
+	manifest.Aux.SourceSHA256 = &auxHash
+	_, err := imagemanifest.SavePrivate(storeDir, manifest)
+	if err != nil {
+		t.Fatalf("SavePrivate image manifest: %v", err)
+	}
+	imageDir := filepath.Join(storeDir, manifest.ImageID)
+	rootPath := filepath.Join(imageDir, manifest.Root.Path)
+	if err := os.WriteFile(rootPath, rootBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, manifest.Aux.Path), auxBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(runDir, "root-overlay.qcow2")
+	infoJSON, err := json.Marshal(map[string]any{
+		"filename": overlayPath, "format": "qcow2", "virtual-size": len(rootBytes), "cluster-size": 4096,
+		"backing-filename": rootPath, "backing-filename-format": "raw",
+		"format-specific": map[string]any{"type": "qcow2", "data": map[string]any{"compression-type": "zstd", "corrupt": false}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qemuImg := filepath.Join(runDir, "qemu-img-shim")
+	qemuImgScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\n create) : > %s; exit 0 ;;\n info) printf '%%s\\n' %s; exit 0 ;;\nesac\nexit 90\n", shellQuote(overlayPath), shellQuote(string(infoJSON)))
+	if err := os.WriteFile(qemuImg, []byte(qemuImgScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(runDir, "id_ed25519")
+	if err := os.WriteFile(identity, []byte("synthetic private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := guestprobe.HostKeyAlias("hostkey://macemu/idle-test")
+	knownHosts := filepath.Join(runDir, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte(alias+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.IdleTimeoutSeconds = 1
+	config.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
+	config.GuestReadiness = &GuestReadinessConfig{
+		SSHProgram: guestprobe.DefaultSSHProgram, Username: "macemu", IdentityFile: identity,
+		KnownHostsFile: knownHosts, HostKeyAlias: alias, TimeoutSeconds: 5,
+	}
+	config.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "backend-ready-001", QEMUImg: qemuImg,
+	}
+	config.QEMU.Args = []string{"-machine", "vmapple,graphics=off", "-display", "none", "-monitor", "none", "-S"}
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	probe := func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error) {
+		return validTestOSReadyEvidence(), nil
+	}
+	if err := runDaemonWithGuestReadinessProbe(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe, probe); err != nil {
+		t.Fatalf("RunDaemon: %v", err)
+	}
+	completed, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeTimedOut || completed.Result == nil ||
+		completed.Result.PrimaryReasonCode != "VM_IDLE_TIMEOUT" || completed.Result.TimeoutPhase == nil || *completed.Result.TimeoutPhase != "pre_job_idle" ||
+		completed.Result.PhaseDeadlinesUTC["pre_job_idle"] == "" || completed.Result.PhaseTimeoutsMS["pre_job_idle"] != int64(time.Second/time.Millisecond) {
+		t.Fatalf("pre-job idle lifecycle=%+v error=%v; want TIMED_OUT/VM_IDLE_TIMEOUT with the configured phase deadline", completed, err)
+	}
+	if completed.Result.Cleanup.StopResult == nil || !completed.Result.Cleanup.StopResult.GuestShutdown ||
+		completed.Result.Cleanup.QEMUProcessExited == nil || !*completed.Result.Cleanup.QEMUProcessExited {
+		t.Fatalf("pre-job idle cleanup=%+v; want confirmed QEMU exit after graceful test shutdown", completed.Result.Cleanup)
 	}
 }
 

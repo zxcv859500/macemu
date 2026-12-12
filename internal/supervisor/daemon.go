@@ -32,6 +32,7 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 
 type storageAvailableProbe func(string) (uint64, error)
 type hostLimitsProbe func() (runtimeconfig.HostLimits, error)
+type guestReadinessProbe func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error)
 
 type daemonRunFinalization struct {
 	outcome               RunOutcome
@@ -52,10 +53,14 @@ func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInt
 }
 
 func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe) (retErr error) {
+	return runDaemonWithGuestReadinessProbe(ctx, configPath, pollInterval, available, readHostLimits, waitForGuestReadiness)
+}
+
+func runDaemonWithGuestReadinessProbe(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe, readHostLimits hostLimitsProbe, readGuestReadiness guestReadinessProbe) (retErr error) {
 	if ctx == nil {
 		return errors.New("supervisor daemon: nil context")
 	}
-	if pollInterval <= 0 || available == nil || readHostLimits == nil {
+	if pollInterval <= 0 || available == nil || readHostLimits == nil || readGuestReadiness == nil {
 		return errors.New("supervisor daemon: storage and host capacity probes are required")
 	}
 	config, err := ReadDaemonConfig(configPath)
@@ -639,7 +644,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		readinessResult = make(chan error, 1)
 		readinessPending = readinessResult
 		go func() {
-			evidence, probeErr := waitForGuestReadiness(readinessCtx, config, guestReadinessRetryInterval)
+			evidence, probeErr := readGuestReadiness(readinessCtx, config, guestReadinessRetryInterval)
 			if probeErr == nil {
 				probeErr = recordOSReady(evidence)
 			}

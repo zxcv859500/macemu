@@ -7608,5 +7608,56 @@
       "internal/supervisor/daemon_job_test.go": "c7f6c0619c249353d2f06c0573518d06b999c936abb0e814de67fa049866dbfe",
       "macos-cloud-emulator-spec.en.md": "930995ddd08044f9b55330181060c2edaabe0b1519714d1d5ef42e6b0550bd9d"
     }
+  },
+  "mv006_supervisor_pre_job_idle_integration_d107": {
+    "run_id": "mv006-supervisor-pre-job-idle-integration-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-107",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Exercise the idle timeout through the run-owned daemon event loop, journal finalization, and QEMU cleanup using synthetic readiness evidence.",
+    "implementation": {
+      "test_seam": "An internal readiness-probe callback lets tests provide valid OS_READY evidence without changing the public daemon interface.",
+      "fixture": "Synthetic qualified raw-root/AUX tuple, qemu-img shim, and local QMP helper pass through config validation and run-disk preparation.",
+      "assertions": "RunDaemon arms the one-second monotonic deadline, writes STOPPING, finalizes TIMED_OUT/VM_IDLE_TIMEOUT/pre_job_idle, and confirms the helper process exited."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "integration_test": "go test -race ./internal/supervisor -run '^TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline$' -count=1 -v",
+      "integration_repeat": "go test -race ./internal/supervisor -run '^TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline$' -count=3",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 65.037s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-d107-darwin/supervisor.test ./internal/supervisor",
+      "format": "gofmt -d on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "integration_test": "passed",
+      "integration_repeat": "passed three consecutive runs",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-pre-job-idle-integration-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-pre-job-idle-integration-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic readiness evidence and local QMP helper only. No guest SSH, pinned QEMU guest boot, macOS instructions, native Darwin execution, or Cloud restart survival was tested.",
+    "source_sha256": {
+      "TODO.md": "6f77d7138ee8f2bf69deec4903034296d207eb71226f3e7f538996e9ce9c5cb8",
+      "docs/DECISIONS.md": "787bedf87b082f7bcc8bac985109c2c39f3defe836c0f9d2ad52e3d106ed218b",
+      "docs/PROGRESS.md": "5fd0b05544be72ea6da193ea3797bc14e94ecc7ab8e40225ea0b7620ee83f21a",
+      "internal/supervisor/daemon.go": "9afed6149abffe0ffba21b7adcc4bd0c9656f36aff85f2075633ecec9d6d702e",
+      "internal/supervisor/daemon_test.go": "2ceac8cb6b1ec2d1d8d4d3b1a45473a75ed358213083ff9632ceae8bc029790e",
+      "macos-cloud-emulator-spec.en.md": "00cd3b43cbe69e5217d3f2b567f47c9bfa1b2256c2e6f26d016ffe87d5b6c1e7"
+    }
   }
 }

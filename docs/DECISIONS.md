@@ -1073,3 +1073,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8.1, 8.2, 10, 12; MV-006/MV-007.
 - **Verification:** service tests confirm that a pre-readiness request leaves no job record or dispatch intent, and that an active retry still returns the existing job while readiness no longer admits new jobs. The full Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
 - **Open evidence:** no guest executed; actual macOS readiness and Cloud supervisor lifetime remain unqualified.
+
+## D-107 · Exercise idle expiry through the run-owned daemon
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with a repeated Linux daemon integration regression.
+- **Decision:** retain an internal readiness-probe seam so the daemon lifecycle can be exercised with synthetic readiness evidence. Use a synthetic immutable image tuple, qemu-img shim, and QMP process helper to test the real idle timer, journal finalization, and owned-process cleanup without claiming guest execution.
+- **Reason:** pure deadline and journal-transition tests did not prove that the event loop actually armed the timer, finalized `VM_IDLE_TIMEOUT`, and stopped its owned process.
+- **Affected contracts:** SPEC §§8.1, 8.3, 10, 14; MV-006.
+- **Verification:** the end-to-end `RunDaemon` fixture reached synthetic `OS_READY`, expired its one-second idle budget, finalized `TIMED_OUT`/`VM_IDLE_TIMEOUT` with the `pre_job_idle` deadline, and confirmed QEMU helper exit. The regression passed three repeated race-instrumented runs and the full repository race suite. Vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
+- **Open evidence:** the readiness callback and QMP endpoint are synthetic; no macOS guest ran and actual SSH readiness remains untested. Cloud supervisor lifetime and native Darwin execution remain unqualified.
