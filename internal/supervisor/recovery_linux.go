@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,7 +81,7 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 	processExited := true
 	guestShutdown := false
 	processCleanupVerified := true
-	portCleanupVerified, socketErrors := verifyRecoverySockets(config)
+	portCleanupVerified, socketErrors := cleanupRecoverySockets(config)
 	cleanup := RunCleanupEvidence{
 		QEMUProcessExited:      &processExited,
 		GuestShutdown:          &guestShutdown,
@@ -144,7 +145,11 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 	return recovered, nil
 }
 
-func verifyRecoverySockets(config DaemonConfig) (bool, []string) {
+func cleanupRecoverySockets(config DaemonConfig) (bool, []string) {
+	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return false, []string{fmt.Sprintf("recovery socket directory could not be verified private: %v", err)}
+	}
 	paths := []struct {
 		name string
 		path string
@@ -152,24 +157,69 @@ func verifyRecoverySockets(config DaemonConfig) (bool, []string) {
 		{name: "QMP", path: config.QEMU.QMPPath},
 		{name: "control", path: config.ControlSocketPath},
 	}
-	clean := true
 	var problems []string
+	removed := false
 	for _, item := range paths {
 		if item.path == "" {
 			continue
 		}
-		_, err := os.Lstat(item.path)
+		if filepath.Clean(filepath.Dir(item.path)) != runDir {
+			problems = append(problems, fmt.Sprintf("%s socket path is outside the private run directory; left untouched", item.name))
+			continue
+		}
+		info, err := os.Lstat(item.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		clean = false
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s socket path could not be verified absent: %v", item.name, err))
+			problems = append(problems, fmt.Sprintf("%s socket path could not be inspected: %v", item.name, err))
+			continue
+		}
+		if info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 {
+			problems = append(problems, fmt.Sprintf("%s path is not a Unix socket; left untouched", item.name))
+			continue
+		}
+		owner, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != uint32(os.Getuid()) {
+			problems = append(problems, fmt.Sprintf("%s socket is not owned by this user; left untouched", item.name))
+			continue
+		}
+		probeCtx, cancelProbe := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		connection, dialErr := (&net.Dialer{}).DialContext(probeCtx, "unix", item.path)
+		cancelProbe()
+		if dialErr == nil {
+			_ = connection.Close()
+			problems = append(problems, fmt.Sprintf("%s socket accepts connections; left untouched", item.name))
+			continue
+		}
+		if !errors.Is(dialErr, syscall.ECONNREFUSED) && !errors.Is(dialErr, os.ErrNotExist) {
+			problems = append(problems, fmt.Sprintf("%s socket inactivity could not be verified: %v; left untouched", item.name, dialErr))
+			continue
+		}
+		current, err := os.Lstat(item.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !os.SameFile(info, current) || current.Mode()&os.ModeSocket == 0 {
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s socket path changed during cleanup: %v", item.name, err))
+			} else {
+				problems = append(problems, fmt.Sprintf("%s socket path changed during cleanup; left untouched", item.name))
+			}
+			continue
+		}
+		if err := os.Remove(item.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			problems = append(problems, fmt.Sprintf("%s stale socket could not be removed: %v", item.name, err))
 		} else {
-			problems = append(problems, fmt.Sprintf("%s socket path remains after recovery; it was left untouched", item.name))
+			removed = true
 		}
 	}
-	return clean, problems
+	if removed {
+		if err := syncDirectory(runDir); err != nil {
+			problems = append(problems, fmt.Sprintf("run directory could not be synced after stale socket cleanup: %v", err))
+		}
+	}
+	return len(problems) == 0, problems
 }
 
 func waitForLinuxProcessGroupExit(processGroupID int, timeout time.Duration) error {

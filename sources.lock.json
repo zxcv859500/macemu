@@ -7273,5 +7273,58 @@
       "docs/PROGRESS.md": "466f5017a57cb94247cc3d25de541f5df0fc6dbee3ebd5461ec41976d9e02dc8",
       "TODO.md": "ad4ebc02990b513ee0fd60984490e323ff9839feb24e65abe143811d1508a873"
     }
+  },
+  "mv006_supervisor_socket_cleanup_d101": {
+    "run_id": "mv006-supervisor-socket-cleanup-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-101",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "scope": "After verified QEMU/process-group exit, remove only inactive current-user run-owned QMP/control Unix sockets; preserve active or unsafe paths and report unverified cleanup.",
+    "implementation": {
+      "stale_socket": "remove only after a connection-refused probe; sync run directory",
+      "active_socket": "leave untouched; cleanup remains unverified",
+      "non_socket_or_symlink": "leave untouched; cleanup remains unverified",
+      "ownership": "require current-user-owned socket in the private run directory"
+    },
+    "pinned_qemu": {
+      "version": "11.1.50",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "probes": ["TestPinnedQEMUOrphanRecovery", "TestPinnedQEMUControlResumeFromPrelaunch"],
+      "guest_scope": "blank pflash, -S, TCG, -nic none; no macOS image or guest instructions"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run 'TestRecoverExistingRun' -count=1 -v",
+      "pinned_qemu_tests": "go test -race ./internal/supervisor -run 'TestPinnedQEMU(ControlResumeFromPrelaunch|OrphanRecovery)$' -count=1 -v with pinned QEMU/Ambrosia hash variables",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 61.515s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "pinned_qemu_tests": "passed",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-socket-cleanup-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-socket-cleanup-2026-12-12-01.log",
+    "qualification_boundary": "No process-group leftovers are signaled, detached descendants are not discovered, uncommitted results are refused, non-Linux recovery is unsupported, and full Cloud restart survival is untested. This is not T19 acceptance or macOS guest evidence.",
+    "source_sha256": {
+      "internal/supervisor/recovery_linux.go": "228f4f24c6d7020ab2cb81076f6a67aeaa1d6aad3ac44bb8bca7c0a883766c9a",
+      "internal/supervisor/recovery_linux_test.go": "30ef9d406153879238342a5f6eed6a7da1390ac90da30b432df167165045c68a",
+      "TODO.md": "4d4d44473ab5665912d99ba8acf55d547846542e28450dfeeb650005f682a37d",
+      "docs/DECISIONS.md": "f3a27c21b5a9fd0e903dc8e3437780a3125c8365502eb250fe1c8a45a17f6c9b",
+      "docs/PROGRESS.md": "80648adbe85c255ac2ee66dc2b7be5d7223df740a58f13373379735c8b64616a",
+      "macos-cloud-emulator-spec.en.md": "887ab0111b7b69c7dbc09de1952c0d033f7f817a11b5568bd12b18ccbe56223d"
+    }
   }
 }

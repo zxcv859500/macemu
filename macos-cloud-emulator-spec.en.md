@@ -791,6 +791,7 @@ Do not use process-name-wide commands such as `killall qemu`. Validate PID, proc
 - If a process disappeared, record `HOST_INTERRUPTED` and preserve existing logs. Do not infer success. If a dispatched guest job's completion cannot be established, use `RESULT_UNKNOWN` as the outcome and retain `HOST_INTERRUPTED` in the interruption reason, as required by section 10.1.
 - A verified orphan belonging to the same run MAY be adopted or stopped. Unrelated processes MUST remain untouched.
 - After QMP stop, verify the dedicated process group has no live members before finalizing recovery or admitting another run. If a member remains, leave it untouched and block new-run admission.
+- After process-group exit is verified, remove stale QMP/control Unix socket paths only when a local connection probe reports the path absent or connection-refused. Leave paths that accept connections, non-socket files, and paths that cannot be safely inspected untouched and record cleanup as unverified.
 - Distinguish reconnecting to preserved workspace files from loss of the workspace itself. Do not promise permanent evidence retention without durable storage.
 - Ambiguous job execution after recovery MUST NOT be redispatched automatically; apply section 10.1.
 
@@ -1062,3 +1063,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-096 adds `HOST_INTERRUPTED` to the run-outcome enum required by §14.2 and clarifies its precedence against an ambiguous guest job's `RESULT_UNKNOWN` outcome.
 - **2026-12-12:** D-098 removes host-authorization investigation language as an implementation instruction; image-use status stays separate from technical feasibility, with any verified restriction scoped to actual macOS execution.
 - **2026-12-12:** D-099 scans unfinished run journals before admitting a VM, stops only a process with a verified run-owned identity and QMP socket, and preserves interruption or unknown-job outcomes without redispatch.
+- **2026-12-12:** D-101 removes inactive run-owned QMP/control sockets after recovery while preserving active or unsafe paths and recording unverified cleanup.

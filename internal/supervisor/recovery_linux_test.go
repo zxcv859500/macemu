@@ -56,17 +56,108 @@ func TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption(t *testin
 	if recovered.Result.Cleanup.GuestShutdown == nil || *recovered.Result.Cleanup.GuestShutdown {
 		t.Fatalf("recovery inferred guest shutdown: %+v", recovered.Result.Cleanup)
 	}
-	if recovered.Result.Cleanup.PortCleanupVerified == nil || *recovered.Result.Cleanup.PortCleanupVerified || len(recovered.Result.Cleanup.Errors) == 0 {
-		t.Fatalf("recovery claimed socket cleanup despite stale control socket: %+v", recovered.Result.Cleanup)
+	if recovered.Result.Cleanup.PortCleanupVerified == nil || !*recovered.Result.Cleanup.PortCleanupVerified || len(recovered.Result.Cleanup.Errors) != 0 {
+		t.Fatalf("recovery failed to verify stale socket cleanup: %+v", recovered.Result.Cleanup)
 	}
-	if _, err := os.Lstat(config.ControlSocketPath); err != nil {
-		t.Fatalf("stale control socket was unexpectedly removed: %v", err)
+	if _, err := os.Lstat(config.ControlSocketPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale control socket remains after recovery: %v", err)
 	}
 	if got, err := os.ReadFile(logPath); err != nil || string(got) != "retained before restart\n" {
 		t.Fatalf("preserved log=%q error=%v", got, err)
 	}
 	if _, status, err := inspectQEMUProcessIdentity(runDir, config.QEMU.QMPPath); err != nil || status != qemuProcessGone {
 		t.Fatalf("orphan identity status=%q error=%v; want gone", status, err)
+	}
+}
+
+func TestRecoverExistingRunRemovesInactiveQMPSocketAndControlSocket(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	config := DaemonConfig{
+		RunID: "run-recover-stale-sockets-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StatePreflight)
+	for _, path := range []string{config.QEMU.QMPPath, config.ControlSocketPath} {
+		listener, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener.(*net.UnixListener).SetUnlinkOnClose(false)
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover run with inactive QMP/control sockets: %v", err)
+	}
+	if recovered.Result == nil || recovered.Result.Cleanup.PortCleanupVerified == nil || !*recovered.Result.Cleanup.PortCleanupVerified {
+		t.Fatalf("stale socket cleanup evidence=%+v; want verified", recovered.Result)
+	}
+	for _, path := range []string{config.QEMU.QMPPath, config.ControlSocketPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("inactive socket %q remains after recovery: %v", filepath.Base(path), err)
+		}
+	}
+}
+
+func TestRecoverExistingRunLeavesActiveControlSocketUntouched(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	config := DaemonConfig{
+		RunID: "run-recover-active-control-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StatePreflight)
+	listener, err := net.Listen("unix", config.ControlSocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	defer func() {
+		_ = listener.Close()
+		_ = os.Remove(config.ControlSocketPath)
+	}()
+
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover run with active control socket: %v", err)
+	}
+	if recovered.Result == nil || recovered.Result.Cleanup.PortCleanupVerified == nil || *recovered.Result.Cleanup.PortCleanupVerified {
+		t.Fatalf("active control socket cleanup evidence=%+v; want unverified", recovered.Result)
+	}
+	if len(recovered.Result.Cleanup.Errors) != 1 || !strings.Contains(recovered.Result.Cleanup.Errors[0], "accepts connections") {
+		t.Fatalf("active control socket cleanup errors=%v; want it left untouched", recovered.Result.Cleanup.Errors)
+	}
+	if info, err := os.Lstat(config.ControlSocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("active control socket path info=%+v error=%v; want socket left in place", info, err)
+	}
+}
+
+func TestRecoverExistingRunLeavesNonSocketControlPathUntouched(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	config := DaemonConfig{
+		RunID: "run-recover-nonsocket-control-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StatePreflight)
+	want := []byte("preserve non-socket path\n")
+	if err := os.WriteFile(config.ControlSocketPath, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover run with non-socket control path: %v", err)
+	}
+	if recovered.Result == nil || recovered.Result.Cleanup.PortCleanupVerified == nil || *recovered.Result.Cleanup.PortCleanupVerified {
+		t.Fatalf("non-socket cleanup evidence=%+v; want unverified", recovered.Result)
+	}
+	if len(recovered.Result.Cleanup.Errors) != 1 || !strings.Contains(recovered.Result.Cleanup.Errors[0], "not a Unix socket") {
+		t.Fatalf("non-socket cleanup errors=%v; want path left untouched", recovered.Result.Cleanup.Errors)
+	}
+	if got, err := os.ReadFile(config.ControlSocketPath); err != nil || string(got) != string(want) {
+		t.Fatalf("non-socket path contents=%q error=%v; want unchanged", got, err)
 	}
 }
 

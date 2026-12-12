@@ -1012,4 +1012,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** supervisor restart must recover durable run state without treating an unrelated or PID-reused process as owned or converting an interrupted guest operation into success.
 - **Affected contracts:** SPEC §§10.1, 13.1, 14.2; MV-006, T19.
 - **Verification:** Linux race regressions cover QMP-only orphan stop, gone and mismatched identity, journal recovery wiring, preservation of prior logs, guest-job uncertainty precedence, and durable job-store transition to unknown. The pinned QEMU/Ambrosia blank-flash probe closed the previous controller QMP connection, recovered the live QEMU process over its run-owned socket, confirmed process exit, and finalized `HOST_INTERRUPTED`. Full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed.
-- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers or discover detached descendants. It leaves stale QMP/control sockets in place and records cleanup as unverified, refuses uncommitted result files, and is unsupported on non-Linux hosts. No full Cloud machine restart test ran. This is not T19 acceptance.
+- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers or discover detached descendants. D-101 adds bounded stale-socket cleanup; uncommitted results remain refused and recovery is unsupported on non-Linux hosts. No full Cloud machine restart test ran. This is not T19 acceptance.
+
+## D-101 · Remove inactive run-owned sockets after supervisor recovery
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with Linux race tests and pinned QEMU.
+- **Decision:** after QEMU identity and the dedicated process group are verified gone, probe QMP and control paths in the private run directory. Remove only current-user-owned Unix socket paths that return connection-refused or are absent. Leave accepting sockets, regular files, symlinks, ownership mismatches, and paths with indeterminate probe errors untouched; preserve an explicit cleanup-unverified result for any such path. Sync the private run directory after removal.
+- **Reason:** stale run-owned sockets otherwise survive recovery and can block future socket creation. Active or untrusted paths must not be removed based on a missing QEMU identity alone.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** focused race regressions passed for stale socket removal, active socket preservation, and non-socket path preservation. Pinned QEMU orphan recovery and prelaunch resume probes passed. The full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed.
+- **Open evidence:** live group members still block admission without being signaled; detached descendants are not discovered, uncommitted results are refused, non-Linux recovery is unsupported, and no full Cloud restart test has run. This is not T19 acceptance.
