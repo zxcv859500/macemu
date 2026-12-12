@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006/MV-007 (D-112/D-113 complete RunDaemon cleanup-failure and cancellation finalization; D-114 reproduces offline QEMU networking with a temporary Alpine guest; actual macOS guest T20 evidence remains open)
+**Active work item:** MV-006/MV-007 (D-112/D-113 complete RunDaemon cleanup-failure and cancellation finalization; D-114 reproduces offline QEMU networking and D-115 verifies SSH host-key change rejection with temporary Linux guests; actual macOS boot remains open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -611,3 +611,12 @@ A temporary Alpine 3.22 aarch64 guest booted on QEMU 11.1.50 TCG `virt` using th
 **Verification:** output, exact commands, QEMU/kernel/initramfs/package identities, and hashes are retained in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md` and `.log`.
 
 **Boundary:** this is reproduced Linux guest networking on QEMU `virt`, not a VMapple or macOS boot. T20 and M2 remain open for actual macOS guest evidence; provisioning mode is not implemented.
+
+
+### MV-006 · SSH host-key change rejection (D-115)
+
+A temporary Dropbear SSH server in an Alpine aarch64 guest accepted an initial key-authenticated connection and enrolled an Ed25519 host key in a temporary known-hosts file. After rotating the server host key at the same guest address and port, OpenSSH using the product's strict known-host options rejected the connection with exit 255 and `REMOTE HOST IDENTIFICATION HAS CHANGED`. The remote command did not run, and the known-hosts file SHA-256 remained unchanged.
+
+**Verification:** focused `guestprobe` classifier and SFTP failure tests passed under the race detector. Commands, output, and key fingerprints are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-ssh-hostkey-change-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the server was Dropbear in a temporary Linux guest, not macOS. This verifies OpenSSH's host-side trust behavior; macOS host-key enrollment and M2/M4 execution remain open.

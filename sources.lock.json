@@ -8032,5 +8032,69 @@
       "internal/supervisor/network_test.go": "8860743940051e38085f871724d8340dbff530227105d0e7a5060d116ea91052",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_ssh_hostkey_change_d115": {
+    "run_id": "mv006-ssh-hostkey-change-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-115",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "360d30c",
+    "scope": "Rotate a guest SSH server host key at the same address and verify strict OpenSSH rejects it without changing the enrolled known-hosts file.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "openssh_version": "OpenSSH_10.0p2 Debian-7+deb13u4"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "acceleration": "TCG",
+      "machine": "virt",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+    },
+    "guest": {
+      "distribution": "Alpine Linux 3.22 temporary netboot guest",
+      "architecture": "aarch64",
+      "kernel": "6.12.115-0-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470"
+    },
+    "network": {
+      "qemu_user_network": "user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:24222-:22",
+      "ssh_host_forward": "127.0.0.1:24222 -> guest tcp/22",
+      "host_key_alias": "macemu-t21-fixture",
+      "server_host_keys": [
+        "SHA256:yH56R45gr3VHjaiMqZ1NcxKlLhyLCVRJtXwXHqkIVBw",
+        "SHA256:9u2q5UZrxg/Mt4xc/7Qeu1ofDziGlBQ3xHlMCcLIU9c"
+      ],
+      "known_hosts_sha256_before": "512959ac127b149504f0a955c66b99de8dab87382ee18cc201ffe8b1135b3821",
+      "known_hosts_sha256_after": "512959ac127b149504f0a955c66b99de8dab87382ee18cc201ffe8b1135b3821"
+    },
+    "commands": {
+      "strict_ssh_options": "-F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o IdentityFile=none -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PreferredAuthentications=publickey -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=macemu-t21-fixture -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile=<private-known-hosts> -o CheckHostIP=no",
+      "focused_race_tests": "go test -race ./internal/guestprobe -run '^(TestProbeClassifiesGuestAndSSHFailures|TestDeployGuestRunnerClassifiesSFTPFailureAndTimeout)$' -count=1"
+    },
+    "result": {
+      "initial_connection": "passed; the fixture host key was enrolled and the public-key-authenticated remote command ran",
+      "changed_host_key": "rejected; OpenSSH exit 255 and REMOTE HOST IDENTIFICATION HAS CHANGED",
+      "remote_command_after_rotation": "not run",
+      "known_hosts_update": "none; file SHA-256 stayed unchanged",
+      "focused_race_tests": "passed; internal/guestprobe in 1.070s",
+      "private_log_sha256": "acc42775b4254f2c55e9ed7f8da9bcecdff43322e2a8899dcef4101f16e98868"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-ssh-hostkey-change-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-ssh-hostkey-change-2026-12-12-01.log",
+    "qualification_boundary": "OpenSSH and Dropbear ran against a temporary Alpine Linux guest, not macOS. This reproduces host-side trust behavior but does not qualify macOS guest key enrollment or actual macOS execution.",
+    "source_sha256": {
+      "TODO.md": "b33d93f43fbebbce4b9b4149cd487afa9e8b6a9acab5fbc81c6725459c476c17",
+      "docs/DECISIONS.md": "1ccfcccee17696211cd9f9856dded3299cd7862bf9abf790fb9924fd50561a7c",
+      "docs/PROGRESS.md": "d60dd30c9a90153ef6003beb735b6d4fda23cdb1d641d18b6d8f18cf876b32b5",
+      "internal/guestprobe/osready.go": "f929d68855cee8f81a845e9a78bbadad4a3a69769afc3b8e0d71debb90218852",
+      "internal/guestprobe/osready_test.go": "aeee43b0566cacf6b3fe9aff782cab12f7e372a6036b30871e44f1b66f841b99",
+      "internal/guestprobe/guest_runner_test.go": "0354cba818e2ce3da20c9c2bd706ae24939138ef19189db5a412d61836bd0c08",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

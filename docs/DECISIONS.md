@@ -1153,3 +1153,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
 - **Verification:** on Cloud Linux/amd64 with QEMU 11.1.50, the guest reached `10.0.2.15/24` with default route `10.0.2.2`. OpenSSH key authentication through `127.0.0.1:24222` to guest port 22 completed and ran a remote command. The guest's TCP connection to `1.1.1.1:443` failed with exit 1 while `restrict=on`; IPv6 was disabled and its default route was blackholed. QEMU, kernel, initramfs, APK, command, and output identities are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md`.
 - **Open evidence:** the guest used QEMU `virt` and Alpine Linux, not the VMapple machine or actual macOS. T20/M2 acceptance still requires the same network behavior to be observed in the applicable macOS guest. Provisioning mode remains unimplemented.
+
+## D-115 · Reject an SSH server host-key change
+
+- **Date:** 2026-12-12
+- **Status:** real OpenSSH key-change rejection reproduced against a temporary Linux guest; macOS boot and its key-enrollment lifecycle remain open
+- **Decision:** verify an enrolled host key through the same strict OpenSSH option set used by `internal/guestprobe`, then rotate the server key and require verification to fail without modifying the known-hosts file.
+- **Reason:** the existing classifier tests used an SSH shim. A real host-key change checks OpenSSH's behavior and confirms the pinned trust record is not silently replaced.
+- **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T21.
+- **Verification:** an initial key-authenticated connection enrolled the fixture key. After replacing the Dropbear Ed25519 host key at the same address and port, OpenSSH with `StrictHostKeyChecking=yes` exited 255 with `REMOTE HOST IDENTIFICATION HAS CHANGED` and `Host key verification failed`. The requested remote command did not run, and the known-hosts file hash remained unchanged. Focused guestprobe classifier/deployment tests passed under `go test -race`. Full commands, host-key fingerprints, and output are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-ssh-hostkey-change-2026-12-12-01.md`.
+- **Open evidence:** the server was a temporary Dropbear process in an Alpine Linux guest, not macOS. This reproduces host-side OpenSSH trust behavior but does not qualify macOS bootstrap or M2/M4 execution.
