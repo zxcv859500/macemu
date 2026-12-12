@@ -168,19 +168,37 @@ type sourceArchiveWriter struct {
 }
 
 func (w *sourceArchiveWriter) Write(data []byte) (int, error) {
-	n, err := io.MultiWriter(w.destination, w.digest).Write(data)
-	if n == 0 || w.monitor == nil {
-		return n, err
+	combined := io.MultiWriter(w.destination, w.digest)
+	if w.monitor == nil {
+		return combined.Write(data)
 	}
-	w.pending += uint64(n)
-	if w.pending < sourceArchiveMonitorInterval {
-		return n, err
+
+	written := 0
+	for len(data) > 0 {
+		chunkBytes := len(data)
+		remaining := sourceArchiveMonitorInterval - w.pending
+		if uint64(chunkBytes) > remaining {
+			chunkBytes = int(remaining)
+		}
+		chunk := data[:chunkBytes]
+		n, err := combined.Write(chunk)
+		written += n
+		data = data[n:]
+		w.pending += uint64(n)
+		if w.pending >= sourceArchiveMonitorInterval {
+			if reportErr := reportSourceArchiveAllocation(w.monitor, w.path); reportErr != nil {
+				return written, reportErr
+			}
+			w.pending = 0
+		}
+		if err != nil {
+			return written, err
+		}
+		if n != len(chunk) {
+			return written, io.ErrShortWrite
+		}
 	}
-	if reportErr := reportSourceArchiveAllocation(w.monitor, w.path); reportErr != nil {
-		return n, reportErr
-	}
-	w.pending = 0
-	return n, err
+	return written, nil
 }
 
 func initializeSourceArchiveProgress(monitor *storage.Monitor, allocated uint64) error {

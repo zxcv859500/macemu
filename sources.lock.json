@@ -6739,11 +6739,11 @@
     ],
     "qualification_boundary": "Documentation and workflow guidance only. No image restore, macOS guest execution, or licensing determination is evidenced.",
     "source_sha256": {
-      "TODO.md": "502bc3cf029a55994c99aade664f7ee5ee8577b1dca6040d82bdf18028788368",
-      "docs/DECISIONS.md": "59998b9fb23d2e005a02a737d36f07400d23c2f0886b7a331aa30a05bdadb96d",
-      "docs/PROGRESS.md": "a3a3a89f4989f0589fd86a30340fc8a0097e77d0ceb44c7202d7ccd407e34a11",
+      "TODO.md": "547ac5532c4e1dfbc655ba3471a80248a178cf9545768c6c37141c33e09dc6aa",
+      "docs/DECISIONS.md": "a98eb24cff1fecac839f304eca0f372352f005cf79a98a97a1f4ea606afca151",
+      "docs/PROGRESS.md": "374069ca32b97b5fa90a63351049f5f015871b72739c2a713885d72a358839c6",
       "docs/m0-inputs.md": "25903b3c1e6f87563fc17d2a5eaf44bad5a9a8abeea9ed7a681e2c2180c0fab1",
-      "macos-cloud-emulator-spec.en.md": "06ba958cc92710ac733c702fe9730d693c08645acee16686c7fb1091f7027598"
+      "macos-cloud-emulator-spec.en.md": "ba1824e408a3d447fd3e4557fe22fc521d70c55b622e743feff835d4b30d2480"
     }
   },
   "mv005_local_apple_silicon_suite": {
@@ -6774,10 +6774,54 @@
     "qualification_boundary": "This script checks host-side Go behavior on local Darwin/arm64. It does not provide Cloud macOS guest execution evidence.",
     "source_sha256": {
       "scripts/run-full-suite-macos.sh": "057e5b919ffc5c9f4841beb75e01a47972a2c11bb63e8d649d65916e9ba839a8",
-      "TODO.md": "502bc3cf029a55994c99aade664f7ee5ee8577b1dca6040d82bdf18028788368",
-      "docs/DECISIONS.md": "59998b9fb23d2e005a02a737d36f07400d23c2f0886b7a331aa30a05bdadb96d",
-      "docs/PROGRESS.md": "a3a3a89f4989f0589fd86a30340fc8a0097e77d0ceb44c7202d7ccd407e34a11",
-      "macos-cloud-emulator-spec.en.md": "06ba958cc92710ac733c702fe9730d693c08645acee16686c7fb1091f7027598"
+      "TODO.md": "547ac5532c4e1dfbc655ba3471a80248a178cf9545768c6c37141c33e09dc6aa",
+      "docs/DECISIONS.md": "a98eb24cff1fecac839f304eca0f372352f005cf79a98a97a1f4ea606afca151",
+      "docs/PROGRESS.md": "374069ca32b97b5fa90a63351049f5f015871b72739c2a713885d72a358839c6",
+      "macos-cloud-emulator-spec.en.md": "ba1824e408a3d447fd3e4557fe22fc521d70c55b622e743feff835d4b30d2480"
+    }
+  },
+  "mv007_source_archive_write_chunking": {
+    "run_id": "mv-007-source-archive-write-chunking-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-091",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "test_tmpdir": "/dev/shm",
+      "gocache": "/dev/shm/macemu-go-cache"
+    },
+    "scope": "Enforce the 1 MiB physical-allocation sampling interval inside the monitored source-archive writer, independent of upstream Write call sizes.",
+    "commands": {
+      "focused_race_test": "go test -race -count=1 -run 'Test(StageSourceArchiveWithMonitor|SourceArchiveWriterSplitsOversizedWriteBeforeSampling)' ./internal/job",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_job_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-job-darwin.test ./internal/job",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_test": "passed",
+      "full_race_tests": "passed all packages; internal/supervisor 59.829s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_job_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "A single 16 MiB Write call is split and sampled at 1 MiB boundaries. With a 1 MiB component limit, the writer returns a typed limit error after writing no more than 2 MiB, before consuming the full input.",
+    "qualification_boundary": "Synthetic Linux file only. It does not establish Darwin allocation accounting, guest transfer, macOS execution, or restore behavior.",
+    "source_sha256": {
+      "TODO.md": "547ac5532c4e1dfbc655ba3471a80248a178cf9545768c6c37141c33e09dc6aa",
+      "docs/DECISIONS.md": "a98eb24cff1fecac839f304eca0f372352f005cf79a98a97a1f4ea606afca151",
+      "docs/PROGRESS.md": "374069ca32b97b5fa90a63351049f5f015871b72739c2a713885d72a358839c6",
+      "internal/job/stage.go": "108b13deb1b9fd4e92d12ec89c7fd0bcb001bdb852176859fff53572554db241",
+      "internal/job/stage_test.go": "24095104135736cbbc1dcab71fb23add6b6b602f6a12c6ed671ab331e5c7ee3c",
+      "macos-cloud-emulator-spec.en.md": "ba1824e408a3d447fd3e4557fe22fc521d70c55b622e743feff835d4b30d2480"
     }
   }
 }

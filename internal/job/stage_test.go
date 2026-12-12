@@ -195,6 +195,38 @@ func TestStageSourceArchiveWithMonitorStopsOnStreamingAllocationOverrun(t *testi
 	}
 }
 
+func TestSourceArchiveWriterSplitsOversizedWriteBeforeSampling(t *testing.T) {
+	runDir := privateTempDir(t)
+	outputPath := filepath.Join(runDir, "oversized-write.archive")
+	destination, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := stageStorageMonitor(t, runDir, 1<<20)
+	if err := initializeSourceArchiveProgress(monitor, 0); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte{0x5a}, 16<<20)
+	writer := &sourceArchiveWriter{destination: destination, digest: sha256.New(), monitor: monitor, path: outputPath}
+	written, writeErr := writer.Write(data)
+	if err := destination.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var limitErr *storage.ComponentLimitExceededError
+	if !errors.As(writeErr, &limitErr) || limitErr.Component != storage.ComponentJobSourceArchive {
+		t.Fatalf("write error=%v, want source archive allocation limit error", writeErr)
+	}
+	if written > 2<<20 || written >= len(data) {
+		t.Fatalf("writer wrote %d bytes before observing the 1 MiB bound; want at most 2 MiB and less than the 16 MiB input", written)
+	}
+	if err := os.Remove(outputPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := monitor.ResetPhaseAfterCleanup(storage.ComponentJobSourceArchive, 0); err != nil {
+		t.Fatalf("source archive monitor was not reset after cleanup: %v", err)
+	}
+}
+
 func stageStorageMonitor(t *testing.T, directory string, archiveBound uint64) *storage.Monitor {
 	t.Helper()
 	knownZero := storage.Bound{Known: true}

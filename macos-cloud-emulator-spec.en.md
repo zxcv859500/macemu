@@ -1055,4 +1055,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-088 measures staged source-archive allocation every 1 MiB, reducing the maximum unmeasured copy interval after D-087. A synthetic regression test confirms that a component overrun stops and cleans a partial copy.
 - **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
 - **2026-12-12:** D-090 adds a pinned local Apple Silicon test script for the host-side Go race suite and static analysis. Its results remain distinct from Cloud guest-execution evidence.
+- **2026-12-12:** D-091 makes the source-archive storage-sampling bound independent of upstream write sizes by splitting large writes at 1 MiB before measuring allocation. The regression uses synthetic Linux data and does not establish guest execution.
 d

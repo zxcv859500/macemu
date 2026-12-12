@@ -910,3 +910,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §22 and MV-005/MV-006 test preparation.
 - **Verification:** `bash -n scripts/run-full-suite-macos.sh` passed; invoking on this Linux host returned the expected exit code 2 and Darwin/arm64 requirement. The full test suite was not run by this script in Cloud.
 - **Open evidence:** run the script on a local Apple Silicon Mac with Go 1.26.5 and Xcode Command Line Tools; no actual guest result is implied.
+
+
+## D-091 · Bound source-archive writes before each allocation sample
+
+- **Date:** 2026-12-12
+- **Status:** implemented and race-tested on Linux; Darwin runtime and macOS guest execution remain unverified.
+- **Decision:** split every monitored source-archive `Write` call into chunks no larger than the remaining bytes before the next 1 MiB allocation sample. Report the physical allocation after each chunk reaches that boundary and stop immediately on a component-limit error.
+- **Reason:** D-088's 1 MiB sampling was reached in the common `io.Copy` path but depended on its current 32 KiB buffer. A larger caller-provided write could otherwise copy many MiB before the next sample. Enforcing the chunk bound inside the writer makes the sampling guarantee independent of the upstream reader.
+- **Affected contracts:** SPEC §§5.3, 11, 14; MV-007.
+- **Verification:** a regression sends one 16 MiB `Write` call against a 1 MiB component limit and confirms the writer stops at no more than 2 MiB before returning the typed overrun. Focused and full race suites, vet, Linux build, Darwin/arm64 cross-build, and Darwin `internal/job` test compilation pass; the Darwin checks are compile-only.
+- **Open evidence:** the allocation test uses a synthetic Linux file and does not establish Darwin block-allocation behavior, guest transfer, macOS execution, or restore behavior.
