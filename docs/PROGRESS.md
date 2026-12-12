@@ -101,6 +101,14 @@ The `ArtifactSource` interface is ready for an authenticated transport adapter; 
 
 **Boundary:** this is a host-callable helper, not yet wired into `RunDaemon` or the CLI. SFTP/SSH use process shims, and archive extraction ran on Linux; no real guest session or macOS extraction occurred. Job-tree cleanup, secret-value delivery, assertion execution, artifact inspection/transfer, and actual macOS execution remain open. This is not M4 evidence.
 
+### MV-007 · Run-scoped job control protocol — partial implementation (D-070)
+
+The private supervisor control protocol now defines bounded `job_run`, `job_status`, and `job_cancel` request/response payloads. Submission specs are capped at the existing one-megabyte limit inside a two-megabyte control message; local source and runner paths plus the pinned runner digest are checked before callback dispatch. Job handlers receive the supervisor lifetime context, so losing a client connection does not cancel work already accepted by the run.
+
+**Verification (D-070):** focused supervisor race tests passed for strict JSON, request/path/digest validation, callback dispatch, and submission survival after client disconnect. `go vet ./internal/supervisor` and `git diff --check` passed. Hashes and commands are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-control-job-api-2026-12-12-01.md` and `.log`.
+
+**Boundary:** `RunDaemon` does not yet install the job handlers and the CLI does not use them. No user job or guest command ran. Durable job state, guest command execution, cancellation, artifacts, and final run result wiring remain open.
+
 **Boundary:** no guest-side artifact inspector or SSH/SFTP adapter is wired. Transfer of captured command output into artifact records, the full run-level result schema, and cleanup integration remain open. Local fixture collection is not guest artifact evidence.
 
 ### MV-007 · Sequential command execution and bounded output capture — partial implementation

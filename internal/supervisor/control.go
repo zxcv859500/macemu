@@ -18,26 +18,29 @@ import (
 const ControlProtocolVersion = 1
 
 const controlProtocolVersion = ControlProtocolVersion
-const maxControlMessageBytes = 16 << 10
+const maxControlMessageBytes = 2 << 20
 const controlRequestTimeout = 60 * time.Second
 const maxControlConnections = 16
 
 // ControlRequest is one versioned, run-scoped local management request.
 type ControlRequest struct {
-	Version   int    `json:"version"`
-	RunID     string `json:"run_id"`
-	Operation string `json:"operation"`
+	Version   int                `json:"version"`
+	RunID     string             `json:"run_id"`
+	Operation string             `json:"operation"`
+	Job       *ControlJobRequest `json:"job,omitempty"`
+	JobID     string             `json:"job_id,omitempty"`
 }
 
 // ControlResponse keeps management-operation status separate from QEMU state.
 type ControlResponse struct {
-	Version         int         `json:"version"`
-	OperationStatus string      `json:"operation_status"`
-	RunID           string      `json:"run_id"`
-	ProcessRunning  bool        `json:"process_running"`
-	QEMUStatus      *Status     `json:"qemu_status,omitempty"`
-	StopResult      *StopResult `json:"stop_result,omitempty"`
-	Error           string      `json:"error,omitempty"`
+	Version         int                 `json:"version"`
+	OperationStatus string              `json:"operation_status"`
+	RunID           string              `json:"run_id"`
+	ProcessRunning  bool                `json:"process_running"`
+	QEMUStatus      *Status             `json:"qemu_status,omitempty"`
+	StopResult      *StopResult         `json:"stop_result,omitempty"`
+	Job             *ControlJobResponse `json:"job,omitempty"`
+	Error           string              `json:"error,omitempty"`
 }
 
 // ControlServer transfers ownership of process to a private Unix-socket
@@ -47,6 +50,7 @@ type ControlServer struct {
 	path     string
 	process  *Process
 	stop     func() (StopResult, error)
+	jobs     ControlJobHandlers
 	listener *net.UnixListener
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -67,6 +71,13 @@ func NewControlServer(parent context.Context, runID, socketPath string, process 
 // NewControlServerWithStopHandler installs a run-level journal hook around
 // stop requests. The handler must preserve idempotence for repeated requests.
 func NewControlServerWithStopHandler(parent context.Context, runID, socketPath string, process *Process, stop func() (StopResult, error)) (*ControlServer, error) {
+	return NewControlServerWithHandlers(parent, runID, socketPath, process, stop, ControlJobHandlers{})
+}
+
+// NewControlServerWithHandlers installs run-scoped job callbacks in addition
+// to the existing status, resume, and stop operations. Job callbacks use the
+// supervisor lifetime context, not the individual client's connection.
+func NewControlServerWithHandlers(parent context.Context, runID, socketPath string, process *Process, stop func() (StopResult, error), jobs ControlJobHandlers) (*ControlServer, error) {
 	if parent == nil {
 		return nil, errors.New("supervisor control: nil context")
 	}
@@ -104,7 +115,7 @@ func NewControlServerWithStopHandler(parent context.Context, runID, socketPath s
 	ctx, cancel := context.WithCancel(parent)
 	s := &ControlServer{
 		runID: runID, path: socketPath, process: process, listener: listener,
-		stop: stop, ctx: ctx, cancel: cancel, done: make(chan struct{}), sem: make(chan struct{}, maxControlConnections),
+		stop: stop, jobs: jobs, ctx: ctx, cancel: cancel, done: make(chan struct{}), sem: make(chan struct{}, maxControlConnections),
 	}
 	go s.serve()
 	return s, nil
@@ -257,6 +268,30 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 			response.Error = "owned process exit was not confirmed"
 		}
 		return response
+	case "job_run":
+		if s.jobs.Run == nil {
+			response.OperationStatus = "failed"
+			response.Error = "job operations are unavailable for this run"
+			return response
+		}
+		result, err := s.jobs.Run(s.ctx, *request.Job)
+		return controlJobResponse(response, result, err)
+	case "job_status":
+		if s.jobs.Status == nil {
+			response.OperationStatus = "failed"
+			response.Error = "job status is unavailable for this run"
+			return response
+		}
+		result, err := s.jobs.Status(s.ctx, request.JobID)
+		return controlJobResponse(response, result, err)
+	case "job_cancel":
+		if s.jobs.Cancel == nil {
+			response.OperationStatus = "failed"
+			response.Error = "job cancellation is unavailable for this run"
+			return response
+		}
+		result, err := s.jobs.Cancel(s.ctx, request.JobID)
+		return controlJobResponse(response, result, err)
 	case "resume":
 		ctx, cancel := context.WithTimeout(s.ctx, s.process.conf.CommandTimeout)
 		defer cancel()
@@ -309,10 +344,48 @@ func decodeControlRequest(data []byte) (ControlRequest, error) {
 		}
 		return ControlRequest{}, fmt.Errorf("control request contains trailing data: %w", err)
 	}
-	if !validRunID(request.RunID) {
-		return ControlRequest{}, errors.New("control request has invalid run_id")
+	if err := validateControlRequest(request); err != nil {
+		return ControlRequest{}, err
 	}
 	return request, nil
+}
+
+func validateControlRequest(request ControlRequest) error {
+	if !validRunID(request.RunID) {
+		return errors.New("control request has invalid run_id")
+	}
+	switch request.Operation {
+	case "job_run":
+		if request.Job == nil || request.JobID != "" {
+			return errors.New("control request job_run requires job inputs only")
+		}
+		return request.Job.validate()
+	case "job_status", "job_cancel":
+		if request.Job != nil || !validControlJobID(request.JobID) {
+			return errors.New("control request job operation requires a valid job_id only")
+		}
+	default:
+		if request.Job != nil || request.JobID != "" {
+			return errors.New("control request job fields are not valid for this operation")
+		}
+	}
+	return nil
+}
+
+func controlJobResponse(response ControlResponse, result ControlJobResponse, err error) ControlResponse {
+	if err != nil {
+		response.OperationStatus = "failed"
+		response.Error = err.Error()
+		return response
+	}
+	if !validControlJobID(result.JobID) || result.State == "" || len(result.Result) > 1<<20 || len(result.Result) != 0 && !json.Valid(result.Result) {
+		response.OperationStatus = "failed"
+		response.Error = "job handler returned an invalid response"
+		return response
+	}
+	response.OperationStatus = "succeeded"
+	response.Job = &result
+	return response
 }
 
 func writeControlResponse(conn *net.UnixConn, response ControlResponse) error {
@@ -347,6 +420,9 @@ func Control(ctx context.Context, socketPath string, request ControlRequest) (Co
 	}
 	if request.Version != controlProtocolVersion {
 		return ControlResponse{}, fmt.Errorf("supervisor control: version must be %d", controlProtocolVersion)
+	}
+	if err := validateControlRequest(request); err != nil {
+		return ControlResponse{}, err
 	}
 	data, err := json.Marshal(request)
 	if err != nil {

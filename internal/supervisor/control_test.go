@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -28,6 +29,41 @@ func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := decodeControlRequest([]byte(test.data)); err == nil {
 				t.Fatal("invalid control JSON was accepted")
+			}
+		})
+	}
+}
+
+func TestControlJobRequestValidation(t *testing.T) {
+	request := ControlJobRequest{
+		SpecJSON: []byte(`{"schema_version":1}`), SourceArchivePath: "/tmp/source.tar",
+		RunnerBinaryPath: "/tmp/runner", RunnerSHA256: strings.Repeat("a", 64),
+	}
+	encoded, err := json.Marshal(ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &request,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeControlRequest(encoded); err != nil {
+		t.Fatalf("decode valid job request: %v", err)
+	}
+	for _, test := range []struct {
+		name    string
+		request ControlRequest
+	}{
+		{name: "missing job payload", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run"}},
+		{name: "relative source path", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &ControlJobRequest{SpecJSON: request.SpecJSON, SourceArchivePath: "source.tar", RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: request.RunnerSHA256}}},
+		{name: "invalid runner digest", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &ControlJobRequest{SpecJSON: request.SpecJSON, SourceArchivePath: request.SourceArchivePath, RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: "bad"}}},
+		{name: "unsafe job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_cancel", JobID: "../job"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data, err := json.Marshal(test.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := decodeControlRequest(data); err == nil {
+				t.Fatal("invalid job control request was accepted")
 			}
 		})
 	}
@@ -83,6 +119,133 @@ func TestControlServerStatusDisconnectAndIdempotentStop(t *testing.T) {
 	second, err := Control(context.Background(), server.SocketPath(), request)
 	if err != nil || second.OperationStatus != "succeeded" || second.StopResult == nil || *second.StopResult != *response.StopResult {
 		t.Fatalf("second stop response=%+v error=%v, want same final result", second, err)
+	}
+}
+
+func TestControlServerDispatchesJobHandlers(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
+	resultJSON := json.RawMessage(`{"outcome":"PASSED"}`)
+	handlers := ControlJobHandlers{
+		Run: func(ctx context.Context, request ControlJobRequest) (ControlJobResponse, error) {
+			if ctx.Err() != nil || string(request.SpecJSON) != `{"schema_version":1}` {
+				return ControlJobResponse{}, fmt.Errorf("unexpected job run inputs or context: %v", ctx.Err())
+			}
+			return ControlJobResponse{JobID: "job-0123456789abcdef0123456789abcdef", State: "accepted"}, nil
+		},
+		Status: func(ctx context.Context, jobID string) (ControlJobResponse, error) {
+			if ctx.Err() != nil || jobID != "job-0123456789abcdef0123456789abcdef" {
+				return ControlJobResponse{}, fmt.Errorf("unexpected job status input: %q", jobID)
+			}
+			return ControlJobResponse{JobID: jobID, State: "completed", Result: resultJSON}, nil
+		},
+		Cancel: func(ctx context.Context, jobID string) (ControlJobResponse, error) {
+			if ctx.Err() != nil || jobID != "job-0123456789abcdef0123456789abcdef" {
+				return ControlJobResponse{}, fmt.Errorf("unexpected job cancel input: %q", jobID)
+			}
+			return ControlJobResponse{JobID: jobID, State: "cancelled"}, nil
+		},
+	}
+	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, handlers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+
+	jobRequest := ControlJobRequest{
+		SpecJSON: []byte(`{"schema_version":1}`), SourceArchivePath: "/tmp/source.tar",
+		RunnerBinaryPath: "/tmp/runner", RunnerSHA256: strings.Repeat("a", 64),
+	}
+	response, err := Control(context.Background(), socket, ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &jobRequest,
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID == "" || response.Job.State != "accepted" {
+		t.Fatalf("job run response=%+v error=%v", response, err)
+	}
+	jobID := response.Job.JobID
+	response, err = Control(context.Background(), socket, ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_status", JobID: jobID,
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.State != "completed" || string(response.Job.Result) != string(resultJSON) {
+		t.Fatalf("job status response=%+v error=%v", response, err)
+	}
+	response, err = Control(context.Background(), socket, ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_cancel", JobID: jobID,
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.State != "cancelled" {
+		t.Fatalf("job cancel response=%+v error=%v", response, err)
+	}
+}
+
+func TestControlServerJobHandlerUsesSupervisorLifetimeAfterDisconnect(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	handlers := ControlJobHandlers{Run: func(ctx context.Context, _ ControlJobRequest) (ControlJobResponse, error) {
+		close(started)
+		<-release
+		if ctx.Err() != nil {
+			completed <- ctx.Err()
+			return ControlJobResponse{}, ctx.Err()
+		}
+		completed <- nil
+		return ControlJobResponse{JobID: "job-0123456789abcdef0123456789abcdef", State: "accepted"}, nil
+	}}
+	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, handlers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		releaseHandler()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+	jobRequest := ControlJobRequest{
+		SpecJSON: []byte(`{"schema_version":1}`), SourceArchivePath: "/tmp/source.tar",
+		RunnerBinaryPath: "/tmp/runner", RunnerSHA256: strings.Repeat("a", 64),
+	}
+	data, err := json.Marshal(ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &jobRequest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(append(data, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job handler was not invoked")
+	}
+	releaseHandler()
+	select {
+	case err := <-completed:
+		if err != nil {
+			t.Fatalf("client disconnect cancelled supervisor-owned job: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("job handler did not complete")
 	}
 }
 

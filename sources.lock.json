@@ -5515,5 +5515,45 @@
       "../macemu-private/evidence/mv007-guest-source-transfer-2026-12-12-01.log"
     ],
     "evidence_note_sha256": "17838b3bd917b43f502c8656d0aef2aaf9032d5b501c6ca6724a6aaddcdd741a"
+  },
+  "mv007_control_job_api": {
+    "run_id": "mv-007-control-job-api-2026-12-12-01",
+    "work_item": "D-070",
+    "decision": "D-070",
+    "evidence": "reproduced",
+    "scope": "Add bounded run-scoped job submission, status, and cancellation operations to the supervisor Unix control protocol, with callbacks independent of client disconnects.",
+    "source_sha256": {
+      "internal/supervisor/control.go": "02c51931aa02890f2ef7fabc50b1ea36765c5cb2a7ba428bb8413774efedd71b",
+      "internal/supervisor/control_job.go": "f4725585d26a8d493e00a4a877c75c4b122315691a09d8536d4abe9129defcbf",
+      "internal/supervisor/control_test.go": "ea276d70c0f29e5a64b2745c0c8c5ece3f93d9396bd0edc38d22f88cf47752dd",
+      "docs/DECISIONS.md": "41fb754d9459cf99e52e858b441dd2850b96a1969c7ec7544a2a88877d3945e2",
+      "docs/PROGRESS.md": "350bb000d49081bc26181744bee73a0086edef91d4568d3e32895bbe65185b8a"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "format": "gofmt -w internal/supervisor/control.go internal/supervisor/control_job.go internal/supervisor/control_test.go",
+      "focused_race_tests": "go test -race -timeout=120s -run TestControl ./internal/supervisor",
+      "vet": "go vet ./internal/supervisor",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed; control tests 20.811s",
+      "vet": "passed",
+      "format": "passed",
+      "diff_check": "passed"
+    },
+    "coverage": "Validates bounded job spec JSON, absolute source/runner paths, runner SHA-256, safe job IDs, callback run/status/cancel routing, and supervisor-lifetime callback context after a client disconnect.",
+    "qualification_boundary": "RunDaemon and CLI do not yet register or invoke job handlers. No job dispatch, guest execution, SSH/SFTP, QEMU boot, macOS guest, or Apple Silicon runtime occurred. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-control-job-api-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-control-job-api-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "0e6f66f68e0bd67210f791f37e464e37c543208a480840d92c2a703fd109322a"
   }
 }
