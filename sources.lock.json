@@ -6739,11 +6739,45 @@
     ],
     "qualification_boundary": "Documentation and workflow guidance only. No image restore, macOS guest execution, or licensing determination is evidenced.",
     "source_sha256": {
-      "TODO.md": "85f1b1d11da229c70eedbef61c5841f6dd17be41d1283dad20e614bf13191a3a",
-      "docs/DECISIONS.md": "82937b7212d2d90020f06dcd596656afe53841d845950bce49293d2bbce5f881",
-      "docs/PROGRESS.md": "059e6546c58d10aface489380099f0ff4c31c29c3e9df4eb5919588bfa534f0c",
+      "TODO.md": "502bc3cf029a55994c99aade664f7ee5ee8577b1dca6040d82bdf18028788368",
+      "docs/DECISIONS.md": "59998b9fb23d2e005a02a737d36f07400d23c2f0886b7a331aa30a05bdadb96d",
+      "docs/PROGRESS.md": "a3a3a89f4989f0589fd86a30340fc8a0097e77d0ceb44c7202d7ccd407e34a11",
       "docs/m0-inputs.md": "25903b3c1e6f87563fc17d2a5eaf44bad5a9a8abeea9ed7a681e2c2180c0fab1",
-      "macos-cloud-emulator-spec.en.md": "57f80d8f3f5d2106f1c02f43f748aa7e0f1368adc8d41f37dca66ee1523a3f3d"
+      "macos-cloud-emulator-spec.en.md": "06ba958cc92710ac733c702fe9730d693c08645acee16686c7fb1091f7027598"
+    }
+  },
+  "mv005_local_apple_silicon_suite": {
+    "run_id": "mv-005-local-apple-silicon-suite-2026-12-12-01",
+    "work_item": "MV-005",
+    "decision": "D-090",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Add a reproducible full Go race and vet suite for local Apple Silicon hosts where Darwin execution is unavailable in Cloud.",
+    "script": "scripts/run-full-suite-macos.sh",
+    "requirements": {
+      "host": "Darwin arm64",
+      "go": "1.26.5",
+      "cgo": true,
+      "xcode_clang": true
+    },
+    "commands": {
+      "syntax_check": "bash -n scripts/run-full-suite-macos.sh",
+      "platform_guard": "bash scripts/run-full-suite-macos.sh on Linux; expect exit code 2",
+      "local_suite": "go test -race -timeout=300s ./... && go vet ./..."
+    },
+    "result": {
+      "syntax_check": "passed",
+      "linux_platform_guard": "passed; exited 2 with Darwin/arm64 requirement",
+      "darwin_suite": "not run in Cloud"
+    },
+    "qualification_boundary": "This script checks host-side Go behavior on local Darwin/arm64. It does not provide Cloud macOS guest execution evidence.",
+    "source_sha256": {
+      "scripts/run-full-suite-macos.sh": "057e5b919ffc5c9f4841beb75e01a47972a2c11bb63e8d649d65916e9ba839a8",
+      "TODO.md": "502bc3cf029a55994c99aade664f7ee5ee8577b1dca6040d82bdf18028788368",
+      "docs/DECISIONS.md": "59998b9fb23d2e005a02a737d36f07400d23c2f0886b7a331aa30a05bdadb96d",
+      "docs/PROGRESS.md": "a3a3a89f4989f0589fd86a30340fc8a0097e77d0ceb44c7202d7ccd407e34a11",
+      "macos-cloud-emulator-spec.en.md": "06ba958cc92710ac733c702fe9730d693c08645acee16686c7fb1091f7027598"
     }
   }
 }

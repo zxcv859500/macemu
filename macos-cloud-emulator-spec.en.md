@@ -1010,6 +1010,7 @@ V1 deliverables are:
 5. Image input contracts, references for applicable usage conditions, and qualification records.
 6. Actual Cloud boot/native-test evidence bundles for each supported combination.
 7. CLI, failure-code, cancellation, recovery, and storage-management documentation.
+8. Local Apple Silicon scripts for host-side tests unavailable in Cloud; local results remain separate from Cloud guest-execution acceptance.
 
 Schemas and backend contracts MUST be versioned. Unknown schema major versions MUST NOT be interpreted heuristically. Migrations MUST preserve originals and record changes.
 
@@ -1053,5 +1054,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-087 moves source-archive staging into the run-owned supervisor so physical allocation can be checked against the configured job-source storage bound during copying and released after cleanup. This implements existing SPEC §5.3 accounting; it does not change M4 guest-execution acceptance.
 - **2026-12-12:** D-088 measures staged source-archive allocation every 1 MiB, reducing the maximum unmeasured copy interval after D-087. A synthetic regression test confirms that a component overrun stops and cleans a partial copy.
 - **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
-- **2026-12-12:** D-089 separates unknown Apple image-use status from technical implementation gates. Unresolved authorization does not stop emulator, QEMU, IPSW-analysis, restore-protocol, or test work; any evidenced constraint on actual macOS execution is scoped to that step.
+- **2026-12-12:** D-090 adds a pinned local Apple Silicon test script for the host-side Go race suite and static analysis. Its results remain distinct from Cloud guest-execution evidence.
 d

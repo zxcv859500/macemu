@@ -901,12 +901,12 @@ This file records consequential implementation choices. Each decision lists its 
 - **Open evidence:** Cloud status does not expose host identity or applicable authorization. TSS currently returns an upstream HTTP 503 through the Cloud proxy and available workspace storage is below restore preflight. No restore output or macOS guest execution is evidenced.
 
 
-## D-089 · Separate Apple image-use status from technical work gates
+## D-090 · Add a full local Apple Silicon Go validation script
 
 - **Date:** 2026-12-12
-- **Status:** SPEC and M0 guidance updated; Cloud host identity and applicable authorization remain unknown.
-- **Decision:** record Apple image-use terms and the Cloud host/use facts as a separate external status. Do not make unresolved authorization a prerequisite for emulator implementation, QEMU or virtual-hardware work, IPSW analysis, restore-protocol implementation, or technical tests. If authoritative terms and verified host facts constrain actual macOS execution, scope that constraint to the execution step and continue independent work.
-- **Reason:** the prior SPEC language made unresolved host authorization a hard stop for image restoration and execution. The user explicitly directed that licensing status and technical feasibility be handled separately, without inferring either compliance or violation from missing facts.
-- **Affected contracts:** SPEC §§6, 19–20; MV-001/M0 and M2.
-- **Verification:** source search confirms the SPEC no longer requires authorization before restore or execution; `git diff --check` and the JSON source-lock validation pass. This is a policy/documentation change and does not claim a restore, guest execution, or licensing determination.
-- **Open evidence:** Cloud status does not expose host identity or applicable authorization. TSS currently returns an upstream HTTP 503 through the Cloud proxy and available workspace storage is below restore preflight. No restore output or macOS guest execution is evidenced.
+- **Status:** script added and its platform guard/syntax checked in Cloud; Darwin execution remains unverified.
+- **Decision:** provide `scripts/run-full-suite-macos.sh` for a local Darwin/arm64 host. It requires Go 1.26.5, CGO, and Xcode Command Line Tools, then runs `go test -race -timeout=300s ./...` and `go vet ./...`.
+- **Reason:** several host-side Darwin behaviors cannot be executed in the Linux Cloud runtime. The local script makes those checks reproducible while preserving the SPEC evidence boundary: local Apple Silicon host tests do not count as Cloud macOS guest execution.
+- **Affected contracts:** SPEC §22 and MV-005/MV-006 test preparation.
+- **Verification:** `bash -n scripts/run-full-suite-macos.sh` passed; invoking on this Linux host returned the expected exit code 2 and Darwin/arm64 requirement. The full test suite was not run by this script in Cloud.
+- **Open evidence:** run the script on a local Apple Silicon Mac with Go 1.26.5 and Xcode Command Line Tools; no actual guest result is implied.
