@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -56,6 +57,7 @@ func TestControlJobRequestValidation(t *testing.T) {
 		{name: "relative source path", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &ControlJobRequest{SpecJSON: request.SpecJSON, SourceArchivePath: "source.tar", RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: request.RunnerSHA256}}},
 		{name: "invalid runner digest", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &ControlJobRequest{SpecJSON: request.SpecJSON, SourceArchivePath: request.SourceArchivePath, RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: "bad"}}},
 		{name: "unsafe job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_cancel", JobID: "../job"}},
+		{name: "finalize with job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "finalize", JobID: "job-0123456789abcdef"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := json.Marshal(test.request)
@@ -119,6 +121,58 @@ func TestControlServerStatusDisconnectAndIdempotentStop(t *testing.T) {
 	second, err := Control(context.Background(), server.SocketPath(), request)
 	if err != nil || second.OperationStatus != "succeeded" || second.StopResult == nil || *second.StopResult != *response.StopResult {
 		t.Fatalf("second stop response=%+v error=%v, want same final result", second, err)
+	}
+}
+
+func TestControlServerFinalizeRequiresStoppedProcessAndRemovesSocket(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
+	finalized := make(chan struct{}, 1)
+	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, ControlJobHandlers{
+		Finalize: func(ctx context.Context) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			finalized <- struct{}{}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewControlServerWithHandlers: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+
+	request := ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "finalize"}
+	response, err := Control(context.Background(), socket, request)
+	if err != nil || response.OperationStatus != "failed" || process.exited() {
+		t.Fatalf("premature finalize response=%+v error=%v exited=%t", response, err, process.exited())
+	}
+	stopped, err := Control(context.Background(), socket, ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "stop"})
+	if err != nil || stopped.OperationStatus != "succeeded" || stopped.ProcessRunning {
+		t.Fatalf("stop response=%+v error=%v", stopped, err)
+	}
+	response, err = Control(context.Background(), socket, request)
+	if err != nil || response.OperationStatus != "succeeded" || response.ProcessRunning {
+		t.Fatalf("finalize response=%+v error=%v", response, err)
+	}
+	select {
+	case <-finalized:
+	default:
+		t.Fatal("finalization handler was not called")
+	}
+	select {
+	case <-server.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("control server did not stop after successful finalization")
+	}
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("control socket remains after finalization: %v", err)
 	}
 }
 

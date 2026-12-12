@@ -50,6 +50,9 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	if _, err := os.Lstat(fixture.request.SourceArchivePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("source archive was not removed after job completion: %v", err)
 	}
+	if err := fixture.service.finalize(context.Background()); err != nil {
+		t.Fatalf("finalize completed job run: %v", err)
+	}
 	select {
 	case finished := <-fixture.finished:
 		if finished == nil || finished.Outcome != job.OutcomePassed {
@@ -57,6 +60,32 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("run finalizer was not invoked")
+	}
+}
+
+func TestDaemonGuestJobServiceFinalizeWaitsForTerminalJobState(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, true)
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit job: %v", err)
+	}
+	select {
+	case <-fixture.commandStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not start")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	err = fixture.service.finalize(ctx)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("premature finalize error=%v, want deadline while job is active", err)
+	}
+	if _, err := fixture.service.cancelJob(context.Background(), response.JobID); err != nil {
+		t.Fatalf("cancel active job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	if err := fixture.service.finalize(context.Background()); err != nil {
+		t.Fatalf("finalize terminal cancelled job: %v", err)
 	}
 }
 

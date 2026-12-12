@@ -83,7 +83,40 @@ func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, s
 }
 
 func (service *daemonGuestJobService) handlers() ControlJobHandlers {
-	return ControlJobHandlers{Run: service.submit, Status: service.status, Cancel: service.cancelJob}
+	return ControlJobHandlers{Run: service.submit, Status: service.status, Cancel: service.cancelJob, Finalize: service.finalize}
+}
+
+func (service *daemonGuestJobService) finalize(ctx context.Context) error {
+	if ctx == nil || ctx.Err() != nil {
+		return errors.New("run finalization context is unavailable")
+	}
+	service.mu.Lock()
+	activeID, done, store := service.activeID, service.done, service.store
+	service.mu.Unlock()
+	if activeID != "" {
+		if done == nil {
+			return errors.New("guest job completion is still active")
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if store == nil {
+		return nil
+	}
+	record, exists, err := store.Get()
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	if record.State != job.StateAccepted && record.State != job.StateCompleted && record.State != job.StateResultUnknown {
+		return fmt.Errorf("guest job %q is not complete; run finalization is premature", record.JobID)
+	}
+	return nil
 }
 
 func (service *daemonGuestJobService) submit(ctx context.Context, request ControlJobRequest) (ControlJobResponse, error) {

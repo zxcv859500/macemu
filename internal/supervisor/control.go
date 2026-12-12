@@ -205,6 +205,9 @@ func (s *ControlServer) handle(conn *net.UnixConn) {
 	}
 	response := s.dispatch(request)
 	_ = writeControlResponse(conn, response)
+	if request.Operation == "finalize" && response.OperationStatus == "succeeded" {
+		s.cancel()
+	}
 }
 
 func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
@@ -292,6 +295,26 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		}
 		result, err := s.jobs.Cancel(s.ctx, request.JobID)
 		return controlJobResponse(response, result, err)
+	case "finalize":
+		if !s.process.exited() {
+			response.OperationStatus = "failed"
+			response.ProcessRunning = true
+			response.Error = "cannot finalize a run while QEMU is still running"
+			return response
+		}
+		if s.jobs.Finalize == nil {
+			response.OperationStatus = "failed"
+			response.Error = "run finalization is unavailable"
+			return response
+		}
+		if err := s.jobs.Finalize(s.ctx); err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = false
+		return response
 	case "resume":
 		ctx, cancel := context.WithTimeout(s.ctx, s.process.conf.CommandTimeout)
 		defer cancel()
@@ -363,6 +386,10 @@ func validateControlRequest(request ControlRequest) error {
 	case "job_status", "job_cancel":
 		if request.Job != nil || !validControlJobID(request.JobID) {
 			return errors.New("control request job operation requires a valid job_id only")
+		}
+	case "finalize":
+		if request.Job != nil || request.JobID != "" {
+			return errors.New("control request finalize does not accept job fields")
 		}
 	default:
 		if request.Job != nil || request.JobID != "" {

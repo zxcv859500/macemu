@@ -183,6 +183,19 @@ func runJobManagement(ctx context.Context, parsed jobCLIArgs, config supervisor.
 	}
 	response.OperationStatus = "succeeded"
 	response.Job = control.Job
+	if control.Job.State == string(job.StateCompleted) || control.Job.State == string(job.StateResultUnknown) {
+		latest, err := finalizeAndWaitRun(config)
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			if current, readErr := readRecoveredRun(config); readErr == nil {
+				applyRecoveredRun(&response, current)
+			}
+			return encodeResponse(stdout, response, 4)
+		}
+		applyRecoveredRun(&response, latest)
+		return encodeResponse(stdout, response, 0)
+	}
 	if latest, err := readRecoveredRun(config); err == nil {
 		applyRecoveredRun(&response, latest)
 	} else {
@@ -451,23 +464,19 @@ func waitForJobCompletion(ctx context.Context, runID string, config supervisor.D
 
 func completeJobCLIResponse(response *cliResponse, config supervisor.DaemonConfig, jobResponse supervisor.ControlJobResponse, requestID, specDigest string, stdout io.Writer) int {
 	response.Job = &jobResponse
-	deadline := time.Now().Add(jobShutdownWait(config))
-	for time.Now().Before(deadline) {
-		recovered, err := readRecoveredRun(config)
-		if err == nil && recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" && recovered.Result != nil {
-			if recovered.Result.JobResult == nil || recovered.Result.JobResult.JobID != jobResponse.JobID || !finalRequestMatches(recovered.Result.JobResult, requestID, specDigest) {
-				response.Error = "final run result job identity does not match the submitted request"
-				return encodeResponse(stdout, *response, 4)
-			}
-			response.OperationStatus = "succeeded"
-			response.ProcessRunning = boolPointer(false)
-			applyRecoveredRun(response, recovered)
-			return encodeResponse(stdout, *response, runOutcomeExitCode(recovered.Result.Outcome))
-		}
-		time.Sleep(jobPollInterval)
+	recovered, err := finalizeAndWaitRun(config)
+	if err != nil {
+		response.Error = "job result is durable but run shutdown/finalization was not confirmed: " + err.Error()
+		return encodeResponse(stdout, *response, 4)
 	}
-	response.Error = "job result is durable but run shutdown/finalization was not confirmed"
-	return encodeResponse(stdout, *response, 4)
+	if recovered.Result == nil || recovered.Result.JobResult == nil || recovered.Result.JobResult.JobID != jobResponse.JobID || !finalRequestMatches(recovered.Result.JobResult, requestID, specDigest) {
+		response.Error = "final run result job identity does not match the submitted request"
+		return encodeResponse(stdout, *response, 4)
+	}
+	response.OperationStatus = "succeeded"
+	response.ProcessRunning = boolPointer(false)
+	applyRecoveredRun(response, recovered)
+	return encodeResponse(stdout, *response, runOutcomeExitCode(recovered.Result.Outcome))
 }
 
 func finalRequestMatches(result *job.JobResultDocument, requestID, specDigest string) bool {

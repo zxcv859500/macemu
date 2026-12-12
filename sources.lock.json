@@ -6062,5 +6062,65 @@
     ],
     "evidence_note_sha256": "72c43801db6c820594cd0757a3db05a64f91712391a746bdc6408b60db989f1c",
     "private_log_sha256": "bc6ea41cc7f58ea432b3fa99bf1520a468a2da37bfbb1407d023375e08ce3035"
+  },
+  "mv007_run_finalization": {
+    "run_id": "mv-007-run-finalization-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-079",
+    "evidence": "reproduced",
+    "scope": "Defer final job/run journal commitment until the client confirms terminal job state and supervisor control sockets are closed.",
+    "source_sha256": {
+      "cmd/macemu/job.go": "47a79b502d42faa6e73fd6adef4f8d49ed2692319252b251f912602f6bd8b23b",
+      "cmd/macemu/main.go": "46d093a037a6018644628db9f07b2916c544b24e3c052d963a03f38ba912b4a4",
+      "cmd/macemu/main_test.go": "2aa6e97db4009d3a6d9a717494b1b8f4762b88222862fc7a32c88276b432d45e",
+      "internal/supervisor/control.go": "0a3f2bab7ce4b4f754c4e1befebf178daedc15270c1cc595e2260f3017a20d0f",
+      "internal/supervisor/control_job.go": "07b67306d549bc702f750aa1ef4bc3ca4c1cff8663a2c3713ad4390fe3d2bcb5",
+      "internal/supervisor/control_test.go": "867e7d2296fc14f28e6091209b72b1498da796c8f8558304fa6737d893bf84d0",
+      "internal/supervisor/daemon.go": "207ec638f1a915af60d109bc96653f4ac36433c5d9fd826964ea49a7a8c41698",
+      "internal/supervisor/daemon_job.go": "a86bbbd9d317f785d4b7757f0137a53484e7cbeade8bada68bd92c60ef6d7bf0",
+      "internal/supervisor/daemon_job_test.go": "c9db35cabb5ef2119fdc3fe159c4de281a54323a03a71256e51e6780e93dfaf3",
+      "internal/supervisor/daemon_test.go": "ffedf36dabb0bdb5e13635e80f306ecd6070bd4173870e2ffcd3726d655757c5",
+      "docs/DECISIONS.md": "f24034a6f27c6298726d62be5094c0b57d5a473701a40df1cce2dfbbde19007d",
+      "docs/PROGRESS.md": "1216257551858473cc1ddac83894db90f5f49328bc32d66c54c252bbf6719d7c"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache"
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/supervisor ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu"
+      ],
+      "format": "gofmt -l cmd internal",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for changed packages; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Active-job finalization timeout, stop/finalize idempotence, finalization acknowledgment before listener close, Unix socket deletion, post-close true port evidence, CLI stop waiting for a completed journal, and terminal job status followed by a finalize request. Job execution and guest inputs use local synthetic fixtures.",
+    "qualification_boundary": "Linux supervisor/socket and CLI lifecycle checks only. No macOS guest execution, Darwin runtime test, Apple Silicon result, real SSH guest, or M4 acceptance evidence was produced. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-run-finalization-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-run-finalization-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "b6b410b08730b8fd96280e301eacabfdda34456dd78d8e9375af1fcd39f96b87",
+    "private_log_sha256": "29e10ecd8e4ac47b5acd836fa7dc6e9f7a376b3f7e1a6aee5a81e3740cde5383"
   }
 }

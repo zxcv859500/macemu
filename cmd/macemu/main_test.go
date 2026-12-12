@@ -237,7 +237,7 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 	jobID := "job-0123456789abcdef"
 	jobResult := testCLIJobResult(config.RunID, jobID, spec, identity.Digest, job.OutcomeInfrastructureError, job.GuestJobIncomplete)
 	go func() {
-		for index := 0; index < 2; index++ {
+		for index := 0; index < 3; index++ {
 			conn, err := listener.AcceptUnix()
 			if err != nil {
 				serverDone <- err
@@ -280,8 +280,17 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 				}
 				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
 					Job: &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateDispatching)}}
-			} else {
+			} else if index == 1 {
 				if request.Operation != "job_status" || request.JobID != jobID {
+					_ = conn.Close()
+					serverDone <- os.ErrInvalid
+					return
+				}
+				encoded, _ := json.Marshal(jobResult)
+				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+					Job: &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateCompleted), Result: encoded}}
+			} else {
+				if request.Operation != "finalize" || request.Job != nil || request.JobID != "" {
 					_ = conn.Close()
 					serverDone <- os.ErrInvalid
 					return
@@ -291,9 +300,7 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 					serverDone <- err
 					return
 				}
-				encoded, _ := json.Marshal(jobResult)
-				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
-					Job: &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateCompleted), Result: encoded}}
+				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID}
 			}
 			if err := json.NewEncoder(conn).Encode(response); err != nil {
 				_ = conn.Close()
@@ -620,6 +627,76 @@ func TestRunControlResumeAndLiveStop(t *testing.T) {
 				t.Fatalf("stop response=%+v, want final result after process exit", response)
 			}
 		})
+	}
+}
+
+func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
+	config, configRoot, journal := testCLIValidationReadyRun(t)
+	t.Setenv("MACEMU_RUN_ROOT", configRoot)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	go func() {
+		for index, wantOperation := range []string{"stop", "finalize"} {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				serverDone <- err
+				return
+			}
+			var request supervisor.ControlRequest
+			if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			if request.Operation != wantOperation || request.RunID != config.RunID {
+				_ = conn.Close()
+				serverDone <- fmt.Errorf("request %d is %q for %q; want %q: %w", index, request.Operation, request.RunID, wantOperation, os.ErrInvalid)
+				return
+			}
+			response := supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID}
+			if wantOperation == "stop" {
+				response.StopResult = &supervisor.StopResult{ProcessExited: true, GuestShutdown: true, Method: "test"}
+			} else {
+				if err := journal.Transition(supervisor.StateStopping, "CLI stop finalization fixture"); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				if err := journal.Finish(supervisor.OutcomeCancelled, "CLI stop finalization fixture"); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+			}
+			if err := json.NewEncoder(conn).Encode(response); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			_ = conn.Close()
+		}
+		serverDone <- nil
+	}()
+
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"vm", "stop", "--run", config.RunID, "--json"}, &stdout)
+	if code != 0 {
+		t.Fatalf("run exit=%d, want successful finalized stop: %s", code, stdout.String())
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatalf("decode CLI response: %v", err)
+	}
+	if response.OperationStatus != "succeeded" || response.RunState == nil || *response.RunState != supervisor.StateFinished ||
+		response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeCancelled || response.Finalization != "complete" {
+		t.Fatalf("stop response=%+v, want completed cancelled run after finalization", response)
 	}
 }
 

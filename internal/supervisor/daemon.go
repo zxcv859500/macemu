@@ -31,6 +31,20 @@ func RunDaemon(ctx context.Context, configPath string) (retErr error) {
 type storageAvailableProbe func(string) (uint64, error)
 type hostLimitsProbe func() (runtimeconfig.HostLimits, error)
 
+type daemonRunFinalization struct {
+	outcome               RunOutcome
+	reasonCode            string
+	reason                string
+	infrastructureError   *string
+	transportError        *bool
+	uncertaintyReason     *string
+	cancellationPhase     *string
+	timeoutPhase          *string
+	jobResult             *job.JobResultDocument
+	jobErr                error
+	baseIntegrityVerified *bool
+}
+
 func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe) (retErr error) {
 	return runDaemonWithPreflightProbes(ctx, configPath, pollInterval, available, runtimeconfig.ReadHostLimits)
 }
@@ -238,7 +252,6 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, reason, phaseRecorder.evidence(cleanup))
 		return errors.Join(transitionErr, stopResultError(result), journalErr)
 	}
-	journalFinished := make(chan struct{})
 	var stopMu sync.Mutex
 	var readyEvidence *OSReadyEvidence
 	var nativeReadiness *NativeReadinessEvidence
@@ -322,10 +335,11 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		return nil
 	}
 	var jobService *daemonGuestJobService
+	var pendingFinalization *daemonRunFinalization
 	finishGuestJob := func(document *job.JobResultDocument, jobErr error) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
-		if journal.State() == StateFinished {
+		if journal.State() == StateFinished || pendingFinalization != nil {
 			return nil
 		}
 		if journal.State() == StateJobRunning {
@@ -364,61 +378,42 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			}
 			jobErr = errors.Join(jobErr, diskCleanupErr)
 		}
-		stopErr := errors.Join(jobErr, stopResultError(shutdownErr))
-		cleanup := daemonCleanupEvidence(config, shutdownErr, false, stopErr)
-		cleanup.BaseIntegrityVerified = baseIntegrityVerified
-		cleanup.PortCleanupVerified = boolPointer(false)
-		cleanup.Errors = appendUniqueString(cleanup.Errors, "run-owned control socket remains active while job finalization is reported")
-		evidence := phaseRecorder.evidence(cleanup)
-		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
-		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
-		evidence.JobResult = document
-		evidence.Limitations = append(evidence.Limitations,
-			"The run-owned control socket remains available for status and cancellation after QEMU shutdown; full port cleanup is not complete at job-result finalization.")
-		outcome := OutcomeInfrastructureError
-		reasonCode := "JOB_RESULT_UNAVAILABLE"
-		reason := "guest job result was not durably produced"
+		pending := daemonRunFinalization{
+			outcome: OutcomeInfrastructureError, reasonCode: "JOB_RESULT_UNAVAILABLE",
+			reason: "guest job result was not durably produced", jobResult: document,
+			baseIntegrityVerified: baseIntegrityVerified,
+		}
 		if document != nil {
-			outcome = RunOutcome(document.Outcome)
-			reasonCode = document.PrimaryReasonCode
-			reason = "guest job completed with outcome " + string(document.Outcome)
+			pending.outcome = RunOutcome(document.Outcome)
+			pending.reasonCode = document.PrimaryReasonCode
+			pending.reason = "guest job completed with outcome " + string(document.Outcome)
 			if document.TransportError {
-				evidence.TransportError = boolPointer(true)
+				pending.transportError = boolPointer(true)
 			}
 			if document.Outcome == job.OutcomeTimedOut {
-				evidence.TimeoutPhase = stringPointer("guest_job")
+				pending.timeoutPhase = stringPointer("guest_job")
 			}
 			if document.Outcome == job.OutcomeCancelled {
-				evidence.CancellationPhase = stringPointer("guest_job")
+				pending.cancellationPhase = stringPointer("guest_job")
 			}
 			if document.Outcome == job.OutcomeResultUnknown {
-				evidence.UncertaintyReason = stringPointer(document.PrimaryReasonCode)
+				pending.uncertaintyReason = stringPointer(document.PrimaryReasonCode)
 			}
 		}
-		if jobErr != nil || !shutdownErr.ProcessExited {
-			if outcome != OutcomeTimedOut && outcome != OutcomeCancelled && outcome != OutcomeResultUnknown {
-				outcome = OutcomeInfrastructureError
-				reasonCode = "JOB_FINALIZATION_FAILED"
+		pending.jobErr = errors.Join(jobErr, stopResultError(shutdownErr))
+		if pending.jobErr != nil {
+			if pending.outcome != OutcomeTimedOut && pending.outcome != OutcomeCancelled && pending.outcome != OutcomeResultUnknown {
+				pending.outcome = OutcomeInfrastructureError
+				pending.reasonCode = "JOB_FINALIZATION_FAILED"
 			}
-			evidence.InfrastructureError = stringPointer(errors.Join(jobErr, stopResultError(shutdownErr)).Error())
-			reason = describeStop(reason+"; job or QEMU finalization failed", shutdownErr)
+			pending.infrastructureError = stringPointer(pending.jobErr.Error())
+			pending.reason = describeStop(pending.reason+"; job or QEMU finalization failed", shutdownErr)
 		}
-		if jobErr == nil && shutdownErr.ProcessExited && (outcome == OutcomePassed || outcome == OutcomeFailed) &&
-			cleanup.PortCleanupVerified != nil && !*cleanup.PortCleanupVerified {
-			outcome = OutcomeInfrastructureError
-			reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
-			evidence.InfrastructureError = stringPointer("guest job completion was known, but run-owned control-socket cleanup is not yet complete")
-			reason = "guest job completed; run-owned control-socket cleanup is incomplete"
+		if pending.reasonCode == "" {
+			pending.reasonCode = defaultRunReasonCode(pending.outcome)
 		}
-		if reasonCode == "" {
-			reasonCode = defaultRunReasonCode(outcome)
-		}
-		evidence.PrimaryReasonCode = reasonCode
-		if err := journal.FinishWithEvidence(outcome, reason, evidence); err != nil {
-			return errors.Join(fmt.Errorf("finalize guest-job run result: %w", err), stopErr)
-		}
-		close(journalFinished)
-		return stopErr
+		pendingFinalization = &pending
+		return pending.jobErr
 	}
 	stopHandler := func() (StopResult, error) {
 		if jobService != nil {
@@ -427,6 +422,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		stopMu.Lock()
 		defer stopMu.Unlock()
 		if journal.State() == StateFinished {
+			return process.Stop(context.Background()), nil
+		}
+		if pendingFinalization != nil {
 			return process.Stop(context.Background()), nil
 		}
 		if journal.State() != StateStopping {
@@ -445,16 +443,10 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			return result, errors.New("owned QEMU process exit was not confirmed")
 		}
 		reason := describeStop("control stop requested", result)
-		cleanup := daemonCleanupEvidence(config, result, false, nil)
-		evidence := phaseRecorder.evidence(cleanup)
-		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
-		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
-		evidence.CancellationPhase = stringPointer("qemu_shutdown")
-		evidence.Limitations = append(evidence.Limitations, "The control socket remains active while the stop response is returned, so complete socket cleanup is not yet observable at finalization.")
-		if err := journal.FinishWithEvidence(OutcomeCancelled, reason, evidence); err != nil {
-			return result, fmt.Errorf("finalize stopped run journal: %w", err)
+		pendingFinalization = &daemonRunFinalization{
+			outcome: OutcomeCancelled, reasonCode: "CONTROL_STOPPED", reason: reason,
+			cancellationPhase: stringPointer("qemu_shutdown"),
 		}
-		close(journalFinished)
 		return result, nil
 	}
 	jobService = newDaemonGuestJobService(ctx, config, func() error {
@@ -559,12 +551,6 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			}
 		case <-server.Done():
 			active = false
-		case <-journalFinished:
-			select {
-			case <-ctx.Done():
-			case <-server.Done():
-			}
-			active = false
 		case <-monitorTicker.C:
 			availableBytes, probeErr := available(config.Storage.Directory)
 			if probeErr != nil {
@@ -661,6 +647,77 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		result = process.Stop(context.Background())
 	}
 	stopMu.Lock()
+	if pendingFinalization != nil && journal.State() != StateFinished {
+		pending := pendingFinalization
+		cleanupErr := errors.Join(pending.jobErr, shutdownErr, stopResultError(result))
+		cleanup := daemonCleanupEvidence(config, result, true, cleanupErr)
+		cleanup.BaseIntegrityVerified = pending.baseIntegrityVerified
+		if pending.jobResult != nil && (pending.outcome == OutcomePassed || pending.outcome == OutcomeFailed) &&
+			(cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified ||
+				cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified ||
+				cleanup.BaseIntegrityVerified == nil || !*cleanup.BaseIntegrityVerified) {
+			cleanup.Errors = appendUniqueString(cleanup.Errors, "run cleanup evidence is incomplete")
+		}
+		evidence = phaseRecorder.evidence(cleanup)
+		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
+		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
+		evidence.JobResult = pending.jobResult
+		evidence.TransportError = cloneBool(pending.transportError)
+		evidence.UncertaintyReason = cloneStringPointer(pending.uncertaintyReason)
+		evidence.CancellationPhase = cloneStringPointer(pending.cancellationPhase)
+		evidence.TimeoutPhase = cloneStringPointer(pending.timeoutPhase)
+		evidence.InfrastructureError = cloneStringPointer(pending.infrastructureError)
+		outcome := pending.outcome
+		reasonCode := pending.reasonCode
+		reason := pending.reason
+		if len(cleanup.Errors) != 0 && (outcome == OutcomePassed || outcome == OutcomeFailed) {
+			outcome = OutcomeInfrastructureError
+			reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
+			reason = "guest job completed; run-owned cleanup evidence is incomplete"
+			evidence.InfrastructureError = stringPointer("run-owned cleanup evidence is incomplete")
+		}
+		if cleanupErr != nil {
+			if outcome != OutcomeTimedOut && outcome != OutcomeCancelled && outcome != OutcomeResultUnknown {
+				outcome = OutcomeInfrastructureError
+				if reasonCode == "" || reasonCode == defaultRunReasonCode(pending.outcome) {
+					reasonCode = "RUN_FINALIZATION_FAILED"
+				}
+			}
+			var previousInfrastructure error
+			if evidence.InfrastructureError != nil {
+				previousInfrastructure = errors.New(*evidence.InfrastructureError)
+			}
+			evidence.InfrastructureError = stringPointer(errors.Join(previousInfrastructure, cleanupErr).Error())
+			reason = describeStop(reason+"; run finalization failed", result)
+		}
+		if outcome == OutcomePassed {
+			if err := validatePassedRunEvidence(evidence); err != nil {
+				outcome = OutcomeInfrastructureError
+				reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
+				reason = "guest job passed; required run acceptance evidence is incomplete"
+				evidence.InfrastructureError = stringPointer(err.Error())
+			}
+		}
+		if reasonCode == "" {
+			reasonCode = defaultRunReasonCode(outcome)
+		}
+		evidence.PrimaryReasonCode = reasonCode
+		if err := journal.FinishWithEvidence(outcome, reason, evidence); err != nil {
+			stopMu.Unlock()
+			return errors.Join(fmt.Errorf("supervisor daemon: finalize completed run journal: %w", err), shutdownErr, stopResultError(result))
+		}
+		stopMu.Unlock()
+		if shutdownErr != nil {
+			return fmt.Errorf("supervisor daemon: shutdown: %w", shutdownErr)
+		}
+		if !result.ProcessExited {
+			return fmt.Errorf("supervisor daemon: owned process exit is unconfirmed: %s", result.Reason)
+		}
+		if storageCapacityError != nil {
+			return errors.Join(fmt.Errorf("supervisor daemon: storage capacity monitor: %w", storageCapacityError), stopResultError(result))
+		}
+		return nil
+	}
 	finishedByControlStop := journal.State() == StateFinished
 	if !finishedByControlStop {
 		if (shutdownErr != nil || !result.ProcessExited) && outcome != OutcomeCancelled && outcome != OutcomeTimedOut {

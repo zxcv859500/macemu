@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/artifactsexport"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -136,6 +137,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 		return encodeResponse(stdout, response, 4)
 	}
 	if parsed.operation == "stop" && (recovered.State != supervisor.StateFinished || recovered.Finalization != "complete") {
+		recovered, err = finalizeAndWaitRun(config)
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			applyRecoveredRun(&response, recovered)
+			return encodeResponse(stdout, response, 4)
+		}
+	}
+	if parsed.operation == "stop" && (recovered.State != supervisor.StateFinished || recovered.Finalization != "complete") {
 		response.OperationStatus = "failed"
 		response.Error = "supervisor reported stop success without a complete final run journal"
 		applyRecoveredRun(&response, recovered)
@@ -143,6 +153,54 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	}
 	applyRecoveredRun(&response, recovered)
 	return encodeResponse(stdout, response, 0)
+}
+
+func finalizeAndWaitRun(config supervisor.DaemonConfig) (supervisor.RecoveredRun, error) {
+	deadline := jobShutdownWait(config)
+	if deadline <= 0 {
+		deadline = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
+	if recovered, err := readRecoveredRun(config); err == nil && recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
+		return recovered, nil
+	}
+	control, err := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
+		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: "finalize",
+	})
+	if err != nil {
+		if recovered, readErr := readRecoveredRun(config); readErr == nil {
+			if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
+				return recovered, nil
+			}
+			return recovered, fmt.Errorf("request run finalization: %w", err)
+		}
+		return supervisor.RecoveredRun{}, fmt.Errorf("request run finalization: %w", err)
+	}
+	if control.OperationStatus != "succeeded" {
+		recovered, _ := readRecoveredRun(config)
+		return recovered, fmt.Errorf("request run finalization: %s", control.Error)
+	}
+	for {
+		recovered, readErr := readRecoveredRun(config)
+		if readErr == nil && recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
+			return recovered, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return recovered, fmt.Errorf("wait for durable run finalization: %w", err)
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
+		}
+	}
 }
 
 func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {

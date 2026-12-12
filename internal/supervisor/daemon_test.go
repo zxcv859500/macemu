@@ -227,19 +227,8 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 		t.Fatalf("stop response=%+v error=%v", stopped, err)
 	}
 	stoppedJournal, err := ReadJournal(journalRoot, config.RunID)
-	if err != nil || stoppedJournal.State != StateFinished || stoppedJournal.Outcome != OutcomeCancelled ||
-		stoppedJournal.Finalization != "complete" || stoppedJournal.Result == nil ||
-		!strings.Contains(stoppedJournal.Result.TerminationReason, "guest_shutdown=true") {
-		t.Fatalf("journal after control stop=%+v error=%v, want complete cancelled result", stoppedJournal, err)
-	}
-	cleanup := stoppedJournal.Result.Cleanup
-	if stoppedJournal.Result.JobResult != nil || stoppedJournal.Result.CancellationPhase == nil || *stoppedJournal.Result.CancellationPhase != "qemu_shutdown" ||
-		stoppedJournal.Result.PhaseDeadlinesUTC["qmp_connect"] == "" || stoppedJournal.Result.PhaseDeadlinesUTC["qemu_shutdown"] == "" ||
-		stoppedJournal.Result.PhaseDeadlinesUTC["graceful_shutdown"] == "" || stoppedJournal.Result.PhaseTimeoutsMS["qmp_connect"] != config.QEMU.ConnectTimeout.Milliseconds() ||
-		cleanup.StopResult == nil || *cleanup.StopResult != *stopped.StopResult || cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
-		cleanup.QEMUExitCode == nil || *cleanup.QEMUExitCode != 0 || cleanup.GuestShutdown == nil || !*cleanup.GuestShutdown ||
-		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified || cleanup.PortCleanupVerified != nil || cleanup.BaseIntegrityVerified != nil {
-		t.Fatalf("run-level phase/cleanup evidence=%+v, want exact stop observations with unverified control-port/base state", stoppedJournal.Result)
+	if err != nil || stoppedJournal.State != StateStopping || stoppedJournal.Finalization != "in_progress" || stoppedJournal.Result != nil {
+		t.Fatalf("journal after control stop=%+v error=%v, want STOPPING until the control socket is closed", stoppedJournal, err)
 	}
 	second, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",
@@ -247,8 +236,11 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 	if err != nil || second.StopResult == nil || *second.StopResult != *stopped.StopResult {
 		t.Fatalf("idempotent stop response=%+v error=%v", second, err)
 	}
-	if err := daemon.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("signal supervisor shutdown: %v", err)
+	finalized, err := Control(context.Background(), config.ControlSocketPath, ControlRequest{
+		Version: controlProtocolVersion, RunID: config.RunID, Operation: "finalize",
+	})
+	if err != nil || finalized.OperationStatus != "succeeded" {
+		t.Fatalf("run finalization response=%+v error=%v", finalized, err)
 	}
 	if err := waitProcessGone(pid, 5*time.Second); err != nil {
 		t.Fatal(err)
@@ -261,6 +253,15 @@ func TestLaunchStartsDetachedSupervisorAfterLauncherParentExits(t *testing.T) {
 		completed.Finalization != "complete" || completed.Result == nil ||
 		!strings.Contains(completed.Result.TerminationReason, "guest_shutdown=true") {
 		t.Fatalf("completed lifecycle journal=%+v error=%v, want cancelled with observed guest-shutdown event", completed, err)
+	}
+	cleanup := completed.Result.Cleanup
+	if completed.Result.JobResult != nil || completed.Result.CancellationPhase == nil || *completed.Result.CancellationPhase != "qemu_shutdown" ||
+		completed.Result.PhaseDeadlinesUTC["qmp_connect"] == "" || completed.Result.PhaseDeadlinesUTC["qemu_shutdown"] == "" ||
+		completed.Result.PhaseDeadlinesUTC["graceful_shutdown"] == "" || completed.Result.PhaseTimeoutsMS["qmp_connect"] != config.QEMU.ConnectTimeout.Milliseconds() ||
+		cleanup.StopResult == nil || *cleanup.StopResult != *stopped.StopResult || cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
+		cleanup.QEMUExitCode == nil || *cleanup.QEMUExitCode != 0 || cleanup.GuestShutdown == nil || !*cleanup.GuestShutdown ||
+		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified || cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified || cleanup.BaseIntegrityVerified != nil {
+		t.Fatalf("run-level phase/cleanup evidence=%+v, want QEMU and control-port cleanup verified", completed.Result)
 	}
 }
 

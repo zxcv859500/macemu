@@ -29,9 +29,10 @@ type ControlJobResponse struct {
 // ControlJobHandlers delegates accepted job work to the run-owned supervisor.
 // Handlers must not use a client connection as the job lifetime context.
 type ControlJobHandlers struct {
-	Run    func(context.Context, ControlJobRequest) (ControlJobResponse, error)
-	Status func(context.Context, string) (ControlJobResponse, error)
-	Cancel func(context.Context, string) (ControlJobResponse, error)
+	Run      func(context.Context, ControlJobRequest) (ControlJobResponse, error)
+	Status   func(context.Context, string) (ControlJobResponse, error)
+	Cancel   func(context.Context, string) (ControlJobResponse, error)
+	Finalize func(context.Context) error
 }
 
 func (request ControlJobRequest) validate() error {
