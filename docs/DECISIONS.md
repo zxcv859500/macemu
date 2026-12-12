@@ -508,7 +508,7 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** the existing daemon accepted raw network options, so a run intended for offline validation could accidentally get guest outbound access or expose SSH on non-loopback interfaces. The SPEC requires offline validation to block guest egress while retaining loopback SSH forwarding.
 - **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-001, MV-004, MV-006.
 - **Verification:** unit tests cover generated args, mode/port bounds, and rejection of common QEMU network devices and config-file injection. Pinned QEMU 11.1.50 launched the generated `restrict=on`/loopback-forward graph at QMP `prelaunch`; the test inspected QEMU's actual argv and confirmed it released the forwarded port after exit. Pinned QEMU source documents that `restrict=on` blocks guest access to the host and outbound IP routing while preserving explicitly configured forwarding. This verifies configuration and parser behavior, not guest packet behavior. Full Go race tests, vet, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-network-policy-2026-12-11-01.md`.
-- **Open evidence:** no macOS guest traffic was generated. T20 still needs a guest-side test proving the SSH forward works and outbound traffic is denied. Provisioning mode and its Cloud egress policy remain unsupported; a separate explicit profile is required before enabling it.
+- **Open evidence:** D-114 reproduced the SSH forward and denied external TCP from a temporary Alpine ARM64 guest using QEMU's offline-validation user network. The probe used a Linux `virt` guest, not macOS/VMapple, so T20 remains open for the actual macOS execution path. Provisioning mode and its Cloud egress policy remain unsupported; a separate explicit profile is required before enabling it.
 
 ## D-052 · Add run-control JSON CLI
 
@@ -1143,3 +1143,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§10, 13.1, 13.2, 14.1; MV-006/MV-007; T13.
 - **Verification:** a synthetic QMP/readiness/job fixture submits a job through the control socket, blocks its command adapter until `job_cancel`, then verifies a completed `CANCELLED` job, a `CANCELLED` run journal with `cancellation_phase=guest_job`, and confirmed QEMU process, socket, and base-image cleanup. The new cancellation and D-112 cleanup-failure tests passed five consecutive race-instrumented runs. The full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation passed.
 - **Open evidence:** these are host-controller tests with synthetic guest operations. Actual macOS cancellation semantics, SSH loss, guest process cleanup, artifact collection over SSH, and M4 acceptance remain unverified.
+
+## D-114 · Probe offline-validation networking from an ARM64 guest
+
+- **Date:** 2026-12-12
+- **Status:** QEMU user-network forwarding and egress restriction reproduced with a temporary Linux ARM64 guest; macOS guest behavior remains open
+- **Decision:** generate guest traffic through the exact `restrict=on,ipv6=off` user-network and loopback SSH-forward options used by `internal/supervisor/network.go`, using a temporary Alpine ARM64 guest on QEMU TCG.
+- **Reason:** D-051 verified the generated arguments and QEMU startup, but had not sent guest traffic. A guest-level check distinguishes reachable SSH forwarding from blocked external routing.
+- **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
+- **Verification:** on Cloud Linux/amd64 with QEMU 11.1.50, the guest reached `10.0.2.15/24` with default route `10.0.2.2`. OpenSSH key authentication through `127.0.0.1:24222` to guest port 22 completed and ran a remote command. The guest's TCP connection to `1.1.1.1:443` failed with exit 1 while `restrict=on`; IPv6 was disabled and its default route was blackholed. QEMU, kernel, initramfs, APK, command, and output identities are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md`.
+- **Open evidence:** the guest used QEMU `virt` and Alpine Linux, not the VMapple machine or actual macOS. T20/M2 acceptance still requires the same network behavior to be observed in the applicable macOS guest. Provisioning mode remains unimplemented.

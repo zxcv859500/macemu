@@ -7952,5 +7952,85 @@
       "internal/supervisor/daemon_test.go": "e7bd5ea3d8bebec2477f885410cdc439a0d7b9a1b242ceac888f0f9b3739adf1",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_offline_network_d114": {
+    "run_id": "mv006-offline-network-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-114",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "77ea32eab48436dc8840a366d3f18ee7ac03a70b",
+    "scope": "Exercise the exact offline-validation user-network and SSH-forward arguments with guest traffic, checking SSH key authentication and denied external egress.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "acceleration": "TCG",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "machine": "virt"
+    },
+    "guest": {
+      "distribution": "Alpine Linux 3.22 temporary netboot guest",
+      "architecture": "aarch64",
+      "kernel": "6.12.115-0-lts",
+      "kernel_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/vmlinuz-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/initramfs-lts",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "network_address": "10.0.2.15/24",
+      "default_gateway": "10.0.2.2"
+    },
+    "network": {
+      "qemu_user_network": "user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:24222-:22",
+      "qemu_device": "virtio-net-pci,netdev=macemu-net0,romfile=",
+      "ssh_host_forward": "127.0.0.1:24222 -> guest tcp/22",
+      "ssh_authentication": "ephemeral Ed25519 public key, Dropbear password authentication disabled",
+      "external_probe": "guest TCP connect to 1.1.1.1:443",
+      "ipv6": "disabled by QEMU option; guest default route was blackholed"
+    },
+    "temporary_apks": {
+      "dropbear-2025.88-r1.apk": {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/dropbear-2025.88-r1.apk",
+        "sha256": "1f0be7952d825fc368ca2efc37d63ef104775e87c1a2c3f436afd1aebd285ace"
+      },
+      "skalibs-libs-2.14.4.0-r0.apk": {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/skalibs-libs-2.14.4.0-r0.apk",
+        "sha256": "cf56900eea79347e8ccdaccb2917a19dae138d1eb083b4b80f85ea1bd73998be"
+      },
+      "utmps-libs-0.1.3.1-r0.apk": {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/utmps-libs-0.1.3.1-r0.apk",
+        "sha256": "dbc6a9bd1d1899074b60ada4ad7e8d3ce6eaabb5d9e3ff532c27d78c82d38a40"
+      },
+      "zlib-1.4-r0.apk": {
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/zlib-1.4-r0.apk",
+        "sha256": "279972bab4f817182d9617984880bc29471f1d3016f92265be10d71e6f95ca74"
+      }
+    },
+    "commands": {
+      "ssh_probe": "ssh -i <ephemeral-client-key> -p 24222 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 <remote network probe>",
+      "external_tcp_probe": "busybox nc -z -w 3 1.1.1.1 443"
+    },
+    "result": {
+      "ssh_host_forward": "passed; public-key authentication succeeded and remote command ran",
+      "guest_ipv4": "10.0.2.15/24 with default gateway 10.0.2.2",
+      "guest_ipv6": "off; no usable default route",
+      "external_tcp": "denied; exit code 1 and guest printed RESTRICTED_EGRESS_BLOCKED",
+      "ssh_probe_log_sha256": "24dee2000ec7b7c552b9d8166729187b2b5364bb4fafc7a523d78fefd23c54ea"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-offline-network-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic Alpine Linux guest on QEMU virt, not VMapple or macOS. This reproduces QEMU user-network policy only; T20 and M2 remain open pending the applicable macOS guest behavior. Temporary APK signatures were not used as a product supply chain.",
+    "source_sha256": {
+      "TODO.md": "93d8055ff52de2f31413a736a0f7084cc80e965d93047be2dfbfef382db79edf",
+      "docs/DECISIONS.md": "06862d799e8e188f439a263a3bb07cbf423d43823a4d7a6f364e37b99a8c51f3",
+      "docs/PROGRESS.md": "3a0b816fbbe0af60ae6e78ef6a58968e89494f55d4ed06ab8ba0e8368fd6e383",
+      "internal/supervisor/network.go": "6cc91be84a1bb7d062b0288aaa063f104d39e7e7154676d719911896b36d83d9",
+      "internal/supervisor/network_test.go": "8860743940051e38085f871724d8340dbff530227105d0e7a5060d116ea91052",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }
