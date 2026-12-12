@@ -8641,5 +8641,68 @@
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     }
+  },
+  "mv006_qemu_guest_poweroff_d125": {
+    "run_id": "mv006-qemu-guest-poweroff-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-125",
+    "related_spec": "SPEC §§14.1/16.1; T24 backend shutdown path only",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "9102a3c",
+    "scope": "Run the pinned patched QEMU with a real Alpine ARM64 guest poweroff, requiring QMP SHUTDOWN guest=true and QEMU exit code 0.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "network_policy": "unrestricted; enforced",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "qemu_version": "11.1.50",
+      "qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "kernel_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/vmlinuz-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/initramfs-lts",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "test_initramfs_sha256": "d6a2cfb2cf035001741b3e655ab5c231cc0362897f68c41aad44d03f0593d53f"
+    },
+    "commands": {
+      "guest_poweroff_probe": "python3 scripts/probe-qemu-guest-poweroff.py <pinned-qemu> --timeout 60",
+      "probe_behavior": "Download and hash-check pinned Alpine inputs; replace /init in a private temporary initramfs copy; boot QEMU TCG virt with -nodefaults -nic none; require guest marker, QMP SHUTDOWN guest=true, and process exit 0.",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "guest_poweroff_probe": "passed; guest marker observed, QMP SHUTDOWN guest=true reason=guest-shutdown, QEMU exit code 0",
+      "qmp_event": {
+        "event": "SHUTDOWN",
+        "guest": true,
+        "reason": "guest-shutdown"
+      },
+      "cloud_validation_suite": "passed with exit status 0; race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile",
+      "python_syntax": "passed with Python AST parser; no bytecode files written",
+      "private_evidence_sha256": "acdd5357b34135464dbb831e927f69dd9482e04e5848a41c4e4399075716a099",
+      "private_log_sha256": "3dd92c057084b2bb8db8081d21b6be4d10230e93b2a5190455a7722e8acf117f"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-guest-poweroff-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-guest-poweroff-2026-12-12-01.log",
+    "qualification_boundary": "Linux guest poweroff only, with no persistent disk. D-123 separately verifies synthetic block flush error propagation. No macOS guest, actual root/aux flush, baseline promotion/sealing, T24, M2, or M4 acceptance is established.",
+    "source_sha256": {
+      "AGENTS.md": "af0f962997cc336da40ba9d9d8c8d590df23718855a7229c54dc3a9e9fc274ed",
+      "TODO.md": "bceea6190b383749522eda355e3b59050c3740aac47964282678f9ef3168a509",
+      "docs/DECISIONS.md": "19e26d21e47cd31a0ec57649c303124459d8ba0c57e741765dbc114d69249c34",
+      "docs/PROGRESS.md": "b51c91a144f30ec410f74d70996fcbf3558dc7022c6dfdadfc14898cee4ea8b9",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
+      "scripts/probe-qemu-guest-poweroff.py": "52bf4bd6ace8b640ab95ed3d93eaa4a5f0318c127b8dd90e767000e0b470a4da",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    }
   }
 }

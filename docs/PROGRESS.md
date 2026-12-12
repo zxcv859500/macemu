@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 supervisor handling of QEMU shutdown flush failures (D-124; actual guest shutdown and T24 acceptance remain open)
+**Active work item:** MV-006 guest-initiated QEMU poweroff probe (D-125; macOS guest shutdown and T24 acceptance remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -694,3 +694,11 @@ The supervisor now turns any observed nonzero QEMU exit status into an explicit 
 **Verification:** the focused race regressions passed three repetitions. One drives a test QEMU helper that emits `SHUTDOWN guest=true` and exits 1; the production `RunDaemon` path preserves the passing synthetic guest job and finalizes the run with exit code 1 and an explicit infrastructure error. The run-result validator rejects `PASSED` with exit code 1 even when all other evidence and the guest-shutdown event are present. The complete Cloud suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed. Commands and hashes are recorded in D-124 and private evidence `../macemu-private/evidence/mv006-qemu-exit-failure-rundaemon-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the guest job, readiness evidence, and QEMU helper are synthetic. This validates host-side propagation from QEMU's process status into run finalization; no actual guest shutdown or macOS execution occurred. Baseline promotion/sealing remains unimplemented, and T24/M2/M4 acceptance is not claimed.
+
+### MV-006 · Probe guest-initiated QEMU poweroff (D-125, SPEC §§14.1/16.1)
+
+[`scripts/probe-qemu-guest-poweroff.py`](../scripts/probe-qemu-guest-poweroff.py) downloads the pinned Alpine 3.22 ARM64 netboot kernel/initramfs (or accepts local copies with the same locked digests), replaces only `/init` in a temporary test initramfs with a BusyBox poweroff command, and starts the pinned patched QEMU on TCG with `-machine virt`, no default devices, and no NIC. The QEMU child receives a restricted environment and private temporary HOME/TMPDIR. The completed run observed the marker written by the guest, a QMP `SHUTDOWN guest=true` event with reason `guest-shutdown`, and QEMU exit code 0.
+
+**Verification:** the script passed against QEMU SHA-256 `fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8`. The official kernel and initramfs digests matched the D-114 pins; the generated test initramfs SHA-256 is recorded in D-125. The full Cloud Go suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile also passed. Full command/output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-guest-poweroff-2026-12-12-01.md` and `.log`.
+
+**Boundary:** this proves a Linux guest can request poweroff through the patched QEMU process. It uses no persistent guest disk and does not exercise macOS, a root/aux baseline tuple, or a storage flush. Together with D-123's separate synthetic flush-error injection, it does not establish the complete backend clean-flush contract or T24/M2/M4 acceptance.
