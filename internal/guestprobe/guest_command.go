@@ -99,7 +99,7 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 		connectTimeout = 10 * time.Second
 	}
 	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: connectTimeout}
-	remoteCommand := "exec " + session.Deployment.RemoteRunnerPath + " --run " + session.Deployment.RemoteDirectory
+	remoteCommand := "exec " + session.Deployment.RemoteRunnerPath + " --run " + session.Deployment.RemoteDirectory + "/" + guestprotocol.GuestJobRootName
 	cmd := exec.Command(session.SSHProgram, sshCommandArgs(target, remoteCommand)...)
 	cmd.Dir = session.RunDir
 	cmd.Env = []string{"HOME=" + session.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}

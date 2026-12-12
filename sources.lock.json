@@ -5458,5 +5458,62 @@
     "private_logs": [
       "../macemu-private/evidence/mv007-guest-command-transport-2026-12-12-01.log"
     ]
+  },
+  "mv007_guest_source_transfer": {
+    "run_id": "mv-007-guest-source-transfer-2026-12-12-01",
+    "work_item": "D-069",
+    "decision": "D-069",
+    "evidence": "reproduced",
+    "scope": "Transfer the spec-bound source archive through pinned SFTP and have the deployed runner safely extract it under a ticket-bound request, returning verified extraction evidence.",
+    "source_sha256": {
+      "cmd/macemu-guest-runner/main.go": "3948f716e82956ffd2e70a2259b26287c743e65eff511e658526945f031134f8",
+      "cmd/macemu-guest-runner/main_test.go": "9f176b9f3af5101324fbf3bd443394780fbb3f5b38fbfc44c0ef41c01afedf04",
+      "internal/guestprobe/guest_command.go": "6d4e9d0a130dc51c89d301f7d29826006e30e1268ead1b65936c5484e948fca9",
+      "internal/guestprobe/guest_command_test.go": "81ee4aeed3348ecd1595ae105afab67c84477afff8a29ffde80837c258543766",
+      "internal/guestprobe/guest_source.go": "927f01c874aca28d636667d4a6234e112e873b1e37b9697229462be4b992936d",
+      "internal/guestprobe/guest_source_test.go": "9272e02b5d3d690d3fa55b9bae080e403ddfc2e21405e31b442557bbc69bcedc",
+      "internal/guestprotocol/extract.go": "99ff687fe9377b9c12ace0fc7e28eb42ca15fcad2dbcb48eff4ca4a4ca3082b3",
+      "internal/guestprotocol/protocol_test.go": "1f075e2573591c2e61c1443c89f868d10f920814758b26cad1794cafdc3c7e22",
+      "docs/guest-runner-protocol.md": "5ea25312a85c4864b8adfdeabf954d4c88789dc5d558475f90ca47462ef74e13",
+      "docs/PROGRESS.md": "d4aaec6074db6f93e9d5131ab2f9842f635fc13f8bda7540d0ee296309221904",
+      "docs/DECISIONS.md": "cec0816231f3ae5760a32c6aab656f2fab8763f871d52c5c547cb43fcf9a25a4"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none",
+      "test_tmpfs": "2 GiB executable /tmp; TMPDIR=/tmp; GOCACHE=/tmp/go-cache"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race -timeout=120s ./internal/guestprotocol ./internal/guestprobe ./cmd/macemu-guest-runner",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/guestprobe.test ./internal/guestprobe",
+      "darwin_arm64_guestprotocol_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/guestprotocol.test ./internal/guestprotocol",
+      "darwin_arm64_guest_runner_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/guest-runner.test ./cmd/macemu-guest-runner",
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed for guestprotocol, guestprobe, and cmd/macemu-guest-runner",
+      "full_race_tests": "passed all packages after final cleanup changes; supervisor 53.139s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for guestprobe, guestprotocol, and cmd/macemu-guest-runner; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Linux runner test exercises the real safe source-archive extractor. Host shims cover private source staging and digest checks, strict SFTP path/modes, partial-upload cleanup, pinned SSH extraction framing, canonical ticket/result checks, and cleanup after guest failure or mismatched evidence.",
+    "qualification_boundary": "No real SSH/SFTP session, qualified image, macOS guest, QEMU boot, Apple Silicon execution, or M4 acceptance evidence. Source helper is not wired into RunDaemon/CLI; job-tree cleanup, secret delivery, assertions, and authenticated artifact collection remain open. Cloud host identity and applicable Apple authorization are undetermined; no license conclusion is drawn. The test used a separate 2 GiB executable tmpfs because the default container filesystem exposed only about 600 MiB to the test user; the runtime 1 GiB retained-space floor was not relaxed.",
+    "evidence_note": "../macemu-private/evidence/mv007-guest-source-transfer-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-guest-source-transfer-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "17838b3bd917b43f502c8656d0aef2aaf9032d5b501c6ca6724a6aaddcdd741a"
   }
 }

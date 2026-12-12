@@ -93,6 +93,14 @@ Absolute and parent-traversal paths, duplicate/conflicting entries, device/FIFO/
 
 The `ArtifactSource` interface is ready for an authenticated transport adapter; the current `LocalArtifactSource` only provides a safe local fixture. Race tests cover valid hashes, required/optional absence, unknown/omitted evidence, transfer failure, content tampering, symlink rejection, size bounds, private modes, and destination preservation. The pinned full Go race suite, vet, Linux build, and Darwin/arm64 cross-build passed. See decision D-025 and private evidence `../macemu-private/evidence/mv007-artifacts-2026-12-11-01.md`.
 
+### MV-007 · Guest source archive transport — partial implementation (D-069)
+
+`internal/guestprobe.TransferAndExtractGuestSource` now verifies and privately stages the spec-declared archive, uploads it through strict SFTP into the deployed runner directory, and invokes the fixed runner extraction mode over pinned SSH. The request and returned archive digest/size are bound to the canonical spec and dispatch ticket. The runner calls the existing safe archive extractor, writes the tree to `.macemu-job`, and returns bounded extraction evidence. Uploaded archive and nested source directories are removed after extraction; a failed upload triggers best-effort partial cleanup. `RunGuestCommand` now targets `.macemu-job`.
+
+**Verification (D-069):** focused `go test -race` passed for `internal/guestprotocol`, `internal/guestprobe`, and `cmd/macemu-guest-runner`. Tests cover actual archive extraction, canonical ticket binding, private staging, SFTP quoting/modes and cleanup, partial upload failure, pinned SSH framing, and rejected/mismatched extraction evidence. The runner's space preflight requires 1 GiB retained free space; tests used a 2 GiB executable tmpfs because the default container filesystem exposed only about 600 MiB to the test process. Full-repository checks, cross-builds, and exact hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-guest-source-transfer-2026-12-12-01.md` and `.log`.
+
+**Boundary:** this is a host-callable helper, not yet wired into `RunDaemon` or the CLI. SFTP/SSH use process shims, and archive extraction ran on Linux; no real guest session or macOS extraction occurred. Job-tree cleanup, secret-value delivery, assertion execution, artifact inspection/transfer, and actual macOS execution remain open. This is not M4 evidence.
+
 **Boundary:** no guest-side artifact inspector or SSH/SFTP adapter is wired. Transfer of captured command output into artifact records, the full run-level result schema, and cleanup integration remain open. Local fixture collection is not guest artifact evidence.
 
 ### MV-007 · Sequential command execution and bounded output capture — partial implementation

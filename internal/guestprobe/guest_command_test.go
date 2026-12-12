@@ -44,7 +44,7 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 		}
 	}
 	remote := args[len(args)-1]
-	if remote != "exec "+fixture.session.Deployment.RemoteRunnerPath+" --run "+fixture.session.Deployment.RemoteDirectory || strings.Contains(remote, "argument with spaces") || strings.Contains(remote, ";") {
+	if remote != "exec "+fixture.session.Deployment.RemoteRunnerPath+" --run "+fixture.session.Deployment.RemoteDirectory+"/"+guestprotocol.GuestJobRootName || strings.Contains(remote, "argument with spaces") || strings.Contains(remote, ";") {
 		t.Fatalf("SSH remote command includes job values: %q", remote)
 	}
 }

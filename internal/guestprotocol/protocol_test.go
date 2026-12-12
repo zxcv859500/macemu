@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/job"
 )
 
 func TestProtocolServeRunsArgvAfterMatchingAckAndCommit(t *testing.T) {
@@ -192,6 +194,65 @@ func TestStrictFrameJSONDecodersRejectDuplicateAndUnknownFields(t *testing.T) {
 	}
 	if _, err := DecodeErrorFrame([]byte(`{"reason_code":"GUEST_RUNNER_PATH_INVALID","extra":1}`)); err == nil {
 		t.Fatal("DecodeErrorFrame accepted an unknown field")
+	}
+}
+
+func TestSourceExtractRequestAndResultBindTheCanonicalJobTicket(t *testing.T) {
+	spec := sourceExtractTestSpec()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := job.DispatchTicket{
+		RunID: "run-extract", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: spec.RequestID, SpecDigest: identity.Digest,
+		Nonce: strings.Repeat("a", 64), SpecJSON: identity.JSON,
+	}
+	request, err := NewSourceExtractRequest(ticket, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := EncodeSourceExtractRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, decodedSpec, err := DecodeSourceExtractRequest(encoded)
+	if err != nil || decoded.Version != request.Version || decoded.RunID != request.RunID || decoded.JobID != request.JobID ||
+		decoded.RequestID != request.RequestID || decoded.Nonce != request.Nonce || decoded.SpecDigest != request.SpecDigest ||
+		!bytes.Equal(decoded.SpecJSON, request.SpecJSON) || decodedSpec.RequestID != spec.RequestID {
+		t.Fatalf("decode request=%+v spec=%+v err=%v", decoded, decodedSpec, err)
+	}
+	duplicate := bytes.Replace(encoded, []byte(`"job_id"`), []byte(`"job_id":"job-forged","job_id"`), 1)
+	if _, _, err := DecodeSourceExtractRequest(duplicate); err == nil {
+		t.Fatal("source-extraction request accepted duplicate ticket fields")
+	}
+
+	result := SourceExtractResult{
+		Version: Version, RunID: ticket.RunID, JobID: ticket.JobID, RequestID: ticket.RequestID,
+		Nonce: ticket.Nonce, SpecDigest: ticket.SpecDigest, JobRoot: "/private/tmp/macemu/job",
+		Archive: job.ArchiveResult{SHA256: spec.Source.SHA256, ArchiveBytes: 24, ExpandedBytes: 40, FileBytes: 16, Files: 1},
+	}
+	resultBytes, err := EncodeSourceExtractResult(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedResult, err := DecodeSourceExtractResult(resultBytes)
+	if err != nil || decodedResult != result {
+		t.Fatalf("decode result=%+v err=%v", decodedResult, err)
+	}
+	if _, err := DecodeSourceExtractResult(bytes.Replace(resultBytes, []byte(`"spec_digest"`), []byte(`"spec_digest":"sha256:forged","spec_digest"`), 1)); err == nil {
+		t.Fatal("source-extraction result accepted duplicate ticket fields")
+	}
+}
+
+func sourceExtractTestSpec() job.Spec {
+	return job.Spec{
+		SchemaVersion: job.SchemaVersion, RequestID: "request-extract",
+		Profile:          job.Profile{Name: "native-cli", Version: 1},
+		Source:           job.Source{Archive: "source.tar", SHA256: strings.Repeat("f", 64)},
+		WorkingDirectory: "project", Commands: []job.Command{{Argv: []string{"./tool"}, TimeoutSeconds: 30}},
+		Environment: map[string]string{}, SecretRefs: []string{}, Artifacts: []job.Artifact{},
+		ArtifactLimitMiB: 1, TimeoutSeconds: 60,
 	}
 }
 

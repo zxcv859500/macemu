@@ -1,0 +1,153 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zxcv859500/macemu/internal/guestprotocol"
+	"github.com/zxcv859500/macemu/internal/job"
+)
+
+func TestGuestRunnerSourceExtractionModeUsesBoundedVerifiedArchive(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archiveBytes := sourceExtractionTestArchive(t)
+	archivePath := filepath.Join(root, "source.tar")
+	if err := os.WriteFile(archivePath, archiveBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceExtractionTestSpec(archiveBytes)
+	requestLine := sourceExtractionRequestLine(t, spec)
+	var stdout, stderr bytes.Buffer
+	if code := extractSourceWithStreams(root, bytes.NewReader(requestLine), &stdout, &stderr); code != 0 {
+		t.Fatalf("extractSource exit=%d stderr=%q", code, stderr.String())
+	}
+	result, err := guestprotocol.DecodeSourceExtractResult(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("decode extraction response: %v; stdout=%q", err, stdout.String())
+	}
+	if result.JobRoot != filepath.Join(root, guestprotocol.GuestJobRootName) || result.Archive.SHA256 != spec.Source.SHA256 || result.Archive.ArchiveBytes != int64(len(archiveBytes)) {
+		t.Fatalf("extraction result=%+v", result)
+	}
+	extracted, err := os.ReadFile(filepath.Join(result.JobRoot, "project", "tool"))
+	if err != nil || string(extracted) != "#!/bin/sh\nprintf ok\n" {
+		t.Fatalf("extracted source=%q err=%v", extracted, err)
+	}
+	jobRootInfo, err := os.Stat(result.JobRoot)
+	if err != nil || jobRootInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("job root mode=%v err=%v", jobRootInfo, err)
+	}
+}
+
+func TestGuestRunnerSourceExtractionRejectsTicketMismatchAndReservedPath(t *testing.T) {
+	archiveBytes := sourceExtractionTestArchive(t)
+	t.Run("ticket mismatch", func(t *testing.T) {
+		root := privateSourceRoot(t, archiveBytes)
+		spec := sourceExtractionTestSpec(archiveBytes)
+		request := sourceExtractionRequest(t, spec)
+		request.SpecDigest = "sha256:" + strings.Repeat("0", 64)
+		data, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := extractSourceWithStreams(root, bytes.NewReader(append(data, '\n')), &stdout, &stderr); code == 0 {
+			t.Fatalf("mismatched ticket succeeded: %s", stdout.String())
+		}
+		if _, err := os.Stat(filepath.Join(root, guestprotocol.GuestJobRootName)); !os.IsNotExist(err) {
+			t.Fatalf("mismatched ticket created extraction output: %v", err)
+		}
+	})
+	t.Run("reserved source path", func(t *testing.T) {
+		root := privateSourceRoot(t, archiveBytes)
+		spec := sourceExtractionTestSpec(archiveBytes)
+		spec.Source.Archive = guestprotocol.GuestJobRootName
+		var stdout, stderr bytes.Buffer
+		if code := extractSourceWithStreams(root, bytes.NewReader(sourceExtractionRequestLine(t, spec)), &stdout, &stderr); code == 0 {
+			t.Fatalf("reserved source path succeeded: %s", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "reserved path") {
+			t.Fatalf("reserved path error=%q", stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(root, guestprotocol.GuestJobRootName)); !os.IsNotExist(err) {
+			t.Fatalf("reserved source path created extraction output: %v", err)
+		}
+	})
+}
+
+func privateSourceRoot(t *testing.T, archiveBytes []byte) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "source.tar"), archiveBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func sourceExtractionTestArchive(t *testing.T) []byte {
+	t.Helper()
+	var output bytes.Buffer
+	writer := tar.NewWriter(&output)
+	content := []byte("#!/bin/sh\nprintf ok\n")
+	if err := writer.WriteHeader(&tar.Header{Name: "project/tool", Mode: 0o700, Size: int64(len(content)), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return output.Bytes()
+}
+
+func sourceExtractionTestSpec(archiveBytes []byte) job.Spec {
+	digest := sha256.Sum256(archiveBytes)
+	return job.Spec{
+		SchemaVersion: job.SchemaVersion, RequestID: "request-extract-runner",
+		Profile:          job.Profile{Name: "native-cli", Version: 1},
+		Source:           job.Source{Archive: "source.tar", SHA256: hex.EncodeToString(digest[:])},
+		WorkingDirectory: "project", Commands: []job.Command{{Argv: []string{"./tool"}, TimeoutSeconds: 30}},
+		Environment: map[string]string{}, SecretRefs: []string{}, Artifacts: []job.Artifact{},
+		ArtifactLimitMiB: 1, TimeoutSeconds: 60,
+	}
+}
+
+func sourceExtractionRequest(t *testing.T, spec job.Spec) guestprotocol.SourceExtractRequest {
+	t.Helper()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := job.DispatchTicket{
+		RunID: "run-source-extract", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: spec.RequestID, SpecDigest: identity.Digest,
+		Nonce: strings.Repeat("a", 64), SpecJSON: identity.JSON,
+	}
+	request, err := guestprotocol.NewSourceExtractRequest(ticket, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}
+
+func sourceExtractionRequestLine(t *testing.T, spec job.Spec) []byte {
+	t.Helper()
+	encoded, err := guestprotocol.EncodeSourceExtractRequest(sourceExtractionRequest(t, spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
