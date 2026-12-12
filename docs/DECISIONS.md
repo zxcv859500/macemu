@@ -963,3 +963,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§19–20; MV-001/M0 and M2.
 - **Verification:** repository search found no code consumer of the old flags. The source lock now records technical reasons for no guest attempt and stores candidate image-use status separately; documentation reflects the same distinction.
 - **Open evidence:** TSS reachability, storage capacity, a qualified bootstrap, actual macOS guest execution, and host/use terms remain unresolved separately.
+
+## D-096 · Accept host interruption in the run result schema
+
+- **Date:** 2026-12-12
+- **Status:** implemented and covered by a focused regression.
+- **Decision:** add `HOST_INTERRUPTED` to the final run outcome enum and preserve an uncertainty reason. If guest job completion is ambiguous, `RESULT_UNKNOWN` takes precedence while the host interruption remains recorded as its cause.
+- **Reason:** SPEC §14.2 explicitly requires recording a Cloud/host interruption, but the run-result validator rejected the existing `HOST_INTERRUPTED` outcome constant because §13.1 omitted it from the enum.
+- **Affected contracts:** SPEC §§13.1, 14.2; MV-006/MV-007, T19.
+- **Verification:** the focused result regression builds, checks, and validates a `HOST_INTERRUPTED` run result without guest-success evidence; the full Go race suite, `go vet ./...`, Linux build, and Darwin/arm64 cross-build pass. The cross-build is compile-only.
+- **Open evidence:** process adoption/termination and startup recovery remain unimplemented; this schema support alone does not satisfy T19 or claim interruption recovery.

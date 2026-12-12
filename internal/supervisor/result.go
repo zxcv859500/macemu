@@ -501,7 +501,7 @@ func validEvidenceLevel(value string) bool {
 
 func validResultOutcome(value RunOutcome) bool {
 	switch value {
-	case OutcomePassed, OutcomeFailed, OutcomeBlocked, OutcomeCancelled, OutcomeTimedOut, OutcomeResultUnknown, OutcomeInfrastructureError:
+	case OutcomePassed, OutcomeFailed, OutcomeBlocked, OutcomeCancelled, OutcomeTimedOut, OutcomeResultUnknown, OutcomeInfrastructureError, OutcomeHostInterrupted:
 		return true
 	default:
 		return false

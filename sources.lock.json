@@ -7043,5 +7043,56 @@
       "docs/PROGRESS.md": "a796fc14e8e611aed2e1afcba751be69a73b5110e7ed4cc0c456ff187c4dbce8",
       "docs/m0-inputs.md": "49a7611ad0fa6d1c04cb4d6c7d2854ec68590fbc269c5f1fa2a1c28672d506ad"
     }
+  },
+  "mv006_host_interrupted_outcome": {
+    "run_id": "mv006-host-interrupted-outcome-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-096",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Align the run-level result validator with the SPEC-required HOST_INTERRUPTED outcome while preserving RESULT_UNKNOWN for ambiguous guest-job completion.",
+    "toolchain": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "go_version": "go1.26.5 linux/amd64",
+      "compiler": "gcc 14.2.0",
+      "toolchain_setup": "read-only Go installation layer exported from the existing pinned image into /dev/shm; no Docker writable layer created"
+    },
+    "environment": {
+      "host": "Linux x86_64",
+      "gocache": "/dev/shm/macemu-go-cache",
+      "test_tmpdir": "/dev/shm",
+      "tmpdir_note": "GOTMPDIR and TMPDIR both use the direct short tmpfs path to stay below Linux AF_UNIX pathname limits"
+    },
+    "commands": {
+      "focused_regression": "go test -race ./internal/supervisor -run 'TestFinalRunResult(RejectsMissingRequiredGroups|AcceptsHostInterrupted)' -count=1",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "format": "gofmt on changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_regression": "passed",
+      "full_race_suite": "passed all packages; internal/supervisor 59.489s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "initial_test_environment_failures": "Two full-suite attempts used long or symlinked test temp paths and triggered Unix-socket bind errors / one path-string assertion. The final run used direct /dev/shm for both temp variables and passed. No source changes were made in response to these environment-only failures.",
+    "private_evidence": "../macemu-private/evidence/mv006-host-interrupted-outcome-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-host-interrupted-outcome-2026-12-12-01.log",
+    "qualification_boundary": "Host-side result-schema validation only. No process discovery, interruption recovery/adoption, guest execution, or T19 acceptance is established.",
+    "source_sha256": {
+      "internal/supervisor/result.go": "5e40e41ae2f1a56c2fac386ff93dd970cb7a77f4ef292613ebec31e7618e481f",
+      "internal/supervisor/journal_test.go": "0489e9d3aadef600d86552184e4d1a6d7962ddcafa92432ac04c722d4382cc6d",
+      "macos-cloud-emulator-spec.en.md": "2d6077b43b451c9bf1b21029b9b70c641d27c79503dfd420bed3252032a687bf",
+      "docs/DECISIONS.md": "f8d2667aad256eddd77a906bdeb9f685c6f8f02ba19a55b35fd2c9bc50edf434",
+      "docs/PROGRESS.md": "c59b50f7d2ee00e3fc5911e267550f1d58024872a3c43d37dd5d7a57c33345b6",
+      "TODO.md": "04b43778f971887c1839593400ac88f6b1732bc82623971309b36f8e28290e45"
+    }
   }
 }

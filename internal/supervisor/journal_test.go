@@ -347,7 +347,7 @@ func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
 	}
 }
 
-func TestFinalRunResultRejectsMissingRequiredGroupsAndNonSpecOutcome(t *testing.T) {
+func TestFinalRunResultRejectsMissingRequiredGroups(t *testing.T) {
 	started := time.Now().UTC()
 	base, err := buildFinalRunResult("run-schema-validation", started, started.Add(time.Second), time.Second,
 		OutcomeBlocked, "preflight not qualified", StatePreflight, RunResultEvidence{})
@@ -366,7 +366,6 @@ func TestFinalRunResultRejectsMissingRequiredGroupsAndNonSpecOutcome(t *testing.
 		{name: "memory_limit_observation", mutate: func(result *FinalRunResult) { delete(result.Host.ResourceObservations, "memory_limit") }},
 		{name: "cpuset_observation", mutate: func(result *FinalRunResult) { delete(result.Host.ResourceObservations, "cpuset_cpus") }},
 		{name: "invalid_cpuset_observation", mutate: func(result *FinalRunResult) { result.Host.ResourceObservations["cpuset_cpus"] = "3-1" }},
-		{name: "host_interruption_is_not_outcome_enum", mutate: func(result *FinalRunResult) { result.Outcome = OutcomeHostInterrupted }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -378,6 +377,24 @@ func TestFinalRunResultRejectsMissingRequiredGroupsAndNonSpecOutcome(t *testing.
 				t.Fatal("accepted malformed final result")
 			}
 		})
+	}
+}
+
+func TestFinalRunResultAcceptsHostInterrupted(t *testing.T) {
+	started := time.Now().UTC()
+	result, err := buildFinalRunResult("run-host-interrupted", started, started.Add(time.Second), time.Second,
+		OutcomeHostInterrupted, "host executor disappeared while the run was active", StateBooting, RunResultEvidence{})
+	if err != nil {
+		t.Fatalf("build HOST_INTERRUPTED result: %v", err)
+	}
+	if result.Outcome != OutcomeHostInterrupted || result.ReasonCode != "HOST_INTERRUPTED" {
+		t.Fatalf("outcome=%q reason_code=%q, want HOST_INTERRUPTED", result.Outcome, result.ReasonCode)
+	}
+	if result.UncertaintyReason == nil || *result.UncertaintyReason == "" {
+		t.Fatal("HOST_INTERRUPTED result must preserve why guest success was not inferred")
+	}
+	if err := validateFinalRunResult(result); err != nil {
+		t.Fatalf("validate HOST_INTERRUPTED result: %v", err)
 	}
 }
 

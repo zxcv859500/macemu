@@ -664,9 +664,10 @@ TIMED_OUT
 CANCELLED
 INFRASTRUCTURE_ERROR
 RESULT_UNKNOWN
+HOST_INTERRUPTED
 ```
 
-`PASSED` requires every mandatory command, profile assertion, and artifact collection step. A failed user test uses `FAILED`; broken infrastructure uses `INFRASTRUCTURE_ERROR`; unavailable prerequisites use `BLOCKED`; uncertain guest execution uses `RESULT_UNKNOWN`.
+`PASSED` requires every mandatory command, profile assertion, and artifact collection step. A failed user test uses `FAILED`; broken infrastructure uses `INFRASTRUCTURE_ERROR`; unavailable prerequisites use `BLOCKED`; uncertain guest execution uses `RESULT_UNKNOWN`. `HOST_INTERRUPTED` records that the host or Cloud executor disappeared while a run was active; it never implies guest success or failure. If an in-flight guest job's completion is unknown, `RESULT_UNKNOWN` takes precedence and `HOST_INTERRUPTED` is retained in the run's interruption reason.
 
 Cleanup failures MUST be recorded and MUST prevent an overall successful run. Preserve the observed guest job outcome separately so a successful guest program followed by failed cleanup is distinguishable from a program failure. A timeout or cancellation MUST retain its primary reason even when cleanup also encounters errors.
 
@@ -787,7 +788,7 @@ Do not use process-name-wide commands such as `killall qemu`. Validate PID, proc
 
 - Do not promise automatic restoration of a running VM after Cloud interruption. V1 does not support RAM-snapshot resume.
 - On startup, read durable journals and check the owned processes of active runs.
-- If a process disappeared, record `HOST_INTERRUPTED` and preserve existing logs. Do not infer success.
+- If a process disappeared, record `HOST_INTERRUPTED` and preserve existing logs. Do not infer success. If a dispatched guest job's completion cannot be established, use `RESULT_UNKNOWN` as the outcome and retain `HOST_INTERRUPTED` in the interruption reason, as required by section 10.1.
 - A verified orphan belonging to the same run MAY be adopted or stopped. Unrelated processes MUST remain untouched.
 - Distinguish reconnecting to preserved workspace files from loss of the workspace itself. Do not promise permanent evidence retention without durable storage.
 - Ambiguous job execution after recovery MUST NOT be redispatched automatically; apply section 10.1.
@@ -1057,3 +1058,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-090 adds a pinned local Apple Silicon test script for the host-side Go race suite and static analysis. Its results remain distinct from Cloud guest-execution evidence.
 - **2026-12-12:** D-091 makes the source-archive storage-sampling bound independent of upstream write sizes by splitting large writes at 1 MiB before measuring allocation. The regression uses synthetic Linux data and does not establish guest execution.
 - **2026-12-12:** D-095 replaces the ambiguous guest-permission boolean with separate technical-readiness and undetermined Apple image-use fields, and clarifies that image-use uncertainty does not gate independent engineering work.
+- **2026-12-12:** D-096 adds `HOST_INTERRUPTED` to the run-outcome enum required by §14.2 and clarifies its precedence against an ambiguous guest job's `RESULT_UNKNOWN` outcome.
