@@ -113,6 +113,18 @@ func TestRunResultRetainsFailedNativeAssertions(t *testing.T) {
 	failed := validTestNativeReadinessEvidence()
 	failed.Observation.ExecutionStdout += "unexpected output"
 	failed.Evaluation = readiness.EvaluateNativeSmokeV1(failed.Observation)
+	if failed.Observation.Execution.ExitCode == nil || *failed.Observation.Execution.ExitCode != 0 {
+		t.Fatalf("fixture execution exit=%+v, want zero", failed.Observation.Execution)
+	}
+	assertionRecorded := false
+	for _, assertion := range failed.Evaluation.Assertions {
+		if assertion.Name == "success_token_exact" {
+			assertionRecorded = !assertion.Passed && assertion.Reason != ""
+		}
+	}
+	if !assertionRecorded {
+		t.Fatalf("mismatched output did not produce a failed success_token_exact assertion: %+v", failed.Evaluation)
+	}
 	failed.ExecutableArtifact = ""
 	failed.ExecutableSizeBytes = 0
 	failed.ExecutableSHA256 = ""
@@ -131,6 +143,12 @@ func TestRunResultRetainsFailedNativeAssertions(t *testing.T) {
 	if err != nil || recovered.Result == nil || recovered.Result.NativeReadiness == nil || recovered.Result.NativeReadiness.Evaluation.Passed {
 		t.Fatalf("recovered=%+v error=%v; failed assertion evidence must remain inspectable", recovered, err)
 	}
+	for _, assertion := range recovered.Result.NativeReadiness.Evaluation.Assertions {
+		if assertion.Name == "success_token_exact" && !assertion.Passed && assertion.Reason != "" {
+			return
+		}
+	}
+	t.Fatalf("recovered result omitted the failed success_token_exact assertion: %+v", recovered.Result.NativeReadiness.Evaluation)
 }
 
 func TestWaitForNativeReadinessRunsFixedGuestProbeAndCollectsFailures(t *testing.T) {
@@ -169,6 +187,41 @@ func TestWaitForNativeReadinessRunsFixedGuestProbeAndCollectsFailures(t *testing
 			}
 		}
 		t.Fatalf("failed compile assertion missing: %+v", result.Evaluation)
+	})
+	t.Run("exit zero with mismatched success output is returned as a failed assertion", func(t *testing.T) {
+		config := guestReadinessFixture(t, "")
+		config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60}
+		binary := testARM64MachO()
+		profile := readiness.NativeSmokeV1()
+		response := nativeSmokeSSHResponse(0, binary)
+		wantOutput := "execution_stdout_b64=" + base64.StdEncoding.EncodeToString([]byte(profile.SuccessText))
+		wrongOutput := "execution_stdout_b64=" + base64.StdEncoding.EncodeToString([]byte("wrong success token\n"))
+		if !strings.Contains(response, wantOutput) {
+			t.Fatal("native-smoke response fixture did not contain the fixed success token")
+		}
+		response = strings.Replace(response, wantOutput, wrongOutput, 1)
+		writeNativeSmokeShim(t, config.GuestReadiness.SSHProgram, response)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		result, err := waitForNativeReadiness(ctx, config, validTestOSReadyEvidence(), 0)
+		if err != nil {
+			t.Fatalf("native-smoke transport failed instead of returning assertion evidence: %v", err)
+		}
+		if result.Observation.Execution.ExitCode == nil || *result.Observation.Execution.ExitCode != 0 {
+			t.Fatalf("execution result=%+v, want normal exit code 0", result.Observation.Execution)
+		}
+		if result.Evaluation.Passed {
+			t.Fatalf("mismatched output passed native readiness: %+v", result.Evaluation)
+		}
+		for _, assertion := range result.Evaluation.Assertions {
+			if assertion.Name == "success_token_exact" {
+				if assertion.Passed || assertion.Reason == "" {
+					t.Fatalf("success_token_exact assertion=%+v, want recorded failure", assertion)
+				}
+				return
+			}
+		}
+		t.Fatalf("evaluation omitted success_token_exact: %+v", result.Evaluation)
 	})
 }
 

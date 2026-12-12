@@ -25,6 +25,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -578,6 +579,16 @@ type daemonJobRunIntegrationFixture struct {
 
 func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJobRunIntegrationFixture {
 	t.Helper()
+	nativeEvidence := validTestNativeReadinessEvidence()
+	return startDaemonJobRunIntegrationWithNativeResult(t, ops, guestprobe.NativeSmokeResult{
+		Observation: nativeEvidence.Observation,
+		Evaluation:  nativeEvidence.Evaluation,
+		Executable:  []byte("native-smoke-v1 fixture executable"),
+	}, StateValidationReady)
+}
+
+func startDaemonJobRunIntegrationWithNativeResult(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState) daemonJobRunIntegrationFixture {
+	t.Helper()
 	config, configPath := launchTestDaemonConfig(t, "graceful")
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	storeDir := filepath.Join(t.TempDir(), "images")
@@ -647,10 +658,8 @@ func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJo
 	probe := func(context.Context, DaemonConfig, time.Duration) (OSReadyEvidence, error) {
 		return validTestOSReadyEvidence(), nil
 	}
-	nativeEvidence := validTestNativeReadinessEvidence()
-	nativeExecutable := []byte("native-smoke-v1 fixture executable")
 	nativeProbe := func(context.Context, DaemonConfig, OSReadyEvidence, time.Duration) (guestprobe.NativeSmokeResult, error) {
-		return guestprobe.NativeSmokeResult{Observation: nativeEvidence.Observation, Evaluation: nativeEvidence.Evaluation, Executable: nativeExecutable}, nil
+		return nativeResult, nil
 	}
 	go func() {
 		done <- runDaemonWithGuestAndNativeReadinessProbes(ctx, configPath, 10*time.Millisecond, storage.AvailableBytes, supervisorTestHostLimitsProbe, probe, nativeProbe, ops)
@@ -660,10 +669,10 @@ func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJo
 	readinessDeadline := time.Now().Add(8 * time.Second)
 	for {
 		current, readErr := ReadJournal(journalRoot, config.RunID)
-		if readErr == nil && current.State == StateValidationReady {
+		if readErr == nil && current.State == expectedState {
 			break
 		}
-		if readErr == nil && current.State == StateFinished {
+		if readErr == nil && current.State == StateFinished && expectedState != StateFinished {
 			t.Fatalf("run finished before native readiness: %+v", current)
 		}
 		if time.Now().After(readinessDeadline) {
@@ -672,6 +681,41 @@ func startDaemonJobRunIntegration(t *testing.T, ops *daemonGuestJobOps) daemonJo
 		time.Sleep(10 * time.Millisecond)
 	}
 	return daemonJobRunIntegrationFixture{config: config, runDir: runDir, ctx: ctx, done: done}
+}
+
+func TestRunDaemonBlocksOnExitZeroNativeSmokeAssertionMismatchAndRetainsEvidence(t *testing.T) {
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeEvidence.Observation.ExecutionStdout = "wrong success token\n"
+	nativeEvidence.Evaluation = readiness.EvaluateNativeSmokeV1(nativeEvidence.Observation)
+	nativeResult := guestprobe.NativeSmokeResult{
+		Observation: nativeEvidence.Observation,
+		Evaluation:  nativeEvidence.Evaluation,
+		Executable:  []byte("native-smoke-v1 fixture executable"),
+	}
+	fixture := startDaemonJobRunIntegrationWithNativeResult(t, nil, nativeResult, StateFinished)
+	waitDaemonJobRunIntegration(t, fixture, "native-smoke assertion mismatch")
+
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.State != StateFinished || completed.Outcome != OutcomeBlocked || completed.ValidationReady != nil || completed.Result == nil ||
+		completed.Result.PrimaryReasonCode != "NATIVE_SMOKE_ASSERTION_FAILED" || completed.Result.NativeReadiness == nil {
+		t.Fatalf("exit-zero assertion mismatch was not durably blocked: %+v", completed)
+	}
+	observed := completed.Result.NativeReadiness
+	if observed.Observation.Execution.ExitCode == nil || *observed.Observation.Execution.ExitCode != 0 || observed.Observation.ExecutionStdout == readiness.NativeSmokeV1().SuccessText || observed.Evaluation.Passed {
+		t.Fatalf("failed readiness evidence=%+v, want exit 0 with mismatched output", observed)
+	}
+	for _, assertion := range observed.Evaluation.Assertions {
+		if assertion.Name == "success_token_exact" {
+			if assertion.Passed || assertion.Reason == "" {
+				t.Fatalf("persisted success_token_exact assertion=%+v, want explicit failure", assertion)
+			}
+			return
+		}
+	}
+	t.Fatalf("run result omitted the failed success_token_exact assertion: %+v", observed.Evaluation)
 }
 
 func submitDaemonJobRunIntegration(t *testing.T, fixture daemonJobRunIntegrationFixture) ControlJobResponse {

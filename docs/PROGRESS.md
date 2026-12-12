@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006/MV-007 (D-118 exercises T25 response-loss recovery through RunDaemon; the image-preparation promotion path and actual macOS boot remain open)
+**Active work item:** MV-006/MV-007 (D-119 closes the host-side T26 exit-zero mismatch assertion path; image-preparation promotion and actual macOS boot remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -644,3 +644,11 @@ A regression now drops the client Unix-socket connection immediately after sendi
 **Verification:** the supervisor race regression passed five consecutive runs. The full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. This complements the existing store reopen/`RESULT_UNKNOWN` reconciliation tests. Source hashes and logs are recorded in D-118 and `sources.lock.json`.
 
 **Boundary:** QMP, SSH, and guest command operations are synthetic adapters. The QEMU helper escalates shutdown to forced QMP quit, so the run-level outcome is infrastructure error while the durable job remains completed; this does not validate macOS dispatch or guest execution. T25/M2 guest behavior remains open.
+
+### MV-006/MV-007 · Native-smoke exit-zero assertion mismatch (D-119, T26)
+
+A regression supplies a syntactically valid native-smoke response with executable exit code 0 but stdout that differs from the fixed success token. The readiness evaluation fails with `success_token_exact`; the production `RunDaemon` finalizes the run as `BLOCKED`, never enters `VALIDATION_READY`, and preserves the failed assertion and its reason in the run journal. Existing T27 tests exercise successful command sequences, early nonzero exit, signal termination, preservation of individual command records, and marking subsequent commands `not_started`.
+
+**Verification:** the focused readiness/journal race tests passed five runs, the production RunDaemon regression passed three runs, and T27 job-package race tests passed three runs. The complete race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Commands and digests are in D-119, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-native-smoke-exit-zero-mismatch-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the test uses a synthetic SSH response and ARM64 executable. It does not establish macOS native compilation or execution; M3/M4 remain open.

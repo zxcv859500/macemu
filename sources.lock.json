@@ -8281,5 +8281,61 @@
       "internal/supervisor/daemon_test.go": "d2cd1d84c1aff645c22657ccd7b5f4c8765b62ce8a11e6ca78f2aa63ceaacd1c",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv007_native_smoke_exit_zero_mismatch_d119": {
+    "run_id": "mv007-native-smoke-exit-zero-mismatch-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-119",
+    "spec_test": "T26",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "3281101",
+    "scope": "Return a synthetic native-smoke response with process exit 0 but a mismatched success token; require failed readiness and preserve the exact failed assertion in run evidence.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5"
+    },
+    "fixture": {
+      "transport": "local SSH response shim consumed by the production native readiness probe",
+      "execution_exit_code": 0,
+      "execution_stdout": "wrong success token",
+      "expected_assertion": "success_token_exact",
+      "journal": "failed assertion reason survives final run-result journal round-trip"
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run 'Test(WaitForNativeReadinessRunsFixedGuestProbeAndCollectsFailures|RunResultRetainsFailedNativeAssertions)$' -count=5",
+      "production_daemon_race_regression": "go test -race ./internal/supervisor -run '^TestRunDaemonBlocksOnExitZeroNativeSmokeAssertionMismatchAndRetainsEvidence$' -count=3",
+      "t27_command_sequence_regression": "go test -race ./internal/job -run '^TestExecuteCommandSequence(RunsArgvSequentiallyAndCapsOutput|StopsAfterFirstNonzeroExit|SeparatesSignalAndUnknownResults)$' -count=3",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+    },
+    "result": {
+      "focused_race_regression": "passed five repetitions; supervisor 1.164s",
+      "production_daemon_race_regression": "passed three repetitions; supervisor 5.410s",
+      "t27_command_sequence_regression": "passed three repetitions; job package 1.050s",
+      "full_race_suite": "passed; supervisor 70.388s, remaining packages passed or used valid cache entries",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_evidence_sha256": "a5481acf8b0415014be03f57a14da742006800da26cbbe714c506d9f194a3895",
+      "private_log_sha256": "27a88ca2a09e42cabcf9b4a2692a38f3b38e59da46607ad222c4988181d2ef51"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-native-smoke-exit-zero-mismatch-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv007-native-smoke-exit-zero-mismatch-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic SSH response, ARM64 executable, readiness inputs, and guest. This validates controller assertion handling and durable evidence only; it does not establish macOS native execution or M3/M4 acceptance.",
+    "source_sha256": {
+      "TODO.md": "1aa28426d66f5d97e5bd8501a3c8a84fc8de3aaa0e240fa974157a484ad18f3f",
+      "docs/DECISIONS.md": "697fb8aa30821d5727398b0de6fed7846eeeb1084daafe1bb9036b1fcf4a269c",
+      "docs/PROGRESS.md": "078c87725d658ea31976a466f249c2972b7f8547b49cd1a4fd9d1f67b2e47eb2",
+      "internal/supervisor/daemon_test.go": "2f3a49c37023a34cb31181c070677c52045b1e37711b7be4b0d17478d7ceed15",
+      "internal/supervisor/native_ready_test.go": "2dde057467d3872360756ba5f48a93c5a07a96ed43330cce6d017c4b90ef73c3",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }
