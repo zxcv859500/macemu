@@ -15,13 +15,14 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 
 Build a Linux-hosted execution environment that boots **actual ARM macOS**, runs programs inside that guest, and returns reliable validation results.
 
-1. The user must not need to operate a separate physical Mac, Mac server, or macOS CI runner.
+1. Keep the product target focused on Cloud-hosted execution, while allowing local Apple Silicon Macs to run tests that the Cloud executor cannot run. Local results do not count as Cloud guest-execution acceptance evidence.
 2. P0 and V1 must not require host KVM, a GPU, `/dev/udmabuf`, a host kernel module, or a privileged container.
 3. Use the specification's QEMU TCG and Ambrosia path as the initial candidate. Missing KVM does not establish that software CPU emulation is impossible.
-4. Do not substitute mocked APIs, a Linux fake guest, cross-compilation on Linux, or external macOS CI for actual macOS guest execution evidence.
-5. A preinstalled image may be consumed through a verified supply route. Do not hide a preparation step that requires the user to acquire or operate a Mac.
+4. Do not treat mocked APIs, a Linux fake guest, Linux cross-compilation, or external macOS CI as actual macOS guest-execution evidence. Use them for technical checks where useful and label their evidence accurately.
+5. A preinstalled image may be consumed through a verified supply route. If image preparation or a runtime test requires a local Mac, provide a reproducible script and state that dependency explicitly.
 6. Implement headless boot and native validation first. GUI support is a separate research stage with its own acceptance evidence.
 7. Do not claim physical Apple hardware behavior, encoding performance, GUI support, or security equivalence from headless emulation results.
+8. Treat Apple software-license questions separately from technical feasibility. Inspect Cloud provider and host details when available; if applicable terms or host identity cannot be confirmed, record them as unknown rather than asserting compliance or violation. Continue independent emulator, QEMU, virtual-hardware, IPSW-analysis, restore-protocol, and test work; isolate only an actual macOS execution step that cannot run in the current environment.
 
 The original specification records **no macOS boot reproduction in this Cloud environment**. Check the implementation evidence ledger for subsequent results; do not assume either success or permanent impossibility.
 

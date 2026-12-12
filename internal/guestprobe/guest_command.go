@@ -27,6 +27,7 @@ const maximumGuestCommandSessionTimeout = 31 * time.Minute
 // deployment; source extraction populates that directory in a later stage.
 type GuestCommandSession struct {
 	SSHProgram  string
+	SFTPProgram string
 	Port        int
 	Credentials Credentials
 	RunDir      string
@@ -304,6 +305,14 @@ func validateGuestCommandSession(session GuestCommandSession) error {
 	}
 	if err := ValidateInputs(session.SSHProgram, session.Credentials); err != nil {
 		return err
+	}
+	if session.SFTPProgram != "" {
+		if !filepath.IsAbs(session.SFTPProgram) {
+			return errors.New("SFTP program path must be absolute")
+		}
+		if err := requireRegularExecutable(session.SFTPProgram); err != nil {
+			return fmt.Errorf("SFTP program: %w", err)
+		}
 	}
 	if err := requirePrivateDirectory(session.RunDir); err != nil {
 		return fmt.Errorf("run directory: %w", err)

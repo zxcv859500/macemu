@@ -15,12 +15,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/guestprotocol"
 )
 
 const (
 	DefaultSFTPProgram       = "/usr/bin/sftp"
 	maxGuestRunnerBinarySize = 64 << 20
-	guestRunnerRemotePrefix  = "/private/tmp/macemu-runner-v1-"
+	guestRunnerRemotePrefix  = guestprotocol.GuestRunnerRemotePrefix
 )
 
 // RunnerDeploymentRequest supplies only host-side inputs needed to copy the

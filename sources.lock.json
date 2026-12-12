@@ -5939,5 +5939,73 @@
     ],
     "evidence_note_sha256": "90dc7af84e7d4cc618e30128c9676863fc417ea4cc8bf8da6193134e32bad811",
     "private_log_sha256": "315ae1fcd9d2971a5b1275c3948dd0bd0080f97a5af212841c65a64ec72f2da0"
+  },
+  "mv007_guest_job_tree_cleanup": {
+    "run_id": "mv-007-guest-job-tree-cleanup-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-077",
+    "evidence": "reproduced",
+    "scope": "Remove the ticket-bound guest source/output tree after artifact collection, remove the deployed helper after a matching acknowledgment, and persist cleanup failures.",
+    "source_sha256": {
+      "AGENTS.md": "3cdb59de204776b90ce4bdf28fa6c8a27e187456520bebaffc0928a2589fdb99",
+      "cmd/macemu-guest-runner/main.go": "56703cf3c415835c0f30b7cd762159c716b7ebafe9342579efc19417916364e1",
+      "cmd/macemu-guest-runner/main_test.go": "8ddadec7e539654ab201662c8cba7579aed81d6bb70221aaa8ab673c18e22f7e",
+      "internal/guestprobe/guest_command.go": "30b10df4e04a8ea6a8384a2aa74d3b8707179f84e4e562aee76b8cd0745b6389",
+      "internal/guestprobe/guest_runner.go": "c94d09dc11ebc5dd9335bfd9b8ae75f5b68cf18a3ec4fd71529f7b5b1ab6cc26",
+      "internal/guestprobe/guest_cleanup.go": "0cffcc2c7d333c6906cd5e66a4aa4fe445cc7cc04981a495bde5c586f83d1402",
+      "internal/guestprobe/guest_cleanup_test.go": "f1f386c7d2cfbd2fde762898b5294856b088aa0e6f205b4ded8f9538273ffccf",
+      "internal/guestprotocol/extract.go": "e7209f167e4a0194af0f9ce7635b2824d33f8902b716753d55c67b02359b6487",
+      "internal/guestprotocol/cleanup.go": "87f2aec3d709f84f1d4f70744d64b4b4f95e14bf6ef4ac0320ee343a932c8f3a",
+      "internal/guestprotocol/cleanup_test.go": "6a7d1ab7e2c53ee092b79d40d03154190ceac33121cd071892a837bc863768e7",
+      "internal/supervisor/daemon_job.go": "47ebf3e80139bba277a7db270fa6f45a179a613501b635086eadb7e1e9a6da0d",
+      "internal/supervisor/daemon_job_test.go": "1abc011489c0df620a3eae64c81306ac7ecaba551ed97f1cc07d29de119777a1",
+      "docs/DECISIONS.md": "c92c2fc21dae26badd73973b9ee136dd8b487ec9a16d0694546f6fa11108ed37",
+      "docs/PROGRESS.md": "e5d35d47911b5a6af9da060d872c8d5d66a3eba0bb34d46ef9c9f9c97dc73f57"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud runtime reported connected and enforced unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/guestprotocol ./cmd/macemu-guest-runner ./internal/guestprobe ./internal/supervisor",
+      "focused_final_guest_runner_tests": "go test -count=1 ./cmd/macemu-guest-runner ./internal/guestprotocol ./internal/guestprobe",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu-guest-runner",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor"
+      ],
+      "format": "gofmt -l changed Go files",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "full_race_tests": "passed after strict cleanup-root prefix validation; changed protocol, runner, guestprobe, and supervisor packages executed uncached",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for all changed Go packages; compile-only, repeated after final protocol path validation",
+      "format": "clean",
+      "diff_check": "passed including sources.lock.json"
+    },
+    "coverage": "Strict ticket/root protocol checks, bounded messages, symlink-safe idempotent deletion, opened-directory identity check, configured SFTP selection, pinned SSH arguments, cleanup ordering, runner retention after failed job-tree cleanup, cleanup after transfer failure, and durable cleanup-reason propagation. Local subprocess shims stand in for SSH/SFTP.",
+    "qualification_boundary": "Linux filesystem tests and subprocess shims do not establish Darwin behavior or actual guest connectivity. No authenticated guest SSH, actual macOS guest, Apple Silicon runtime, or M4 qualification occurred. Cloud physical host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-guest-job-tree-cleanup-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-guest-job-tree-cleanup-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "c29a3128ba627aeb34ed4b13bdeda6e8f305a445fa4d085c7c3db7387b4449d3",
+    "private_log_sha256": "e20a316414e71ebfc1bc204032b86b87bbfd001735abcde249ed8efdd98df50b"
   }
 }

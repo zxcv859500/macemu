@@ -1,9 +1,9 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-007 (run-owned artifact storage accounting, D-076)
+**Active work item:** MV-007 (ticket-bound guest job-tree cleanup, D-077)
 **Status:** `in_progress`
-**Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap. D-074 connects ticket-bound guest artifact reads to bounded host streaming, digest-verified collection, job-result persistence, CLI submission, and the 512 MiB run-storage reservation. D-075 adds per-job manifests and an allowlisted archive export tied back to finalized run results. D-076 connects collection to actual allocated-storage monitoring. These are host-side implementation results, not macOS guest execution.
+**Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap. D-074 connects ticket-bound guest artifact reads to bounded host streaming, digest-verified collection, job-result persistence, CLI submission, and the 512 MiB run-storage reservation. D-075 adds per-job manifests and an allowlisted archive export tied back to finalized run results. D-076 connects collection to actual allocated-storage monitoring. D-077 removes nonce-owned guest source/output trees after collection and records cleanup failures durably. These are host-side implementation results, not macOS guest execution.
 
 ## MV-003 · Versioned image tuple manifest and pinned aux adapter — partial implementation
 
@@ -457,3 +457,15 @@ After QEMU and its control socket start, `RunDaemon` checks filesystem availabil
 **Verification (D-036):** storage tests cover exact margin boundaries and structured shortfall. Supervisor integration tests inject a lost reserve and a failing capacity probe; both trigger graceful QEMU shutdown and a finalized result with the expected reason code. Full pinned Go 1.26.5 race suite, vet, static Linux build, and Darwin/arm64 cross-build passed; Darwin is compile-only. Evidence and hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv006-storage-watchdog-2026-12-11-01.md`.
 
 **Boundary:** this watchdog protects only the emergency reserve. It does not identify which phase consumed space or enforce remaining per-component bounds. Restore/download/build/clone/run/job progress still needs to report allocated high-water values through `storage.Monitor`; no production budget builder supplies qualified workspace-specific bounds.
+
+### MV-007 · Ticket-bound guest job-tree cleanup (D-077)
+
+**Status:** host-side implementation and local verification in progress; actual guest execution remains unavailable.
+
+The guest helper accepts a bounded, strict cleanup request bound to the run/job/request/nonce/spec identity and its nonce-derived private runner directory. It removes only `.macemu-job` beneath that directory using `os.Root`, confirms that the tree is absent, and leaves the helper available when cleanup fails so a retry remains possible. The host then removes the helper and empty directory over the configured SFTP program. `RunDaemon` invokes cleanup after artifact collection using a separate bounded context and persists `GUEST_JOB_TREE_CLEANUP_FAILED` in the durable outcome.
+
+`AGENTS.md` now permits local Apple Silicon scripts for tests the Cloud host cannot run and requires Apple licensing uncertainty to be reported separately from technical feasibility. The instructions continue to require accurate evidence labels and independent implementation progress.
+
+**Verification:** focused tests cover strict ticket/root matching, symlink-safe idempotent deletion, runner retention after failed cleanup, SFTP helper removal, artifact/cleanup ordering, transfer-failure cleanup, and durable cleanup failure classification. `go test -race -timeout=180s ./...`, `go vet ./...`, Linux and Darwin/arm64 builds, guest-runner Darwin/arm64 test compilation, formatting, and diff checks passed with Go 1.26.5; Darwin execution was compile-only. Commands and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-guest-job-tree-cleanup-2026-12-12-01.md` and `.log`.
+
+**Boundary:** Linux guest-runner filesystem tests and subprocess SSH/SFTP shims do not establish real Darwin behavior or guest connectivity. No actual macOS guest run or M4 acceptance evidence exists. M0 image supply, complete run cleanup/base-integrity evidence, secret delivery, assertions, and three clean guest runs remain open. Cloud host identity and applicable Apple authorization remain undetermined.

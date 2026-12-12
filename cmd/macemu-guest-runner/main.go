@@ -35,6 +35,9 @@ func run(args []string) int {
 	if len(args) == 2 && args[0] == "--extract" {
 		return extractSource(args[1])
 	}
+	if len(args) == 2 && args[0] == "--cleanup-job-tree" {
+		return cleanupJobTree(args[1])
+	}
 	if len(args) == 2 && args[0] == "--inspect-artifacts" {
 		return inspectArtifacts(args[1])
 	}
@@ -42,7 +45,7 @@ func run(args []string) int {
 		return readArtifact(args[1])
 	}
 	if len(args) != 2 || args[0] != "--run" || args[1] == "" {
-		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --inspect-artifacts JOB_ROOT | --read-artifact JOB_ROOT | --run JOB_ROOT")
+		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --cleanup-job-tree RUN_ROOT | --inspect-artifacts JOB_ROOT | --read-artifact JOB_ROOT | --run JOB_ROOT")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -54,6 +57,89 @@ func run(args []string) int {
 		return 4
 	}
 	return 0
+}
+
+func cleanupJobTree(runRoot string) int {
+	return cleanupJobTreeWithStreams(runRoot, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func cleanupJobTreeWithStreams(runRoot string, input io.Reader, output, diagnostics io.Writer) int {
+	if !guestprotocol.ValidCleanupRunRoot(runRoot) {
+		fmt.Fprintln(diagnostics, "guest runner cleanup rejected an invalid private run root")
+		return 2
+	}
+	requestBytes, err := readCleanupRequest(input)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner cleanup rejected an invalid request")
+		return 2
+	}
+	request, err := guestprotocol.DecodeCleanupRequest(requestBytes)
+	if err != nil || request.RunRoot != runRoot {
+		fmt.Fprintln(diagnostics, "guest runner cleanup rejected a mismatched ticket or run root")
+		return 2
+	}
+	if err := removeGuestJobTree(runRoot); err != nil {
+		fmt.Fprintln(diagnostics, "guest runner could not remove the private job tree")
+		return 4
+	}
+	result := guestprotocol.CleanupResult{
+		Version: guestprotocol.Version, RunID: request.RunID, JobID: request.JobID,
+		RequestID: request.RequestID, Nonce: request.Nonce, SpecDigest: request.SpecDigest,
+		RunRoot: runRoot, JobTreeAbsent: true,
+	}
+	encoded, err := guestprotocol.EncodeCleanupResult(result)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner cleanup could not encode its result")
+		return 4
+	}
+	if _, err := output.Write(encoded); err != nil {
+		fmt.Fprintln(diagnostics, "guest runner cleanup could not return its result")
+		return 4
+	}
+	return 0
+}
+
+func removeGuestJobTree(runRoot string) error {
+	info, err := os.Lstat(runRoot)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("guest runner cleanup: run root is not a private real directory")
+	}
+	root, err := os.OpenRoot(runRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	openedInfo, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, openedInfo) || !openedInfo.IsDir() || openedInfo.Mode().Perm()&0o077 != 0 {
+		if err != nil {
+			return err
+		}
+		return errors.New("guest runner cleanup: run root changed while opening")
+	}
+	if err := root.RemoveAll(guestprotocol.GuestJobRootName); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := root.Lstat(guestprotocol.GuestJobRootName); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return errors.New("guest runner cleanup: job tree still exists")
+		}
+		return err
+	}
+	return nil
+}
+
+func readCleanupRequest(input io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(input, guestprotocol.MaxCleanupMessageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > guestprotocol.MaxCleanupMessageBytes {
+		return nil, errors.New("guest runner: cleanup request is empty or oversized")
+	}
+	return data, nil
 }
 
 func readArtifact(jobRoot string) int {

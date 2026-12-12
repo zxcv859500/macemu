@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,91 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/job"
 )
+
+func TestGuestRunnerCleanupRemovesOnlyTheJobTreeAndIsIdempotent(t *testing.T) {
+	runRoot := t.TempDir()
+	if err := os.Chmod(runRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jobRoot := filepath.Join(runRoot, guestprotocol.GuestJobRootName)
+	project := filepath.Join(jobRoot, "project")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "output.bin"), []byte("job output"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "keep.bin")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, "external")); err != nil {
+		t.Fatal(err)
+	}
+	runner := filepath.Join(runRoot, "macemu-guest-runner")
+	if err := os.WriteFile(runner, []byte("runner"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeGuestJobTree(runRoot); err != nil {
+		t.Fatalf("removeGuestJobTree: %v", err)
+	}
+	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("job tree remains: %v", err)
+	}
+	if data, err := os.ReadFile(outsideFile); err != nil || string(data) != "outside" {
+		t.Fatalf("cleanup followed a symlink outside the job tree: data=%q err=%v", data, err)
+	}
+	if data, err := os.ReadFile(runner); err != nil || string(data) != "runner" {
+		t.Fatalf("cleanup removed the deployed helper: data=%q err=%v", data, err)
+	}
+	if err := removeGuestJobTree(runRoot); err != nil {
+		t.Fatalf("idempotent second cleanup: %v", err)
+	}
+}
+
+func TestGuestRunnerCleanupRejectsSymlinkAndInsecureRunRoots(t *testing.T) {
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlink := filepath.Join(t.TempDir(), "run-root-link")
+	if err := os.Symlink(target, symlink); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeGuestJobTree(symlink); err == nil {
+		t.Fatal("accepted a symlinked run root")
+	}
+	insecure := t.TempDir()
+	if err := os.Chmod(insecure, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeGuestJobTree(insecure); err == nil {
+		t.Fatal("accepted a group/world accessible run root")
+	}
+}
+
+func TestGuestRunnerCleanupCommandRejectsMismatchedRunRoot(t *testing.T) {
+	runRoot := guestprotocol.GuestRunnerRemotePrefix + strings.Repeat("b", 64)
+	request, err := guestprotocol.NewCleanupRequest(job.DispatchTicket{
+		RunID: "run-cleanup", JobID: "job-0123456789abcdef0123456789abcdef", RequestID: "request-cleanup",
+		Nonce: strings.Repeat("c", 64), SpecDigest: "sha256:" + strings.Repeat("d", 64),
+	}, guestprotocol.GuestRunnerRemotePrefix+strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := guestprotocol.EncodeCleanupRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := cleanupJobTreeWithStreams(runRoot, bytes.NewReader(encoded), &stdout, &stderr); code != 2 {
+		t.Fatalf("mismatched run root exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("mismatched cleanup wrote a success response: %q", stdout.String())
+	}
+}
 
 func TestGuestRunnerSourceExtractionModeUsesBoundedVerifiedArchive(t *testing.T) {
 	root := t.TempDir()

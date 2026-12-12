@@ -15,6 +15,7 @@ const (
 	MaxExtractRequestBytes  = 2 << 20
 	MaxExtractResponseBytes = 32 << 10
 	GuestJobRootName        = ".macemu-job"
+	GuestRunnerRemotePrefix = "/private/tmp/macemu-runner-v1-"
 )
 
 // SourceExtractRequest carries the canonical job ticket and strict job spec to

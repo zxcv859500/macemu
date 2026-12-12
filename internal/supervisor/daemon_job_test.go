@@ -60,6 +60,57 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServicePersistsGuestTreeCleanupFailure(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	cleanupCalled := false
+	fixture.service.ops.cleanup = func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error {
+		cleanupCalled = true
+		return errors.New("remote job tree could not be removed")
+	}
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil || status.State != string(job.StateCompleted) {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !cleanupCalled || result.Outcome != job.OutcomeInfrastructureError ||
+		result.PrimaryReasonCode != "GUEST_JOB_TREE_CLEANUP_FAILED" ||
+		!containsDaemonJobString(result.CleanupReasonCodes, "GUEST_JOB_TREE_CLEANUP_FAILED") {
+		t.Fatalf("cleanup failure was not retained in the durable outcome: cleanupCalled=%v result=%+v", cleanupCalled, result)
+	}
+}
+
+func TestDaemonGuestJobServiceCleansDeployedRunnerAfterSourceTransferFailure(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	fixture.service.ops.transfer = func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+		return errors.New("source transfer failed")
+	}
+	cleanupCalled := false
+	fixture.service.ops.cleanup = func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error {
+		cleanupCalled = true
+		return nil
+	}
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	if !cleanupCalled {
+		t.Fatal("deployed runner was not cleaned after source transfer failed")
+	}
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil || status.State != string(job.StateCompleted) {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+}
+
 func TestDaemonGuestJobServiceExplicitCancelIsDurable(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, true)
 	response, err := fixture.service.submit(context.Background(), fixture.request)
@@ -148,6 +199,7 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 		return execution, nil
 	}
 	collectionCalled := false
+	cleanupCalled := false
 	fixture.service.ops.collect = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, outputDirectory string, actualMonitor *storage.Monitor) (job.CollectionResult, error) {
 		collectionCalled = true
 		if actualMonitor != monitor {
@@ -160,6 +212,13 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 			Status: "complete", RequiredMissing: []string{}, Warnings: []string{}, InfrastructureReasons: []string{},
 			Items: []job.ArtifactItemResult{{Path: collectedSpec.Artifacts[0].Path, Required: true, Status: job.ArtifactCollected, Size: int64(len(artifactBytes)), SHA256: "sha256:" + hex.EncodeToString(digest[:])}},
 		}, nil
+	}
+	fixture.service.ops.cleanup = func(_ context.Context, _ guestprobe.GuestCommandSession, _ job.DispatchTicket) error {
+		if !collectionCalled {
+			t.Fatal("guest tree cleanup ran before artifact collection")
+		}
+		cleanupCalled = true
+		return nil
 	}
 	response, err := fixture.service.submit(context.Background(), fixture.request)
 	if err != nil {
@@ -174,9 +233,9 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	if err := json.Unmarshal(status.Result, &result); err != nil {
 		t.Fatal(err)
 	}
-	if !collectionCalled || result.Outcome != job.OutcomePassed || len(result.ExpectedArtifacts) != 1 || result.Collection == nil ||
+	if !collectionCalled || !cleanupCalled || result.Outcome != job.OutcomePassed || len(result.ExpectedArtifacts) != 1 || result.Collection == nil ||
 		result.Collection.Status != "complete" || len(result.Collection.Items) != 1 || result.Collection.Items[0].SHA256 != "sha256:"+hex.EncodeToString(digest[:]) {
-		t.Fatalf("artifact job result=%+v collectCalled=%v", result, collectionCalled)
+		t.Fatalf("artifact job result=%+v collectCalled=%v cleanupCalled=%v", result, collectionCalled, cleanupCalled)
 	}
 }
 
@@ -289,6 +348,7 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 			}
 			return passedDaemonCommandExecution(spec), nil
 		},
+		cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error { return nil },
 	}
 	fixture.service = newDaemonGuestJobServiceWithOps(context.Background(), config, func() error {
 		fixture.started.Store(true)
@@ -345,4 +405,13 @@ func waitDaemonGuestJob(t *testing.T, service *daemonGuestJobService) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("guest job did not complete")
 	}
+}
+
+func containsDaemonJobString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }

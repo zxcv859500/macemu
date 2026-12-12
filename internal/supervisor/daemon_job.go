@@ -23,6 +23,7 @@ type daemonGuestJobOps struct {
 	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
 	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec) (job.CommandExecutionSummary, error)
 	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
+	cleanup  func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
 }
 
 type daemonGuestJobService struct {
@@ -64,12 +65,16 @@ func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start fu
 			return job.ExecuteCommandSequence(ctx, runDir, spec, ticket, map[string]struct{}{}, runner, job.DefaultPolicy())
 		},
 		collect: collectGuestJobArtifacts,
+		cleanup: guestprobe.CleanupGuestJobTree,
 	})
 }
 
 func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error, ops daemonGuestJobOps) *daemonGuestJobService {
 	if ops.collect == nil {
 		ops.collect = collectGuestJobArtifacts
+	}
+	if ops.cleanup == nil {
+		ops.cleanup = guestprobe.CleanupGuestJobTree
 	}
 	return &daemonGuestJobService{
 		ctx: ctx, config: config, runDir: filepath.Dir(config.QEMU.QMPPath), start: start, finish: finish,
@@ -182,16 +187,16 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	if deployErr != nil {
 		execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
 	} else {
+		session := guestprobe.GuestCommandSession{
+			SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
+			Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
+			Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
+		}
+		guestSession = &session
 		transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
 		if transferErr != nil {
 			execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
 		} else {
-			session := guestprobe.GuestCommandSession{
-				SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
-				Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
-				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
-			}
-			guestSession = &session
 			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec)
 		}
 	}
@@ -231,6 +236,15 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 			collection = &collectionResult
 		}
 	}
+	var guestTreeCleanupErr error
+	if guestSession != nil {
+		cleanupContext, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		guestTreeCleanupErr = service.ops.cleanup(cleanupContext, *guestSession, ticket)
+		cleanupCancel()
+		if guestTreeCleanupErr != nil {
+			cleanupReasons = append(cleanupReasons, "GUEST_JOB_TREE_CLEANUP_FAILED")
+		}
+	}
 	completedAt := time.Now()
 	input := job.OutcomeInput{
 		Execution: &execution, ExpectedArtifacts: append([]job.Artifact{}, spec.Artifacts...),
@@ -242,7 +256,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		persistErr = errors.Join(persistErr, unknownErr)
 		document = job.JobResultDocument{}
 	}
-	persistErr = errors.Join(persistErr, sourceCleanupErr)
+	persistErr = errors.Join(persistErr, sourceCleanupErr, guestTreeCleanupErr)
 	var result *job.JobResultDocument
 	if document.RunID != "" {
 		result = &document
