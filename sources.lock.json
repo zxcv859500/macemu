@@ -5209,5 +5209,43 @@
     "private_logs": [
       "../macemu-private/evidence/mv006-backend-profile-cli-2026-12-11-01.log"
     ]
+  },
+  "mv005_native_smoke_guestprobe": {
+    "run_id": "mv-005-native-smoke-guestprobe-2026-12-12-01",
+    "work_item": "D-065",
+    "decision": "D-065",
+    "evidence": "reproduced",
+    "scope": "A strict supervisor-callable SSH adapter transfers the locked native-smoke-v1 source, compiles and executes it inside the selected guest, and returns bounded evidence plus the guest-built executable for host-side verification.",
+    "source_sha256": {
+      "internal/guestprobe/osready.go": "f929d68855cee8f81a845e9a78bbadad4a3a69769afc3b8e0d71debb90218852",
+      "internal/guestprobe/native_smoke.go": "be481f25e0f930b0e706efcfc3bd3e6d194c53bd60ad91038ab0c2008a82e6b9",
+      "internal/guestprobe/native_smoke_test.go": "89da7a27734f6a4f2f9066c23752fdada9645db22d3f3b09c9b3cdfc41f01c03",
+      "internal/readiness/native_smoke_v1.go": "9d32ae46be2518b7e6bf8e606003e2cbd5616b37a8b9436ca96a02f532d39d60",
+      "internal/readiness/native_smoke_v1.swift": "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3",
+      "docs/PROGRESS.md": "b4d85fd92b4aae35d37b75d3fa25ed27acb1bb9be2fd30dd8464c6c966335ca4",
+      "docs/DECISIONS.md": "2d82f8588845a110a2dde36d613cfcd691f3e3b01339f00f0d2237a85d00a4be"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/guestprobe ./internal/readiness",
+      "gofmt": "gofmt -w internal/guestprobe/osready.go internal/guestprobe/native_smoke.go internal/guestprobe/native_smoke_test.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_race_tests": "passed; internal/guestprobe and internal/readiness",
+      "gofmt": "passed",
+      "diff_check": "passed"
+    },
+    "qualification_boundary": "Tests use a local SSH shim and a minimal synthetic Mach-O header to verify host-side framing and validation only. No real SSH guest, macOS compiler, native executable, QEMU macOS boot, VALIDATION_READY journal transition, or Apple Silicon runtime occurred. This is not M3 evidence.",
+    "evidence_note": "../macemu-private/evidence/mv005-native-smoke-guestprobe-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv005-native-smoke-guestprobe-2026-12-12-01.log"
+    ]
   }
 }

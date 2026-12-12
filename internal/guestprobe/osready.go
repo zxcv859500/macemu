@@ -204,6 +204,10 @@ func ValidateInputs(sshProgram string, credentials Credentials) error {
 }
 
 func commandArgs(request Request, nonce string) []string {
+	return sshCommandArgs(request, osProbeScript(nonce))
+}
+
+func sshCommandArgs(request Request, remoteCommand string) []string {
 	connectTimeout := int((request.Timeout + time.Second - 1) / time.Second)
 	if connectTimeout < 1 {
 		connectTimeout = 1
@@ -232,7 +236,7 @@ func commandArgs(request Request, nonce string) []string {
 		"-i", request.Credentials.IdentityFile,
 		"-p", fmt.Sprintf("%d", request.Port),
 		request.Credentials.Username + "@127.0.0.1",
-		osProbeScript(nonce),
+		remoteCommand,
 	}
 }
 

@@ -1,0 +1,151 @@
+package guestprobe
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/macho"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/readiness"
+)
+
+func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T) {
+	request := newProbeFixture(t, "")
+	binary := fixtureARM64MachO()
+	response := nativeSmokeTestResponse(binary, readiness.NativeSmokeV1().SourceSHA256)
+	shim := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" > \"$PWD/native-smoke-ssh-args\"\ncat > \"$PWD/native-smoke-source\"\nprintf '%s' '" + response + "'\n"
+	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ProbeNativeSmoke(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Evaluation.Passed || got.Observation.ExecutionStdout != readiness.NativeSmokeV1SuccessText ||
+		got.Observation.ExecutionStderr != "" || got.Observation.Compile.ExitCode == nil || *got.Observation.Compile.ExitCode != 0 {
+		t.Fatalf("native smoke result=%+v", got)
+	}
+	if string(got.Executable) != string(binary) {
+		t.Fatalf("returned executable differs: got %d bytes, want %d", len(got.Executable), len(binary))
+	}
+	source, err := os.ReadFile(filepath.Join(request.RunDir, "native-smoke-source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(source) != string(readiness.NativeSmokeV1().Source) {
+		t.Fatal("probe did not transfer the locked profile source on SSH stdin")
+	}
+	argsData, err := os.ReadFile(filepath.Join(request.RunDir, "native-smoke-ssh-args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSuffix(string(argsData), "\x00"), "\x00")
+	joined := strings.Join(args, "\n")
+	for _, required := range []string{
+		"BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes",
+		"HostKeyAlias=" + request.Credentials.HostKeyAlias, "-i\n" + request.Credentials.IdentityFile,
+		"-p\n10022", "macemu@127.0.0.1", "xcrun --sdk macosx swiftc", readiness.NativeSmokeV1Target,
+		"lipo -archs", "MACEMU_NATIVE_SMOKE_V1_RESULT",
+	} {
+		if !strings.Contains(joined, required) {
+			t.Errorf("SSH request lacks %q: %q", required, args)
+		}
+	}
+}
+
+func TestProbeNativeSmokeFailsClosedOnSourceAndExecutableMismatch(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		response string
+	}{
+		{name: "source digest mismatch", response: nativeSmokeTestResponse(fixtureARM64MachO(), strings.Repeat("0", 64))},
+		{name: "wrong executable digest", response: nativeSmokeTestResponseWithDigest(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256, strings.Repeat("0", 64))},
+		{name: "non mach-o executable", response: nativeSmokeTestResponse([]byte("synthetic executable"), readiness.NativeSmokeV1().SourceSHA256)},
+		{name: "duplicate field", response: nativeSmokeTestResponse(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256) + "\nsource_sha256=duplicate"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := newProbeFixture(t, "")
+			shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + test.response + "'\n"
+			if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ProbeNativeSmoke(context.Background(), request)
+			if err == nil {
+				if test.name == "source digest mismatch" && !got.Evaluation.Passed {
+					return
+				}
+				t.Fatalf("ProbeNativeSmoke=%+v, want a closed failure", got)
+			}
+			if test.name == "source digest mismatch" {
+				t.Fatalf("valid response with a mismatched source should return failed assertions, got %v", err)
+			}
+			if !strings.Contains(err.Error(), "NATIVE_SMOKE_PROTOCOL_INVALID") {
+				t.Fatalf("ProbeNativeSmoke error=%v, want protocol failure", err)
+			}
+		})
+	}
+}
+
+func TestProbeNativeSmokeRejectsTimeoutAndInsecureInputs(t *testing.T) {
+	t.Run("timeout", func(t *testing.T) {
+		request := newProbeFixture(t, "while :; do :; done\n")
+		request.Timeout = 25 * time.Millisecond
+		_, err := ProbeNativeSmoke(context.Background(), request)
+		if err == nil || !strings.Contains(err.Error(), "NATIVE_SMOKE_TIMEOUT") {
+			t.Fatalf("ProbeNativeSmoke error=%v, want NATIVE_SMOKE_TIMEOUT", err)
+		}
+	})
+	t.Run("shared key", func(t *testing.T) {
+		request := newProbeFixture(t, "exit 0\n")
+		if err := os.Chmod(request.Credentials.IdentityFile, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ProbeNativeSmoke(context.Background(), request)
+		if err == nil || !strings.Contains(err.Error(), "SSH_CREDENTIAL_UNAVAILABLE") {
+			t.Fatalf("ProbeNativeSmoke error=%v, want SSH_CREDENTIAL_UNAVAILABLE", err)
+		}
+	})
+}
+
+func nativeSmokeTestResponse(executable []byte, sourceDigest string) string {
+	digest := sha256.Sum256(executable)
+	return nativeSmokeTestResponseWithDigest(executable, sourceDigest, hex.EncodeToString(digest[:]))
+}
+
+func nativeSmokeTestResponseWithDigest(executable []byte, sourceDigest, executableDigest string) string {
+	encode := func(value []byte) string { return base64.StdEncoding.EncodeToString(value) }
+	return strings.Join([]string{
+		"MACEMU_NATIVE_SMOKE_V1_RESULT",
+		"source_sha256=" + sourceDigest,
+		"compiler_version_b64=" + encode([]byte("Apple Swift version 5.9.2")),
+		"sdk_identity_b64=" + encode([]byte("14.6")),
+		"sdk_path_b64=" + encode([]byte("/Applications/Xcode.app/SDKs/MacOSX14.6.sdk")),
+		"compile_target=" + readiness.NativeSmokeV1Target,
+		"compiler_output_b64=" + encode([]byte("compile completed\n")),
+		"compile_exit_code=0",
+		"executable_architecture=arm64",
+		"executable_sha256=" + executableDigest,
+		"executable_base64=" + encode(executable),
+		"execution_exit_code=0",
+		"execution_stdout_b64=" + encode([]byte(readiness.NativeSmokeV1SuccessText)),
+		"execution_stderr_b64=",
+		"",
+	}, "\n")
+}
+
+func fixtureARM64MachO() []byte {
+	data := make([]byte, 32)
+	binary.LittleEndian.PutUint32(data[0:4], uint32(macho.Magic64))
+	binary.LittleEndian.PutUint32(data[4:8], uint32(macho.CpuArm64))
+	binary.LittleEndian.PutUint32(data[8:12], 0)
+	binary.LittleEndian.PutUint32(data[12:16], uint32(macho.TypeExec))
+	return data
+}

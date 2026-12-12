@@ -1,8 +1,8 @@
 # Implementation progress
 
-**Updated:** 2026-12-11 (Asia/Seoul)
+**Updated:** 2026-12-12 (UTC)
 **Active work item:** D-065 (native-smoke validation readiness)
-**Status:** `pending`
+**Status:** `in_progress`
 **Gate:** M0 remains incomplete; D-063 independently advances the M1 backend runtime path. Cloud provider status does not expose the physical host identity or an applicable Apple authorization, so license compliance and violation are both undetermined. Technical development continues independently. Current concrete constraints are a Cloud proxy HTTP 503 before an Apple TSS response, a 9,120,177,994-byte shortfall against the conservative raw restore minimum after D-045 testing, and an unqualified post-restore bootstrap.
 
 ## MV-003 · Versioned image tuple manifest and pinned aux adapter — partial implementation
@@ -30,6 +30,14 @@
 [`scripts/run-native-smoke-macos.sh`](../scripts/run-native-smoke-macos.sh) is a local Apple Silicon probe for digest, compile target, Mach-O architecture, execution output, and file cleanup. Pinned Linux Go race tests, vet, Linux and Darwin/arm64 cross-builds, and shell syntax validation passed. Evidence and source hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md`.
 
 **Boundary:** this Cloud executor is Linux and has no `swiftc`; the local Apple Silicon script was not run. The Swift source has not been compiled or executed here, and no guest exists to produce readiness results. Source, command, and evaluator checks do not qualify native readiness or M3. Actual guest bootstrap and toolchain availability remain blocked on MV-004/M0.
+
+### D-065 · Authenticated native-smoke guest probe — partial implementation
+
+`internal/guestprobe.ProbeNativeSmoke` now transfers the locked Swift v1 source over the same strict loopback SSH policy used by `OS_READY`, runs `xcrun swiftc` and the resulting ARM64 executable inside the guest, and returns bounded compiler/SDK metadata, exact stdout/stderr, exit status, the per-assertion evaluation, and the guest-built executable. The host rejects malformed or oversized responses, source/executable digest mismatches, and non-ARM64 or invalid Mach-O artifacts. Guest scratch files are created under a nonce-named private directory and removed by a shell trap.
+
+**Verification:** pinned Go 1.26.5 race tests pass for `internal/guestprobe` and `internal/readiness`. SSH-shim tests cover source transfer, strict SSH flags, success output preservation, source mismatch, response-field duplication, executable digest and Mach-O validation, timeout, and private-key checks. This exercises only the host protocol and evaluator; it does not simulate a macOS guest as acceptance evidence.
+
+**Boundary:** the probe is not yet wired into `RunDaemon`, the durable journal, or `vm start`; there is no `VALIDATION_READY` record yet. The response shim is synthetic, and no guest-side Swift compiler or executable ran. Next: persist passing readiness evidence, store the executable as a run artifact, and make `vm start` wait for the selected readiness target.
 
 ## MV-007 · Job request validation — partial implementation
 
