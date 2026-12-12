@@ -1012,7 +1012,7 @@ This file records consequential implementation choices. Each decision lists its 
 - **Reason:** supervisor restart must recover durable run state without treating an unrelated or PID-reused process as owned or converting an interrupted guest operation into success.
 - **Affected contracts:** SPEC §§10.1, 13.1, 14.2; MV-006, T19.
 - **Verification:** Linux race regressions cover QMP-only orphan stop, gone and mismatched identity, journal recovery wiring, preservation of prior logs, guest-job uncertainty precedence, and durable job-store transition to unknown. The pinned QEMU/Ambrosia blank-flash probe closed the previous controller QMP connection, recovered the live QEMU process over its run-owned socket, confirmed process exit, and finalized `HOST_INTERRUPTED`. Full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed.
-- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers or discover detached descendants. D-101 adds bounded stale-socket cleanup; D-102 recovers valid uncommitted results and still refuses malformed or mismatched ones. Recovery is unsupported on non-Linux hosts, and no full Cloud machine restart test ran. This is not T19 acceptance.
+- **Open evidence:** recovery scans the dedicated process group and blocks finalization/admission if a live member remains, but does not signal leftovers. D-104 snapshots descendants while a verified Linux QEMU orphan is still live; descendants reparented before recovery begins remain undiscoverable. D-101 adds bounded stale-socket cleanup; D-102 recovers valid uncommitted results and still refuses malformed or mismatched ones. Recovery is unsupported on non-Linux hosts, and no full Cloud machine restart test ran. This is not T19 acceptance.
 
 ## D-101 · Remove inactive run-owned sockets after supervisor recovery
 
@@ -1043,3 +1043,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** a deterministic test returns an incomplete command line once and a complete one on retry. An initial pinned QEMU probe exposed the exec-transition race; after the bounded retry was added, pinned QEMU orphan recovery and prelaunch resume probes passed, as did the full repository race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile.
 - **Open evidence:** this Linux `/proc` behavior is compile-only on Darwin and does not establish Cloud machine restart survival or T19 acceptance.
+
+## D-104 · Block recovery on surviving detached QEMU descendants
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with detached-descendant fixtures, pinned QEMU, and the full Linux race suite.
+- **Decision:** before sending QMP quit to a live, verified Linux QEMU orphan, scan `/proc` and snapshot its live descendants by PID and process start-time ticks. Refresh the set while QEMU is being stopped. After QEMU's dedicated process group exits, continue checking the captured identities, including descendants that changed session or process group. If one remains live, leave it untouched and block finalization and new-run admission. A reused PID does not count as the captured process.
+- **Reason:** process-group checks alone miss a child that calls `setsid`; stopping the QEMU parent can reparent that still-running child and otherwise allow recovery to finalize while run-owned work remains.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** a Linux fixture starts a child in a separate session, captures its PID/start-time identity, exits the root process, and confirms recovery detects the surviving child without signaling it. After test cleanup, the same bounded wait passes. The recovery regressions and pinned QEMU orphan/resume probes pass; full repository race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compilation pass.
+- **Open evidence:** descendants already reparented before recovery, or reparented in the interval between the last scan and QEMU exit, cannot be identified through the process tree. This does not discover workspace-wide helpers, satisfy T19, or establish Cloud restart survival.

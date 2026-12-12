@@ -7417,5 +7417,75 @@
       "internal/supervisor/recovery_scan.go": "45fa5209b0720ae3386ee6efa407ff72472c0bb2ccf269375d710bb50548f384",
       "macos-cloud-emulator-spec.en.md": "5b24006a0ad4d16612d574db32fe0097160305b00b31a7d662b743b343e0e85e"
     }
+  },
+  "mv006_supervisor_detached_descendants_d104": {
+    "run_id": "mv006-supervisor-detached-descendants-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-104",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Detect live Linux QEMU descendants that change session or process group before orphan recovery, and block admission without signaling them if the same process instance survives.",
+    "implementation": {
+      "snapshot": "Before QMP stop and at each active-QEMU exit-check iteration, record and merge live descendant PID/start-time identities.",
+      "post_stop_check": "Wait for both the dedicated process group and captured process instances under the bounded QMP-quit timeout.",
+      "survivor": "Leave untouched and block recovery finalization/new-run admission.",
+      "pid_reuse": "A PID with changed start-time ticks is not the captured process.",
+      "exit_race": "If a refresh loses the root during scan, re-inspect identity; accept the prior snapshot only after confirmed QEMU exit, otherwise fail closed."
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "go_version": "go1.26.5 linux/amd64",
+      "test_tmpdir": "/dev/shm"
+    },
+    "pinned_qemu": {
+      "version": "11.1.50",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "probes": [
+        "TestPinnedQEMUOrphanRecovery",
+        "TestPinnedQEMUControlResumeFromPrelaunch"
+      ],
+      "guest_scope": "blank pflash, TCG, -S, -nic none; no macOS image or guest instructions"
+    },
+    "commands": {
+      "detached_descendant_regression": "go test -race ./internal/supervisor -run 'TestRecovery(BlocksWhenDetachedQEMUDescendantSurvives|BlocksWhenOwnedProcessGroupStillHasLiveMembers|DetachedProcessOwnerHelper|DetachedProcessChildHelper|ProcessGroupOwnerHelper|ProcessGroupChildHelper)$' -count=1 -v",
+      "recovery_regressions": "go test -race ./internal/supervisor -run 'TestRecoverExistingRun|TestRecovery|TestRunDaemonRecovers' -count=1",
+      "pinned_qemu_tests": "go test -race ./internal/supervisor -run 'TestPinnedQEMU(ControlResumeFromPrelaunch|OrphanRecovery)$' -count=1 -v with pinned hashes and LD_LIBRARY_PATH",
+      "full_race_suite": "go test -race ./... -count=1 (internal/supervisor 62.483s)",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor",
+      "format": "gofmt -d on changed Go files",
+      "diff_check": "git diff --check",
+      "detached_descendant_repeat": "go test -race ./internal/supervisor -run TestRecoveryBlocksWhenDetachedQEMUDescendantSurvives -count=10"
+    },
+    "result": {
+      "detached_descendant_regression": "passed",
+      "recovery_regressions": "passed",
+      "pinned_qemu_orphan_recovery": "passed",
+      "pinned_qemu_prelaunch_resume": "passed",
+      "full_race_suite": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_supervisor_test_compile": "passed; compile-only",
+      "format": "clean",
+      "detached_descendant_repeat": "passed 10 consecutive runs"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-supervisor-detached-descendants-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-supervisor-detached-descendants-2026-12-12-01.log",
+    "qualification_boundary": "Descendants already reparented before recovery begins remain undiscoverable. Recovery is Linux-specific; Cloud restart survival is untested. No guest instructions ran; this is not T19 acceptance.",
+    "source_sha256": {
+      "TODO.md": "198bc3a747edba6ee30a2fa488ac82b171e24e11104807fc80746dcebc7aee62",
+      "docs/DECISIONS.md": "f7095237ca51715c63057ef12538d1ff2f62f513fc279356e810c8130679113a",
+      "docs/PROGRESS.md": "d5957574392b0d9a5641915d27bc568ac7a00fef8b34cc785fbdb0efd6aaf296",
+      "internal/supervisor/process_identity_linux.go": "4335506c179fced2429ebc6db04282b70cb04faafd384bdb02da6b84bdd52e5a",
+      "internal/supervisor/recovery_linux.go": "41061b951a2670e00e892149ebddceeea1c5cfff421a91bf1b92ff2f7debbfdf",
+      "internal/supervisor/recovery_linux_test.go": "5f642be89811080c3593d484628a802d67a77c0fbbd163dd849e9423348980a6",
+      "macos-cloud-emulator-spec.en.md": "d99b488d29ba7d82ea9d25446e47dac65d6bff256af6d7430ac7539d2b74090a"
+    },
+    "initial_race_failure": "QEMU exited between identity inspection and descendant refresh; added identity recheck and prior-snapshot retention only on confirmed exit; fail closed if no snapshot exists or QEMU remains active."
   }
 }

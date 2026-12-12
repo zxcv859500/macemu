@@ -13,7 +13,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +41,8 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 	}
 
 	var stopped *StopResult
+	var qemuDescendants []linuxProcessInstance
+	qemuDescendantsObserved := false
 	processGroupID := 0
 	identityPath := filepath.Join(runDir, qemuProcessIdentityFilename)
 	if _, err := os.Lstat(identityPath); errors.Is(err, os.ErrNotExist) {
@@ -56,7 +60,7 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 		switch status {
 		case qemuProcessGone:
 		case qemuProcessActive:
-			result, stopErr := stopVerifiedOrphan(ctx, config.QEMU, runDir, config.QEMU.QMPPath, identity)
+			result, stopErr := stopVerifiedOrphan(ctx, config.QEMU, runDir, config.QEMU.QMPPath, identity, &qemuDescendants, &qemuDescendantsObserved)
 			if stopErr != nil {
 				return RecoveredRun{}, stopErr
 			}
@@ -68,7 +72,7 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 		}
 	}
 	if processGroupID > 0 {
-		if err := waitForLinuxProcessGroupExit(processGroupID, defaults(config.QEMU).QMPQuitTimeout); err != nil {
+		if err := waitForLinuxProcessGroupAndDescendantsExit(processGroupID, qemuDescendants, defaults(config.QEMU).QMPQuitTimeout); err != nil {
 			return RecoveredRun{}, err
 		}
 	}
@@ -235,6 +239,121 @@ func cleanupRecoverySockets(config DaemonConfig) (bool, []string) {
 }
 
 func waitForLinuxProcessGroupExit(processGroupID int, timeout time.Duration) error {
+	return waitForLinuxProcessGroupAndDescendantsExit(processGroupID, nil, timeout)
+}
+
+type linuxProcessInstance struct {
+	pid            int
+	startTimeTicks uint64
+}
+
+func snapshotLinuxProcessDescendants(rootPID int) ([]linuxProcessInstance, error) {
+	if rootPID <= 0 {
+		return nil, errors.New("supervisor recovery: invalid descendant root PID")
+	}
+	root, err := readLinuxProcessStat(rootPID)
+	if err != nil {
+		return nil, fmt.Errorf("inspect descendant root %d: %w", rootPID, err)
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, fmt.Errorf("scan Linux processes for descendants: %w", err)
+	}
+	processes := make(map[int]linuxProcessStat, len(entries))
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		stat, err := readLinuxProcessStat(pid)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect process %d while scanning QEMU descendants: %w", pid, err)
+		}
+		processes[pid] = stat
+	}
+	currentRoot, ok := processes[rootPID]
+	if !ok || currentRoot.startTimeTicks != root.startTimeTicks {
+		return nil, errors.New("QEMU process changed or disappeared while descendants were being scanned")
+	}
+	children := make(map[int][]int, len(processes))
+	for pid, stat := range processes {
+		if stat.parentPID > 0 {
+			children[stat.parentPID] = append(children[stat.parentPID], pid)
+		}
+	}
+	for parentPID := range children {
+		sort.Ints(children[parentPID])
+	}
+	queue := []int{rootPID}
+	seen := map[int]struct{}{rootPID: {}}
+	var descendants []linuxProcessInstance
+	for len(queue) > 0 {
+		parentPID := queue[0]
+		queue = queue[1:]
+		for _, childPID := range children[parentPID] {
+			if _, ok := seen[childPID]; ok {
+				continue
+			}
+			seen[childPID] = struct{}{}
+			stat := processes[childPID]
+			queue = append(queue, childPID)
+			if stat.state != "Z" && stat.state != "X" {
+				descendants = append(descendants, linuxProcessInstance{pid: childPID, startTimeTicks: stat.startTimeTicks})
+			}
+		}
+	}
+	return descendants, nil
+}
+
+func mergeLinuxProcessInstances(current, additional []linuxProcessInstance) []linuxProcessInstance {
+	seen := make(map[linuxProcessInstance]struct{}, len(current)+len(additional))
+	merged := make([]linuxProcessInstance, 0, len(current)+len(additional))
+	for _, instance := range append(append([]linuxProcessInstance(nil), current...), additional...) {
+		if _, ok := seen[instance]; ok {
+			continue
+		}
+		seen[instance] = struct{}{}
+		merged = append(merged, instance)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].pid == merged[j].pid {
+			return merged[i].startTimeTicks < merged[j].startTimeTicks
+		}
+		return merged[i].pid < merged[j].pid
+	})
+	return merged
+}
+
+func refreshLinuxProcessDescendants(runDir, qmpPath string, identity qemuProcessIdentity, descendants *[]linuxProcessInstance, observed *bool) (bool, error) {
+	if descendants == nil || observed == nil {
+		return false, errors.New("supervisor recovery: descendant tracker is required")
+	}
+	captured, err := snapshotLinuxProcessDescendants(identity.PID)
+	if err == nil {
+		*descendants = mergeLinuxProcessInstances(*descendants, captured)
+		*observed = true
+		return true, nil
+	}
+	_, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if inspectErr != nil {
+		return false, fmt.Errorf("snapshot QEMU descendants: %v; recheck QEMU identity: %w", err, inspectErr)
+	}
+	if status == qemuProcessGone && *observed {
+		return false, nil
+	}
+	if status == qemuProcessMismatch {
+		return false, errors.New("QEMU identity changed while refreshing descendant snapshot")
+	}
+	if status != qemuProcessActive {
+		return false, fmt.Errorf("unexpected QEMU identity status %q while refreshing descendants (snapshot error: %v)", status, err)
+	}
+	return false, fmt.Errorf("QEMU process remained active but descendant snapshot failed: %w", err)
+}
+
+func waitForLinuxProcessGroupAndDescendantsExit(processGroupID int, descendants []linuxProcessInstance, timeout time.Duration) error {
 	if processGroupID <= 0 || timeout <= 0 {
 		return errors.New("supervisor recovery: invalid process-group wait inputs")
 	}
@@ -263,11 +382,31 @@ func waitForLinuxProcessGroupExit(processGroupID int, timeout time.Duration) err
 				liveMembers = append(liveMembers, pid)
 			}
 		}
-		if len(liveMembers) == 0 {
+		liveDescendants := make([]int, 0, len(descendants))
+		for _, descendant := range descendants {
+			stat, err := readLinuxProcessStat(descendant.pid)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("supervisor recovery: inspect captured descendant %d: %w", descendant.pid, err)
+			}
+			if stat.startTimeTicks == descendant.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+				liveDescendants = append(liveDescendants, descendant.pid)
+			}
+		}
+		if len(liveMembers) == 0 && len(liveDescendants) == 0 {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("supervisor recovery: verified QEMU process group %d still has live members %v; leaving them untouched and blocking new runs", processGroupID, liveMembers)
+			var live []string
+			if len(liveMembers) > 0 {
+				live = append(live, fmt.Sprintf("live members %v in process group %d", liveMembers, processGroupID))
+			}
+			if len(liveDescendants) > 0 {
+				live = append(live, fmt.Sprintf("live detached descendants %v", liveDescendants))
+			}
+			return fmt.Errorf("supervisor recovery: %s; leaving them untouched and blocking new runs", strings.Join(live, "; "))
 		}
 		<-ticker.C
 	}
@@ -432,9 +571,12 @@ func recoverGuestJobState(runDir, runID string) (*job.JobResultDocument, bool, b
 	}
 }
 
-func stopVerifiedOrphan(ctx context.Context, config Config, runDir, qmpPath string, identity qemuProcessIdentity) (StopResult, error) {
+func stopVerifiedOrphan(ctx context.Context, config Config, runDir, qmpPath string, identity qemuProcessIdentity, descendants *[]linuxProcessInstance, descendantsObserved *bool) (StopResult, error) {
 	if ctx == nil {
 		return StopResult{}, errors.New("supervisor recovery: nil orphan-stop context")
+	}
+	if descendants == nil || descendantsObserved == nil {
+		return StopResult{}, errors.New("supervisor recovery: descendant tracker is required")
 	}
 	if identity.PID <= 0 || identity.ProcessGroup != identity.PID || identity.QMPPath != qmpPath || !qmpPathWithinRunDir(runDir, qmpPath) {
 		return StopResult{}, errors.New("supervisor recovery: orphan identity is not bound to this run")
@@ -453,6 +595,13 @@ func stopVerifiedOrphan(ctx context.Context, config Config, runDir, qmpPath stri
 		}
 		if status != qemuProcessActive || currentIdentity.PID != identity.PID {
 			return StopResult{}, errors.New("supervisor recovery: orphan identity changed before QMP connect")
+		}
+		captured, captureErr := refreshLinuxProcessDescendants(runDir, qmpPath, identity, descendants, descendantsObserved)
+		if captureErr != nil {
+			return StopResult{}, fmt.Errorf("supervisor recovery: snapshot QEMU descendants before QMP stop: %w", captureErr)
+		}
+		if !captured {
+			return StopResult{PID: identity.PID, ProcessGroup: identity.ProcessGroup, ExitCode: -1, ProcessExited: true, Method: "already-exited"}, nil
 		}
 		if socketInfo, socketErr := os.Lstat(qmpPath); socketErr == nil {
 			if socketInfo.Mode()&os.ModeSocket == 0 || socketInfo.Mode()&os.ModeSymlink != 0 {
@@ -502,6 +651,17 @@ func stopVerifiedOrphan(ctx context.Context, config Config, runDir, qmpPath stri
 		case qemuProcessMismatch:
 			return StopResult{}, errors.New("supervisor recovery: orphan identity changed while waiting; no further process action was taken")
 		case qemuProcessActive:
+			captured, captureErr := refreshLinuxProcessDescendants(runDir, qmpPath, identity, descendants, descendantsObserved)
+			if captureErr != nil {
+				return StopResult{}, fmt.Errorf("supervisor recovery: refresh QEMU descendants while stopping: %w", captureErr)
+			}
+			if !captured {
+				return StopResult{
+					PID: identity.PID, ProcessGroup: identity.ProcessGroup, ExitCode: -1,
+					ProcessExited: true, GuestShutdown: false, Forced: true, Method: "qmp-quit",
+					Reason: "QMP quit terminated an orphan; guest shutdown is unconfirmed",
+				}, nil
+			}
 		default:
 			return StopResult{}, fmt.Errorf("supervisor recovery: unexpected process identity status %q", status)
 		}

@@ -272,6 +272,7 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 }
 
 type linuxProcessStat struct {
+	parentPID      int
 	state          string
 	processGroup   int
 	startTimeTicks uint64
@@ -290,6 +291,10 @@ func readLinuxProcessStat(pid int) (linuxProcessStat, error) {
 	if len(fields) <= 19 {
 		return linuxProcessStat{}, errors.New("supervisor: incomplete Linux process stat")
 	}
+	parentPID, err := strconv.Atoi(fields[1])
+	if err != nil || parentPID < 0 {
+		return linuxProcessStat{}, errors.New("supervisor: invalid Linux parent process ID")
+	}
 	processGroup, err := strconv.Atoi(fields[2])
 	if err != nil || processGroup <= 0 {
 		return linuxProcessStat{}, errors.New("supervisor: invalid Linux process group")
@@ -298,7 +303,7 @@ func readLinuxProcessStat(pid int) (linuxProcessStat, error) {
 	if err != nil || startTime == 0 {
 		return linuxProcessStat{}, errors.New("supervisor: invalid Linux process start time")
 	}
-	return linuxProcessStat{state: fields[0], processGroup: processGroup, startTimeTicks: startTime}, nil
+	return linuxProcessStat{parentPID: parentPID, state: fields[0], processGroup: processGroup, startTimeTicks: startTime}, nil
 }
 
 func splitLinuxCommandLine(data []byte) ([]string, error) {

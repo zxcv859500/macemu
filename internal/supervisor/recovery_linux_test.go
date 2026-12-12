@@ -547,6 +547,107 @@ func TestRecoveryBlocksWhenOwnedProcessGroupStillHasLiveMembers(t *testing.T) {
 	}
 }
 
+func TestRecoveryBlocksWhenDetachedQEMUDescendantSurvives(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	pidFile := filepath.Join(runDir, "detached-child.pid")
+	command := exec.Command(os.Args[0], "-test.run=^TestRecoveryDetachedProcessOwnerHelper$")
+	command.Env = append(os.Environ(), "MACEMU_RECOVERY_DETACHED_OWNER=1", "MACEMU_RECOVERY_DETACHED_PIDFILE="+pidFile)
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := command.Start(); err != nil {
+		t.Fatalf("start detached-process owner fixture: %v", err)
+	}
+	groupID := command.Process.Pid
+	var descendants []linuxProcessInstance
+	var detachedChild linuxProcessInstance
+	defer func() {
+		if command.ProcessState == nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+		if detachedChild.pid > 0 {
+			if stat, err := readLinuxProcessStat(detachedChild.pid); err == nil && stat.startTimeTicks == detachedChild.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+				_ = syscall.Kill(detachedChild.pid, syscall.SIGKILL)
+			}
+		}
+		_ = waitForLinuxProcessGroupAndDescendantsExit(groupID, descendants, 2*time.Second)
+	}()
+
+	var childPID int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(pidFile)
+		if err == nil {
+			childPID, err = strconv.Atoi(strings.TrimSpace(string(data)))
+			if err == nil && childPID > 0 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if childPID <= 0 {
+		t.Fatal("detached-process fixture did not report its child PID")
+	}
+	childStat, err := readLinuxProcessStat(childPID)
+	if err != nil {
+		t.Fatalf("inspect detached child: %v", err)
+	}
+	detachedChild = linuxProcessInstance{pid: childPID, startTimeTicks: childStat.startTimeTicks}
+	rootStat, err := readLinuxProcessStat(command.Process.Pid)
+	if err != nil {
+		t.Fatalf("inspect fixture root: %v", err)
+	}
+	if childStat.processGroup == rootStat.processGroup {
+		t.Fatalf("fixture child process group=%d, want detached from root group %d", childStat.processGroup, rootStat.processGroup)
+	}
+	descendants, err = snapshotLinuxProcessDescendants(command.Process.Pid)
+	if err != nil {
+		t.Fatalf("snapshot QEMU descendants: %v", err)
+	}
+	if len(descendants) != 1 || descendants[0] != detachedChild {
+		t.Fatalf("captured descendants=%+v, want detached child %+v", descendants, detachedChild)
+	}
+	if err := command.Process.Kill(); err != nil {
+		t.Fatalf("kill detached-process owner fixture: %v", err)
+	}
+	if err := command.Wait(); err == nil {
+		t.Fatal("detached-process owner fixture unexpectedly exited successfully")
+	}
+	if err := waitForLinuxProcessGroupAndDescendantsExit(groupID, descendants, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
+		t.Fatalf("process cleanup error=%v, want fail-closed detached-descendant result", err)
+	}
+	if err := syscall.Kill(detachedChild.pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("kill captured detached child %d: %v", detachedChild.pid, err)
+	}
+	if err := waitForLinuxProcessGroupAndDescendantsExit(groupID, descendants, 2*time.Second); err != nil {
+		t.Fatalf("detached child remained live after cleanup: %v", err)
+	}
+}
+
+func TestRecoveryDetachedProcessOwnerHelper(t *testing.T) {
+	if os.Getenv("MACEMU_RECOVERY_DETACHED_OWNER") != "1" {
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestRecoveryDetachedProcessChildHelper$")
+	child.Env = append(os.Environ(), "MACEMU_RECOVERY_DETACHED_CHILD=1")
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := child.Start(); err != nil {
+		t.Fatalf("start detached process fixture: %v", err)
+	}
+	pidFile := os.Getenv("MACEMU_RECOVERY_DETACHED_PIDFILE")
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatalf("write detached child PID: %v", err)
+	}
+	select {}
+}
+
+func TestRecoveryDetachedProcessChildHelper(t *testing.T) {
+	if os.Getenv("MACEMU_RECOVERY_DETACHED_CHILD") == "1" {
+		select {}
+	}
+}
+
 func TestRecoveryProcessGroupOwnerHelper(t *testing.T) {
 	if os.Getenv("MACEMU_RECOVERY_GROUP_HELPER") != "1" {
 		return
