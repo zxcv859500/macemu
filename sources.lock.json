@@ -8096,5 +8096,83 @@
       "internal/guestprobe/guest_runner_test.go": "0354cba818e2ce3da20c9c2bd706ae24939138ef19189db5a412d61836bd0c08",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
     }
+  },
+  "mv006_per_run_auth_d116": {
+    "run_id": "mv006-per-run-auth-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-116",
+    "spec_test": "T23",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "8d26b3d",
+    "scope": "Implement the production per-run SSH client identity lifecycle and reproduce key installation, bootstrap revocation, per-run reconnect, bootstrap rejection, host-key pin preservation, and host private-key cleanup.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "openssh_version": "OpenSSH_10.0p2 Debian-7+deb13u4"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "acceleration": "TCG",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "machine": "virt"
+    },
+    "guest": {
+      "distribution": "Alpine Linux 3.22 temporary netboot guest",
+      "architecture": "aarch64",
+      "kernel": "6.12.115-0-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "ssh_server": "Dropbear 2025.88-r1",
+      "temporary_guest_adjustment": "BusyBox grep and awk applet symlinks installed inside disposable guest after initial test exposed missing symlinks"
+    },
+    "network": {
+      "qemu_user_network": "user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:24222-:22",
+      "qemu_device": "virtio-net-pci,netdev=macemu-net0,romfile=",
+      "ssh_host_forward": "127.0.0.1:24222 -> guest tcp/22",
+      "host_key_policy": "StrictHostKeyChecking=yes and enrolled HostKeyAlias pinned in a private known_hosts file"
+    },
+    "commands": {
+      "focused_race_tests": "go test -race ./internal/guestprobe ./internal/supervisor -count=1",
+      "real_guest_integration": "env MACEMU_T23_SSH_PORT=24222 MACEMU_T23_BOOTSTRAP_IDENTITY=<private-path> MACEMU_T23_KNOWN_HOSTS=<private-path> MACEMU_T23_HOST_KEY_ALIAS=<private-alias> go test -race ./internal/guestprobe -run '^TestRotateToPerRunCredentialsRealSSH$' -count=1 -v",
+      "full_race_suite": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <temporary-path> ./internal/supervisor"
+    },
+    "result": {
+      "focused_race_tests": "passed after final script hardening; guestprobe and supervisor packages",
+      "real_guest_integration": "passed against the initial implementation; subsequent key-field/comment and missing-newline hardening passed focused and full race suites",
+      "new_per_run_identity": "Ed25519 public key installed through the bootstrap identity; reconnect succeeded before and after bootstrap revocation",
+      "bootstrap_identity_after_revocation": "rejected by guest SSH authentication",
+      "authorized_keys_after_rotation": "only the per-run public key remained; no temporary authorized_keys file remained",
+      "known_hosts": "digest preserved across rotation",
+      "host_per_run_private_key": "removed by integration-test cleanup; production run cleanup is wired to finalization after QEMU exit",
+      "full_race_suite": "passed after final hardening; all packages",
+      "go_vet": "passed with no diagnostics",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed",
+      "darwin_supervisor_test_compile": "passed",
+      "private_log_sha256": "57f0f62320049bed0845603526d47e4940f3f8394335762bcac02826210fcb99",
+      "private_evidence_sha256": "c0e7bb936b46350c87bc05f8551af2acbf50d378c49c6e8a3e30d1fb4f23f25e"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-per-run-auth-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-per-run-auth-2026-12-12-01.log",
+    "qualification_boundary": "SSH authentication behavior was reproduced against Dropbear in an Alpine Linux guest on QEMU virt, not macOS/VMapple. Actual macOS shell/sshd behavior, a qualified baseline, and M2/T23 acceptance remain open. Apple image-use status is undetermined and separate.",
+    "source_sha256": {
+      "TODO.md": "bf9a9711c4b5afec8ceca2920ecc05b086e4d1dc410e07aad32e1eb3415f4efc",
+      "docs/DECISIONS.md": "7fcf3881dbf37de9fe10a24655ddd342c56cf63192bf3ba7d8627816fb076448",
+      "docs/PROGRESS.md": "35a6aa861737cf5897a0636d048c89bf409fa1853175aab5345296e0069ef00c",
+      "internal/guestprobe/auth_rotation.go": "bf0c78350393e3a996674421bd0571cc0b19e0b464a1e0b9bdb135d9fd2598f9",
+      "internal/guestprobe/auth_rotation_test.go": "ec9eb87b782dbd49f539e8b28d0d1991b8f117c28694dd6cabf93d94cc6ac700",
+      "internal/guestprobe/auth_rotation_integration_test.go": "5e061b25507e27b3e6ffb39c2469401643787e3e01f6dec21013a0579149a3f8",
+      "internal/supervisor/daemon_job.go": "6fc282db8f1e4cedd63479f45f9058722d77b47d6ddd4dd597e9b9c5c88c3918",
+      "internal/supervisor/daemon_job_test.go": "a9d7577f36ce581b9497d384379aaedf9c3d7a8399841990ca8050e82057ac6d",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
+    }
   }
 }

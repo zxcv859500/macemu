@@ -71,6 +71,66 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobUsesPerRunIdentityAndDeletesItAtFinalization(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	fixture.config.GuestReadiness.HostKeyAlias = guestprobe.HostKeyAlias("hostkey://fixture/run")
+	bootstrapPath := fixture.config.GuestReadiness.IdentityFile
+	if err := os.WriteFile(bootstrapPath, []byte("bootstrap-private-key-fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	knownHosts := fixture.config.GuestReadiness.KnownHostsFile
+	knownHostEntry := fixture.config.GuestReadiness.HostKeyAlias + " ssh-ed25519 AQIDBA==\n"
+	if err := os.WriteFile(knownHosts, []byte(knownHostEntry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runKeyDir := filepath.Join(filepath.Dir(fixture.config.QEMU.QMPPath), ".guest-auth-test")
+	if err := os.Mkdir(runKeyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	perRunIdentity := filepath.Join(runKeyDir, "id_ed25519")
+	if err := os.WriteFile(perRunIdentity, []byte("per-run-private-key-fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cleanupCalled := &atomic.Bool{}
+	fixture.service.ops.rotateAuth = func(_ context.Context, request guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error) {
+		if request.Bootstrap.IdentityFile != bootstrapPath || request.RunDir != filepath.Dir(fixture.config.QEMU.QMPPath) {
+			return guestprobe.Credentials{}, nil, errors.New("rotation did not receive the baseline bootstrap identity and run directory")
+		}
+		credentials := request.Bootstrap
+		credentials.IdentityFile = perRunIdentity
+		cleanup := func() error {
+			cleanupCalled.Store(true)
+			return os.RemoveAll(runKeyDir)
+		}
+		return credentials, cleanup, nil
+	}
+
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	select {
+	case credentials := <-fixture.deployCredentials:
+		if credentials.IdentityFile != perRunIdentity {
+			t.Fatalf("runner deployed with identity %q, want per-run identity %q", credentials.IdentityFile, perRunIdentity)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner deployment did not receive credentials")
+	}
+	if cleanupCalled.Load() {
+		t.Fatal("per-run identity was removed before run finalization")
+	}
+	if err := fixture.service.finalize(context.Background()); err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	if !cleanupCalled.Load() {
+		t.Fatal("run finalization did not remove the per-run private identity")
+	}
+	if _, err := os.Lstat(runKeyDir); !os.IsNotExist(err) {
+		t.Fatalf("per-run key directory remains after finalization: %v", err)
+	}
+}
+
 func TestDaemonGuestJobServiceRejectsNewJobBeforeReadinessWithoutDispatchIntent(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	readyErr := errors.New("ordinary user jobs require VALIDATION_READY; run is BOOTING")
@@ -608,13 +668,14 @@ func TestCollectGuestJobArtifactsRejectsUntrustedOutputDirectory(t *testing.T) {
 }
 
 type daemonGuestJobServiceFixture struct {
-	service        *daemonGuestJobService
-	config         DaemonConfig
-	request        ControlJobRequest
-	started        *atomic.Bool
-	finished       chan *job.JobResultDocument
-	finishErrors   chan error
-	commandStarted chan struct{}
+	service           *daemonGuestJobService
+	config            DaemonConfig
+	request           ControlJobRequest
+	started           *atomic.Bool
+	finished          chan *job.JobResultDocument
+	finishErrors      chan error
+	commandStarted    chan struct{}
+	deployCredentials chan guestprobe.Credentials
 }
 
 func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGuestJobServiceFixture {
@@ -652,13 +713,15 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 	}
 	fixture := daemonGuestJobServiceFixture{
 		config: config, started: &atomic.Bool{}, finished: make(chan *job.JobResultDocument, 1), finishErrors: make(chan error, 1), commandStarted: make(chan struct{}),
+		deployCredentials: make(chan guestprobe.Credentials, 1),
 		request: ControlJobRequest{
 			SpecJSON: specJSON, SourceArchivePath: sourcePath,
 			RunnerBinaryPath: runnerPath, RunnerSHA256: hex.EncodeToString(runnerDigest[:]),
 		},
 	}
 	ops := daemonGuestJobOps{
-		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, credentials guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			fixture.deployCredentials <- credentials
 			return guestprobe.RunnerDeployment{
 				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
 				RemoteDirectory: "/private/tmp/macemu-runner-v1-test", RemoteRunnerPath: "/private/tmp/macemu-runner-v1-test/macemu-guest-runner",

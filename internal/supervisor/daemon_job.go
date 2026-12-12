@@ -20,12 +20,13 @@ const guestJobDeploymentTimeout = 30 * time.Second
 const guestJobCancelMargin = 8 * time.Second
 
 type daemonGuestJobOps struct {
-	deploy   func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
-	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
-	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
-	secrets  func(DaemonConfig, []string) (map[string][]byte, error)
-	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
-	cleanup  func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
+	rotateAuth func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
+	deploy     func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
+	transfer   func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
+	execute    func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
+	secrets    func(DaemonConfig, []string) (map[string][]byte, error)
+	collect    func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
+	cleanup    func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
 }
 
 type daemonGuestJobService struct {
@@ -41,6 +42,10 @@ type daemonGuestJobService struct {
 	ops              daemonGuestJobOps
 	mu               sync.Mutex
 	store            *job.Store
+	jobCredentials   guestprobe.Credentials
+	authReady        bool
+	authAttempted    bool
+	authCleanup      func() error
 	activeID         string
 	cancel           context.CancelFunc
 	done             chan struct{}
@@ -48,6 +53,13 @@ type daemonGuestJobService struct {
 
 func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
 	return newDaemonGuestJobServiceWithOps(ctx, config, start, finish, daemonGuestJobOps{
+		rotateAuth: func(ctx context.Context, request guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error) {
+			rotation, err := guestprobe.RotateToPerRunCredentials(ctx, request)
+			if err != nil {
+				return guestprobe.Credentials{}, nil, err
+			}
+			return rotation.Credentials, rotation.Cleanup, nil
+		},
 		deploy: func(ctx context.Context, request ControlJobRequest, runDir string, credentials guestprobe.Credentials, port int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.DeployGuestRunner(ctx, guestprobe.RunnerDeploymentRequest{
 				SSHProgram: guestprobe.DefaultSSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
@@ -128,18 +140,17 @@ func (service *daemonGuestJobService) finalize(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	if store == nil {
-		return nil
+	if store != nil {
+		record, exists, err := store.Get()
+		if err != nil {
+			return err
+		}
+		if exists && record.State != job.StateAccepted && record.State != job.StateCompleted && record.State != job.StateResultUnknown {
+			return fmt.Errorf("guest job %q is not complete; run finalization is premature", record.JobID)
+		}
 	}
-	record, exists, err := store.Get()
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
-	if record.State != job.StateAccepted && record.State != job.StateCompleted && record.State != job.StateResultUnknown {
-		return fmt.Errorf("guest job %q is not complete; run finalization is premature", record.JobID)
+	if err := service.cleanupRunAuth(); err != nil {
+		return fmt.Errorf("remove per-run SSH identity: %w", err)
 	}
 	return nil
 }
@@ -261,34 +272,36 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	defer cancel()
 	defer wipeSecretValueMap(resolvedSecrets)
 
-	credentials := guestprobe.Credentials{
-		Username: service.config.GuestReadiness.Username, IdentityFile: service.config.GuestReadiness.IdentityFile,
-		KnownHostsFile: service.config.GuestReadiness.KnownHostsFile, HostKeyAlias: service.config.GuestReadiness.HostKeyAlias,
-	}
 	var execution job.CommandExecutionSummary
 	var executionErr error
 	var guestSession *guestprobe.GuestCommandSession
-	stagedArchivePath, stageErr := job.StageSourceArchiveWithMonitor(jobContext, request.SourceArchivePath, service.runDir, spec.RequestID, spec.Source.SHA256, service.storageMonitor)
-	archiveStaged := stageErr == nil
-	if stageErr != nil {
-		execution, executionErr = service.preDispatchFailure(spec, jobContext, stageErr, "JOB_SOURCE_ARCHIVE_STAGE_FAILED")
+	archiveStaged := false
+	credentials, authErr := service.credentialsForJob(jobContext, jobTimeout)
+	if authErr != nil {
+		execution, executionErr = service.preDispatchFailure(spec, jobContext, authErr, "GUEST_AUTH_ROTATION_FAILED")
 	} else {
-		request.SourceArchivePath = stagedArchivePath
-		deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
-		if deployErr != nil {
-			execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
+		stagedArchivePath, stageErr := job.StageSourceArchiveWithMonitor(jobContext, request.SourceArchivePath, service.runDir, spec.RequestID, spec.Source.SHA256, service.storageMonitor)
+		archiveStaged = stageErr == nil
+		if stageErr != nil {
+			execution, executionErr = service.preDispatchFailure(spec, jobContext, stageErr, "JOB_SOURCE_ARCHIVE_STAGE_FAILED")
 		} else {
-			session := guestprobe.GuestCommandSession{
-				SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
-				Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
-				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
-			}
-			guestSession = &session
-			transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
-			if transferErr != nil {
-				execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
+			request.SourceArchivePath = stagedArchivePath
+			deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
+			if deployErr != nil {
+				execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
 			} else {
-				execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec, resolvedSecrets)
+				session := guestprobe.GuestCommandSession{
+					SSHProgram: guestprobe.DefaultSSHProgram, Port: service.config.Network.SSHHostPort,
+					Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
+					Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
+				}
+				guestSession = &session
+				transferErr := service.ops.transfer(jobContext, request, deployment, service.runDir, credentials, service.config.Network.SSHHostPort, ticket, spec)
+				if transferErr != nil {
+					execution, executionErr = service.preDispatchFailure(spec, jobContext, transferErr, "GUEST_SOURCE_TRANSFER_FAILED")
+				} else {
+					execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec, resolvedSecrets)
+				}
 			}
 		}
 	}
@@ -541,10 +554,87 @@ func (service *daemonGuestJobService) close() error {
 	store := service.store
 	service.store = nil
 	service.mu.Unlock()
-	if store == nil {
+	var err error
+	if store != nil {
+		err = store.Close()
+	}
+	return errors.Join(err, service.cleanupRunAuth())
+}
+
+func (service *daemonGuestJobService) credentialsForJob(ctx context.Context, timeout time.Duration) (guestprobe.Credentials, error) {
+	service.mu.Lock()
+	if service.authReady {
+		credentials := service.jobCredentials
+		service.mu.Unlock()
+		return credentials, nil
+	}
+	if service.authAttempted {
+		service.mu.Unlock()
+		return guestprobe.Credentials{}, errors.New("per-run SSH authentication rotation has already failed or is active")
+	}
+	service.authAttempted = true
+	config := service.config.GuestReadiness
+	rotateAuth := service.ops.rotateAuth
+	service.mu.Unlock()
+	if config == nil {
+		return guestprobe.Credentials{}, errors.New("per-run SSH authentication requires guest readiness inputs")
+	}
+	bootstrap := guestprobe.Credentials{
+		Username: config.Username, IdentityFile: config.IdentityFile,
+		KnownHostsFile: config.KnownHostsFile, HostKeyAlias: config.HostKeyAlias,
+	}
+	if rotateAuth == nil {
+		service.mu.Lock()
+		service.jobCredentials = bootstrap
+		service.authReady = true
+		service.mu.Unlock()
+		return bootstrap, nil
+	}
+	credentials, cleanup, err := rotateAuth(ctx, guestprobe.AuthRotationRequest{
+		SSHProgram: config.SSHProgram, Port: service.config.Network.SSHHostPort,
+		Bootstrap: bootstrap, RunDir: service.runDir, Timeout: timeout,
+	})
+	if err != nil {
+		if cleanup != nil {
+			_ = cleanup()
+		}
+		return guestprobe.Credentials{}, err
+	}
+	if cleanup == nil || credentials.Username != bootstrap.Username || credentials.IdentityFile == bootstrap.IdentityFile ||
+		credentials.KnownHostsFile != bootstrap.KnownHostsFile || credentials.HostKeyAlias != bootstrap.HostKeyAlias {
+		if cleanup != nil {
+			_ = cleanup()
+		}
+		return guestprobe.Credentials{}, errors.New("per-run SSH identity did not preserve the pinned guest and host identity")
+	}
+	if err := guestprobe.ValidateInputs(config.SSHProgram, credentials); err != nil {
+		if cleanup != nil {
+			_ = cleanup()
+		}
+		return guestprobe.Credentials{}, errors.New("per-run SSH identity is not a valid private key with the pinned host key")
+	}
+	service.mu.Lock()
+	service.jobCredentials = credentials
+	service.authCleanup = cleanup
+	service.authReady = true
+	service.mu.Unlock()
+	return credentials, nil
+}
+
+func (service *daemonGuestJobService) cleanupRunAuth() error {
+	service.mu.Lock()
+	cleanup := service.authCleanup
+	service.mu.Unlock()
+	if cleanup == nil {
 		return nil
 	}
-	return store.Close()
+	if err := cleanup(); err != nil {
+		return err
+	}
+	service.mu.Lock()
+	service.authCleanup = nil
+	service.mu.Unlock()
+	return nil
 }
 
 func controlJobResponseForRecord(record job.Record) ControlJobResponse {

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006/MV-007 (D-112/D-113 complete RunDaemon cleanup-failure and cancellation finalization; D-114 reproduces offline QEMU networking and D-115 verifies SSH host-key change rejection with temporary Linux guests; actual macOS boot remains open)
+**Active work item:** MV-006/MV-007 (D-112/D-113 complete RunDaemon cleanup-failure and cancellation finalization; D-114/D-115 reproduce guest network and SSH host-key behavior; D-116 implements and exercises the T23 per-run authentication lifecycle; actual macOS boot remains open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -620,3 +620,11 @@ A temporary Dropbear SSH server in an Alpine aarch64 guest accepted an initial k
 **Verification:** focused `guestprobe` classifier and SFTP failure tests passed under the race detector. Commands, output, and key fingerprints are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-ssh-hostkey-change-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the server was Dropbear in a temporary Linux guest, not macOS. This verifies OpenSSH's host-side trust behavior; macOS host-key enrollment and M2/M4 execution remain open.
+
+### MV-006/MV-007 · Per-run SSH authentication rotation (D-116, T23)
+
+The production job service now uses the baseline bootstrap key only to create a fresh Ed25519 identity inside the private run directory and install its public key in the writable guest clone. It reconnects using that key before removing the bootstrap authorization, reconnects again after revocation, confirms the bootstrap identity is rejected, and verifies the pinned `known_hosts` digest did not change. Runner deployment, source transfer, commands, and artifact collection use the per-run identity. Run finalization removes its host-side private key after QEMU has stopped; service close retries cleanup.
+
+**Verification:** focused package race tests passed after hardening. Regression tests cover a missing final newline and bootstrap key text that appears only in comments. The opt-in `TestRotateToPerRunCredentialsRealSSH` passed against a disposable Alpine ARM64 guest under QEMU 11.1.50 TCG: it installed the new key, authenticated after bootstrap revocation, and observed bootstrap authentication fail. Serial inspection showed only the per-run public key remained in `authorized_keys`, and the test removed the host-side per-run key. The Alpine initramfs lacked `grep`/`awk` command symlinks, so BusyBox applet symlinks were added only inside that disposable guest before the test. The final full race suite, vet, Linux/Darwin builds, and Darwin test compilation passed; source hashes and evidence are in D-116 and `sources.lock.json`.
+
+**Boundary:** this reproduced the SSH lifecycle against Linux/Dropbear with QEMU `virt`; it did not boot macOS or exercise Darwin's shell/sshd. T23/M2 acceptance remains open pending the production baseline and actual macOS clone. Detailed evidence is in `../macemu-private/evidence/mv006-per-run-auth-2026-12-12-01.md` and `.log`.
