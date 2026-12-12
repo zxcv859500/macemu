@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC §5.3 component"
+        "known upper bound for every SPEC \u00a75.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -5246,6 +5246,66 @@
     "evidence_note": "../macemu-private/evidence/mv005-native-smoke-guestprobe-2026-12-12-01.md",
     "private_logs": [
       "../macemu-private/evidence/mv005-native-smoke-guestprobe-2026-12-12-01.log"
+    ]
+  },
+  "mv006_native_smoke_validation_ready": {
+    "run_id": "mv-006-native-smoke-validation-ready-2026-12-12-01",
+    "work_item": "D-065",
+    "decision": "D-065",
+    "evidence": "reproduced",
+    "scope": "Wire the fixed native-smoke guest probe into RunDaemon with durable VALIDATION_READY evidence and a private collected executable; make vm start wait for the selected readiness target and expose evidence in CLI JSON.",
+    "source_sha256": {
+      "cmd/macemu/main.go": "13052fb2dfee11ab28ecacaa30481b66716f190593e7a6238ec9f92003e4990b",
+      "cmd/macemu/main_test.go": "00e4c95fd772784befe1a1c60316cdc0384d653d5dba4e4eb307afa450a3a215",
+      "docs/DECISIONS.md": "71a567e422ba92f11af061a645bff023509fa902d8fe86a21dae7a554ed242ec",
+      "docs/PROGRESS.md": "300535bf462463ae3ba2a0d00e1cdf362254ed9477e51bac1fec29f2daa2ce2b",
+      "docs/vm-start.md": "e2e7e39a568d5fc1c7565d9f7904d28bb65a17f88908f2496bf6fd65a9664582",
+      "internal/guestprobe/native_smoke.go": "9ebaa5d0c7e701b351af862c942133b4639c6e3a4341c4abc84ae6de061f1302",
+      "internal/runconfig/resolve.go": "5832abc22032668ca9c44f6986991b19a5e2066bcb36cac20c3ac39396814781",
+      "internal/runconfig/resolve_test.go": "ae19b58af211ef8cdcc96563fb9fd892b5eaaaa316738e479df2900295027e70",
+      "internal/supervisor/daemon.go": "0090db533c34735dea1731f6111749b2efb56d88f260059db657caf028459c7c",
+      "internal/supervisor/daemon_config.go": "c64bf4aee447ca44ba0c8713f3cf3bb4ae977aa0c044fb677fb570056e0dff05",
+      "internal/supervisor/daemon_config_test.go": "df8c4a3faaba39504a83be0c887849f2c1e7337875789f4c27f44c2a67c3efb0",
+      "internal/supervisor/journal.go": "f1d4ef15ed855a8ebdfd3e4f5a24f617f8ae3bfc5332aabbc6244ad0f16b68ab",
+      "internal/supervisor/journal_test.go": "3d21130dc593737cc67108d7d76e7b9d56f291fd8ae93e2f74f3fe71cebb62be",
+      "internal/supervisor/native_ready.go": "27d47623a5e4730b96f0851dbcf95a021da01d11e3b64f96c32228b3bbe07487",
+      "internal/supervisor/native_ready_test.go": "e33a6477e19028fea85efbd99fbb08a989217faec6fe5a22b741080fca84edfb",
+      "internal/supervisor/result.go": "6366528588371284f41f8aa09d79191c7313731f0a5ad3951b39d26d58f01098",
+      "internal/vmstart/start.go": "272da81565702cf7da8f99b8562f995ac7f7c539f1d630d3f0ed1b7956d6476b",
+      "internal/vmstart/start_test.go": "29b41e1638437eb194c5ee3f1243685c9669076e102eeda425c97d06009be82a"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c for ./internal/guestprobe ./internal/readiness ./internal/supervisor ./internal/runconfig ./internal/vmstart ./cmd/macemu",
+      "gofmt_check": "test -z \"$(gofmt -l cmd internal)\"",
+      "local_macos_script_syntax": "bash -n scripts/run-native-smoke-macos.sh",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages; supervisor 53.908s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_cross_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for guestprobe, readiness, supervisor, runconfig, vmstart, and cmd/macemu; compile-only",
+      "gofmt_check": "clean",
+      "local_macos_script_syntax": "passed; the guest script was not run",
+      "diff_check": "passed"
+    },
+    "coverage": "Covers fixed-probe integration, assertion and timeout outcome retention, private executable collection and tamper detection, journal transition and recovery validation, runconfig deadline/profile propagation, readiness target selection, finalized-run handling, and CLI evidence response.",
+    "qualification_boundary": "The tests use local SSH/QMP shims and a synthetic Mach-O header for host protocol/control-flow coverage only. The private image store has no qualified guest tuple. No real macOS guest, guest swiftc, native execution, QEMU macOS boot, Apple Silicon runtime, or M3 acceptance evidence was produced. Cloud physical host identity and applicable Apple authorization remain unverified; no license-compliance or violation conclusion is made.",
+    "evidence_note": "../macemu-private/evidence/mv006-native-smoke-validation-ready-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv006-native-smoke-validation-ready-2026-12-12-01.log"
     ]
   }
 }

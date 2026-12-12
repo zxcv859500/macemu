@@ -2,6 +2,8 @@ package vmstart
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
@@ -61,6 +64,89 @@ func TestWaitForOSReadyHonorsDeadline(t *testing.T) {
 	_, err := waitForOSReady(ctx, config)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("wait error=%v, want context deadline", err)
+	}
+}
+
+func TestWaitForNativeReadinessRequiresDurableValidationReady(t *testing.T) {
+	t.Run("does not return on OS_READY alone", func(t *testing.T) {
+		config, journal := bootingJournal(t)
+		if err := journal.TransitionWithOSReady("guest ready", validOSReadyEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		if recovered, err := waitForReadiness(ctx, config, "native-smoke"); !errors.Is(err, context.DeadlineExceeded) || recovered.ValidationReady != nil {
+			t.Fatalf("wait result=%+v error=%v; OS_READY must not satisfy native-smoke", recovered, err)
+		}
+	})
+	t.Run("returns only after validated evidence", func(t *testing.T) {
+		config, journal := bootingJournal(t)
+		if err := journal.TransitionWithOSReady("guest ready", validOSReadyEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Transition(supervisor.StateValidatingCapabilities, "fixed native profile"); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.TransitionWithValidationReady("assertions passed", validNativeReadinessEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		writeNativeReadinessArtifact(t, filepath.Dir(config.QEMU.QMPPath))
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		recovered, err := waitForReadiness(context.Background(), config, "native-smoke")
+		if err != nil || recovered.State != supervisor.StateValidationReady || recovered.ValidationReady == nil {
+			t.Fatalf("wait result=%+v error=%v", recovered, err)
+		}
+	})
+	t.Run("does not return a run that finalized after readiness", func(t *testing.T) {
+		config, journal := bootingJournal(t)
+		if err := journal.TransitionWithOSReady("guest ready", validOSReadyEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Transition(supervisor.StateValidatingCapabilities, "fixed native profile"); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.TransitionWithValidationReady("assertions passed", validNativeReadinessEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		writeNativeReadinessArtifact(t, filepath.Dir(config.QEMU.QMPPath))
+		if err := journal.Transition(supervisor.StateStopping, "QEMU exited after readiness"); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Finish(supervisor.OutcomeInfrastructureError, "QEMU exited unexpectedly"); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if recovered, err := waitForReadiness(context.Background(), config, "native-smoke"); err == nil || recovered.State != supervisor.StateFinished {
+			t.Fatalf("wait result=%+v error=%v; a finalized run cannot satisfy start", recovered, err)
+		}
+	})
+}
+
+func TestRecoverTerminalLaunchFailureDoesNotTreatOSReadyAsNativeReadiness(t *testing.T) {
+	config, journal := bootingJournal(t)
+	if err := journal.TransitionWithOSReady("guest ready", validOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(supervisor.StateStopping, "native validation failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Finish(supervisor.OutcomeBlocked, "NATIVE_SMOKE_FAILED"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	result, err, ok := recoverTerminalLaunchFailure(config, Result{RunID: config.RunID})
+	var startErr *StartError
+	if !ok || !errors.As(err, &startErr) || startErr.Code != "RUN_BLOCKED" || result.Recovered == nil || result.Recovered.ValidationReady != nil {
+		t.Fatalf("recovered result=%+v error=%v found=%v; OS_READY cannot satisfy native-smoke", result, err, ok)
 	}
 }
 
@@ -138,5 +224,33 @@ func validOSReadyEvidence() supervisor.OSReadyEvidence {
 		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
 		BootIdentity: "{ sec = 123, usec = 0 }", FileIOVerified: true,
 		IdentityFileSHA256: strings.Repeat("a", 64), KnownHostsSHA256: strings.Repeat("b", 64),
+	}
+}
+
+func validNativeReadinessEvidence() supervisor.NativeReadinessEvidence {
+	profile := readiness.NativeSmokeV1()
+	executable := []byte("native-smoke-v1 fixture executable")
+	executableHash := sha256.Sum256(executable)
+	digest := hex.EncodeToString(executableHash[:])
+	zero := 0
+	observation := readiness.Observation{
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
+		SDKIdentity: "14.6", SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk",
+		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
+		CompileTarget: profile.Target, CompilerOutput: "compile output\n",
+		Compile: readiness.CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64",
+		ExecutableSHA256: digest, Execution: readiness.CommandOutcome{ExitCode: &zero},
+		ExecutionStdout: profile.SuccessText,
+	}
+	return supervisor.NativeReadinessEvidence{
+		Observation: observation, Evaluation: readiness.EvaluateNativeSmokeV1(observation),
+		ExecutableArtifact: "native-smoke-v1", ExecutableSizeBytes: int64(len(executable)), ExecutableSHA256: digest,
+	}
+}
+
+func writeNativeReadinessArtifact(t *testing.T, runDir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(runDir, "native-smoke-v1"), []byte("native-smoke-v1 fixture executable"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 6
+const daemonConfigVersion = 7
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -27,15 +28,16 @@ const maxDaemonPhaseTimeout = 10 * time.Minute
 // DaemonConfig contains the private inputs for one standalone supervisor
 // process. Keep it in a mode-0600 file under a mode-0700 run directory.
 type DaemonConfig struct {
-	Version           int                     `json:"version"`
-	RunID             string                  `json:"run_id"`
-	Resources         runtimeconfig.Resources `json:"resources"`
-	ControlSocketPath string                  `json:"control_socket_path"`
-	QEMU              Config                  `json:"qemu"`
-	Network           NetworkConfig           `json:"network"`
-	GuestReadiness    *GuestReadinessConfig   `json:"guest_readiness,omitempty"`
-	VMappleDisks      *VMappleDiskConfig      `json:"vmapple_disks,omitempty"`
-	Storage           StoragePreflightConfig  `json:"storage"`
+	Version             int                        `json:"version"`
+	RunID               string                     `json:"run_id"`
+	Resources           runtimeconfig.Resources    `json:"resources"`
+	ControlSocketPath   string                     `json:"control_socket_path"`
+	QEMU                Config                     `json:"qemu"`
+	Network             NetworkConfig              `json:"network"`
+	GuestReadiness      *GuestReadinessConfig      `json:"guest_readiness,omitempty"`
+	ValidationReadiness *ValidationReadinessConfig `json:"validation_readiness,omitempty"`
+	VMappleDisks        *VMappleDiskConfig         `json:"vmapple_disks,omitempty"`
+	Storage             StoragePreflightConfig     `json:"storage"`
 }
 
 // GuestReadinessConfig names private host-side OpenSSH inputs. The supervisor
@@ -46,6 +48,14 @@ type GuestReadinessConfig struct {
 	IdentityFile   string `json:"identity_file"`
 	KnownHostsFile string `json:"known_hosts_file"`
 	HostKeyAlias   string `json:"host_key_alias"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+// ValidationReadinessConfig selects the only built-in native readiness
+// profile the supervisor can execute and its post-OS_READY deadline.
+type ValidationReadinessConfig struct {
+	Profile        string `json:"profile"`
+	Version        int    `json:"version"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
@@ -243,6 +253,17 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if err := guestprobe.ValidateInputs(config.GuestReadiness.SSHProgram, credentials); err != nil {
 			return fmt.Errorf("supervisor config: guest readiness inputs: %w", err)
+		}
+	}
+	if config.ValidationReadiness != nil {
+		if config.GuestReadiness == nil || config.VMappleDisks == nil || config.Network.Mode != NetworkModeOfflineValidation {
+			return errors.New("supervisor config: native readiness requires a managed guest with restricted loopback SSH")
+		}
+		if config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID || config.ValidationReadiness.Version != readiness.NativeSmokeV1Version {
+			return errors.New("supervisor config: unsupported native readiness profile")
+		}
+		if config.ValidationReadiness.TimeoutSeconds < 1 || config.ValidationReadiness.TimeoutSeconds > 600 {
+			return errors.New("supervisor config: native readiness timeout must be between 1 and 600 seconds")
 		}
 	}
 	for name, timeout := range map[string]time.Duration{

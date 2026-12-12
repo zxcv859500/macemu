@@ -170,6 +170,7 @@ func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 		SSHProgram: "/usr/bin/ssh", Username: "macemu", IdentityFile: identity,
 		KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline"), TimeoutSeconds: 900,
 	}
+	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 600}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: filepath.Join(t.TempDir(), "images"),
 		ImageID:       "qualified-image-1",
@@ -188,6 +189,17 @@ func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 	}
 	if got.VMappleDisks == nil || *got.VMappleDisks != *config.VMappleDisks {
 		t.Fatalf("vmapple disk config=%+v, want %+v", got.VMappleDisks, config.VMappleDisks)
+	}
+	if got.ValidationReadiness == nil || *got.ValidationReadiness != *config.ValidationReadiness {
+		t.Fatalf("native validation config=%+v, want %+v", got.ValidationReadiness, config.ValidationReadiness)
+	}
+}
+
+func TestDaemonConfigRejectsNativeReadinessWithoutManagedGuest(t *testing.T) {
+	config, _ := testDaemonConfig(t)
+	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60}
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "requires a managed guest") {
+		t.Fatalf("ValidateDaemonConfig error=%v, want native guest prerequisite", err)
 	}
 }
 

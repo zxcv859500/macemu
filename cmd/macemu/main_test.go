@@ -70,6 +70,15 @@ func TestRunControlStatusEmitsOneVersionedJSONObject(t *testing.T) {
 	}
 }
 
+func TestApplyRecoveredRunIncludesNativeValidationEvidence(t *testing.T) {
+	evidence := &supervisor.NativeReadinessEvidence{ExecutableArtifact: "native-smoke-v1"}
+	var response cliResponse
+	applyRecoveredRun(&response, supervisor.RecoveredRun{RunID: "run-native-result-001", ValidationReady: evidence})
+	if response.ValidationReady == nil || response.ValidationReady.ExecutableArtifact != evidence.ExecutableArtifact {
+		t.Fatalf("CLI response validation evidence=%+v, want recovered proof", response.ValidationReady)
+	}
+}
+
 func TestRunControlUsesFinalJournalForIdempotentStatusAndStop(t *testing.T) {
 	config, path, _ := testCLIState(t, true)
 	privateRoot := filepath.Dir(filepath.Dir(path))
@@ -217,7 +226,7 @@ func TestRunVMStartReportsMissingPrivateInputsAsPrerequisite(t *testing.T) {
 	}
 }
 
-func TestRunVMStartRejectsReadinessTargetItCannotReach(t *testing.T) {
+func TestRunVMStartResolvesNativeSmokeBeforeReportingMissingInputs(t *testing.T) {
 	t.Setenv("MACEMU_BACKEND_PROFILE", "")
 	t.Setenv("MACEMU_IMAGE_STORE", "")
 	t.Setenv("MACEMU_RUN_ROOT", "")
@@ -233,8 +242,8 @@ func TestRunVMStartRejectsReadinessTargetItCannotReach(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(response.Error, "VALIDATION_READY") {
-		t.Fatalf("response=%+v, want explicit VALIDATION_READY limitation", response)
+	if strings.Contains(response.Error, "CAPABILITY_UNAVAILABLE") || !strings.Contains(response.Error, "RUN_INPUT_UNAVAILABLE") {
+		t.Fatalf("response=%+v, want native-smoke accepted and an ordinary missing-input error", response)
 	}
 }
 

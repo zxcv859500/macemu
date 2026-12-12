@@ -52,16 +52,17 @@ const (
 
 // JournalRecord is one fsynced lifecycle event in events.jsonl.
 type JournalRecord struct {
-	Version      int              `json:"version"`
-	Sequence     uint64           `json:"sequence"`
-	RunID        string           `json:"run_id"`
-	State        LifecycleState   `json:"state"`
-	OSReady      *OSReadyEvidence `json:"os_ready,omitempty"`
-	Outcome      RunOutcome       `json:"outcome,omitempty"`
-	Reason       string           `json:"reason,omitempty"`
-	ObservedAt   time.Time        `json:"observed_at"`
-	ElapsedNanos int64            `json:"elapsed_nanos"`
-	ResultSHA256 string           `json:"result_sha256,omitempty"`
+	Version         int                      `json:"version"`
+	Sequence        uint64                   `json:"sequence"`
+	RunID           string                   `json:"run_id"`
+	State           LifecycleState           `json:"state"`
+	OSReady         *OSReadyEvidence         `json:"os_ready,omitempty"`
+	ValidationReady *NativeReadinessEvidence `json:"validation_ready,omitempty"`
+	Outcome         RunOutcome               `json:"outcome,omitempty"`
+	Reason          string                   `json:"reason,omitempty"`
+	ObservedAt      time.Time                `json:"observed_at"`
+	ElapsedNanos    int64                    `json:"elapsed_nanos"`
+	ResultSHA256    string                   `json:"result_sha256,omitempty"`
 }
 
 // Journal serializes lifecycle transitions and durable finalization for one run.
@@ -80,15 +81,16 @@ type Journal struct {
 // RecoveredRun reports the last valid lifecycle record and whether a terminal
 // result file was atomically committed and matches the journal's hash.
 type RecoveredRun struct {
-	RunID        string
-	State        LifecycleState
-	OSReady      *OSReadyEvidence
-	Outcome      RunOutcome
-	Reason       string
-	Sequence     uint64
-	ElapsedNanos int64
-	Finalization string
-	Result       *FinalRunResult
+	RunID           string
+	State           LifecycleState
+	OSReady         *OSReadyEvidence
+	ValidationReady *NativeReadinessEvidence
+	Outcome         RunOutcome
+	Reason          string
+	Sequence        uint64
+	ElapsedNanos    int64
+	Finalization    string
+	Result          *FinalRunResult
 }
 
 // NewJournal creates an exclusive, private per-run directory and immediately
@@ -146,17 +148,23 @@ func (j *Journal) RunDir() string { return j.dir }
 
 // Transition appends and fsyncs one valid state transition before publishing it.
 func (j *Journal) Transition(next LifecycleState, reason string) error {
-	return j.transition(next, reason, nil)
+	return j.transition(next, reason, nil, nil)
 }
 
 // TransitionWithOSReady durably appends the verified guest identity and I/O
 // evidence with the BOOTING -> OS_READY transition. Generic Transition cannot
 // create OS_READY because that would omit the required evidence.
 func (j *Journal) TransitionWithOSReady(reason string, evidence OSReadyEvidence) error {
-	return j.transition(StateOSReady, reason, &evidence)
+	return j.transition(StateOSReady, reason, &evidence, nil)
 }
 
-func (j *Journal) transition(next LifecycleState, reason string, evidence *OSReadyEvidence) error {
+// TransitionWithValidationReady appends the fixed native profile evidence
+// with the VALIDATING_CAPABILITIES -> VALIDATION_READY transition.
+func (j *Journal) TransitionWithValidationReady(reason string, evidence NativeReadinessEvidence) error {
+	return j.transition(StateValidationReady, reason, nil, &evidence)
+}
+
+func (j *Journal) transition(next LifecycleState, reason string, osEvidence *OSReadyEvidence, validationEvidence *NativeReadinessEvidence) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
@@ -172,19 +180,29 @@ func (j *Journal) transition(next LifecycleState, reason string, evidence *OSRea
 		return errors.New("journal: use Finish to commit a terminal state")
 	}
 	if next == StateOSReady {
-		if evidence == nil {
+		if osEvidence == nil {
 			return errors.New("journal: OS_READY requires verified guest evidence")
 		}
-		if err := evidence.Validate(); err != nil {
+		if err := osEvidence.Validate(); err != nil {
 			return fmt.Errorf("journal: invalid OS_READY evidence: %w", err)
 		}
-	} else if evidence != nil {
+	} else if osEvidence != nil {
 		return errors.New("journal: OS_READY evidence is valid only for the OS_READY transition")
+	}
+	if next == StateValidationReady {
+		if validationEvidence == nil {
+			return errors.New("journal: VALIDATION_READY requires passing native readiness evidence")
+		}
+		if err := validationEvidence.ValidatePassed(); err != nil {
+			return fmt.Errorf("journal: invalid VALIDATION_READY evidence: %w", err)
+		}
+	} else if validationEvidence != nil {
+		return errors.New("journal: native readiness evidence is valid only for the VALIDATION_READY transition")
 	}
 	if !validTransition(j.state, next) {
 		return fmt.Errorf("journal: invalid transition %s -> %s", j.state, next)
 	}
-	if err := j.appendLocked(JournalRecord{State: next, OSReady: evidence, Reason: reason, ObservedAt: time.Now().UTC()}); err != nil {
+	if err := j.appendLocked(JournalRecord{State: next, OSReady: osEvidence, ValidationReady: validationEvidence, Reason: reason, ObservedAt: time.Now().UTC()}); err != nil {
 		return err
 	}
 	return nil
@@ -289,6 +307,10 @@ func (j *Journal) appendLocked(record JournalRecord) error {
 		j.writeErr = err
 		return err
 	}
+	if len(encoded)+1 > maxJournalRecordBytes {
+		j.writeErr = fmt.Errorf("journal: record exceeds %d bytes", maxJournalRecordBytes)
+		return j.writeErr
+	}
 	encoded = append(encoded, '\n')
 	n, err := j.file.Write(encoded)
 	if err == nil && n != len(encoded) {
@@ -359,6 +381,7 @@ func ReadJournal(root, runID string) (RecoveredRun, error) {
 	var previous JournalRecord
 	var snapshot RecoveredRun
 	var lastOSReady *OSReadyEvidence
+	var lastValidationReady *NativeReadinessEvidence
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -371,19 +394,28 @@ func ReadJournal(root, runID string) (RecoveredRun, error) {
 		if err := validateRecord(record, previous, runID); err != nil {
 			return RecoveredRun{}, err
 		}
+		if record.ValidationReady != nil {
+			if err := verifyNativeReadinessArtifact(filepath.Dir(filepath.Dir(dir)), *record.ValidationReady); err != nil {
+				return RecoveredRun{}, fmt.Errorf("journal: verify VALIDATION_READY executable: %w", err)
+			}
+		}
 		previous = record
 		if record.OSReady != nil {
 			lastOSReady = cloneOSReadyEvidence(record.OSReady)
 		}
+		if record.ValidationReady != nil {
+			lastValidationReady = cloneNativeReadinessEvidence(record.ValidationReady)
+		}
 		snapshot = RecoveredRun{
-			RunID:        record.RunID,
-			State:        record.State,
-			OSReady:      cloneOSReadyEvidence(lastOSReady),
-			Outcome:      record.Outcome,
-			Reason:       record.Reason,
-			Sequence:     record.Sequence,
-			ElapsedNanos: record.ElapsedNanos,
-			Finalization: "in_progress",
+			RunID:           record.RunID,
+			State:           record.State,
+			OSReady:         cloneOSReadyEvidence(lastOSReady),
+			ValidationReady: cloneNativeReadinessEvidence(lastValidationReady),
+			Outcome:         record.Outcome,
+			Reason:          record.Reason,
+			Sequence:        record.Sequence,
+			ElapsedNanos:    record.ElapsedNanos,
+			Finalization:    "in_progress",
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -408,6 +440,16 @@ func validateRecord(record, previous JournalRecord, runID string) error {
 		}
 	} else if record.OSReady != nil {
 		return errors.New("journal: guest readiness evidence is attached to a non-OS_READY record")
+	}
+	if record.State == StateValidationReady {
+		if record.ValidationReady == nil {
+			return errors.New("journal: VALIDATION_READY record is missing passing native readiness evidence")
+		}
+		if err := record.ValidationReady.ValidatePassed(); err != nil {
+			return fmt.Errorf("journal: invalid recorded VALIDATION_READY evidence: %w", err)
+		}
+	} else if record.ValidationReady != nil {
+		return errors.New("journal: native readiness evidence is attached to a non-VALIDATION_READY record")
 	}
 	if previous.Sequence == 0 {
 		if record.Sequence != 1 || record.State != StateCreated || record.Outcome != "" || record.ResultSHA256 != "" {
@@ -487,6 +529,12 @@ func validateResultFile(dir string, terminal JournalRecord, snapshot RecoveredRu
 		if err := validateFinalRunResult(result); err != nil {
 			snapshot.Finalization = "invalid_result"
 			return snapshot, nil
+		}
+		if result.NativeReadiness != nil && result.NativeReadiness.ExecutableArtifact != "" {
+			if err := verifyNativeReadinessArtifact(filepath.Dir(filepath.Dir(dir)), *result.NativeReadiness); err != nil {
+				snapshot.Finalization = "invalid_result"
+				return snapshot, nil
+			}
 		}
 	}
 	snapshot.Finalization = "complete"

@@ -9,11 +9,16 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/readiness"
 )
 
 func privateJournalRoot(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "runs")
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "runs")
 	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +43,8 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 		var err error
 		if state == StateOSReady {
 			err = journal.TransitionWithOSReady("controller test only", validTestOSReadyEvidence())
+		} else if state == StateValidationReady {
+			err = journal.TransitionWithValidationReady("controller test only", validTestNativeReadinessEvidence())
 		} else {
 			err = journal.Transition(state, "controller test only")
 		}
@@ -51,6 +58,7 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	if err := journal.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
+	writeTestNativeReadinessArtifact(t, filepath.Dir(filepath.Dir(journal.RunDir())))
 	recovered, err := ReadJournal(root, "run-test-001")
 	if err != nil {
 		t.Fatalf("ReadJournal: %v", err)
@@ -63,6 +71,9 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	}
 	if recovered.OSReady == nil || *recovered.OSReady != validTestOSReadyEvidence() {
 		t.Fatalf("recovered OS_READY evidence=%+v", recovered.OSReady)
+	}
+	if recovered.ValidationReady == nil || !recovered.ValidationReady.Evaluation.Passed || recovered.ValidationReady.ExecutableArtifact != nativeSmokeArtifactName {
+		t.Fatalf("recovered VALIDATION_READY evidence=%+v", recovered.ValidationReady)
 	}
 	if recovered.Result.SchemaVersion != finalRunSchemaVersion || recovered.Result.Host.Arch == "" ||
 		recovered.Result.EvidenceLevel != "reproduced" || recovered.Result.Guest.OSVersion != nil || recovered.Result.JobID != nil {
@@ -81,7 +92,7 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 		"elapsed_nanos", "phase_deadlines_utc", "phase_timeouts_ms", "backend_manifest_sha256", "image_manifest_sha256", "runtime_sha256", "profile", "profile_sha256", "source_archive_sha256",
 		"host", "guest", "outcome", "reason_code", "primary_reason_code", "guest_job_outcome", "guest_exit_code",
 		"termination_signal", "commands", "assertions", "termination_reason", "transport_error", "infrastructure_error", "timeout_phase", "cancellation_phase", "uncertainty_reason",
-		"expected_artifacts", "artifacts", "collection", "cleanup", "capabilities", "evidence_level", "limitations", "job_result",
+		"expected_artifacts", "artifacts", "collection", "cleanup", "capabilities", "evidence_level", "limitations", "job_result", "native_readiness",
 	} {
 		if _, ok := resultFields[key]; !ok {
 			t.Errorf("result.json omitted mandatory field %q", key)
@@ -90,7 +101,7 @@ func TestJournalPersistsLifecycleAndFinalResult(t *testing.T) {
 	for _, key := range []string{
 		"job_id", "request_id", "job_spec_digest", "backend_manifest_sha256", "image_manifest_sha256", "runtime_sha256",
 		"profile", "profile_sha256", "source_archive_sha256", "guest_job_outcome", "guest_exit_code", "termination_signal",
-		"transport_error", "infrastructure_error", "timeout_phase", "cancellation_phase", "uncertainty_reason", "collection", "job_result",
+		"transport_error", "infrastructure_error", "timeout_phase", "cancellation_phase", "uncertainty_reason", "collection", "job_result", "native_readiness",
 	} {
 		if string(resultFields[key]) != "null" {
 			t.Errorf("unreached result.%s should be explicit null, got %s", key, resultFields[key])
@@ -185,6 +196,69 @@ func TestJournalRequiresOSReadyEvidence(t *testing.T) {
 	}
 }
 
+func TestJournalRequiresPassingEvidenceForValidationReady(t *testing.T) {
+	root := privateJournalRoot(t)
+	journal, err := NewJournal(root, "run-validation-evidence-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.TransitionWithOSReady("guest ready", validTestOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(StateValidatingCapabilities, "fixed native profile"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(StateValidationReady, "without evidence"); err == nil {
+		t.Fatal("generic transition recorded VALIDATION_READY without evidence")
+	}
+	invalid := validTestNativeReadinessEvidence()
+	invalid.Observation.ExecutionStdout += "forged"
+	if err := journal.TransitionWithValidationReady("mutated evidence", invalid); err == nil {
+		t.Fatal("VALIDATION_READY accepted assertions inconsistent with observation")
+	}
+	if err := journal.TransitionWithValidationReady("all fixed assertions passed", validTestNativeReadinessEvidence()); err != nil {
+		t.Fatalf("TransitionWithValidationReady: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestNativeReadinessArtifact(t, filepath.Dir(filepath.Dir(journal.RunDir())))
+	recovered, err := ReadJournal(root, "run-validation-evidence-001")
+	if err != nil || recovered.State != StateValidationReady || recovered.ValidationReady == nil || !recovered.ValidationReady.Evaluation.Passed {
+		t.Fatalf("recovered=%+v error=%v, want durable VALIDATION_READY proof", recovered, err)
+	}
+	artifactDir := filepath.Dir(filepath.Dir(journal.RunDir()))
+	artifactPath := filepath.Join(artifactDir, nativeSmokeArtifactName)
+	if err := os.WriteFile(artifactPath, []byte("changed artifact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJournal(root, "run-validation-evidence-001"); err == nil {
+		t.Fatal("journal recovery accepted a changed native-smoke executable")
+	}
+	writeTestNativeReadinessArtifact(t, artifactDir)
+
+	path := filepath.Join(root, "run-validation-evidence-001", "events.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := strings.Replace(string(data), `"source_sha256":"`+readiness.NativeSmokeV1().SourceSHA256+`"`, `"source_sha256":"`+strings.Repeat("0", 64)+`"`, 1)
+	if corrupt == string(data) {
+		t.Fatal("VALIDATION_READY journal record omitted native source digest")
+	}
+	if err := os.WriteFile(path, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJournal(root, "run-validation-evidence-001"); err == nil {
+		t.Fatal("journal recovery accepted a mismatched native-smoke source digest")
+	}
+}
+
 func TestJournalPersistsNestedJobEvidenceInRunResult(t *testing.T) {
 	root := privateJournalRoot(t)
 	journal, err := NewJournal(root, "run-job-result-001")
@@ -232,6 +306,26 @@ func TestJournalPersistsNestedJobEvidenceInRunResult(t *testing.T) {
 }
 
 func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
+	jobPassed := job.OutcomePassed
+	guestPassed := job.GuestJobPassed
+	trueValue := true
+	passingEvidence := RunResultEvidence{
+		JobResult:             &job.JobResultDocument{Outcome: jobPassed, GuestJobOutcome: guestPassed},
+		Guest:                 validTestOSReadyEvidence().runGuestIdentity(),
+		BackendManifestSHA256: stringPointer("sha256:" + strings.Repeat("a", 64)),
+		ImageManifestSHA256:   stringPointer("sha256:" + strings.Repeat("b", 64)),
+		RuntimeSHA256:         stringPointer("sha256:" + strings.Repeat("c", 64)),
+		ProfileSHA256:         stringPointer("sha256:" + strings.Repeat("d", 64)),
+		Capabilities:          map[string]string{"native_toolchain": "available", "guest_boot": "available"},
+		Cleanup: RunCleanupEvidence{
+			QEMUProcessExited: &trueValue, GuestShutdown: &trueValue, ProcessCleanupVerified: &trueValue,
+			PortCleanupVerified: &trueValue, BaseIntegrityVerified: &trueValue, Errors: []string{},
+		},
+	}
+	if err := validatePassedRunEvidence(passingEvidence); err == nil || !strings.Contains(err.Error(), "VALIDATION_READY") {
+		t.Fatalf("PASSED validation error=%v, want missing native VALIDATION_READY evidence", err)
+	}
+
 	root := privateJournalRoot(t)
 	journal, err := NewJournal(root, "run-unqualified-pass")
 	if err != nil {

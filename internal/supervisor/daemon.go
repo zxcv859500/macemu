@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -239,6 +240,8 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	journalFinished := make(chan struct{})
 	var stopMu sync.Mutex
 	var readyEvidence *OSReadyEvidence
+	var nativeReadiness *NativeReadinessEvidence
+	var validationCancel context.CancelFunc
 	var guestIdentity RunGuestIdentity
 	recordOSReady := func(evidence OSReadyEvidence) error {
 		stopMu.Lock()
@@ -265,6 +268,58 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		guestIdentity = evidence.runGuestIdentity()
 		return nil
 	}
+	beginNativeValidation := func() (context.Context, context.CancelFunc, error) {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if process.exited() {
+			return nil, nil, errors.New("supervisor daemon: QEMU process exited before native validation")
+		}
+		if journal.State() != StateOSReady {
+			return nil, nil, fmt.Errorf("supervisor daemon: cannot begin native validation from %s", journal.State())
+		}
+		if config.ValidationReadiness == nil {
+			return nil, nil, errors.New("supervisor daemon: native validation profile is not configured")
+		}
+		if err := journal.Transition(StateValidatingCapabilities, "run the fixed native-smoke v1 profile"); err != nil {
+			return nil, nil, fmt.Errorf("supervisor daemon: journal VALIDATING_CAPABILITIES: %w", err)
+		}
+		timeout := time.Duration(config.ValidationReadiness.TimeoutSeconds) * time.Second
+		started := time.Now()
+		phaseRecorder.record("guest_validation_ready", started, timeout)
+		validationCtx, cancel := context.WithTimeout(ctx, timeout)
+		validationCancel = cancel
+		return validationCtx, cancel, nil
+	}
+	retainNativeReadiness := func(evidence NativeReadinessEvidence) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if journal.State() != StateValidatingCapabilities {
+			return fmt.Errorf("supervisor daemon: cannot retain native readiness evidence from %s", journal.State())
+		}
+		if err := evidence.Validate(); err != nil {
+			return fmt.Errorf("supervisor daemon: invalid native readiness evidence: %w", err)
+		}
+		nativeReadiness = cloneNativeReadinessEvidence(&evidence)
+		return nil
+	}
+	recordValidationReady := func(evidence NativeReadinessEvidence) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if process.exited() {
+			return errors.New("supervisor daemon: QEMU process exited before VALIDATION_READY evidence was recorded")
+		}
+		if journal.State() != StateValidatingCapabilities {
+			return fmt.Errorf("supervisor daemon: cannot record VALIDATION_READY from %s", journal.State())
+		}
+		if err := evidence.ValidatePassed(); err != nil {
+			return fmt.Errorf("supervisor daemon: native readiness assertions failed: %w", err)
+		}
+		if err := journal.TransitionWithValidationReady("fixed native-smoke v1 assertions passed and its executable was collected", evidence); err != nil {
+			return fmt.Errorf("supervisor daemon: journal VALIDATION_READY: %w", err)
+		}
+		nativeReadiness = cloneNativeReadinessEvidence(&evidence)
+		return nil
+	}
 	stopHandler := func() (StopResult, error) {
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -279,6 +334,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		if readinessCancel != nil {
 			readinessCancel()
 		}
+		if validationCancel != nil {
+			validationCancel()
+		}
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
 			return result, errors.New("owned QEMU process exit was not confirmed")
@@ -287,6 +345,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		cleanup := daemonCleanupEvidence(config, result, false, nil)
 		evidence := phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
+		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
 		evidence.CancellationPhase = stringPointer("qemu_shutdown")
 		evidence.Limitations = append(evidence.Limitations, "The control socket remains active while the stop response is returned, so complete socket cleanup is not yet observable at finalization.")
 		if err := journal.FinishWithEvidence(OutcomeCancelled, reason, evidence); err != nil {
@@ -299,6 +358,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if err != nil {
 		if readinessCancel != nil {
 			readinessCancel()
+		}
+		if validationCancel != nil {
+			validationCancel()
 		}
 		result := process.Stop(context.Background())
 		if !result.ProcessExited {
@@ -320,6 +382,29 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			evidence, probeErr := waitForGuestReadiness(readinessCtx, config, guestReadinessRetryInterval)
 			if probeErr == nil {
 				probeErr = recordOSReady(evidence)
+			}
+			if probeErr == nil && config.ValidationReadiness != nil {
+				validationCtx, validationDone, err := beginNativeValidation()
+				if err != nil {
+					probeErr = err
+				} else {
+					result, nativeErr := waitForNativeReadiness(validationCtx, config, evidence, nativeSmokeRetryInterval)
+					validationDone()
+					if nativeErr != nil {
+						probeErr = nativeErr
+					} else {
+						nativeEvidence, evidenceErr := nativeReadinessEvidenceFromProbe(filepath.Dir(config.QEMU.QMPPath), result)
+						if evidenceErr != nil {
+							probeErr = &guestprobe.ProbeError{Code: "NATIVE_SMOKE_FAILED", Err: evidenceErr}
+						} else if err := retainNativeReadiness(nativeEvidence); err != nil {
+							probeErr = err
+						} else if !nativeEvidence.Evaluation.Passed {
+							probeErr = &guestprobe.ProbeError{Code: "NATIVE_SMOKE_ASSERTION_FAILED", Err: errors.New("one or more fixed native-smoke assertions failed")}
+						} else {
+							probeErr = recordValidationReady(nativeEvidence)
+						}
+					}
+				}
 			}
 			readinessResult <- probeErr
 		}()
@@ -346,7 +431,7 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			state := journal.State()
 			if state != StateStopping && state != StateFinished {
 				code := "QEMU_EXITED_BEFORE_OS_READY"
-				if state == StateOSReady {
+				if state == StateOSReady || state == StateValidatingCapabilities || state == StateValidationReady {
 					code = "QEMU_EXITED_UNEXPECTEDLY"
 				}
 				readinessErr = &guestprobe.ProbeError{Code: code, Err: errors.New("QEMU process exited before supervisor shutdown")}
@@ -376,6 +461,9 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 	if readinessCancel != nil {
 		readinessCancel()
 	}
+	if validationCancel != nil {
+		validationCancel()
+	}
 	if readinessPending != nil {
 		<-readinessPending
 	}
@@ -400,12 +488,29 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		terminationReason = fmt.Sprintf("storage reserve monitor stopped QEMU: %v", storageCapacityError)
 	}
 	if readinessErr != nil {
-		code := guestReadinessReasonCode(readinessErr)
-		terminationReason = "guest OS_READY probe failed (" + code + ")"
-		if code == "OS_READY_TIMEOUT" {
-			outcome = OutcomeTimedOut
+		if config.ValidationReadiness != nil && readyEvidence != nil {
+			code := nativeReadinessReasonCode(readinessErr)
+			terminationReason = "guest native readiness failed (" + code + ")"
+			switch code {
+			case "NATIVE_SMOKE_TIMEOUT":
+				outcome = OutcomeTimedOut
+			case "NATIVE_SMOKE_CANCELLED":
+				if ctx.Err() != nil {
+					outcome = OutcomeCancelled
+				}
+			case "NATIVE_SMOKE_ASSERTION_FAILED", "NATIVE_SMOKE_FAILED", "NATIVE_SMOKE_PROTOCOL_INVALID", "NATIVE_SMOKE_OUTPUT_TOO_LARGE":
+				outcome = OutcomeBlocked
+			default:
+				outcome = OutcomeInfrastructureError
+			}
 		} else {
-			outcome = OutcomeInfrastructureError
+			code := guestReadinessReasonCode(readinessErr)
+			terminationReason = "guest OS_READY probe failed (" + code + ")"
+			if code == "OS_READY_TIMEOUT" {
+				outcome = OutcomeTimedOut
+			} else {
+				outcome = OutcomeInfrastructureError
+			}
 		}
 	}
 	stopMu.Lock()
@@ -446,13 +551,27 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result)))
 		evidence = phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
+		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
 		if readinessErr != nil {
 			code := guestReadinessReasonCode(readinessErr)
+			if config.ValidationReadiness != nil && readyEvidence != nil {
+				code = nativeReadinessReasonCode(readinessErr)
+			}
 			evidence.PrimaryReasonCode = code
 			if code == "OS_READY_TIMEOUT" {
 				evidence.TimeoutPhase = stringPointer("guest_os_ready")
-			} else {
+			} else if code == "NATIVE_SMOKE_TIMEOUT" {
+				evidence.TimeoutPhase = stringPointer("guest_validation_ready")
+			} else if strings.HasPrefix(code, "NATIVE_SMOKE_") {
+				if evidence.Capabilities == nil {
+					evidence.Capabilities = make(map[string]string)
+				}
+				evidence.Capabilities["native_toolchain"] = "failed"
+			}
+			if code != "OS_READY_TIMEOUT" && code != "NATIVE_SMOKE_TIMEOUT" && !strings.HasPrefix(code, "NATIVE_SMOKE_") {
 				evidence.InfrastructureError = stringPointer(code)
+			} else {
+				evidence.InfrastructureError = nil
 			}
 		}
 		if storageCapacityError != nil {
@@ -460,8 +579,10 @@ func runDaemonWithPreflightProbes(ctx context.Context, configPath string, pollIn
 			evidence.InfrastructureError = stringPointer(storageCapacityError.Error())
 			evidence.Limitations = append(evidence.Limitations, "QEMU was stopped after the filesystem reserve was lost or could no longer be measured.")
 		}
-		if readinessErr != nil && guestReadinessReasonCode(readinessErr) == "OS_READY_TIMEOUT" {
+		if readinessErr != nil && config.ValidationReadiness == nil && guestReadinessReasonCode(readinessErr) == "OS_READY_TIMEOUT" {
 			evidence.TimeoutPhase = stringPointer("guest_os_ready")
+		} else if readinessErr != nil && config.ValidationReadiness != nil && readyEvidence != nil && nativeReadinessReasonCode(readinessErr) == "NATIVE_SMOKE_TIMEOUT" {
+			evidence.TimeoutPhase = stringPointer("guest_validation_ready")
 		} else if outcome == OutcomeTimedOut {
 			evidence.TimeoutPhase = stringPointer("supervisor_lifetime")
 		} else if outcome == OutcomeCancelled {

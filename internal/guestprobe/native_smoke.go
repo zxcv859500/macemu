@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	maximumNativeSmokeSSHOutput  = 3 << 20
-	maximumNativeSmokeText       = 128 << 10
-	maximumNativeSmokeExecutable = 2 << 20
+	maximumNativeSmokeSSHOutput   = 3 << 20
+	maximumNativeSmokeText        = 128 << 10
+	MaxNativeSmokeExecutableBytes = 2 << 20
 )
 
 // NativeSmokeResult holds the fixed-profile observation and the guest-built
@@ -220,11 +220,11 @@ func decodeNativeSmokeObservation(fields map[string]string, request Request) (re
 		return readiness.Observation{}, nil, fmt.Errorf("guest native-smoke execution status: %w", err)
 	}
 	executableText := fields["executable_base64"]
-	if len(executableText) > base64.StdEncoding.EncodedLen(maximumNativeSmokeExecutable) {
+	if len(executableText) > base64.StdEncoding.EncodedLen(MaxNativeSmokeExecutableBytes) {
 		return readiness.Observation{}, nil, errors.New("guest native-smoke executable exceeds its size limit")
 	}
 	executable, err := base64.StdEncoding.Strict().DecodeString(executableText)
-	if err != nil || len(executable) > maximumNativeSmokeExecutable {
+	if err != nil || len(executable) > MaxNativeSmokeExecutableBytes {
 		return readiness.Observation{}, nil, errors.New("guest native-smoke executable is not bounded base64")
 	}
 	if len(executable) > 0 {

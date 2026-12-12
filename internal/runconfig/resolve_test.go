@@ -15,6 +15,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
@@ -135,6 +136,21 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	}
 	if _, err := supervisor.ReadDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")); err != nil {
 		t.Fatalf("ReadDaemonConfig resolved config: %v", err)
+	}
+}
+
+func TestResolveCarriesNativeReadinessProfileAndDeadline(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.Runtime.Readiness.Profile = readiness.NativeSmokeV1ID
+	fixture.request.Runtime.Readiness.Version = readiness.NativeSmokeV1Version
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := resolved.DaemonConfig.ValidationReadiness
+	if got == nil || got.Profile != readiness.NativeSmokeV1ID || got.Version != readiness.NativeSmokeV1Version ||
+		got.TimeoutSeconds != fixture.request.Runtime.Timeouts.Readiness {
+		t.Fatalf("validation readiness config=%+v, want profile v1 and configured deadline", got)
 	}
 }
 

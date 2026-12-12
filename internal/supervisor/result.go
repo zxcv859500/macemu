@@ -78,6 +78,7 @@ type RunResultEvidence struct {
 	PhaseTimeoutsMS       map[string]int64
 	Capabilities          map[string]string
 	JobResult             *job.JobResultDocument
+	NativeReadiness       *NativeReadinessEvidence
 	Cleanup               RunCleanupEvidence
 	EvidenceLevel         string
 	PrimaryReasonCode     string
@@ -133,6 +134,7 @@ type FinalRunResult struct {
 	Collection            *job.CollectionResult    `json:"collection"`
 	Cleanup               RunCleanupEvidence       `json:"cleanup"`
 	JobResult             *job.JobResultDocument   `json:"job_result"`
+	NativeReadiness       *NativeReadinessEvidence `json:"native_readiness"`
 	Limitations           []string                 `json:"limitations"`
 }
 
@@ -255,7 +257,8 @@ func buildFinalRunResult(runID string, startedAt, completedAt time.Time, elapsed
 		Capabilities: capabilities, Commands: commands,
 		Assertions: assertions, ExpectedArtifacts: expectedArtifacts, Artifacts: artifacts,
 		Collection: collection, Cleanup: cloneRunCleanup(evidence.Cleanup), JobResult: cloneJobResult(evidence.JobResult),
-		Limitations: limitations,
+		NativeReadiness: cloneNativeReadinessEvidence(evidence.NativeReadiness),
+		Limitations:     limitations,
 	}
 	return result, validateFinalRunResult(result)
 }
@@ -331,6 +334,11 @@ func validateFinalRunResult(result FinalRunResult) error {
 			return errors.New("journal: nested job result identity differs from the run result")
 		}
 	}
+	if result.NativeReadiness != nil {
+		if err := result.NativeReadiness.Validate(); err != nil {
+			return fmt.Errorf("journal: final run result native readiness evidence is invalid: %w", err)
+		}
+	}
 	for _, digest := range []*string{result.BackendManifestSHA256, result.ImageManifestSHA256, result.RuntimeSHA256, result.ProfileSHA256} {
 		if !validPrefixedSHA256(digest) {
 			return errors.New("journal: final run result contains an invalid manifest digest")
@@ -377,6 +385,11 @@ func validateRunResultEvidence(evidence RunResultEvidence) error {
 	if evidence.JobResult != nil && evidence.JobResult.RunID == "" {
 		return errors.New("journal: nested job result has no run identity")
 	}
+	if evidence.NativeReadiness != nil {
+		if err := evidence.NativeReadiness.Validate(); err != nil {
+			return fmt.Errorf("journal: supplied native readiness evidence is invalid: %w", err)
+		}
+	}
 	if evidence.Cleanup.QEMUExitCode != nil && *evidence.Cleanup.QEMUExitCode < 0 {
 		return errors.New("journal: supplied QEMU exit code is invalid")
 	}
@@ -396,6 +409,12 @@ func validatePassedRunEvidence(evidence RunResultEvidence) error {
 		evidence.Cleanup.PortCleanupVerified == nil || !*evidence.Cleanup.PortCleanupVerified ||
 		evidence.Cleanup.BaseIntegrityVerified == nil || !*evidence.Cleanup.BaseIntegrityVerified || len(evidence.Cleanup.Errors) != 0 {
 		return errors.New("journal: PASSED requires a passing job, guest identity, input digests, verified shutdown, and clean cleanup evidence")
+	}
+	if evidence.NativeReadiness == nil {
+		return errors.New("journal: PASSED requires durable native-smoke VALIDATION_READY evidence")
+	}
+	if err := evidence.NativeReadiness.ValidatePassed(); err != nil {
+		return fmt.Errorf("journal: PASSED requires passing native-smoke assertions: %w", err)
 	}
 	if evidence.Capabilities["native_toolchain"] != "available" {
 		return errors.New("journal: PASSED requires the native toolchain capability to be available")

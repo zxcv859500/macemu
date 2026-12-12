@@ -1,10 +1,13 @@
 # Synchronous `vm start`
 
 `macemu vm start` prepares one managed run, launches the detached supervisor,
-and waits for the configured readiness target. With the currently implemented
-`os-probe` profile, success means the supervisor recorded authenticated SSH,
-the expected macOS version/build and ARM64 architecture, and guest file I/O in
-the run journal. QEMU process creation or QMP readiness alone is not success.
+and waits for the configured readiness target. `os-probe` success means the
+supervisor recorded authenticated SSH, the expected macOS version/build and
+ARM64 architecture, and guest file I/O in the run journal. `native-smoke` also
+requires the fixed Swift source to compile and execute inside the guest with all
+versioned assertions passing; the collected executable and evidence are
+recorded before `VALIDATION_READY`. QEMU process creation or QMP readiness
+alone is not success.
 
 ## Invocation
 
@@ -59,10 +62,10 @@ creating a run.
 ## Response and exit status
 
 `--json` writes one versioned JSON object to stdout. On success it includes the
-run ID, supervisor PID, process state, `OS_READY` evidence, and the journal
-state. Use `macemu vm status --run RUN_ID --json` to inspect the run later.
-Starting an OS-ready VM does not execute a user job or claim native compiler
-readiness.
+run ID, supervisor PID, process state, `OS_READY` evidence, the selected
+validation evidence when requested, and the journal state. Use
+`macemu vm status --run RUN_ID --json` to inspect the run later. Start readiness
+does not execute a user job.
 
 The CLI uses the SPEC exit-code classes: `0` for readiness success, `2` for
 invalid input, `3` for an unavailable prerequisite/capability, `4` for an
@@ -72,17 +75,18 @@ returns an error if process exit cannot be confirmed.
 
 ## Current limits
 
-- `os-probe` is the only supported start target. `native-smoke` returns
-  `CAPABILITY_UNAVAILABLE` until guest toolchain assertions and
-  `VALIDATION_READY` are implemented.
+- `native-smoke` returns a blocked or failed readiness result if the selected
+  guest lacks the required toolchain or any fixed assertion fails. A timed-out
+  validation phase reports `NATIVE_SMOKE_TIMEOUT`.
 - The selected image must already be a private, hash-verified, qualified tuple
   compatible with the backend. Image import/qualification and backend build or
   discovery are separate operations.
 - SSH credentials and enrolled host keys are resolved through the local
   private index described in [secret-reference-store.md](secret-reference-store.md).
   A production Cloud secret provider is not integrated.
-- The boot deadline begins with QEMU startup and includes QMP connection and
-  guest readiness. Resource and storage preflight happen before QEMU starts.
+- The boot deadline begins with QEMU startup and covers QMP and OS readiness.
+  The native readiness deadline starts after OS_READY. Resource and storage
+  preflight happen before QEMU starts.
 - The current Cloud image store has no qualified guest tuple, so the complete
   command has not yet been run against a guest. Unit tests use synthetic files,
   journals, and local QMP shims; they are not macOS boot evidence.

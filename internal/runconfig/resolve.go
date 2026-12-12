@@ -19,6 +19,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -322,6 +323,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			TERMTimeout:         10 * time.Second,
 			KILLTimeout:         3 * time.Second,
 		},
+	}
+	if request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
+		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
+			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
+			TimeoutSeconds: request.Runtime.Timeouts.Readiness,
+		}
 	}
 	if request.Backend.QEMURuntimeLibDir != "" {
 		libraryPathVariable := "LD_LIBRARY_PATH"

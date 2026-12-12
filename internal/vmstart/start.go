@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
@@ -67,7 +68,7 @@ func (e *StartError) Error() string {
 func (e *StartError) Unwrap() error { return e.Err }
 
 // Start resolves the selected runtime, creates its private run config, starts
-// the detached supervisor, then waits until OS_READY or a terminal result.
+// the detached supervisor, then waits for the runtime's selected readiness gate.
 func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if ctx == nil {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("nil context"))
@@ -78,9 +79,6 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	runtime, err := runtimeconfig.ReadFile(inputs.RuntimePath)
 	if err != nil {
 		return Result{}, startError("RUNTIME_CONFIG_INVALID", 2, err)
-	}
-	if runtime.Readiness.Profile != "os-probe" {
-		return Result{}, startError("CAPABILITY_UNAVAILABLE", 3, errors.New("vm start currently reaches OS_READY only; native-smoke requires the separate VALIDATION_READY implementation"))
 	}
 	for name, value := range map[string]string{
 		"backend profile": inputs.BackendProfilePath,
@@ -144,7 +142,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if err := portListener.Close(); err != nil {
 		return Result{RunID: runID}, startError("SSH_PORT_UNAVAILABLE", 3, err)
 	}
-	bootCtx, cancelBoot := context.WithTimeout(ctx, time.Duration(runtime.Timeouts.Boot)*time.Second+bootDeadlineGrace)
+	bootAndReadiness := time.Duration(runtime.Timeouts.Boot+runtime.Timeouts.Readiness)*time.Second + bootDeadlineGrace
+	bootCtx, cancelBoot := context.WithTimeout(ctx, bootAndReadiness)
 	defer cancelBoot()
 	launch, err := supervisor.Launch(bootCtx, supervisor.LaunchConfig{
 		Program: supervisorProgram, ConfigPath: configPath,
@@ -156,14 +155,14 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return result, stopAfterCallerCancellation(resolution.DaemonConfig, err, runID, inputs.RunRoot)
 		}
 		if errors.Is(bootCtx.Err(), context.DeadlineExceeded) {
-			return result, stopAfterBootDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
+			return result, stopAfterReadinessDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
 		}
 		if recoveredResult, recoveredErr, ok := recoverTerminalLaunchFailure(resolution.DaemonConfig, result); ok {
 			return recoveredResult, recoveredErr
 		}
 		return result, startError("SUPERVISOR_LAUNCH_FAILED", 4, err)
 	}
-	recovered, err := waitForOSReady(bootCtx, resolution.DaemonConfig)
+	recovered, err := waitForReadiness(bootCtx, resolution.DaemonConfig, runtime.Readiness.Profile)
 	if err == nil {
 		result.Recovered = &recovered
 		result.ProcessRunning = recovered.State != supervisor.StateFinished
@@ -174,7 +173,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		return result, stopAfterCallerCancellation(resolution.DaemonConfig, err, runID, inputs.RunRoot)
 	}
 	if errors.Is(bootCtx.Err(), context.DeadlineExceeded) {
-		return result, stopAfterBootDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
+		return result, stopAfterReadinessDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
 	}
 	if recovered.State == supervisor.StateFinished {
 		return result, startErrorForOutcome(recovered)
@@ -183,17 +182,24 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 }
 
 func waitForOSReady(ctx context.Context, config supervisor.DaemonConfig) (supervisor.RecoveredRun, error) {
+	return waitForReadiness(ctx, config, "os-probe")
+}
+
+func waitForReadiness(ctx context.Context, config supervisor.DaemonConfig, profile string) (supervisor.RecoveredRun, error) {
 	journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
 	ticker := time.NewTicker(readinessPollInterval)
 	defer ticker.Stop()
 	for {
 		recovered, err := supervisor.ReadJournal(journalRoot, config.RunID)
 		if err == nil {
-			if recovered.OSReady != nil {
+			if recovered.State == supervisor.StateFinished {
+				return recovered, fmt.Errorf("supervisor finalized before returning a live %s run (%s)", readinessTarget(profile), recovered.Outcome)
+			}
+			if profile == "native-smoke" && recovered.ValidationReady != nil {
 				return recovered, nil
 			}
-			if recovered.State == supervisor.StateFinished {
-				return recovered, fmt.Errorf("supervisor finalized before OS_READY (%s)", recovered.Outcome)
+			if profile == "os-probe" && recovered.OSReady != nil {
+				return recovered, nil
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return supervisor.RecoveredRun{}, fmt.Errorf("read run journal: %w", err)
@@ -204,6 +210,13 @@ func waitForOSReady(ctx context.Context, config supervisor.DaemonConfig) (superv
 		case <-ticker.C:
 		}
 	}
+}
+
+func readinessTarget(profile string) string {
+	if profile == "native-smoke" {
+		return string(supervisor.StateValidationReady)
+	}
+	return string(supervisor.StateOSReady)
 }
 
 func stopAfterCallerCancellation(config supervisor.DaemonConfig, cause error, runID, runRoot string) error {
@@ -217,13 +230,19 @@ func stopAfterCallerCancellation(config supervisor.DaemonConfig, cause error, ru
 	return startError("USER_CANCELLED", 7, fmt.Errorf("vm start cancelled after run %s was stopped (outcome %s)", runID, recovered.Outcome))
 }
 
-func stopAfterBootDeadline(config supervisor.DaemonConfig, cause error, runID, runRoot string) error {
+func stopAfterReadinessDeadline(config supervisor.DaemonConfig, cause error, runID, runRoot string) error {
 	cleanupTimeout := time.Duration(config.QEMU.GracefulStopTimeout + 40*time.Second)
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	recovered, stopErr := stopAndRead(cleanupCtx, config, runRoot)
 	if stopErr != nil {
+		if config.ValidationReadiness != nil {
+			return startError("NATIVE_SMOKE_TIMEOUT", 6, errors.Join(cause, stopErr))
+		}
 		return startError("OS_READY_TIMEOUT", 6, errors.Join(cause, stopErr))
+	}
+	if config.ValidationReadiness != nil {
+		return startError("NATIVE_SMOKE_TIMEOUT", 6, fmt.Errorf("run %s stopped before the configured VALIDATION_READY deadline; final outcome %s", runID, recovered.Outcome))
 	}
 	return startError("OS_READY_TIMEOUT", 6, fmt.Errorf("run %s stopped before the configured OS_READY deadline; final outcome %s", runID, recovered.Outcome))
 }
@@ -289,10 +308,16 @@ func startErrorForOutcome(recovered supervisor.RecoveredRun) error {
 	case supervisor.OutcomeBlocked:
 		return startError("RUN_BLOCKED", 3, errors.New(recovered.Reason))
 	case supervisor.OutcomeTimedOut:
+		if recovered.Result != nil && recovered.Result.TimeoutPhase != nil && *recovered.Result.TimeoutPhase == "guest_validation_ready" {
+			return startError("NATIVE_SMOKE_TIMEOUT", 6, errors.New(recovered.Reason))
+		}
 		return startError("OS_READY_TIMEOUT", 6, errors.New(recovered.Reason))
 	case supervisor.OutcomeCancelled:
 		return startError("USER_CANCELLED", 7, errors.New(recovered.Reason))
 	default:
+		if recovered.Result != nil && strings.HasPrefix(recovered.Result.PrimaryReasonCode, "NATIVE_SMOKE_") {
+			return startError(recovered.Result.PrimaryReasonCode, 4, errors.New(recovered.Reason))
+		}
 		return startError("OS_READY_FAILED", 4, errors.New(recovered.Reason))
 	}
 }
@@ -305,9 +330,6 @@ func recoverTerminalLaunchFailure(config supervisor.DaemonConfig, result Result)
 	}
 	result.Recovered = &recovered
 	result.ProcessRunning = false
-	if recovered.OSReady != nil {
-		return result, nil, true
-	}
 	return result, startErrorForOutcome(recovered), true
 }
 
