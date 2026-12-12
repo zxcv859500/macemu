@@ -8914,5 +8914,70 @@
       "internal/supervisor/daemon_test.go": "c0f9206e14af1aae41c7cd4f8302cdd48a16229d7b312d9e6ca71cf7f6420786",
       "internal/supervisor/qemu_test.go": "f69050dba1e9691a4e16880ad7c34a186222df304131b10e3294aaf6515fd87f"
     }
+  },
+  "mv006_image_snapshot_d129": {
+    "run_id": "mv006-image-snapshot-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-129",
+    "related_spec": "SPEC \u00a7\u00a76.3, 6.5, 14.3, 16.1; MV-006; T24",
+    "evidence": "implemented_and_host_validated",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "9918cce",
+    "scope": "Freeze retained root/AUX disks from an integrity-checked PASSED run into a create-only, immutable, explicitly unverified image tuple with parent/run/backend/disk lineage.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm",
+      "workspace_overlay_free_bytes": 29360128
+    },
+    "inputs": {
+      "patched_qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f",
+      "backend_profile_path": "/dev/shm/macemu-d129-test/backend.json",
+      "guest_evidence": "synthetic OS_READY/native-smoke/job fixtures and synthetic root/AUX disks"
+    },
+    "checks": {
+      "focused_packages": "go test -count=1 ./internal/imagesnapshot ./internal/imagemanifest ./cmd/macemu",
+      "qemu_img_integration": "MACEMU_TEST_BACKEND_PROFILE=/dev/shm/macemu-d129-test/backend.json go test -count=1 -run TestCreateFlattensRetainedRunIntoUnverifiedTuple -v ./internal/imagesnapshot",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt -d over changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_packages": "passed",
+      "qemu_img_integration": "passed; flattened retained QCOW2 root, compared all logical contents, copied AUX/ECID, published unverified tuple; CheckUsable rejected it",
+      "cloud_validation_suite": "exit 0; race suite, vet, Linux build, Darwin/arm64 cross-build and Darwin supervisor test-binary compile passed",
+      "qualification_boundary": "not a macOS guest test; synthetic images and guest evidence only"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-image-snapshot-2026-12-12-01.md",
+    "private_evidence_sha256": "f6207d464c37c4ba5589ffc77568b2c31cc42c53d7517882fd428a297bc0ae29",
+    "private_log": "../macemu-private/evidence/mv006-image-snapshot-2026-12-12-01.log",
+    "private_log_sha256": "9c6572f1ca2578b3fdb3e8ac1726e16fafc702a93101a072b58e388a0d270d01",
+    "qualification_boundary": "No macOS guest or actual macOS root/AUX pair was booted or qualified. D-127 covers Linux Alpine and a synthetic disk. Snapshot remains unverified; SPEC \u00a716.1 sealing, T24/M2/M4, and Apple-use status are not established. Apple image-use status remains undetermined, separate from technical implementation.",
+    "source_sha256": {
+      "AGENTS.md": "f2ff00e9246ea524f9052cd9fd016cc781fb1205fc1f9adf287bdbedd5bb4a11",
+      "TODO.md": "1f1d4ff9bfb7f9df8f2de6dff76c250feb9d9dc97c7dd761ba5aeab61915ca38",
+      "docs/DECISIONS.md": "67f90e1403078bafad0e0dc2899acae1518cf05848d1dea80785049a83762fff",
+      "docs/PROGRESS.md": "b2746396cc7ddaf016d08b03b438f841b180ebd2bd3b43db47f0c068fea8c1c0",
+      "docs/image-snapshot.md": "65ac29ec02fe98705733206cb2183a40e9ca7b0be96c89d53cad464190d4ca69",
+      "macos-cloud-emulator-spec.en.md": "f4c5d2a0ee38f63f1d7b7863ab6c07a1517a94c9154384fb051def71cc302762",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
+      "cmd/macemu/main.go": "14d99977c109246c4464d8c66da785528bd8fb2a6119d3bbc85a7f5de95a5d6a",
+      "cmd/macemu/images.go": "895558458cd019cbd8f4acbba9b11b4a0df9d9ebf75ecbd674164308701c2ea1",
+      "cmd/macemu/images_test.go": "36bf3de42c6208f6882ccb9ed3469cd5460454980a2eb4ca9fde942abb47f41b",
+      "internal/imagemanifest/manifest.go": "9d613ca155e11ea66e392db09bc25f89273a2e29d72bdcefb3200afe83bda441",
+      "internal/imagemanifest/manifest_test.go": "10cb613d5f93dc1f683faf8cfba5fc360ce0e76551b3de68c452f5566820a17f",
+      "internal/imagesnapshot/snapshot.go": "e50a05ae6fe13dd3dcc52da090d432207cdee9c6de106a9b9c2f0f6b6b61b702",
+      "internal/imagesnapshot/snapshot_test.go": "4306316252be0c425b4382e7519ada28cf62f5b2b805e162add22f865aded63c",
+      "internal/imagesnapshot/snapshot_integration_test.go": "96ada72e7c2565ce2dae53fbf53b9af48c34de2e528df2390879bdd3a9c13be6"
+    }
   }
 }

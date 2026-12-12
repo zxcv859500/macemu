@@ -38,6 +38,20 @@ type Manifest struct {
 	Machine       Machine      `json:"machine"`
 	Bootstrap     Bootstrap    `json:"bootstrap"`
 	Capabilities  Capabilities `json:"capabilities"`
+	Lineage       *Lineage     `json:"lineage,omitempty"`
+}
+
+// Lineage binds a derived, still-unverified disk snapshot to the immutable
+// source tuple and the finalized run that produced its writable disks.
+type Lineage struct {
+	Kind                 string `json:"kind"`
+	ParentImageID        string `json:"parent_image_id"`
+	ParentManifestSHA256 string `json:"parent_manifest_sha256"`
+	RunID                string `json:"run_id"`
+	RunResultSHA256      string `json:"run_result_sha256"`
+	BackendProfileSHA256 string `json:"backend_profile_sha256"`
+	RunRootDiskSHA256    string `json:"run_root_disk_sha256"`
+	RunAuxDiskSHA256     string `json:"run_aux_disk_sha256"`
 }
 
 // Source describes the acquired image source. Digest uses the form sha256:<hex>.
@@ -237,6 +251,24 @@ func (m Manifest) Validate() error {
 	if strings.TrimSpace(m.Capabilities.NativeToolchain) == "" || strings.TrimSpace(m.Capabilities.GUISession) == "" {
 		return errors.New("image manifest: capability states must be explicit")
 	}
+	if m.Lineage != nil {
+		lineage := m.Lineage
+		if lineage.Kind != "retained-run-snapshot-v1" || !validIdentifier(lineage.ParentImageID, maxImageIDBytes) ||
+			lineage.ParentImageID == m.ImageID || !validRunIdentifier(lineage.RunID) {
+			return errors.New("image manifest: lineage kind, parent image ID, or run ID is invalid")
+		}
+		for _, digest := range []string{
+			lineage.ParentManifestSHA256, lineage.RunResultSHA256, lineage.BackendProfileSHA256,
+			lineage.RunRootDiskSHA256, lineage.RunAuxDiskSHA256,
+		} {
+			if !validSHA256(digest) {
+				return errors.New("image manifest: lineage contains an invalid SHA-256 digest")
+			}
+		}
+		if m.Status != "unverified" {
+			return errors.New("image manifest: retained-run snapshots must remain unverified")
+		}
+	}
 	if m.Status == "qualified" {
 		if m.Source.Digest == nil || m.Guest.Build == nil || m.Root.SHA256 == nil || m.Aux.SHA256 == nil ||
 			m.Machine.ECIDDecimal == nil || len(m.Machine.CompatibleBackendIDs) == 0 ||
@@ -245,6 +277,20 @@ func (m Manifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+func validRunIdentifier(value string) bool {
+	if value == "" || len(value) > 128 {
+		return false
+	}
+	for index, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || (index > 0 && (char == '.' || char == '_' || char == '-')) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // ValidateECID accepts a lossless unsigned 64-bit decimal string.
@@ -470,11 +516,23 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 	if err := requireObjectValues(data, "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"); err != nil {
 		return err
 	}
-	if err := decodeStrictObject(data, &value,
-		"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"); err != nil {
+	if err := decodeStrictObjectOptional(data, &value,
+		[]string{"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"}, []string{"lineage"}); err != nil {
 		return err
 	}
 	*m = Manifest(value)
+	return nil
+}
+
+func (l *Lineage) UnmarshalJSON(data []byte) error {
+	type wire Lineage
+	var value wire
+	if err := decodeStrictObject(data, &value,
+		"kind", "parent_image_id", "parent_manifest_sha256", "run_id", "run_result_sha256",
+		"backend_profile_sha256", "run_root_disk_sha256", "run_aux_disk_sha256"); err != nil {
+		return err
+	}
+	*l = Lineage(value)
 	return nil
 }
 
@@ -552,6 +610,10 @@ func (c *Capabilities) UnmarshalJSON(data []byte) error {
 }
 
 func decodeStrictObject(data []byte, dst any, required ...string) error {
+	return decodeStrictObjectOptional(data, dst, required, nil)
+}
+
+func decodeStrictObjectOptional(data []byte, dst any, required, optional []string) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
@@ -562,6 +624,18 @@ func decodeStrictObject(data []byte, dst any, required ...string) error {
 	for _, field := range required {
 		if _, ok := fields[field]; !ok {
 			return fmt.Errorf("missing required field %q", field)
+		}
+	}
+	allowed := make(map[string]struct{}, len(required)+len(optional))
+	for _, field := range required {
+		allowed[field] = struct{}{}
+	}
+	for _, field := range optional {
+		allowed[field] = struct{}{}
+	}
+	for field := range fields {
+		if _, ok := allowed[field]; !ok {
+			return fmt.Errorf("unknown field %q", field)
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

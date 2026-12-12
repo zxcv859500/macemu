@@ -1,0 +1,271 @@
+package imagesnapshot
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runconfig"
+	"github.com/zxcv859500/macemu/internal/runevidence"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/supervisor"
+)
+
+// Set MACEMU_TEST_BACKEND_PROFILE to a verified local backend profile to run
+// this integration against its pinned qemu-img binary.
+func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
+	profilePath := os.Getenv("MACEMU_TEST_BACKEND_PROFILE")
+	if profilePath == "" {
+		t.Skip("set MACEMU_TEST_BACKEND_PROFILE to run the pinned qemu-img integration")
+	}
+	if !filepath.IsAbs(profilePath) {
+		t.Fatal("MACEMU_TEST_BACKEND_PROFILE must be absolute")
+	}
+	backend, err := runconfig.VerifyBackendProfile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	imageStore := filepath.Join(root, "images")
+	runRoot := filepath.Join(root, "runs")
+	for _, directory := range []string{imageStore, runRoot} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const runID = "run-snapshot-001"
+	const sourceImageID = "source-qualified-image"
+	const snapshotID = "snapshot-image-001"
+	runDir := filepath.Join(runRoot, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	rootBytes := make([]byte, 64<<10)
+	for i := range rootBytes {
+		rootBytes[i] = byte(i % 251)
+	}
+	auxBytes := make([]byte, auxDiskBytes)
+	rootDigest, auxDigest := hashFixture(rootBytes), hashFixture(auxBytes)
+	build := "23G93"
+	sourceDigest := "sha256:" + strings.Repeat("a", 64)
+	sshEnabled := true
+	credentialRef, hostKeyRef := "secret://bootstrap/credential", "hostkey://bootstrap/enrollment"
+	zero := uint64(0)
+	normalizer := "test-normalizer-v1"
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion, ImageID: sourceImageID, Status: "qualified",
+		Source: imagemanifest.Source{Digest: &sourceDigest},
+		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
+		Root:   imagemanifest.Root{Path: "disk.raw", Format: "raw", SHA256: &rootDigest},
+		Aux: imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxDigest,
+			SourceSHA256: &auxDigest, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer},
+		Machine:      imagemanifest.Machine{ECIDDecimal: stringPointer("1311768467463790320"), CompatibleBackendIDs: []string{backend.ID}},
+		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credentialRef, HostKeyEnrollment: &hostKeyRef},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "available", GUISession: "unknown"},
+	}
+	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceDir := filepath.Dir(manifestPath)
+	writeFixtureFile(t, filepath.Join(sourceDir, "disk.raw"), rootBytes, 0o400)
+	writeFixtureFile(t, filepath.Join(sourceDir, "aux.img.trimmed"), auxBytes, 0o400)
+	identifier, err := hex.DecodeString("62706c6973743030d10102544543494413123456789abcdef0080b100000000000000101000000000000000300000000000000000000000000000019")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(sourceDir, "machine-identifier.bin"), identifier, 0o400)
+	verified, err := imagemanifest.VerifyFiles(context.Background(), sourceDir, manifest)
+	if err != nil || verified.RootVirtualBytes != int64(len(rootBytes)) {
+		t.Fatalf("source tuple verification=%+v err=%v", verified, err)
+	}
+
+	runRootDisk := filepath.Join(runDir, "root-overlay.qcow2")
+	baseRoot := filepath.Join(sourceDir, "disk.raw")
+	qemuImgCommand(t, backend, runDir, "create", "-f", "qcow2", "-F", "raw", "-b", baseRoot,
+		"-o", "cluster_size=4096,compression_type=zstd", runRootDisk, "65536")
+	if err := os.Chmod(runRootDisk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(runDir, "aux.img.trimmed"), auxBytes, 0o600)
+
+	profileBytes, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backendDigest := hashFixture(profileBytes)
+	imageManifestDigest := hashFileBytes(t, manifestPath)
+	runtime := runtimeconfig.Runtime{
+		SchemaVersion: runtimeconfig.SchemaVersion, BackendID: backend.ID, ImageID: sourceImageID,
+		Resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 4096}, Graphics: "none",
+		Network:   runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+		Storage:   runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default", RetainForPromotion: true},
+		Readiness: runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version},
+		Timeouts:  runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
+	}
+	if err := runtime.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var runtimeCanonical []byte
+	runtimeCanonical, err = json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDigest := hashFixture(runtimeCanonical)
+	buildManifest := runevidence.NewBuildManifest(runID, runevidence.BuildArtifacts{
+		BackendID: backend.ID, BackendProfileSHA256: backendDigest, QEMUProgramSHA256: backend.QEMUProgramSHA256,
+		QEMUImgSHA256: backend.QEMUImgSHA256, QEMUDataDirSHA256: backend.QEMUDataDirSHA256,
+		QEMURuntimeLibDirSHA256: backend.QEMURuntimeLibDirSHA256, FirmwareSHA256: backend.FirmwareSHA256,
+	})
+	if err := runevidence.WriteBuildManifest(runDir, buildManifest); err != nil {
+		t.Fatal(err)
+	}
+	runtimeResolved := runevidence.NewRuntimeResolved(runID, runtime, runtimeDigest, backendDigest, imageManifestDigest,
+		rootDigest, auxDigest, verified.RootVirtualBytes, readiness.NativeSmokeV1ID, readiness.NativeSmokeV1Version, 900, 600, 300)
+	if err := runevidence.WriteRuntimeResolved(runDir, runtimeResolved); err != nil {
+		t.Fatal(err)
+	}
+
+	journalRoot := filepath.Join(runDir, "journal")
+	journal, err := supervisor.NewJournal(journalRoot, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	for _, state := range []supervisor.LifecycleState{supervisor.StatePreflight, supervisor.StatePreparing, supervisor.StateBooting} {
+		if err := journal.Transition(state, "integration fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := validSnapshotOSReady()
+	if err := journal.TransitionWithOSReady("integration fixture", ready); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(supervisor.StateValidatingCapabilities, "integration fixture"); err != nil {
+		t.Fatal(err)
+	}
+	passed := passingSnapshotJournal().Result.NativeReadiness
+	if err := os.WriteFile(filepath.Join(runDir, "native-smoke-v1"), []byte("native smoke fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.TransitionWithValidationReady("integration fixture", *passed); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []supervisor.LifecycleState{supervisor.StateJobRunning, supervisor.StateCollecting, supervisor.StateStopping} {
+		if err := journal.Transition(state, "integration fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zeroExit := 0
+	trueValue := true
+	jobDigest := "sha256:" + strings.Repeat("f", 64)
+	jobResult := &job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: runID, JobID: "job-snapshot-001", RequestID: "request-snapshot-001",
+		JobSpecDigest: jobDigest, SourceSHA256: "sha256:" + strings.Repeat("e", 64),
+		Profile: job.Profile{Name: "native-cli", Version: 1}, Outcome: job.OutcomePassed,
+		GuestJobOutcome: job.GuestJobPassed, GuestExitCode: &zeroExit,
+	}
+	version, guestBuild, arch := ready.GuestOSVersion, ready.GuestOSBuild, ready.GuestArchitecture
+	bootIdentity, host, port := ready.BootIdentity, ready.Host, ready.Port
+	authenticated, fileIO := ready.Authenticated, ready.FileIOVerified
+	identityDigest, knownHostsDigest := ready.IdentityFileSHA256, ready.KnownHostsSHA256
+	profileDigest := jobDigest
+	evidence := supervisor.RunResultEvidence{
+		BackendManifestSHA256: stringPointer("sha256:" + backendDigest),
+		ImageManifestSHA256:   stringPointer("sha256:" + imageManifestDigest), RuntimeSHA256: stringPointer("sha256:" + runtimeDigest),
+		ProfileSHA256: &profileDigest,
+		Guest: supervisor.RunGuestIdentity{OSVersion: &version, OSBuild: &guestBuild, Arch: &arch, BootIdentity: &bootIdentity,
+			SSHHost: &host, SSHPort: &port, SSHAuthenticated: &authenticated, FileIOVerified: &fileIO,
+			IdentityFileSHA256: &identityDigest, KnownHostsSHA256: &knownHostsDigest},
+		PhaseDeadlinesUTC: map[string]string{"boot": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)},
+		PhaseTimeoutsMS:   map[string]int64{"boot": 60_000},
+		Capabilities:      map[string]string{"native_toolchain": "available", "guest_boot": "available", "gui_session": "unknown"},
+		JobResult:         jobResult, NativeReadiness: passed,
+		Cleanup: supervisor.RunCleanupEvidence{
+			StopResult:        &supervisor.StopResult{ProcessExited: true, GuestShutdown: true, Method: "guest-powerdown", ExitCode: 0},
+			QEMUProcessExited: &trueValue, QEMUExitCode: &zeroExit, GuestShutdown: &trueValue,
+			ProcessCleanupVerified: &trueValue, PortCleanupVerified: &trueValue, BaseIntegrityVerified: &trueValue,
+			RunDisksRetained: true, Errors: []string{},
+		},
+	}
+	if err := journal.FinishWithEvidence(supervisor.OutcomePassed, "integration fixture", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Create(context.Background(), Request{
+		RunRoot: runRoot, RunID: runID, ImageStoreDir: imageStore, BackendProfile: profilePath,
+		NewImageID: snapshotID, Timeout: 2 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.QualificationStatus != "unverified" || result.Manifest.Status != "unverified" || result.Manifest.Lineage == nil ||
+		result.Manifest.Lineage.ParentImageID != sourceImageID || result.Manifest.Lineage.RunID != runID || result.Manifest.Root.Format != "raw" {
+		t.Fatalf("snapshot result=%+v", result)
+	}
+	if err := imagemanifest.CheckUsable(result.Manifest, backend.ID); err == nil {
+		t.Fatal("unverified snapshot was accepted as a runnable baseline")
+	}
+	if _, err := imagemanifest.VerifyFiles(context.Background(), result.ImageDir, result.Manifest); err != nil {
+		t.Fatalf("published snapshot verification: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(imageStore, snapshotID, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func validSnapshotOSReady() supervisor.OSReadyEvidence {
+	return supervisor.OSReadyEvidence{
+		Authenticated: true, Host: "127.0.0.1", Port: 2222, GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
+		GuestArchitecture: "arm64", BootIdentity: "boot-identity-fixture", FileIOVerified: true,
+		IdentityFileSHA256: strings.Repeat("1", 64), KnownHostsSHA256: strings.Repeat("2", 64),
+	}
+}
+
+func writeFixtureFile(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func qemuImgCommand(t *testing.T, backend runconfig.Backend, cwd string, args ...string) {
+	t.Helper()
+	command := exec.Command(backend.QEMUImg, args...)
+	command.Dir = cwd
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + cwd, "TMPDIR=" + cwd, "LC_ALL=C", "LD_LIBRARY_PATH=" + backend.QEMURuntimeLibDir}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("qemu-img %v failed: %v: %s", args, err, output)
+	}
+}
+
+func hashFixture(data []byte) string {
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func hashFileBytes(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hashFixture(data)
+}

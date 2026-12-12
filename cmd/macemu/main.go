@@ -59,6 +59,9 @@ func mainWithSignals() int {
 
 // run emits exactly one versioned JSON object to stdout for every invocation.
 func run(ctx context.Context, args []string, stdout io.Writer) int {
+	if len(args) > 0 && args[0] == "image" {
+		return runImageCLI(ctx, args, stdout)
+	}
 	if len(args) > 0 && args[0] == "artifacts" {
 		return runArtifactsCLI(args, stdout)
 	}

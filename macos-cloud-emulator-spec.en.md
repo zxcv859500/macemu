@@ -314,6 +314,8 @@ This illustrates the contract. Mandatory unresolved `null` values make it non-ex
 
 ECID, credential references, and full acquisition metadata belong in the private manifest. Public reports MUST remove unnecessary identifying data.
 
+An optional `lineage` object on an unverified derived snapshot records its parent image ID and manifest digest, the finalized run ID and result digest, the backend-profile digest, and the retained root/AUX disk digests. A snapshot with this lineage remains `unverified`, MUST have no compatible-backend entries or bootstrap credential references, and MUST NOT be used as a run base until section 16.1 qualification succeeds.
+
 ## 7. Building and probing the backend
 
 ### 7.1 Build contract
@@ -856,6 +858,8 @@ Baseline promotion MUST require positive evidence of orderly guest shutdown, com
 QMP quit, TERM, KILL, timeout, host interruption, or a crash during shutdown disqualifies the writable root/aux pair from promotion. Successful job output does not override that rule. A later filesystem check alone does not retroactively prove the interrupted run was a clean baseline source.
 
 Resealing MUST rotate the baseline bootstrap client identity and preserve explicit lineage to the prior baseline. Routine validation jobs MUST NOT silently reseal or modify a base.
+
+An implementation MAY freeze a retained run pair as an immutable audit snapshot before all qualification evidence is available. Such a snapshot MUST remain `unverified`, carry explicit parent/run lineage, and MUST NOT be treated as baseline promotion or accepted by VM startup. A snapshot operation alone MUST NOT create a `qualified` manifest.
 
 ### 16.2 Per-run reset
 

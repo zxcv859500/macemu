@@ -54,6 +54,44 @@ func TestDecodeSpecExampleAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
+	without, err := Decode([]byte(exampleManifest))
+	if err != nil || without.Lineage != nil {
+		t.Fatalf("legacy manifest lineage=%+v err=%v", without.Lineage, err)
+	}
+	data := strings.Replace(exampleManifest, `"status": "unverified",`, `"status": "unverified", "lineage": {
+    "kind": "retained-run-snapshot-v1",
+    "parent_image_id": "parent-image",
+    "parent_manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "run_id": "run-snapshot-001",
+    "run_result_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "backend_profile_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "run_root_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "run_aux_disk_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },`, 1)
+	manifest, err := Decode([]byte(data))
+	if err != nil || manifest.Lineage == nil || manifest.Lineage.ParentImageID != "parent-image" || manifest.Status != "unverified" {
+		t.Fatalf("lineage manifest=%+v err=%v", manifest.Lineage, err)
+	}
+	encoded, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Decode(encoded); err != nil {
+		t.Fatalf("lineage round trip: %v", err)
+	}
+
+	unknown := strings.Replace(data, `"run_id": "run-snapshot-001",`, `"run_id": "run-snapshot-001", "unexpected": true,`, 1)
+	if _, err := Decode([]byte(unknown)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("unknown lineage field error=%v", err)
+	}
+	qualified := manifest
+	qualified.Status = "qualified"
+	if err := qualified.Validate(); err == nil || !strings.Contains(err.Error(), "must remain unverified") {
+		t.Fatalf("qualified snapshot lineage error=%v", err)
+	}
+}
+
 func TestDecodeRejectsMissingUnknownAndUnsupportedFields(t *testing.T) {
 	for _, test := range []struct {
 		name string
