@@ -25,10 +25,12 @@ func TestQEMUHelperProcess(t *testing.T) {
 	if os.Getenv("MACEMU_QEMU_HELPER") != "1" {
 		return
 	}
-	listener, err := net.Listen("unix", os.Getenv("MACEMU_QMP_PATH"))
+	qmpPath := os.Getenv("MACEMU_QMP_PATH")
+	listener, err := net.Listen("unix", qmpPath)
 	if err != nil {
 		t.Fatalf("listen QMP socket: %v", err)
 	}
+	defer os.Remove(qmpPath)
 	defer listener.Close()
 	conn, err := listener.Accept()
 	if err != nil {
@@ -118,6 +120,7 @@ func TestQEMUHelperProcess(t *testing.T) {
 				}
 				_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": mode != "guest-false", "reason": reason}})
 				if mode == "guest-shutdown-exit-failure" {
+					_ = os.Remove(qmpPath)
 					os.Exit(1)
 				}
 				if mode == "graceful-delay" {

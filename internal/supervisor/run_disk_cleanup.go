@@ -9,10 +9,98 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const runBaseIntegrityTimeout = 10 * time.Minute
+
+// canRetainRunDisksForPromotion admits a run disk pair only after a passed
+// native-smoke job and an observed guest-initiated, successful QEMU exit.
+// Retention remains a candidate artifact; promotion performs its own checks.
+func canRetainRunDisksForPromotion(config DaemonConfig, stop StopResult, document *job.JobResultDocument, jobErr error, ready *OSReadyEvidence, native *NativeReadinessEvidence) bool {
+	if config.VMappleDisks == nil || !config.VMappleDisks.RetainForPromotion ||
+		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.ValidationReadiness.Version != readiness.NativeSmokeV1Version {
+		return false
+	}
+	if jobErr != nil || document == nil || document.Outcome != job.OutcomePassed || document.GuestJobOutcome != job.GuestJobPassed ||
+		document.GuestExitCode == nil || *document.GuestExitCode != 0 {
+		return false
+	}
+	if !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+		return false
+	}
+	if ready == nil || ready.Validate() != nil || native == nil || native.ValidatePassed() != nil {
+		return false
+	}
+	return true
+}
+
+func validatePromotionCopyBudget(config DaemonConfig, overlay qcow2overlay.Overlay) error {
+	if config.VMappleDisks == nil || !config.VMappleDisks.RetainForPromotion {
+		return nil
+	}
+	if overlay.VirtualBytes <= 0 {
+		return fmt.Errorf("%w: retained root virtual size is unavailable", storage.ErrResourceEstimateRequired)
+	}
+	bound := config.Storage.Budget.BaseImageDataBytes
+	wantBytes := uint64(overlay.VirtualBytes) + vmappleAuxDiskBytes
+	if !bound.Known || bound.Bytes < wantBytes {
+		return fmt.Errorf("%w: retain_for_promotion needs a known full root/AUX copy bound of at least %d bytes", storage.ErrResourceEstimateRequired, wantBytes)
+	}
+	return nil
+}
+
+// verifyRetainedRunDisks syncs and checks the private writable files before
+// the supervisor leaves them in the run directory for a later promotion step.
+func verifyRetainedRunDisks(config DaemonConfig, overlay qcow2overlay.Overlay) error {
+	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
+	if overlay.Path != filepath.Join(runDir, "root-overlay.qcow2") ||
+		overlay.AuxPath != filepath.Join(runDir, "aux.img.trimmed") {
+		return errors.New("retained run disks: paths do not match the private QEMU run directory")
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return fmt.Errorf("retained run disks: %w", err)
+	}
+	for _, item := range []struct {
+		path      string
+		wantBytes int64
+	}{
+		{path: overlay.Path},
+		{path: overlay.AuxPath, wantBytes: vmappleAuxDiskBytes},
+	} {
+		info, err := os.Lstat(item.path)
+		if err != nil {
+			return fmt.Errorf("retained run disks: inspect %s: %w", filepath.Base(item.path), err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+			info.Size() <= 0 || item.wantBytes > 0 && info.Size() != item.wantBytes {
+			return fmt.Errorf("retained run disks: %s is not a private regular file with the expected size", filepath.Base(item.path))
+		}
+		file, err := os.Open(item.path)
+		if err != nil {
+			return fmt.Errorf("retained run disks: open %s: %w", filepath.Base(item.path), err)
+		}
+		opened, statErr := file.Stat()
+		if statErr == nil && (!opened.Mode().IsRegular() || !os.SameFile(info, opened) || opened.Size() != info.Size()) {
+			statErr = errors.New("file changed while opening")
+		}
+		if statErr == nil {
+			statErr = file.Sync()
+		}
+		closeErr := file.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return fmt.Errorf("retained run disks: sync %s: %w", filepath.Base(item.path), err)
+		}
+	}
+	if err := syncDirectory(runDir); err != nil {
+		return fmt.Errorf("retained run disks: sync private run directory: %w", err)
+	}
+	return nil
+}
 
 // cleanupVMappleRunDisks removes the writable run disks only after QEMU exit,
 // then verifies that the immutable root/AUX tuple still matches its manifest.

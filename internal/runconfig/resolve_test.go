@@ -179,6 +179,24 @@ func TestResolveCarriesNativeReadinessProfileAndDeadline(t *testing.T) {
 	}
 }
 
+func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.Runtime.Storage.RetainForPromotion = true
+	fixture.request.Runtime.Readiness.Profile = readiness.NativeSmokeV1ID
+	fixture.request.Runtime.Readiness.Version = readiness.NativeSmokeV1Version
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	wantCopyBytes := uint64(resolved.RootVirtualBytes) + minimumAuxCopyBytes
+	if config.VMappleDisks == nil || !config.VMappleDisks.RetainForPromotion || config.ValidationReadiness == nil ||
+		config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		!config.Storage.Budget.BaseImageDataBytes.Known || config.Storage.Budget.BaseImageDataBytes.Bytes != wantCopyBytes {
+		t.Fatalf("retention config=%+v budget=%+v; want native-smoke and %d-byte promotion copy reserve", config.VMappleDisks, config.Storage.Budget, wantCopyBytes)
+	}
+}
+
 func TestResolveRejectsUnqualifiedOrMismatchedInputsBeforeRunCreation(t *testing.T) {
 	cases := []struct {
 		name   string

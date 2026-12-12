@@ -11,8 +11,132 @@ import (
 	"testing"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
+
+func TestCanRetainRunDisksForPromotionRequiresPassingEvidenceAndCleanExit(t *testing.T) {
+	baseConfig := DaemonConfig{
+		VMappleDisks:        &VMappleDiskConfig{RetainForPromotion: true},
+		ValidationReadiness: &ValidationReadinessConfig{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version},
+	}
+	baseStop := StopResult{ProcessExited: true, GuestShutdown: true, Method: "guest-powerdown", ExitCode: 0}
+	guestExit := 0
+	baseJob := &job.JobResultDocument{Outcome: job.OutcomePassed, GuestJobOutcome: job.GuestJobPassed, GuestExitCode: &guestExit}
+	baseReady := validTestOSReadyEvidence()
+	baseNative := validTestNativeReadinessEvidence()
+	tests := []struct {
+		name   string
+		mutate func(*DaemonConfig, *StopResult, **job.JobResultDocument, *error, **OSReadyEvidence, **NativeReadinessEvidence)
+	}{
+		{name: "passing evidence", mutate: func(*DaemonConfig, *StopResult, **job.JobResultDocument, *error, **OSReadyEvidence, **NativeReadinessEvidence) {
+		}},
+		{name: "retention not requested", mutate: func(c *DaemonConfig, _ *StopResult, _ **job.JobResultDocument, _ *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			c.VMappleDisks.RetainForPromotion = false
+		}},
+		{name: "job finalization error", mutate: func(_ *DaemonConfig, _ *StopResult, _ **job.JobResultDocument, err *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			*err = errors.New("fixture job failure")
+		}},
+		{name: "non-passing job", mutate: func(_ *DaemonConfig, _ *StopResult, result **job.JobResultDocument, _ *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			(*result).Outcome = job.OutcomeFailed
+		}},
+		{name: "nonzero guest exit", mutate: func(_ *DaemonConfig, _ *StopResult, result **job.JobResultDocument, _ *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			code := 1
+			(*result).GuestExitCode = &code
+		}},
+		{name: "forced QEMU exit", mutate: func(_ *DaemonConfig, stop *StopResult, _ **job.JobResultDocument, _ *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			stop.Forced = true
+		}},
+		{name: "host initiated exit", mutate: func(_ *DaemonConfig, stop *StopResult, _ **job.JobResultDocument, _ *error, _ **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			stop.Method = "qmp-quit"
+		}},
+		{name: "missing OS readiness", mutate: func(_ *DaemonConfig, _ *StopResult, _ **job.JobResultDocument, _ *error, ready **OSReadyEvidence, _ **NativeReadinessEvidence) {
+			*ready = nil
+		}},
+		{name: "failed native smoke", mutate: func(_ *DaemonConfig, _ *StopResult, _ **job.JobResultDocument, _ *error, _ **OSReadyEvidence, native **NativeReadinessEvidence) {
+			(*native).Evaluation.Passed = false
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, stop, document, jobErr := baseConfig, baseStop, baseJob, error(nil)
+			ready, native := &baseReady, &baseNative
+			test.mutate(&config, &stop, &document, &jobErr, &ready, &native)
+			got := canRetainRunDisksForPromotion(config, stop, document, jobErr, ready, native)
+			if want := test.name == "passing evidence"; got != want {
+				t.Fatalf("canRetainRunDisksForPromotion=%t, want %t", got, want)
+			}
+		})
+	}
+}
+
+func TestValidatePromotionCopyBudgetRequiresCompleteKnownRootAndAuxBound(t *testing.T) {
+	overlay := qcow2overlay.Overlay{VirtualBytes: 4 << 20}
+	config := DaemonConfig{VMappleDisks: &VMappleDiskConfig{RetainForPromotion: true}}
+	wantBytes := uint64(overlay.VirtualBytes) + vmappleAuxDiskBytes
+	for _, test := range []struct {
+		name  string
+		bound storage.Bound
+		valid bool
+	}{
+		{name: "exact full copy", bound: storage.Bound{Bytes: wantBytes, Known: true}, valid: true},
+		{name: "unknown bound", bound: storage.Bound{Bytes: wantBytes}, valid: false},
+		{name: "underreported bound", bound: storage.Bound{Bytes: wantBytes - 1, Known: true}, valid: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config.Storage.Budget.BaseImageDataBytes = test.bound
+			err := validatePromotionCopyBudget(config, overlay)
+			if test.valid && err != nil {
+				t.Fatalf("validatePromotionCopyBudget: %v", err)
+			}
+			if !test.valid && !errors.Is(err, storage.ErrResourceEstimateRequired) {
+				t.Fatalf("validatePromotionCopyBudget=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+			}
+		})
+	}
+}
+
+func TestVerifyRetainedRunDisksRequiresPrivateRegularExpectedFiles(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(t *testing.T, overlay qcow2overlay.Overlay)
+	}{
+		{name: "private regular files", mutate: func(*testing.T, qcow2overlay.Overlay) {}},
+		{name: "group readable aux", mutate: func(t *testing.T, overlay qcow2overlay.Overlay) {
+			if err := os.Chmod(overlay.AuxPath, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "wrong aux size", mutate: func(t *testing.T, overlay qcow2overlay.Overlay) {
+			file, err := os.OpenFile(overlay.AuxPath, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Truncate(vmappleAuxDiskBytes - 1); err != nil {
+				_ = file.Close()
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config, overlay := runDiskCleanupFixture(t)
+			config.QEMU.QMPPath = filepath.Join(filepath.Dir(overlay.Path), "qmp.sock")
+			test.mutate(t, overlay)
+			err := verifyRetainedRunDisks(config, overlay)
+			if test.name == "private regular files" && err != nil {
+				t.Fatalf("verifyRetainedRunDisks: %v", err)
+			}
+			if test.name != "private regular files" && err == nil {
+				t.Fatal("verifyRetainedRunDisks accepted invalid retained disk files")
+			}
+		})
+	}
+}
 
 func TestCleanupVMappleRunDisksRemovesRunDisksAndVerifiesBase(t *testing.T) {
 	config, overlay := runDiskCleanupFixture(t)

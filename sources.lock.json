@@ -1290,7 +1290,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1338,7 +1338,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3076,7 +3076,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3445,13 +3445,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC §5.3 component"
+        "known upper bound for every SPEC \u00a75.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -6237,7 +6237,7 @@
     "work_item": "MV-007",
     "decision": "D-081",
     "evidence": "reproduced",
-    "scope": "Materialize the SPEC §13.4 per-job archive from finalized host results, aggregate digest-verified command logs, and represent collection state when execution never started.",
+    "scope": "Materialize the SPEC \u00a713.4 per-job archive from finalized host results, aggregate digest-verified command logs, and represent collection state when execution never started.",
     "source_sha256": {
       "cmd/macemu/main_test.go": "a100371c39a3189d36f34438c03455c5b34cc25735182b39caa3d2d29636ad1a",
       "docs/DECISIONS.md": "1f5e6d5bd8e32b321cc8762eefbbe5222fba47b40dce54f451ae8c56273ca058",
@@ -6358,7 +6358,7 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-083",
     "evidence": "reproduced",
-    "scope": "Persist sanitized build/runtime identities and measured host preflight data, then materialize all four SPEC §13.4 top-level run evidence records during archive export.",
+    "scope": "Persist sanitized build/runtime identities and measured host preflight data, then materialize all four SPEC \u00a713.4 top-level run evidence records during archive export.",
     "source_sha256": {
       "internal/runevidence/records.go": "2d3b3ef58e8cf1d073dcf6ada4ecfe3bfd286347a5157b2c143bfbdc99b6c064",
       "internal/runevidence/records_test.go": "763a6718573074a30da38fe8d173bb1b346dfda95de54cc791f3e0c53ac25e6b",
@@ -8646,7 +8646,7 @@
     "run_id": "mv006-qemu-guest-poweroff-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-125",
-    "related_spec": "SPEC §§14.1/16.1; T24 backend shutdown path only",
+    "related_spec": "SPEC \u00a7\u00a714.1/16.1; T24 backend shutdown path only",
     "evidence": "reproduced",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8709,7 +8709,7 @@
     "run_id": "mv006-qemu-guest-poweroff-flush-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-126",
-    "related_spec": "SPEC §§14.1/16.1; backend clean-shutdown evidence relevant to T24",
+    "related_spec": "SPEC \u00a7\u00a714.1/16.1; backend clean-shutdown evidence relevant to T24",
     "evidence": "reproduced",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8854,6 +8854,65 @@
       "internal/runconfig/profile_test.go": "d78fcb5c31e88033019fdfd46e6c22a6d6381c4ede0bbd12808e9cf72fa5a94c",
       "internal/runconfig/resolve.go": "85af266d534d91b15ecde7303f140e554e448477003e216d041ec8b09b6561f3",
       "internal/runconfig/resolve_test.go": "5196f2fdc3225f6bab6a3d6892511e71af8fd594693410e7b2762b31431508af"
+    }
+  },
+  "mv006_run_disk_retention_d128": {
+    "run_id": "mv006-run-disk-retention-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-128",
+    "related_spec": "SPEC \u00a7\u00a711.1, 14.3, 16.1; MV-006; T24",
+    "evidence": "implemented_and_host_validated",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "4a20f0e",
+    "scope": "Add optional native-smoke-gated, budgeted retention of the writable run root/AUX pair as a private promotion candidate after a passing job and unforced guest-initiated QEMU exit 0. Record retention and verify base integrity and private synced files.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm",
+      "workspace_overlay": "Go test scratch and caches moved to /dev/shm"
+    },
+    "checks": {
+      "focused_supervisor": "go test -race -count=1 -timeout=60s -run 'TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit|TestRunDaemonDoesNotPassOrRetainAfterGuestShutdownWithNonzeroQEMUExit|TestCanRetainRunDisks|TestVerifyRetainedRunDisks' ./internal/supervisor",
+      "focused_runtime_resolver": "go test -race -count=1 ./internal/runtimeconfig ./internal/runconfig",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "focused_tests": "passed; successful synthetic job/native-smoke plus clean guest exit retained private disks; QEMU exit 1 removed both disks; runtime resolver reserved full root plus AUX copy",
+      "retained_candidate_boundary": "direct RunDaemon fixture intentionally omits resolved backend/image/runtime provenance and finalizes INFRASTRUCTURE_ERROR; retained files are not promotable",
+      "cloud_validation_suite": "exit 0; all race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed",
+      "private_evidence_sha256": "f8d00b96331442b892073ee7b1d3b29aedf2751c1af5000669ba27ea7e5061f6",
+      "private_log_sha256": "18bfd728e3f4c0b06947123ebecd61f42521271d827e9a165ee7a713f9f18bc3"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-run-disk-retention-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-run-disk-retention-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic image files, readiness/job fixtures and QEMU protocol shim only. No macOS root/AUX pair was retained. Baseline promotion/sealing remains unimplemented and must require a final PASSED run plus revalidated backend flush-profile evidence and root/AUX tuple; T24/M2/M4 are not accepted.",
+    "source_sha256": {
+      "AGENTS.md": "f2ff00e9246ea524f9052cd9fd016cc781fb1205fc1f9adf287bdbedd5bb4a11",
+      "TODO.md": "dce5ba24ce45ab68ca79fa87073d7f93d6522c0e757e9e04354cd41dc22c6812",
+      "docs/DECISIONS.md": "923aa264a4e84fdd0fdfa55fef3a4791395e44a6c8823faacd3f9285008222f0",
+      "docs/PROGRESS.md": "bb1504028afe79ec26a1a8518161a2935dfcdf6c5243072924f2ca2bde18d8e0",
+      "macos-cloud-emulator-spec.en.md": "48bce9f13e3417f2955b8187dde1e5d84f23a10e58a76d7555cb2459cb4741eb",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
+      "internal/runtimeconfig/runtime.go": "263cc50c8e4df1394dfaa4d42c93d544959b2d579a1b465aa72ff29ea224d2cd",
+      "internal/runtimeconfig/runtime_test.go": "c83fc5cfe47df15e3391e07ae61b387221a04483cc41d0733a03ef19d84a72a0",
+      "internal/runconfig/resolve.go": "80362a86975d1b770fd37aa5aacd871a1d2ee70e6a82bd886b750ab85e0b5c73",
+      "internal/runconfig/resolve_test.go": "45e2b97d3cfba9afcf850f82de326b604c0d3369ff85477a93f16ba8888093eb",
+      "internal/supervisor/daemon.go": "3e3b78851728f90871829d67e24fd7a79fec487325e787035c94610fd7176795",
+      "internal/supervisor/daemon_config.go": "c18ca48fe28533f52b98e2391708332013115497b3a5b8bdc110fad6d231ebab",
+      "internal/supervisor/result.go": "4799b90d0be800f0e5eddc505d9a94802061e641d377e2cebc2bf280d9f33d8a",
+      "internal/supervisor/run_disk_cleanup.go": "aa790ff22323eec03914e9a22951f08e620068ff29a9cfa29920aa6df2f71a56",
+      "internal/supervisor/run_disk_cleanup_test.go": "784a90b57d503dac092ff8db182cf9d1ab801de515d918e26df7df866548c23e",
+      "internal/supervisor/daemon_test.go": "c0f9206e14af1aae41c7cd4f8302cdd48a16229d7b312d9e6ca71cf7f6420786",
+      "internal/supervisor/qemu_test.go": "f69050dba1e9691a4e16880ad7c34a186222df304131b10e3294aaf6515fd87f"
     }
   }
 }

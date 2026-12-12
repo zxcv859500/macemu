@@ -54,6 +54,7 @@ type RunCleanupEvidence struct {
 	ProcessCleanupVerified *bool       `json:"process_cleanup_verified"`
 	PortCleanupVerified    *bool       `json:"port_cleanup_verified"`
 	BaseIntegrityVerified  *bool       `json:"base_integrity_verified"`
+	RunDisksRetained       bool        `json:"run_disks_retained"`
 	Errors                 []string    `json:"errors"`
 }
 
@@ -282,6 +283,16 @@ func validateFinalRunResult(result FinalRunResult) error {
 	}
 	if err := validateRunGuestIdentity(result.Guest); err != nil {
 		return fmt.Errorf("journal: final run result guest identity is invalid: %w", err)
+	}
+	if result.Cleanup.RunDisksRetained {
+		stop := result.Cleanup.StopResult
+		jobResult := result.JobResult
+		if jobResult == nil || jobResult.Outcome != job.OutcomePassed || jobResult.GuestJobOutcome != job.GuestJobPassed ||
+			jobResult.GuestExitCode == nil || *jobResult.GuestExitCode != 0 || result.NativeReadiness == nil ||
+			result.NativeReadiness.ValidatePassed() != nil || result.Cleanup.BaseIntegrityVerified == nil || !*result.Cleanup.BaseIntegrityVerified ||
+			stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+			return errors.New("journal: retained run disks require a passed native-smoke job, verified base, and clean guest-initiated QEMU exit")
+		}
 	}
 	if result.PhaseDeadlinesUTC == nil || result.PhaseTimeoutsMS == nil || result.Capabilities == nil || result.Commands == nil || result.Assertions == nil ||
 		result.ExpectedArtifacts == nil || result.Artifacts == nil || result.Cleanup.Errors == nil || result.Limitations == nil {
@@ -725,7 +736,8 @@ func cloneRunCleanup(value RunCleanupEvidence) RunCleanupEvidence {
 		ShutdownMode: cloneStringPointer(value.ShutdownMode), StopResult: stopResult, QEMUProcessExited: cloneBool(value.QEMUProcessExited),
 		QEMUExitCode: cloneIntPointer(value.QEMUExitCode), GuestShutdown: cloneBool(value.GuestShutdown),
 		ProcessCleanupVerified: cloneBool(value.ProcessCleanupVerified), PortCleanupVerified: cloneBool(value.PortCleanupVerified),
-		BaseIntegrityVerified: cloneBool(value.BaseIntegrityVerified), Errors: append([]string{}, value.Errors...),
+		BaseIntegrityVerified: cloneBool(value.BaseIntegrityVerified), RunDisksRetained: value.RunDisksRetained,
+		Errors: append([]string{}, value.Errors...),
 	}
 }
 

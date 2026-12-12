@@ -594,6 +594,14 @@ func startDaemonJobRunIntegrationWithNativeResult(t *testing.T, ops *daemonGuest
 }
 
 func startDaemonJobRunIntegrationWithNativeResultAndQEMU(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState, qemuMode string) daemonJobRunIntegrationFixture {
+	return startDaemonJobRunIntegrationWithNativeResultQEMUAndRetention(t, ops, nativeResult, expectedState, qemuMode, false)
+}
+
+func startDaemonJobRunIntegrationWithNativeResultQEMUAndRetention(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState, qemuMode string, retainForPromotion bool) daemonJobRunIntegrationFixture {
+	return startDaemonJobRunIntegrationWithPromotionBudget(t, ops, nativeResult, expectedState, qemuMode, retainForPromotion, retainForPromotion)
+}
+
+func startDaemonJobRunIntegrationWithPromotionBudget(t *testing.T, ops *daemonGuestJobOps, nativeResult guestprobe.NativeSmokeResult, expectedState LifecycleState, qemuMode string, retainForPromotion, includePromotionBudget bool) daemonJobRunIntegrationFixture {
 	t.Helper()
 	config, configPath := launchTestDaemonConfig(t, qemuMode)
 	runDir := filepath.Dir(config.QEMU.QMPPath)
@@ -630,7 +638,7 @@ func startDaemonJobRunIntegrationWithNativeResultAndQEMU(t *testing.T, ops *daem
 		t.Fatal(err)
 	}
 	qemuImg := filepath.Join(runDir, "qemu-img-shim")
-	qemuImgScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\n create) : > %s; exit 0 ;;\n info) printf '%%s\\n' %s; exit 0 ;;\nesac\nexit 90\n", shellQuote(overlayPath), shellQuote(string(infoJSON)))
+	qemuImgScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\n create) printf 'synthetic qcow2 overlay bytes' > %s; exit 0 ;;\n info) printf '%%s\\n' %s; exit 0 ;;\nesac\nexit 90\n", shellQuote(overlayPath), shellQuote(string(infoJSON)))
 	if err := os.WriteFile(qemuImg, []byte(qemuImgScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -650,10 +658,17 @@ func startDaemonJobRunIntegrationWithNativeResultAndQEMU(t *testing.T, ops *daem
 		KnownHostsFile: knownHostsFile, HostKeyAlias: alias, TimeoutSeconds: 5,
 	}
 	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 10}
+	if qemuMode == "graceful-delay" {
+		config.QEMU.GracefulStopTimeout = 3 * time.Second
+	}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "backend-ready-001", QEMUImg: qemuImg,
+		RetainForPromotion: retainForPromotion,
 	}
 	config.Storage.Budget.JobSourceArchiveBytes = storage.Bound{Bytes: 1 << 20, Known: true}
+	if retainForPromotion && includePromotionBudget {
+		config.Storage.Budget.BaseImageDataBytes = storage.Bound{Bytes: uint64(len(rootBytes) + len(auxBytes)), Known: true}
+	}
 	config.QEMU.Args = []string{"-machine", "vmapple,graphics=off", "-display", "none", "-monitor", "none", "-S"}
 	if err := WriteDaemonConfig(configPath, config); err != nil {
 		t.Fatalf("WriteDaemonConfig: %v", err)
@@ -943,7 +958,93 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 	}
 }
 
-func TestRunDaemonDoesNotPassAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T) {
+func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *testing.T) {
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-retention", RemoteRunnerPath: "/private/tmp/macemu-runner-retention/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("b", 64), KnownHostsSHA256: strings.Repeat("c", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			return passedDaemonCommandExecution(spec), nil
+		},
+		cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error { return nil },
+	}
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeResult := guestprobe.NativeSmokeResult{
+		Observation: nativeEvidence.Observation,
+		Evaluation:  nativeEvidence.Evaluation,
+		Executable:  []byte("native-smoke-v1 fixture executable"),
+	}
+	fixture := startDaemonJobRunIntegrationWithNativeResultQEMUAndRetention(t, &ops, nativeResult, StateValidationReady, "graceful-delay", true)
+	submitDaemonJobRunIntegration(t, fixture)
+	waitDaemonJobRunIntegration(t, fixture, "run disk retention")
+
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil || completed.Result == nil {
+		t.Fatalf("retained run journal=%+v error=%v", completed, err)
+	}
+	// This direct daemon fixture has no runconfig manifest provenance, so it is
+	// deliberately not a PASSED final run even though the job and native smoke
+	// pass. The retained files must remain non-promotable and accurately marked.
+	if completed.State != StateFinished || completed.Outcome != OutcomeInfrastructureError ||
+		completed.Result.PrimaryReasonCode != "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE" || !completed.Result.Cleanup.RunDisksRetained ||
+		completed.Result.Cleanup.BaseIntegrityVerified == nil || !*completed.Result.Cleanup.BaseIntegrityVerified {
+		qmpLog, _ := os.ReadFile(fixture.config.QEMU.QMPLogPath)
+		t.Fatalf("retained run journal=%+v cleanup=%+v infrastructure=%v qmp_log=%s error=%v", completed, completed.Result.Cleanup, completed.Result.InfrastructureError, qmpLog, err)
+	}
+	if completed.Result.Cleanup.StopResult == nil || completed.Result.Cleanup.StopResult.Method != "guest-powerdown" ||
+		completed.Result.Cleanup.StopResult.ExitCode != 0 || completed.Result.JobResult == nil || completed.Result.JobResult.Outcome != job.OutcomePassed {
+		t.Fatalf("retained run lacks passing job and clean guest shutdown evidence: %+v", completed.Result)
+	}
+	for _, item := range []struct {
+		name      string
+		wantBytes int64
+	}{
+		{name: "root-overlay.qcow2"},
+		{name: "aux.img.trimmed", wantBytes: vmappleAuxDiskBytes},
+	} {
+		info, statErr := os.Lstat(filepath.Join(fixture.runDir, item.name))
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+			info.Size() <= 0 || item.wantBytes > 0 && info.Size() != item.wantBytes {
+			t.Errorf("retained run disk %q info=%v error=%v", item.name, info, statErr)
+		}
+	}
+}
+
+func TestRunDaemonBlocksRetentionWhenPromotionCopyWasNotBudgeted(t *testing.T) {
+	fixture := startDaemonJobRunIntegrationWithPromotionBudget(
+		t, nil, guestprobe.NativeSmokeResult{}, StateFinished, "graceful", true, false,
+	)
+	select {
+	case err := <-fixture.done:
+		if !errors.Is(err, storage.ErrResourceEstimateRequired) {
+			t.Fatalf("RunDaemon error=%v, want missing promotion-copy reserve", err)
+		}
+	case <-fixture.ctx.Done():
+		t.Fatal("RunDaemon did not finalize the missing promotion-copy reserve")
+	}
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Outcome != OutcomeBlocked || completed.Result == nil ||
+		completed.Result.PrimaryReasonCode != "RESOURCE_ESTIMATE_REQUIRED" {
+		t.Fatalf("underbudgeted retention run=%+v error=%v", completed, err)
+	}
+	for _, name := range []string{"aux.img.trimmed", "root-overlay.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(fixture.runDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("run disk %q remains after the missing retention budget blocked QEMU startup: %v", name, err)
+		}
+	}
+}
+
+func TestRunDaemonDoesNotPassOrRetainAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T) {
 	ops := daemonGuestJobOps{
 		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.RunnerDeployment{
@@ -969,7 +1070,7 @@ func TestRunDaemonDoesNotPassAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T)
 		Evaluation:  nativeEvidence.Evaluation,
 		Executable:  []byte("native-smoke-v1 fixture executable"),
 	}
-	fixture := startDaemonJobRunIntegrationWithNativeResultAndQEMU(t, &ops, nativeResult, StateValidationReady, "guest-shutdown-exit-failure")
+	fixture := startDaemonJobRunIntegrationWithNativeResultQEMUAndRetention(t, &ops, nativeResult, StateValidationReady, "guest-shutdown-exit-failure", true)
 	submitDaemonJobRunIntegration(t, fixture)
 	waitDaemonJobRunIntegration(t, fixture, "QEMU shutdown flush failure")
 
@@ -984,6 +1085,14 @@ func TestRunDaemonDoesNotPassAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T)
 	stop := completed.Result.Cleanup.StopResult
 	if stop == nil || !stop.GuestShutdown || stop.Forced || !stop.ProcessExited || stop.Method != "guest-powerdown" || stop.ExitCode != 1 {
 		t.Fatalf("shutdown result=%+v, want guest shutdown retained with exit status 1", stop)
+	}
+	if completed.Result.Cleanup.RunDisksRetained {
+		t.Fatal("run disks were retained after a nonzero QEMU shutdown exit")
+	}
+	for _, name := range []string{"aux.img.trimmed", "root-overlay.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(fixture.runDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("run disk %q remains after a nonzero QEMU exit: %v", name, err)
+		}
 	}
 	if completed.Result.InfrastructureError == nil || !strings.Contains(*completed.Result.InfrastructureError, "QEMU process exited with status 1") ||
 		!containsDaemonJobString(completed.Result.Cleanup.Errors, "QEMU process exited with status 1") {

@@ -47,6 +47,7 @@ type daemonRunFinalization struct {
 	jobResult             *job.JobResultDocument
 	jobErr                error
 	baseIntegrityVerified *bool
+	runDisksRetained      bool
 }
 
 func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe) (retErr error) {
@@ -275,6 +276,14 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			}
 			journalErr := finishDaemonJournal(journal, outcome, prepareErr.Error(), evidence)
 			return errors.Join(prepareErr, journalErr)
+		}
+		if err := validatePromotionCopyBudget(config, *overlay); err != nil {
+			reason := fmt.Sprintf("promotion retention storage budget blocked startup: %v", err)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = storageReasonCode(err)
+			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because the full root/AUX promotion copy was not included in the storage reserve.")
+			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
+			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
 		rootGrowthBudget, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes)
 		if budgetErr != nil {
@@ -518,20 +527,40 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			shutdownErr = process.Stop(context.Background())
 		}
 		var baseIntegrityVerified *bool
+		runDisksRetained := false
 		if overlay != nil && shutdownErr.ProcessExited {
 			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
-			removed, verified, diskCleanupErr := cleanupVMappleRunDisks(baseContext, config, overlay, true)
-			baseCancel()
-			baseIntegrityVerified = verified
-			if removed {
-				overlay = nil
+			var verified bool
+			var diskCleanupErr error
+			if canRetainRunDisksForPromotion(config, shutdownErr, document, jobErr, readyEvidence, nativeReadiness) {
+				verifyErr := verifyRunBaseIntegrity(baseContext, config, *overlay)
+				if verifyErr == nil {
+					verifyErr = verifyRetainedRunDisks(config, *overlay)
+				}
+				if verifyErr == nil {
+					verified = true
+					runDisksRetained = true
+					overlay = nil
+				} else {
+					diskCleanupErr = fmt.Errorf("run disk retention check: %w", verifyErr)
+				}
 			}
+			if !runDisksRetained {
+				removed, baseVerified, cleanupErr := cleanupVMappleRunDisks(baseContext, config, overlay, true)
+				verified = baseVerified != nil && *baseVerified
+				diskCleanupErr = errors.Join(diskCleanupErr, cleanupErr)
+				if removed {
+					overlay = nil
+				}
+			}
+			baseCancel()
+			baseIntegrityVerified = &verified
 			jobErr = errors.Join(jobErr, diskCleanupErr)
 		}
 		pending := daemonRunFinalization{
 			outcome: OutcomeInfrastructureError, reasonCode: "JOB_RESULT_UNAVAILABLE",
 			reason: "guest job result was not durably produced", jobResult: document,
-			baseIntegrityVerified: baseIntegrityVerified,
+			baseIntegrityVerified: baseIntegrityVerified, runDisksRetained: runDisksRetained,
 		}
 		if document != nil {
 			pending.outcome = RunOutcome(document.Outcome)
@@ -875,6 +904,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		cleanupErr := errors.Join(pending.jobErr, shutdownErr, stopResultError(result))
 		cleanup := daemonCleanupEvidence(config, result, true, cleanupErr)
 		cleanup.BaseIntegrityVerified = pending.baseIntegrityVerified
+		cleanup.RunDisksRetained = pending.runDisksRetained
 		if pending.jobResult != nil && (pending.outcome == OutcomePassed || pending.outcome == OutcomeFailed) &&
 			(cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified ||
 				cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified ||

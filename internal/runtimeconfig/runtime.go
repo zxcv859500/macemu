@@ -50,8 +50,9 @@ type Network struct {
 }
 
 type Storage struct {
-	ResetPolicy string `json:"reset_policy"`
-	CopyMode    string `json:"copy_mode"`
+	ResetPolicy        string `json:"reset_policy"`
+	CopyMode           string `json:"copy_mode"`
+	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
 }
 
 type Readiness struct {
@@ -159,6 +160,9 @@ func (config Runtime) Validate() error {
 	}
 	if config.Storage.ResetPolicy != "fresh-root-and-aux" || config.Storage.CopyMode != "qualified-backend-default" {
 		return errors.New("runtime config: V1 storage requires fresh-root-and-aux and qualified-backend-default")
+	}
+	if config.Storage.RetainForPromotion && config.Readiness.Profile != "native-smoke" {
+		return errors.New("runtime config: retain_for_promotion requires native-smoke readiness")
 	}
 	if config.Readiness.Version != 1 || (config.Readiness.Profile != "os-probe" && config.Readiness.Profile != "native-smoke") {
 		return errors.New("runtime config: readiness must select supported profile os-probe or native-smoke version 1")

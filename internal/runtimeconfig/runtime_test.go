@@ -61,6 +61,10 @@ func TestValidateEnforcesV1HeadlessPolicyAndBounds(t *testing.T) {
 		{name: "ssh not loopback", mutate: func(c *Runtime) { c.Network.SSHBind = "0.0.0.0" }},
 		{name: "reset policy", mutate: func(c *Runtime) { c.Storage.ResetPolicy = "reuse" }},
 		{name: "copy strategy", mutate: func(c *Runtime) { c.Storage.CopyMode = "raw" }},
+		{name: "retention requires native readiness", mutate: func(c *Runtime) {
+			c.Storage.RetainForPromotion = true
+			c.Readiness.Profile = "os-probe"
+		}},
 		{name: "unsupported readiness", mutate: func(c *Runtime) { c.Readiness.Profile = "gui-app" }},
 		{name: "readiness version", mutate: func(c *Runtime) { c.Readiness.Version++ }},
 		{name: "boot timeout", mutate: func(c *Runtime) { c.Timeouts.Boot = maxBootTimeout + 1 }},

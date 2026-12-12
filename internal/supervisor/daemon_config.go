@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 9
+const daemonConfigVersion = 10
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -72,10 +72,11 @@ type ValidationReadinessConfig struct {
 // VMappleDiskConfig selects one verified private image tuple and the pinned
 // qemu-img utility used to prepare its per-run writable disks.
 type VMappleDiskConfig struct {
-	ImageStoreDir string `json:"image_store_dir"`
-	ImageID       string `json:"image_id"`
-	BackendID     string `json:"backend_id"`
-	QEMUImg       string `json:"qemu_img"`
+	ImageStoreDir      string `json:"image_store_dir"`
+	ImageID            string `json:"image_id"`
+	BackendID          string `json:"backend_id"`
+	QEMUImg            string `json:"qemu_img"`
+	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
 }
 
 // StoragePreflightConfig names the private filesystem and complete known upper bounds checked
@@ -252,6 +253,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if strings.TrimSpace(config.VMappleDisks.ImageID) == "" || strings.TrimSpace(config.VMappleDisks.BackendID) == "" {
 			return errors.New("supervisor config: vmapple image and backend IDs must be non-empty")
+		}
+		if config.VMappleDisks.RetainForPromotion &&
+			(config.ValidationReadiness == nil || config.ValidationReadiness.Profile != "native-smoke" || config.ValidationReadiness.Version != 1) {
+			return errors.New("supervisor config: retaining VMapple disks requires native-smoke readiness version 1")
 		}
 		if filepath.Clean(config.Storage.Directory) != runDir {
 			return errors.New("supervisor config: vmapple storage preflight directory must be the private QEMU run directory")

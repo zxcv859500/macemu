@@ -287,8 +287,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if verified.RootVirtualBytes <= 0 {
 		return Resolution{}, errors.New("run config: image root virtual size must be positive")
 	}
+	promotionCopyBytes := zero
+	if request.Runtime.Storage.RetainForPromotion {
+		promotionCopyBytes = storage.Bound{Bytes: uint64(verified.RootVirtualBytes) + uint64(verified.AuxBytes), Known: true}
+	}
 	budget := storage.Inputs{
-		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
+		BaseImageDataBytes: promotionCopyBytes, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
 		RunWritableGrowthBytes: storage.Bound{Bytes: uint64(verified.RootVirtualBytes), Known: true},
 		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero,
@@ -309,10 +313,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			TimeoutSeconds: request.Runtime.Timeouts.Boot,
 		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
-			ImageStoreDir: request.ImageStoreDir,
-			ImageID:       request.Runtime.ImageID,
-			BackendID:     request.Backend.ID,
-			QEMUImg:       request.Backend.QEMUImg,
+			ImageStoreDir:      request.ImageStoreDir,
+			ImageID:            request.Runtime.ImageID,
+			BackendID:          request.Backend.ID,
+			QEMUImg:            request.Backend.QEMUImg,
+			RetainForPromotion: request.Runtime.Storage.RetainForPromotion,
 		},
 		Storage: supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},
 		QEMU: supervisor.Config{

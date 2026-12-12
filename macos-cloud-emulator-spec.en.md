@@ -543,7 +543,7 @@ The guest's actual exit status MUST appear separately as `guest_exit_code`. SSH 
   "resources": {"vcpus": 4, "guest_memory_mib": 8192},
   "graphics": "none",
   "network": {"guest_egress": "deny", "ssh_bind": "127.0.0.1"},
-  "storage": {"reset_policy": "fresh-root-and-aux", "copy_mode": "qualified-backend-default"},
+  "storage": {"reset_policy": "fresh-root-and-aux", "copy_mode": "qualified-backend-default", "retain_for_promotion": false},
   "readiness": {"profile": "native-smoke", "version": 1},
   "timeouts_seconds": {"boot": 900, "readiness": 600, "idle": 300, "shutdown": 30},
   "retry_count": 0
@@ -551,6 +551,8 @@ The guest's actual exit status MUST appear separately as `guest_exit_code`. SSH 
 ```
 
 `qualified-backend-default` MUST resolve to one copy strategy qualified for this backend/image pair: raw copy, reflink, or a specifically supported overlay. It does not permit arbitrary format selection. Unresolved strategy means execution is blocked.
+
+`retain_for_promotion` is optional and defaults to `false`. When `true`, readiness MUST use native-smoke v1 and storage preflight MUST reserve a full root/aux baseline copy in addition to the run disks. The supervisor MAY retain the writable pair only after a passing guest job and observed guest-initiated QEMU exit with status 0. Retention marks a private promotion candidate; it does not qualify or promote the pair. Promotion MUST still require a final run outcome of `PASSED` and satisfy all evidence in section 16.1.
 
 ### 11.2 Job example
 
@@ -801,7 +803,7 @@ Do not use process-name-wide commands such as `killall qemu`. Validate PID, proc
 
 - Base images MUST be read-only and MUST NOT be used directly as writable run disks.
 - Successful runs retain results and normally remove mutable root and aux together.
-- Preserve failed-run disks only when explicitly requested and budgeted. Logs and manifests are retained by default.
+- Preserve failed-run disks only when explicitly requested and budgeted. `retain_for_promotion` explicitly requests a private candidate pair, subject to native-smoke and clean guest-shutdown gates; a candidate from a run whose final outcome is not `PASSED` MUST NOT be promoted. Logs and manifests are retained by default.
 - A preserved full disk may contain source and guest secrets; classify it as private and exclude it from automatic public export.
 - GC MUST validate references, active locks, and owned paths, and MUST NOT delete outside its storage root.
 - A root/aux pair from forced termination, timeout, crash, or interrupted shutdown MUST NOT be promoted to a baseline.
