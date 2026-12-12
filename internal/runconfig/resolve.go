@@ -36,17 +36,18 @@ const (
 // backend profile. Digests are required so executable paths alone are never
 // treated as backend identity.
 type Backend struct {
-	ID                      string `json:"id"`
-	QEMUProgram             string `json:"qemu_program"`
-	QEMUProgramSHA256       string `json:"qemu_program_sha256"`
-	QEMUImg                 string `json:"qemu_img"`
-	QEMUImgSHA256           string `json:"qemu_img_sha256"`
-	QEMUDataDir             string `json:"qemu_data_dir"`
-	QEMUDataDirSHA256       string `json:"qemu_data_dir_sha256"`
-	QEMURuntimeLibDir       string `json:"qemu_runtime_lib_dir,omitempty"`
-	QEMURuntimeLibDirSHA256 string `json:"qemu_runtime_lib_dir_sha256,omitempty"`
-	Firmware                string `json:"firmware"`
-	FirmwareSHA256          string `json:"firmware_sha256"`
+	ID                      string            `json:"id"`
+	QEMUProgram             string            `json:"qemu_program"`
+	QEMUProgramSHA256       string            `json:"qemu_program_sha256"`
+	QEMUImg                 string            `json:"qemu_img"`
+	QEMUImgSHA256           string            `json:"qemu_img_sha256"`
+	QEMUDataDir             string            `json:"qemu_data_dir"`
+	QEMUDataDirSHA256       string            `json:"qemu_data_dir_sha256"`
+	QEMURuntimeLibDir       string            `json:"qemu_runtime_lib_dir,omitempty"`
+	QEMURuntimeLibDirSHA256 string            `json:"qemu_runtime_lib_dir_sha256,omitempty"`
+	Firmware                string            `json:"firmware"`
+	FirmwareSHA256          string            `json:"firmware_sha256"`
+	QEMUFlushContract       QEMUFlushContract `json:"qemu_flush_contract"`
 }
 
 // Request is the fully resolved set of local inputs needed to translate a
@@ -132,6 +133,9 @@ func ReadBackendFile(filename string) (Backend, error) {
 	}
 	if (backend.QEMURuntimeLibDir == "") != (backend.QEMURuntimeLibDirSHA256 == "") {
 		return Backend{}, errors.New("backend profile: QEMU runtime library path and digest must be supplied together")
+	}
+	if err := VerifyQEMUFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256); err != nil {
+		return Backend{}, fmt.Errorf("backend profile: invalid QEMU flush contract: %w", err)
 	}
 	return backend, nil
 }
@@ -408,6 +412,9 @@ func verifyBackend(backend Backend) error {
 		if !strings.EqualFold(got, item.hash) {
 			return fmt.Errorf("run config: %s SHA-256 %s does not match pinned digest", item.name, got)
 		}
+	}
+	if err := VerifyQEMUFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256); err != nil {
+		return fmt.Errorf("run config: QEMU flush contract: %w", err)
 	}
 	if !filepath.IsAbs(backend.QEMUDataDir) {
 		return errors.New("run config: QEMU data directory must be absolute")

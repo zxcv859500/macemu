@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 guest poweroff with QEMU flush-fault injection (D-126; macOS guest shutdown and T24 acceptance remain open)
+**Active work item:** MV-006 QEMU flush probe bound to backend profiles (D-127; root/aux baseline sealing and macOS guest shutdown remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -710,3 +710,11 @@ The reusable guest-poweroff probe now attaches a synthetic raw block device thro
 **Verification:** the patched QEMU hash from D-123 passed both cases. The stock QEMU control passed the normal case but returned 0 with empty stderr after the injected flush EIO, and the probe rejected it as expected. Pinned Alpine inputs were downloaded and hash-checked. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed; commands, outputs, and hashes are in D-126 and private evidence `../macemu-private/evidence/mv006-qemu-guest-poweroff-flush-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the test exercises Linux guest poweroff plus a synthetic QEMU block device, not macOS or the product's immutable root/aux pair. It verifies backend guest-shutdown error propagation but does not establish real macOS flush completion, baseline promotion/sealing, or T24/M2/M4 acceptance.
+
+### MV-006 · Bind flush probe evidence to backend profiles (D-127)
+
+`macemu backend profile create` now requires `--flush-evidence`. It strictly parses a bounded schema-v1 report from the guest-poweroff probe, rejects duplicate/unknown JSON fields, checks both normal and injected-failure outcomes, pins the report's QEMU digest to the executable, and embeds the report bytes and SHA-256 in the private profile. Profile read/verify and `vm start` resolution repeat the report digest and semantic checks. The probe output now carries an explicit schema version.
+
+**Verification:** focused runconfig and CLI tests passed, covering accepted evidence, mismatched QEMU identity, changed report content, invalid fault-injection outcome, and profile create/verify. The schema-v1 probe passed against patched QEMU SHA-256 `fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8`. A report paired with the stock bundle QEMU SHA-256 `0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08` was rejected; a scratch patched-QEMU profile then passed create and verify with profile SHA-256 `3f321f4e2986b9587b46d5c19d204c4d290d8813e8f66aba96b5cca939afc500`. `scripts/run-full-suite-cloud.sh` passed the full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile. Exact inputs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-flush-profile-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the probe report is an unsigned local record; the profile binds its content to one QEMU hash but does not attest against a profile creator fabricating evidence. It proves only a pinned QEMU's behavior with the Alpine Linux guest and synthetic test disk. It does not establish macOS root/aux flush safety, baseline sealing, or T24/M2/M4 acceptance.

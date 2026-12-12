@@ -8790,5 +8790,70 @@
       "scripts/probe-qemu-guest-poweroff.py": "f60d8ba014b8a1acbb0025f97cdd5f577a892998e80c53febe2c38f365667bb4",
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     }
+  },
+  "mv006_qemu_flush_profile_d127": {
+    "run_id": "mv006-qemu-flush-profile-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-127",
+    "related_spec": "SPEC \u00a7\u00a710, 11, 14.1, 16.1; backend clean-shutdown evidence relevant to T24",
+    "evidence": "implemented_and_reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "f96217e",
+    "scope": "Bind the strict D-126 guest-poweroff/flush probe report to the QEMU digest embedded in each backend profile, and revalidate it before managed run resolution.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm",
+      "workspace_overlay": "full; Go temp/cache moved to /dev/shm"
+    },
+    "inputs": {
+      "patched_qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "stock_bundle_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "alpine_kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "alpine_initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "probe_report_sha256": "adf75e94162f5ddc26b5d063f6d80870c6d6c80564de1170b5752aa2501cba0e",
+      "scratch_profile_sha256": "3f321f4e2986b9587b46d5c19d204c4d290d8813e8f66aba96b5cca939afc500"
+    },
+    "checks": {
+      "focused_tests": "go test ./internal/runconfig ./cmd/macemu",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c ./internal/supervisor"
+      ],
+      "probe": "python3 scripts/probe-qemu-guest-poweroff.py <patched-qemu>",
+      "profile_create_and_verify": "create and verify with scratch copy of patched QEMU; same profile SHA-256 returned by both",
+      "stock_qemu_negative_control": "create refused report/QEMU SHA mismatch as expected",
+      "result": "All focused/full tests, vet, builds, cross-build, Darwin supervisor test compile, probe, patched-QEMU profile create/verify, Python AST, gofmt, and git diff checks passed; stock profile mismatch rejected."
+    },
+    "qualification_boundary": "Unsigned local probe evidence, Alpine Linux guest, and synthetic test disk only. Not cryptographic attestation, macOS root/aux flush qualification, baseline sealing, or T24/M2/M4 acceptance.",
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-flush-profile-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-flush-profile-2026-12-12-01.log",
+    "result": {
+      "private_evidence_sha256": "5596430a904a760cde6ecf4656fc3a67aa3860af7b40c78856e9289895f85e2a",
+      "private_log_sha256": "809cde5fce9e93946d75df7d610ae93e378b9767eff5696e0dd978e8e3aabf85"
+    },
+    "source_sha256": {
+      "AGENTS.md": "af0f962997cc336da40ba9d9d8c8d590df23718855a7229c54dc3a9e9fc274ed",
+      "TODO.md": "fb4ecdaeeadcbdd4a8120f0da37b94a7944f69becc143c7e5155aa64a9c13037",
+      "docs/DECISIONS.md": "d8adc947b170080ad5767aefee907f66419c839d842d813c102e158f4b2c1638",
+      "docs/PROGRESS.md": "2a59cd5a34d9394a7e51ed8550243b11c9d8ea5dc683f4416ce7eb21e20427d8",
+      "docs/backend-profile.md": "56f2e2d2d6636294d1f432f70a922d508d78aebfe33626ed0eb5ff92627461c1",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
+      "scripts/probe-qemu-guest-poweroff.py": "4d32d08cc9b8def73691cfe179ed63fed80cb2991cb67c34f8449de06fa07100",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
+      "cmd/macemu/backend_profile.go": "0ba1cc0c06ccf5f7535b2801b5338f96dd9c1b7d0190c198bda772d032a874f0",
+      "cmd/macemu/backend_profile_test.go": "e8d063b69f4463d550fa29301972d65e2eb2f2aa8515ada91a102a8813f8562b",
+      "internal/runconfig/flushcontract.go": "76e25e1574b644f4bff557d6e025df282730801c35b9e262c78c5d3d1783919d",
+      "internal/runconfig/profile.go": "e0409e285e9b35bdf0138b4af85cc9ee03471a6e4962842b6386a83a7756b2ad",
+      "internal/runconfig/profile_test.go": "d78fcb5c31e88033019fdfd46e6c22a6d6381c4ede0bbd12808e9cf72fa5a94c",
+      "internal/runconfig/resolve.go": "85af266d534d91b15ecde7303f140e554e448477003e216d041ec8b09b6561f3",
+      "internal/runconfig/resolve_test.go": "5196f2fdc3225f6bab6a3d6892511e71af8fd594693410e7b2762b31431508af"
+    }
   }
 }

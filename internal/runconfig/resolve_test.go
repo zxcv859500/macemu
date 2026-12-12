@@ -489,6 +489,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 				QEMUDataDir: dataDir, QEMUDataDirSHA256: directoryDigest(t, dataDir),
 				QEMURuntimeLibDir: runtimeLibDir, QEMURuntimeLibDirSHA256: directoryDigest(t, runtimeLibDir),
 				Firmware: firmware, FirmwareSHA256: fileDigest(t, firmware),
+				QEMUFlushContract: validTestQEMUFlushContract(t, fileDigest(t, qemu)),
 			},
 		},
 		rootHash: rootHash,

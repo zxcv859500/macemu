@@ -275,6 +275,7 @@ def run_probe(qemu, kernel, initramfs, timeout):
             "injected_flush_error": run_poweroff_case(qemu, kernel, test_initramfs, timeout, True),
         }
         return {
+            "schema_version": 1,
             "qemu_sha256": qemu_sha256,
             "guest_kernel_sha256": sha256_file(kernel),
             "guest_initramfs_sha256": sha256_file(initramfs),

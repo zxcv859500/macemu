@@ -19,6 +19,7 @@ func TestBackendProfileCreateAndVerifyCommands(t *testing.T) {
 		"--data-dir", fixture.dataDir,
 		"--firmware", fixture.firmware,
 		"--runtime-lib-dir", fixture.runtimeLibs,
+		"--flush-evidence", fixture.flushEvidence,
 		"--output", fixture.profile,
 		"--json",
 	}
@@ -98,7 +99,7 @@ func TestBackendProfileCLIRejectsInvalidArguments(t *testing.T) {
 }
 
 type backendProfileCLIState struct {
-	root, qemu, qemuImg, dataDir, firmware, runtimeLibs, profile string
+	root, qemu, qemuImg, dataDir, firmware, runtimeLibs, flushEvidence, profile string
 }
 
 func newBackendProfileCLIState(t *testing.T) backendProfileCLIState {
@@ -132,8 +133,39 @@ func newBackendProfileCLIState(t *testing.T) backendProfileCLIState {
 	if err := os.WriteFile(filepath.Join(runtimeLibs, "libfixture.so"), []byte("synthetic library"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	flushEvidence := filepath.Join(root, "flush-evidence.json")
+	qemuSHA256, err := backendProfileDigest(qemu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flushReport := testFlushReport(qemuSHA256)
+	if err := os.WriteFile(flushEvidence, flushReport, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return backendProfileCLIState{
 		root: root, qemu: qemu, qemuImg: qemuImg, dataDir: dataDir, firmware: firmware,
-		runtimeLibs: runtimeLibs, profile: filepath.Join(root, "backend.json"),
+		runtimeLibs: runtimeLibs, flushEvidence: flushEvidence, profile: filepath.Join(root, "backend.json"),
 	}
+}
+
+func testFlushReport(qemuSHA256 string) []byte {
+	event := map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": true, "reason": "guest-shutdown"},
+		"timestamp": map[string]any{"seconds": 1, "microseconds": 2}}
+	newCase := func(injected bool, exit int, stderr string) map[string]any {
+		return map[string]any{"flush_error_injected": injected, "expected_exit_code": exit, "qemu_exit_code": exit,
+			"qmp_shutdown_event": event, "guest_poweroff_marker_observed": true, "test_block_write_persisted": true,
+			"serial_tail": "MACEMU_GUEST_POWEROFF_TEST\r\n", "qemu_stderr_tail": stderr}
+	}
+	report := map[string]any{"schema_version": 1, "qemu_sha256": qemuSHA256,
+		"guest_kernel_sha256":    "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+		"guest_initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+		"test_initramfs_sha256":  "d6a2cfb2cf035001741b3e655ab5c231cc0362897f68c41aad44d03f0593d53f",
+		"guest":                  "Alpine Linux ARM64 test initramfs",
+		"cases": map[string]any{"normal_flush": newCase(false, 0, ""),
+			"injected_flush_error": newCase(true, 1, "VM shutdown failed with error -5")},
+		"qualification_boundary":  "Linux guest poweroff and QEMU flush-error status only; no macOS guest, root/aux tuple, or T24/M2 acceptance",
+		"pinned_kernel_sha256":    "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+		"pinned_initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470", "outcome": "passed"}
+	data, _ := json.Marshal(report)
+	return data
 }

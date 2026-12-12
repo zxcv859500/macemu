@@ -14,15 +14,16 @@ import (
 )
 
 type backendProfileArgs struct {
-	operation   string
-	id          string
-	qemu        string
-	qemuImg     string
-	dataDir     string
-	firmware    string
-	runtimeLibs string
-	output      string
-	profile     string
+	operation     string
+	id            string
+	qemu          string
+	qemuImg       string
+	dataDir       string
+	firmware      string
+	runtimeLibs   string
+	flushEvidence string
+	output        string
+	profile       string
 }
 
 type backendProfileResponse struct {
@@ -51,7 +52,7 @@ func runBackendProfile(args []string, stdout io.Writer) int {
 	path := parsed.profile
 	var backend runconfig.Backend
 	if parsed.operation == "create" {
-		backend, err = runconfig.BuildBackendProfile(parsed.id, parsed.qemu, parsed.qemuImg, parsed.dataDir, parsed.firmware, parsed.runtimeLibs)
+		backend, err = runconfig.BuildBackendProfile(parsed.id, parsed.qemu, parsed.qemuImg, parsed.dataDir, parsed.firmware, parsed.runtimeLibs, parsed.flushEvidence)
 		if err == nil {
 			err = runconfig.WriteBackendFile(parsed.output, backend)
 		}
@@ -88,7 +89,7 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 	values := map[string]*string{
 		"--id": &parsed.id, "--qemu": &parsed.qemu, "--qemu-img": &parsed.qemuImg,
 		"--data-dir": &parsed.dataDir, "--firmware": &parsed.firmware,
-		"--runtime-lib-dir": &parsed.runtimeLibs, "--output": &parsed.output,
+		"--runtime-lib-dir": &parsed.runtimeLibs, "--flush-evidence": &parsed.flushEvidence, "--output": &parsed.output,
 		"--profile": &parsed.profile,
 	}
 	seen := make(map[string]struct{}, len(values)+1)
@@ -117,8 +118,8 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 		return parsed, errors.New("--json is required")
 	}
 	if parsed.operation == "create" {
-		if parsed.id == "" || parsed.qemu == "" || parsed.qemuImg == "" || parsed.dataDir == "" || parsed.firmware == "" || parsed.output == "" {
-			return parsed, errors.New("create requires --id, --qemu, --qemu-img, --data-dir, --firmware, and --output")
+		if parsed.id == "" || parsed.qemu == "" || parsed.qemuImg == "" || parsed.dataDir == "" || parsed.firmware == "" || parsed.flushEvidence == "" || parsed.output == "" {
+			return parsed, errors.New("create requires --id, --qemu, --qemu-img, --data-dir, --firmware, --flush-evidence, and --output")
 		}
 		if !validRunID(parsed.id) {
 			return parsed, errors.New("--id must be a path-safe backend identifier")
@@ -128,7 +129,7 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 		}
 		for name, path := range map[string]string{
 			"--qemu": parsed.qemu, "--qemu-img": parsed.qemuImg, "--data-dir": parsed.dataDir,
-			"--firmware": parsed.firmware, "--output": parsed.output,
+			"--firmware": parsed.firmware, "--flush-evidence": parsed.flushEvidence, "--output": parsed.output,
 		} {
 			if !filepath.IsAbs(path) {
 				return parsed, fmt.Errorf("%s must be an absolute path", name)
@@ -137,11 +138,14 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 		if parsed.runtimeLibs != "" && !filepath.IsAbs(parsed.runtimeLibs) {
 			return parsed, errors.New("--runtime-lib-dir must be an absolute path")
 		}
+		if !filepath.IsAbs(parsed.flushEvidence) {
+			return parsed, errors.New("--flush-evidence must be an absolute path")
+		}
 	} else {
 		if parsed.profile == "" || !filepath.IsAbs(parsed.profile) {
 			return parsed, errors.New("verify requires an absolute --profile path")
 		}
-		if parsed.id != "" || parsed.qemu != "" || parsed.qemuImg != "" || parsed.dataDir != "" || parsed.firmware != "" || parsed.runtimeLibs != "" || parsed.output != "" {
+		if parsed.id != "" || parsed.qemu != "" || parsed.qemuImg != "" || parsed.dataDir != "" || parsed.firmware != "" || parsed.runtimeLibs != "" || parsed.flushEvidence != "" || parsed.output != "" {
 			return parsed, errors.New("verify accepts only --profile and --json")
 		}
 	}

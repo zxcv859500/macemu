@@ -1,6 +1,8 @@
 package runconfig
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,11 +12,11 @@ import (
 
 func TestBuildWriteAndVerifyBackendProfile(t *testing.T) {
 	fixture := newBackendProfileFixture(t)
-	backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs)
+	backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs, fixture.flushEvidence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backend.QEMUProgramSHA256 == "" || backend.QEMUImgSHA256 == "" || backend.QEMUDataDirSHA256 == "" || backend.FirmwareSHA256 == "" || backend.QEMURuntimeLibDirSHA256 == "" {
+	if backend.QEMUProgramSHA256 == "" || backend.QEMUImgSHA256 == "" || backend.QEMUDataDirSHA256 == "" || backend.FirmwareSHA256 == "" || backend.QEMURuntimeLibDirSHA256 == "" || backend.QEMUFlushContract.ReportSHA256 == "" {
 		t.Fatalf("backend profile is missing artifact digests: %+v", backend)
 	}
 
@@ -46,9 +48,43 @@ func TestBuildWriteAndVerifyBackendProfile(t *testing.T) {
 	}
 }
 
+func TestQEMUFlushContractRejectsChangedOrUnqualifiedEvidence(t *testing.T) {
+	fixture := newBackendProfileFixture(t)
+	qemuSHA256 := fileHashForTest(t, fixture.qemu)
+	contract := validTestQEMUFlushContract(t, qemuSHA256)
+	if err := VerifyQEMUFlushContract(contract, qemuSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyQEMUFlushContract(contract, "0000000000000000000000000000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("flush contract accepted evidence for another QEMU digest")
+	}
+	changed := contract
+	changed.ReportJSON += " "
+	if err := VerifyQEMUFlushContract(changed, qemuSHA256); err == nil {
+		t.Fatal("flush contract accepted changed embedded report bytes")
+	}
+
+	var report qemuFlushProbeReport
+	if err := json.Unmarshal([]byte(contract.ReportJSON), &report); err != nil {
+		t.Fatal(err)
+	}
+	faulted := report.Cases["injected_flush_error"]
+	faulted.QEMUExitCode = 0
+	report.Cases["injected_flush_error"] = faulted
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	incorrect := QEMUFlushContract{ReportSHA256: hex.EncodeToString(digest[:]), ReportJSON: string(data)}
+	if err := VerifyQEMUFlushContract(incorrect, qemuSHA256); err == nil {
+		t.Fatal("flush contract accepted an injected-flush case without nonzero exit")
+	}
+}
+
 func TestBackendProfileCanUseHostRuntimeLibraries(t *testing.T) {
 	fixture := newBackendProfileFixture(t)
-	backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, "")
+	backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, "", fixture.flushEvidence)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +103,14 @@ func TestBackendProfileCanUseHostRuntimeLibraries(t *testing.T) {
 func TestBuildBackendProfileRejectsUnverifiableArtifacts(t *testing.T) {
 	t.Run("runtime library path list", func(t *testing.T) {
 		fixture := newBackendProfileFixture(t)
-		_, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs+string(os.PathListSeparator)+"/unpinned")
+		_, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs+string(os.PathListSeparator)+"/unpinned", fixture.flushEvidence)
 		if err == nil {
 			t.Fatal("BuildBackendProfile accepted a runtime path list")
 		}
 	})
 	t.Run("runtime library tree changed after profile write", func(t *testing.T) {
 		fixture := newBackendProfileFixture(t)
-		backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs)
+		backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs, fixture.flushEvidence)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +132,7 @@ func TestBuildBackendProfileRejectsUnverifiableArtifacts(t *testing.T) {
 }
 
 type backendProfileFixture struct {
-	root, qemu, qemuImg, dataDir, firmware, runtimeLibs string
+	root, qemu, qemuImg, dataDir, firmware, runtimeLibs, flushEvidence string
 }
 
 func newBackendProfileFixture(t *testing.T) backendProfileFixture {
@@ -130,5 +166,47 @@ func newBackendProfileFixture(t *testing.T) backendProfileFixture {
 	if err := os.WriteFile(filepath.Join(runtimeLibs, "libfixture.so"), []byte("synthetic shared library"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return backendProfileFixture{root: root, qemu: qemu, qemuImg: qemuImg, dataDir: dataDir, firmware: firmware, runtimeLibs: runtimeLibs}
+	flushEvidence := filepath.Join(root, "flush-evidence.json")
+	contract := validTestQEMUFlushContract(t, fileHashForTest(t, qemu))
+	if err := os.WriteFile(flushEvidence, []byte(contract.ReportJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return backendProfileFixture{root: root, qemu: qemu, qemuImg: qemuImg, dataDir: dataDir, firmware: firmware, runtimeLibs: runtimeLibs, flushEvidence: flushEvidence}
+}
+
+func validTestQEMUFlushContract(t *testing.T, qemuSHA256 string) QEMUFlushContract {
+	t.Helper()
+	newCase := func(injected bool, exit int, stderr string) qemuFlushCase {
+		var event qemuShutdownEvent
+		event.Event = "SHUTDOWN"
+		event.Data.Guest = true
+		event.Data.Reason = "guest-shutdown"
+		event.Timestamp.Seconds = 1
+		event.Timestamp.Microseconds = 2
+		return qemuFlushCase{FlushErrorInjected: injected, ExpectedExitCode: exit, QEMUExitCode: exit,
+			QMPShutdownEvent: event, GuestPoweroffMarker: true, TestBlockWritePersisted: true,
+			SerialTail: "MACEMU_GUEST_POWEROFF_TEST\r\n", QEMUStderrTail: stderr}
+	}
+	report := qemuFlushProbeReport{SchemaVersion: 1, QEMUSHA256: qemuSHA256,
+		GuestKernelSHA256: flushProbeKernelSHA, GuestInitramfsSHA256: flushProbeInitrdSHA,
+		TestInitramfsSHA256: flushProbeInitrdSHA, Guest: "Alpine Linux ARM64 test initramfs",
+		Cases: map[string]qemuFlushCase{"normal_flush": newCase(false, 0, ""),
+			"injected_flush_error": newCase(true, 1, "VM shutdown failed with error -5")},
+		QualificationBoundary: flushProbeBoundary, PinnedKernelSHA256: flushProbeKernelSHA,
+		PinnedInitramfsSHA256: flushProbeInitrdSHA, Outcome: "passed"}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	return QEMUFlushContract{ReportSHA256: hex.EncodeToString(digest[:]), ReportJSON: string(data)}
+}
+
+func fileHashForTest(t *testing.T, filename string) string {
+	t.Helper()
+	digest, err := hashFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
 }

@@ -11,7 +11,7 @@ import (
 
 // BuildBackendProfile hashes a local QEMU backend tuple and verifies every
 // artifact using the same checks applied before a managed run is created.
-func BuildBackendProfile(id, qemuProgram, qemuImg, qemuDataDir, firmware, runtimeLibDir string) (Backend, error) {
+func BuildBackendProfile(id, qemuProgram, qemuImg, qemuDataDir, firmware, runtimeLibDir, flushEvidence string) (Backend, error) {
 	if !validRunID(id) {
 		return Backend{}, errors.New("backend profile: invalid backend ID")
 	}
@@ -25,6 +25,9 @@ func BuildBackendProfile(id, qemuProgram, qemuImg, qemuDataDir, firmware, runtim
 	}
 	if runtimeLibDir != "" && !filepath.IsAbs(runtimeLibDir) {
 		return Backend{}, errors.New("backend profile: QEMU runtime library directory path must be absolute")
+	}
+	if !filepath.IsAbs(flushEvidence) {
+		return Backend{}, errors.New("backend profile: QEMU flush evidence path must be absolute")
 	}
 
 	backend := Backend{
@@ -52,6 +55,9 @@ func BuildBackendProfile(id, qemuProgram, qemuImg, qemuDataDir, firmware, runtim
 		if backend.QEMURuntimeLibDirSHA256, err = hashDirectory(runtimeLibDir); err != nil {
 			return Backend{}, fmt.Errorf("backend profile: hash QEMU runtime library directory: %w", err)
 		}
+	}
+	if backend.QEMUFlushContract, err = ReadQEMUFlushContract(flushEvidence, backend.QEMUProgramSHA256); err != nil {
+		return Backend{}, fmt.Errorf("backend profile: QEMU flush evidence: %w", err)
 	}
 	if err := verifyBackend(backend); err != nil {
 		return Backend{}, err

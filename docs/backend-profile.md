@@ -15,6 +15,7 @@ macemu backend profile create \
   --data-dir /private/macemu/backend/qemu-data \
   --runtime-lib-dir /private/macemu/backend/runtime-libs \
   --firmware /private/macemu/backend/ambrosia.bin \
+  --flush-evidence /private/macemu/backend/qemu-flush-probe.json \
   --output /private/macemu/backend/backend.json \
   --json
 ```
@@ -24,6 +25,20 @@ already exist as a private, non-symlink directory. Creation is create-only: an
 existing profile is preserved. The profile is written with mode `0600`; the
 complete artifact trees are hashed and validated before the file is written.
 Omit `--runtime-lib-dir` when the QEMU build needs no private shared libraries.
+Create the report with the pinned guest-poweroff probe, using the same QEMU
+binary supplied above:
+
+```sh
+python3 scripts/probe-qemu-guest-poweroff.py \
+  /private/macemu/backend/bin/qemu-system-aarch64 \
+  > /private/macemu/backend/qemu-flush-probe.json
+```
+
+Profile creation requires a successful schema-v1 report. It checks the pinned
+Alpine input digests, guest shutdown and persisted test write in both cases,
+normal exit 0, injected flush-failure exit 1 and diagnostic, and matching QEMU
+SHA-256. The exact report bytes and digest are embedded in the private profile;
+profile loading checks them again before `vm start` can proceed.
 
 ## Verify
 
@@ -36,7 +51,10 @@ macemu backend profile verify \
 Verification checks the private profile schema, executable and firmware files,
 QEMU data tree, and optional runtime-library tree. It rejects symlinks and
 group/world-writable directory entries. It reports the profile and backend
-artifact digests. It does not start QEMU or a guest.
+artifact digests and revalidates the embedded flush report. It does not start
+QEMU or a guest. The report is an unsigned local probe record: the profile
+pins its contents and QEMU digest but does not provide cryptographic
+attestation against a profile creator who fabricates the report.
 
 ## Use with `vm start`
 
@@ -51,5 +69,6 @@ macemu vm start --config /private/macemu/runtime.json --json
 
 The profile pins content digests for the paths supplied at creation time. It
 does not compare those bytes with `sources.lock.json`, establish source
-provenance, qualify a backend/image combination, or grant image-use rights.
-Those checks remain separate gates in the M0/M1/M2 workflow.
+provenance, qualify a macOS root/aux image tuple, establish end-to-end baseline
+flush safety, or grant image-use rights. Those checks remain separate gates in
+the M0/M1/M2 workflow.
