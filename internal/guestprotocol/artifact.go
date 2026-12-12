@@ -88,7 +88,7 @@ func DecodeArtifactInspectRequest(data []byte) (ArtifactInspectRequest, job.Spec
 		return ArtifactInspectRequest{}, job.Spec{}, fmt.Errorf("guest protocol: artifact-inspection job spec is invalid: %w", err)
 	}
 	identity, err := spec.CanonicalIdentity()
-	if err != nil || len(spec.Artifacts) == 0 || spec.RequestID != request.RequestID || identity.Digest != request.SpecDigest {
+	if err != nil || len(spec.Artifacts) == 0 || spec.RequestID != request.RequestID || identity.Digest != request.SpecDigest || !bytes.Equal(request.SpecJSON, identity.JSON) {
 		return ArtifactInspectRequest{}, job.Spec{}, errors.New("guest protocol: artifact-inspection spec does not match its ticket or has no artifacts")
 	}
 	return request, spec, nil

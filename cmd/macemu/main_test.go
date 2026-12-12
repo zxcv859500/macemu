@@ -211,6 +211,18 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 	sourceDir := t.TempDir()
 	t.Chdir(sourceDir)
 	specPath, spec, identity := writeCLIJobSpec(t, sourceDir)
+	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedSpec, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, updatedSpec, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	runnerPath := filepath.Join(t.TempDir(), "macemu-guest-runner")
 	if err := os.WriteFile(runnerPath, []byte("runner fixture"), 0o700); err != nil {
 		t.Fatal(err)
@@ -247,6 +259,12 @@ func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
 				if request.Operation != "job_run" || request.Job == nil || request.Job.SourceArchivePath != filepath.Join(filepath.Dir(config.QEMU.QMPPath), ".macemu-source-"+spec.RequestID+".archive") {
 					_ = conn.Close()
 					serverDone <- os.ErrInvalid
+					return
+				}
+				requestSpec, err := job.Decode(request.Job.SpecJSON)
+				if err != nil || len(requestSpec.Artifacts) != 1 || requestSpec.Artifacts[0].Path != spec.Artifacts[0].Path {
+					_ = conn.Close()
+					serverDone <- errors.Join(err, os.ErrInvalid)
 					return
 				}
 				staged, err := os.ReadFile(request.Job.SourceArchivePath)
@@ -334,7 +352,7 @@ func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		for index := 0; index < 3; index++ {
+		for index := 0; index < 4; index++ {
 			conn, err := listener.AcceptUnix()
 			if err != nil {
 				serverDone <- err
@@ -361,13 +379,20 @@ func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing
 				}
 				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateDispatching)}
 			case 1:
-				if request.Operation != "job_cancel" || request.JobID != jobID {
+				if request.Operation != "job_status" || request.JobID != jobID {
 					_ = conn.Close()
 					serverDone <- fmt.Errorf("request %d operation %q job ID %q: %w", index, request.Operation, request.JobID, os.ErrInvalid)
 					return
 				}
 				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateRunning)}
 			case 2:
+				if request.Operation != "job_cancel" || request.JobID != jobID {
+					_ = conn.Close()
+					serverDone <- fmt.Errorf("request %d operation %q job ID %q: %w", index, request.Operation, request.JobID, os.ErrInvalid)
+					return
+				}
+				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateRunning)}
+			case 3:
 				if request.Operation != "job_status" || request.JobID != jobID {
 					_ = conn.Close()
 					serverDone <- fmt.Errorf("request %d operation %q job ID %q: %w", index, request.Operation, request.JobID, os.ErrInvalid)
@@ -391,14 +416,11 @@ func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing
 				serverDone <- err
 				return
 			}
-			if index == 0 {
-				// Wait until the CLI has consumed the accepted job ID before simulating Ctrl-C.
-				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-				var drained [1]byte
-				_, _ = conn.Read(drained[:])
-				cancel()
-			}
 			_ = conn.Close()
+			if index == 1 {
+				// Let the CLI receive a running status before simulating Ctrl-C.
+				time.AfterFunc(10*time.Millisecond, cancel)
+			}
 		}
 		serverDone <- nil
 	}()

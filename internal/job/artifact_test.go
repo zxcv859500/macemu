@@ -328,6 +328,38 @@ func TestCollectArtifactsDistinguishesConfirmedMissingFromCollectionFailure(t *t
 	}
 }
 
+func TestArtifactCollectionFailureDoesNotInventMissingFilesAndKeepsCancellation(t *testing.T) {
+	spec := artifactTestSpec(t,
+		Artifact{Path: "required.bin", Required: true},
+		Artifact{Path: "optional.log", Required: false},
+	)
+	collection, err := ArtifactCollectionFailure(spec, ArtifactReasonGuestUnknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if collection.Status != "partial" || len(collection.RequiredMissing) != 0 || len(collection.InfrastructureReasons) != 1 ||
+		collection.InfrastructureReasons[0] != ArtifactReasonGuestUnknown || len(collection.Items) != 2 {
+		t.Fatalf("failure collection=%+v", collection)
+	}
+	for _, item := range collection.Items {
+		if item.Status != ArtifactCollectionError || item.ReasonCode != ArtifactReasonGuestUnknown {
+			t.Fatalf("failure item=%+v", item)
+		}
+	}
+	outcome, err := ResolveOutcome(OutcomeInput{Execution: successfulExecution(), ExpectedArtifacts: spec.Artifacts, Collection: &collection})
+	if err != nil || outcome.Outcome != OutcomeInfrastructureError || outcome.GuestJobOutcome != GuestJobPassed {
+		t.Fatalf("known completion with unverified artifacts: outcome=%+v err=%v", outcome, err)
+	}
+	cancelled := &CommandExecutionSummary{
+		State: ExecutionCancelled, PrimaryReasonCode: ExecutionReasonCancelled,
+		InfrastructureReasons: []string{}, Commands: []CommandRecord{{Index: 0, Status: CommandNotStarted, TimeoutSeconds: spec.Commands[0].TimeoutSeconds}},
+	}
+	outcome, err = ResolveOutcome(OutcomeInput{Execution: cancelled, ExpectedArtifacts: spec.Artifacts, Collection: &collection})
+	if err != nil || outcome.Outcome != OutcomeCancelled || len(outcome.InfrastructureReasons) == 0 {
+		t.Fatalf("cancellation lost collection failure: outcome=%+v err=%v", outcome, err)
+	}
+}
+
 func TestCollectArtifactsDetectsTamperedContentAndUnsafeSymlink(t *testing.T) {
 	base := privateTempDir(t)
 	sourceDir := filepath.Join(base, "guest-files")

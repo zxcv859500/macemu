@@ -15,6 +15,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -109,6 +110,7 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	}
 	if config.Storage.Budget.RunRootAuxCopyBytes.Bytes != minimumAuxCopyBytes ||
 		config.Storage.Budget.RunWritableGrowthBytes.Bytes != 4<<20 ||
+		config.Storage.Budget.JobArtifactBytes.Bytes != uint64(job.DefaultPolicy().MaxArtifactLimitMiB)<<20 ||
 		config.Storage.Budget.RetainedFreeSpaceBytes.Bytes != minimumRetainedFreeSpaceBytes {
 		t.Fatalf("storage budget=%+v", config.Storage.Budget)
 	}

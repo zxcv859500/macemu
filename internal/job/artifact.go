@@ -147,6 +147,29 @@ type CollectionResult struct {
 	Items                 []ArtifactItemResult `json:"items"`
 }
 
+// ArtifactCollectionFailure creates explicit per-file collection errors when
+// inspection or transfer cannot start, without claiming a guest-confirmed
+// missing artifact.
+func ArtifactCollectionFailure(spec Spec, reasonCode string) (CollectionResult, error) {
+	if err := spec.Validate(DefaultPolicy()); err != nil {
+		return CollectionResult{}, err
+	}
+	if len(spec.Artifacts) == 0 || !validOutcomeCode(reasonCode) || reasonCode == "" {
+		return CollectionResult{}, errors.New("job artifacts: failure requires declared artifacts and a valid reason code")
+	}
+	result := CollectionResult{
+		Status: "partial", RequiredMissing: []string{}, Warnings: []string{},
+		InfrastructureReasons: []string{reasonCode}, Items: make([]ArtifactItemResult, 0, len(spec.Artifacts)),
+	}
+	for _, artifact := range spec.Artifacts {
+		result.Items = append(result.Items, ArtifactItemResult{
+			Path: artifact.Path, Required: artifact.Required,
+			Status: ArtifactCollectionError, ReasonCode: reasonCode,
+		})
+	}
+	return result, nil
+}
+
 // CollectArtifacts validates guest-side evidence, streams and hashes present files, and writes
 // each verified file into a new private destination. Per-file failures are recorded so available
 // artifacts can still be retained; the caller decides the final run outcome.

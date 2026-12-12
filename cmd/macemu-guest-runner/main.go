@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -36,8 +38,11 @@ func run(args []string) int {
 	if len(args) == 2 && args[0] == "--inspect-artifacts" {
 		return inspectArtifacts(args[1])
 	}
+	if len(args) == 2 && args[0] == "--read-artifact" {
+		return readArtifact(args[1])
+	}
 	if len(args) != 2 || args[0] != "--run" || args[1] == "" {
-		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --inspect-artifacts JOB_ROOT | --run JOB_ROOT")
+		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --inspect-artifacts JOB_ROOT | --read-artifact JOB_ROOT | --run JOB_ROOT")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -46,6 +51,74 @@ func run(args []string) int {
 		if !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "guest runner protocol failed")
 		}
+		return 4
+	}
+	return 0
+}
+
+func readArtifact(jobRoot string) int {
+	return readArtifactWithStreams(jobRoot, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func readArtifactWithStreams(jobRoot string, input io.Reader, output, diagnostics io.Writer) int {
+	if !filepath.IsAbs(jobRoot) || filepath.Clean(jobRoot) != jobRoot || strings.Contains(jobRoot, "..") {
+		fmt.Fprintln(diagnostics, "guest runner artifact read rejected an invalid job root")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	requestBytes, err := readArtifactReadRequest(input)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner artifact read rejected an invalid request")
+		return 2
+	}
+	request, _, err := guestprotocol.DecodeArtifactReadRequest(requestBytes)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner artifact read rejected an invalid ticket or job spec")
+		return 2
+	}
+	source, err := job.NewLocalArtifactSource(jobRoot)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner artifact read could not open the private job root")
+		return 4
+	}
+	defer source.Close()
+	reader, err := source.OpenArtifact(ctx, request.Path)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "guest runner artifact read could not open the declared file")
+		return 4
+	}
+	file, ok := reader.(*os.File)
+	if !ok {
+		_ = reader.Close()
+		fmt.Fprintln(diagnostics, "guest runner artifact read received an invalid file handle")
+		return 4
+	}
+	before, err := file.Stat()
+	if err != nil || !before.Mode().IsRegular() || before.Size() != request.Evidence.Size {
+		_ = file.Close()
+		fmt.Fprintln(diagnostics, "guest runner artifact changed after inspection")
+		return 4
+	}
+	hash := sha256.New()
+	readBytes, readErr := io.Copy(hash, io.LimitReader(guestRunnerContextReader{ctx: ctx, reader: file}, before.Size()+1))
+	afterHash, statErr := file.Stat()
+	if readErr != nil || statErr != nil || readBytes != request.Evidence.Size || !afterHash.Mode().IsRegular() || afterHash.Size() != before.Size() || !os.SameFile(before, afterHash) ||
+		"sha256:"+hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(request.Evidence.SHA256) {
+		_ = file.Close()
+		fmt.Fprintln(diagnostics, "guest runner artifact no longer matches its inspection evidence")
+		return 4
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		_ = file.Close()
+		fmt.Fprintln(diagnostics, "guest runner artifact could not be rewound")
+		return 4
+	}
+	written, copyErr := io.CopyN(output, guestRunnerContextReader{ctx: ctx, reader: file}, request.Evidence.Size)
+	afterRead, afterReadErr := file.Stat()
+	closeErr := file.Close()
+	if copyErr != nil || afterReadErr != nil || closeErr != nil || written != request.Evidence.Size || !afterRead.Mode().IsRegular() || afterRead.Size() != request.Evidence.Size || !os.SameFile(before, afterRead) {
+		fmt.Fprintln(diagnostics, "guest runner artifact stream ended before the inspected size")
 		return 4
 	}
 	return 0
@@ -171,4 +244,27 @@ func readArtifactInspectRequest(input io.Reader) ([]byte, error) {
 		return nil, errors.New("guest runner: artifact-inspection request exceeds its limit")
 	}
 	return data, nil
+}
+
+func readArtifactReadRequest(input io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(input, guestprotocol.MaxExtractRequestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > guestprotocol.MaxExtractRequestBytes {
+		return nil, errors.New("guest runner: artifact-read request exceeds its limit")
+	}
+	return data, nil
+}
+
+type guestRunnerContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r guestRunnerContextReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
 }

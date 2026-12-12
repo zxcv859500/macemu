@@ -1262,7 +1262,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1310,7 +1310,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -3049,7 +3049,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3417,13 +3417,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC \u00a75.3 component"
+        "known upper bound for every SPEC §5.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -5734,5 +5734,81 @@
     ],
     "evidence_note_sha256": "37a126204e8ea7a98e154d122ec43afec069207e7a073b474e2170e075e5d258",
     "private_log_sha256": "c6c2c4590d4f478285c7e4af506c8d7b98353ded994f66587c2d59fdcdfb2eec"
+  },
+  "mv007_artifact_streaming": {
+    "run_id": "mv-007-artifact-streaming-2026-12-12-01",
+    "work_item": "D-074",
+    "decision": "D-074",
+    "evidence": "reproduced",
+    "scope": "Wire ticket-bound declared artifact reads through the pinned guest runner and bounded SSH streaming into hash-verified private collection, CLI admission, storage reservation, and durable job results.",
+    "source_sha256": {
+      "cmd/macemu-guest-runner/main.go": "be0eed814fb2a2d6ba4d743dd015a8ce656e583d43ee98063ef0ec8f4ee624b2",
+      "cmd/macemu-guest-runner/main_test.go": "ff1269e2c46f268e4bdbd459ad7d3416818c287dfaad4a220df345ad6d2eb0d5",
+      "cmd/macemu/job.go": "25e63b4923d529bbfb68e6dec64c28895ac6315ed9a16584414bb94c583c1389",
+      "cmd/macemu/main_test.go": "fd0e2c443adf83e7dca98b93edf40302349e7e200f2d03c9c9b976d4e9445627",
+      "internal/guestprotocol/artifact.go": "a4ba757d44eaedd88f954490f96a7f9d377ec19321fcd40855b73ec0d0c101b5",
+      "internal/guestprotocol/artifact_test.go": "1508b30f6650ca3d386688728de4b9edfe1ab5935b243c47229ff73b8764430f",
+      "internal/guestprotocol/artifact_read.go": "726c218587f48d1c2d99721638fa1e684ecfb203a6fb58f88103b90495476022",
+      "internal/guestprotocol/artifact_read_test.go": "391cc30a4c27f08faed17153e1512aede1eddbb9a1fc76cb2aeb1d180e27b5b0",
+      "internal/guestprobe/guest_artifact_source.go": "105abd9040b4f8c10ad3b9813c51fcc453fde0c54502b1983e002b2c160028a7",
+      "internal/guestprobe/guest_artifact_source_test.go": "befe9cbba4d536c2114bc7d09e2dbdabcc728fa8cc404748867465c872a6a5f6",
+      "internal/job/artifact.go": "793d0f0c0be5f271209f6e67eb11541a933d998831e7f33ba4f24146ff68b2ad",
+      "internal/job/artifact_test.go": "473168882ca9d0c0d73805833d925b6d350e05cfcb280778fe18daa4df071117",
+      "internal/runconfig/resolve.go": "b5b48b5be93b58cb863dc454edbaeffb321ca3b2e88eefd19e66626d215ef2ce",
+      "internal/runconfig/resolve_test.go": "273e8ce42dd2a27b026894585928ce8e8b3b09109875a9ceb69d4c99ff98fb7c",
+      "internal/supervisor/daemon_job.go": "12a87d1d6717926a3ab32e25e777f47fe5752f0b1a543134d0d5bd5aadb14c2f",
+      "internal/supervisor/daemon_job_test.go": "d1e039ee3e75a20b0bf5638942e78e52f99f0c2af9384fb1cfb96c4b210a09f0",
+      "docs/PROGRESS.md": "92273cc76c0fbc7bc6c5212d55639527b3f9b776bbd0ce342f846a9618f03268",
+      "docs/DECISIONS.md": "b376156bd8ff0b4daf8e9c25f4838b6a0931eaad86723450e6c2010c8ac80879"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_archive": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "network": "Cloud runtime reported connected and enforced unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/job ./internal/runconfig ./internal/guestprotocol ./internal/guestprobe ./cmd/macemu-guest-runner ./cmd/macemu ./internal/supervisor",
+      "focused_cancel_race_repeats": "go test -race -count=10 -run TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/job",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/runconfig",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprotocol",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu-guest-runner",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/supervisor"
+      ],
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed all selected packages",
+      "focused_cancel_race_repeats": "passed 10 repetitions",
+      "full_race_tests": "passed all packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for all changed Go packages; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Tests cover strict canonical dispatch-ticket/spec bytes, declared present evidence and per-artifact size caps, path/evidence order, binary raw streaming, mutation before streaming, SSH subprocess failure, hash-verified collection, failure-vs-missing outcome classification, cancellation precedence, CLI artifact admission, configured storage reservation, and collection persistence in a durable job result. SSH behavior is tested with local subprocess shims.",
+    "qualification_boundary": "No real guest SSH session, qualified macOS image, Darwin runtime, Apple Silicon execution, or M4 qualification occurred. Artifact writes are not yet wired to the SPEC storage component monitor. Artifact-manifest generation/export, remote job-tree cleanup, secret delivery, assertion execution, complete run cleanup/base integrity, and M4 remain open. Cloud host identity and applicable Apple authorization remain undetermined; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-artifact-streaming-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-artifact-streaming-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "47c661645b89f0e4a18afac74e2a478734c4cf31968861b4310fc177945824b3",
+    "private_log_sha256": "701f76673975d04a48aa290e920ce9fd5fb24909d55701be6dab09902d38b57d"
   }
 }

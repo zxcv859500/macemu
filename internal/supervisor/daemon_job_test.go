@@ -15,6 +15,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
@@ -87,13 +88,12 @@ func TestDaemonGuestJobServiceExplicitCancelIsDurable(t *testing.T) {
 	}
 }
 
-func TestDaemonGuestJobServiceRejectsUnsupportedSecretsAndArtifactsBeforeAccept(t *testing.T) {
+func TestDaemonGuestJobServiceRejectsUnsupportedSecretsBeforeAccept(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		mutate func(*job.Spec)
 	}{
 		{name: "secret refs", mutate: func(spec *job.Spec) { spec.SecretRefs = []string{"secret/test"} }},
-		{name: "artifacts", mutate: func(spec *job.Spec) { spec.Artifacts = []job.Artifact{{Path: "project/output", Required: true}} }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newDaemonGuestJobServiceFixture(t, false)
@@ -111,6 +111,92 @@ func TestDaemonGuestJobServiceRejectsUnsupportedSecretsAndArtifactsBeforeAccept(
 				t.Fatal("unsupported job feature was durably accepted")
 			}
 		})
+	}
+}
+
+func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	spec := daemonGuestJobTestSpec()
+	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.SpecJSON = identity.JSON
+	reserved := storage.Bound{Bytes: 1 << 20, Known: true}
+	fixture.config.Storage.Budget.JobArtifactBytes = reserved
+	fixture.service.config.Storage.Budget.JobArtifactBytes = reserved
+	artifactBytes := []byte("collected artifact")
+	digest := sha256.Sum256(artifactBytes)
+	fixture.service.ops.execute = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec) (job.CommandExecutionSummary, error) {
+		if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+			return job.CommandExecutionSummary{}, err
+		}
+		execution := passedDaemonCommandExecution(spec)
+		execution.OutputDirectory = "job-output/" + ticket.JobID
+		return execution, nil
+	}
+	collectionCalled := false
+	fixture.service.ops.collect = func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, _ job.DispatchTicket, collectedSpec job.Spec, outputDirectory string) (job.CollectionResult, error) {
+		collectionCalled = true
+		if !strings.HasPrefix(outputDirectory, "job-output/job-") {
+			t.Fatalf("artifact output directory=%q", outputDirectory)
+		}
+		return job.CollectionResult{
+			Status: "complete", RequiredMissing: []string{}, Warnings: []string{}, InfrastructureReasons: []string{},
+			Items: []job.ArtifactItemResult{{Path: collectedSpec.Artifacts[0].Path, Required: true, Status: job.ArtifactCollected, Size: int64(len(artifactBytes)), SHA256: "sha256:" + hex.EncodeToString(digest[:])}},
+		}, nil
+	}
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("submit artifact job: %v", err)
+	}
+	waitDaemonGuestJob(t, fixture.service)
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !collectionCalled || result.Outcome != job.OutcomePassed || len(result.ExpectedArtifacts) != 1 || result.Collection == nil ||
+		result.Collection.Status != "complete" || len(result.Collection.Items) != 1 || result.Collection.Items[0].SHA256 != "sha256:"+hex.EncodeToString(digest[:]) {
+		t.Fatalf("artifact job result=%+v collectCalled=%v", result, collectionCalled)
+	}
+}
+
+func TestDaemonGuestJobServiceRejectsArtifactsBeyondReservedStorage(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	spec := daemonGuestJobTestSpec()
+	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.SpecJSON = identity.JSON
+	fixture.config.Storage.Budget.JobArtifactBytes = storage.Bound{Bytes: (1 << 20) - 1, Known: true}
+	fixture.service.config.Storage.Budget.JobArtifactBytes = fixture.config.Storage.Budget.JobArtifactBytes
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err == nil {
+		t.Fatal("job exceeded the reserved artifact storage bound")
+	}
+	if fixture.service.store != nil {
+		t.Fatal("insufficient artifact budget was durably accepted")
+	}
+}
+
+func TestCollectGuestJobArtifactsRejectsUntrustedOutputDirectory(t *testing.T) {
+	spec := daemonGuestJobTestSpec()
+	spec.Artifacts = []job.Artifact{{Path: "project/output.bin", Required: true}}
+	collection, err := collectGuestJobArtifacts(context.Background(), t.TempDir(), guestprobe.GuestCommandSession{}, job.DispatchTicket{
+		JobID: "job-0123456789abcdef",
+	}, spec, "../../outside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(collection.InfrastructureReasons) != 1 || collection.InfrastructureReasons[0] != job.ArtifactReasonStoreFailed ||
+		len(collection.Items) != 1 || collection.Items[0].ReasonCode != job.ArtifactReasonStoreFailed {
+		t.Fatalf("invalid output directory result=%+v", collection)
 	}
 }
 

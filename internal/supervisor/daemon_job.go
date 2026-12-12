@@ -21,6 +21,7 @@ type daemonGuestJobOps struct {
 	deploy   func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
 	transfer func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
 	execute  func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec) (job.CommandExecutionSummary, error)
+	collect  func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string) (job.CollectionResult, error)
 }
 
 type daemonGuestJobService struct {
@@ -60,10 +61,14 @@ func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start fu
 			runner := daemonGuestCommandRunner{session: session, store: store, ticket: ticket}
 			return job.ExecuteCommandSequence(ctx, runDir, spec, ticket, map[string]struct{}{}, runner, job.DefaultPolicy())
 		},
+		collect: collectGuestJobArtifacts,
 	})
 }
 
 func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error, ops daemonGuestJobOps) *daemonGuestJobService {
+	if ops.collect == nil {
+		ops.collect = collectGuestJobArtifacts
+	}
 	return &daemonGuestJobService{
 		ctx: ctx, config: config, runDir: filepath.Dir(config.QEMU.QMPPath), start: start, finish: finish,
 		ops: ops,
@@ -92,7 +97,11 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 		return ControlJobResponse{}, errors.New("job secret-value delivery is unavailable")
 	}
 	if len(spec.Artifacts) != 0 {
-		return ControlJobResponse{}, errors.New("job artifact inspection and collection are not configured")
+		reserved := service.config.Storage.Budget.JobArtifactBytes
+		requested := uint64(spec.ArtifactLimitMiB) << 20
+		if !reserved.Known || reserved.Bytes < requested {
+			return ControlJobResponse{}, fmt.Errorf("job artifact limit requires %d bytes of reserved run storage; configured bound is %d bytes (known=%t)", requested, reserved.Bytes, reserved.Known)
+		}
 	}
 	expectedArchivePath, err := job.StagedSourceArchivePath(service.runDir, spec.RequestID)
 	if err != nil {
@@ -166,6 +175,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	}
 	var execution job.CommandExecutionSummary
 	var executionErr error
+	var guestSession *guestprobe.GuestCommandSession
 	deployment, deployErr := service.ops.deploy(jobContext, request, service.runDir, credentials, service.config.Network.SSHHostPort)
 	if deployErr != nil {
 		execution, executionErr = service.preDispatchFailure(spec, jobContext, deployErr, "GUEST_RUNNER_DEPLOY_FAILED")
@@ -179,6 +189,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 				Credentials: credentials, RunDir: service.runDir, Deployment: deployment,
 				Timeout: time.Duration(spec.TimeoutSeconds)*time.Second + guestJobCancelMargin,
 			}
+			guestSession = &session
 			execution, executionErr = service.ops.execute(jobContext, service.runDir, session, service.store, ticket, spec)
 		}
 	}
@@ -190,8 +201,31 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	if sourceCleanupErr != nil {
 		cleanupReasons = append(cleanupReasons, "JOB_SOURCE_CLEANUP_FAILED")
 	}
+	var collection *job.CollectionResult
+	if len(spec.Artifacts) != 0 {
+		collectionResult := job.CollectionResult{}
+		var collectionErr error
+		if guestSession != nil && execution.OutputDirectory != "" {
+			collectionResult, collectionErr = service.ops.collect(jobContext, service.runDir, *guestSession, ticket, spec, execution.OutputDirectory)
+		} else {
+			reasonCode := job.ArtifactReasonGuestUnknown
+			if jobContext.Err() != nil {
+				reasonCode = job.ArtifactReasonCancelled
+			}
+			collectionResult, collectionErr = job.ArtifactCollectionFailure(spec, reasonCode)
+		}
+		if collectionErr != nil {
+			collectionResult, collectionErr = job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
+		}
+		if collectionErr == nil {
+			collection = &collectionResult
+		}
+	}
 	completedAt := time.Now()
-	input := job.OutcomeInput{Execution: &execution, ExpectedArtifacts: []job.Artifact{}, CleanupReasonCodes: cleanupReasons}
+	input := job.OutcomeInput{
+		Execution: &execution, ExpectedArtifacts: append([]job.Artifact{}, spec.Artifacts...),
+		Collection: collection, CleanupReasonCodes: cleanupReasons,
+	}
 	_, document, persistErr := service.store.CompleteOutcome(ticket, spec, input, completedAt, completedAt.Sub(started))
 	if persistErr != nil {
 		_, unknownErr := service.store.MarkUnknown(ticket.JobID, ticket.Nonce, "JOB_RESULT_PERSIST_FAILED")
@@ -215,6 +249,30 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 		close(service.done)
 	}
 	service.mu.Unlock()
+}
+
+func collectGuestJobArtifacts(ctx context.Context, runDir string, session guestprobe.GuestCommandSession, ticket job.DispatchTicket, spec job.Spec, outputDirectory string) (job.CollectionResult, error) {
+	if ticket.JobID == "" || outputDirectory != filepath.ToSlash(filepath.Join("job-output", ticket.JobID)) {
+		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
+	}
+	evidence, err := guestprobe.InspectGuestArtifacts(ctx, session, ticket, spec)
+	if err != nil {
+		reasonCode := job.ArtifactReasonGuestUnknown
+		if ctx != nil && ctx.Err() != nil {
+			reasonCode = job.ArtifactReasonCancelled
+		}
+		return job.ArtifactCollectionFailure(spec, reasonCode)
+	}
+	source, err := guestprobe.NewGuestArtifactSource(session, ticket, spec, evidence)
+	if err != nil {
+		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonTransferFailed)
+	}
+	destination := filepath.Join(runDir, filepath.FromSlash(outputDirectory), "artifacts")
+	collection, err := job.CollectArtifacts(ctx, spec, evidence, source, destination, job.DefaultPolicy())
+	if err != nil {
+		return job.ArtifactCollectionFailure(spec, job.ArtifactReasonStoreFailed)
+	}
+	return collection, nil
 }
 
 func (service *daemonGuestJobService) preDispatchFailure(spec job.Spec, ctx context.Context, cause error, fallback string) (job.CommandExecutionSummary, error) {

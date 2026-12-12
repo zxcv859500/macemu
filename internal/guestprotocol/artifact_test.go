@@ -29,6 +29,11 @@ func TestArtifactInspectRequestAndResultBindCanonicalTicket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nonCanonicalSpec := bytes.Replace(identity.JSON, []byte(`"request_id":`), []byte(`"request_id" :`), 1)
+	nonCanonicalBytes := bytes.Replace(encoded, identity.JSON, nonCanonicalSpec, 1)
+	if _, _, err := DecodeArtifactInspectRequest(nonCanonicalBytes); err == nil {
+		t.Fatal("artifact-inspection request accepted a non-canonical spec encoding")
+	}
 	decoded, decodedSpec, err := DecodeArtifactInspectRequest(encoded)
 	if err != nil || decoded.RunID != ticket.RunID || decoded.JobID != ticket.JobID || decoded.RequestID != ticket.RequestID ||
 		decoded.Nonce != ticket.Nonce || decoded.SpecDigest != ticket.SpecDigest || decodedSpec.RequestID != spec.RequestID {

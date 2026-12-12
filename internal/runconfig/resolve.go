@@ -19,6 +19,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -285,7 +286,8 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
 		RunWritableGrowthBytes: storage.Bound{Bytes: uint64(verified.RootVirtualBytes), Known: true},
-		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
+		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero,
+		JobArtifactBytes:       storage.Bound{Bytes: uint64(job.DefaultPolicy().MaxArtifactLimitMiB) << 20, Known: true},
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
 	}
 	config := supervisor.DaemonConfig{

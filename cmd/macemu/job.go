@@ -207,10 +207,6 @@ func runJobAndWait(ctx context.Context, parsed jobCLIArgs, config supervisor.Dae
 		response.Error = "job secret-value delivery is not configured"
 		return encodeResponse(stdout, response, 3)
 	}
-	if len(spec.Artifacts) != 0 {
-		response.Error = "job artifact inspection and collection are not configured"
-		return encodeResponse(stdout, response, 3)
-	}
 	if recovered.Result != nil && recovered.Result.JobResult != nil {
 		if finalRequestMatches(recovered.Result.JobResult, spec.RequestID, identity.Digest) {
 			response.OperationStatus = "succeeded"

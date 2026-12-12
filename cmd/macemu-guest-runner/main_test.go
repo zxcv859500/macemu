@@ -173,6 +173,58 @@ func TestGuestRunnerArtifactInspectionRejectsMismatchedTicketAndUnsafeRoot(t *te
 	}
 }
 
+func TestGuestRunnerArtifactReadStreamsOnlyTicketedBytes(t *testing.T) {
+	root := privateSourceRoot(t, sourceExtractionTestArchive(t))
+	jobRoot := filepath.Join(root, guestprotocol.GuestJobRootName)
+	if err := os.Mkdir(jobRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(jobRoot, "project"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte{0, 1, 2, '\n', 0xff, 0x7f}
+	if err := os.WriteFile(filepath.Join(jobRoot, "project", "result.bin"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceExtractionTestSpec(sourceExtractionTestArchive(t))
+	spec.Artifacts = []job.Artifact{{Path: "project/result.bin", Required: true}}
+	evidence := job.ArtifactEvidence{Path: "project/result.bin", Status: job.ArtifactPresent, Size: int64(len(content)), SHA256: artifactDigestForRunner(content)}
+	requestLine := artifactReadRequestLine(t, spec, evidence)
+	var stdout, stderr bytes.Buffer
+	if code := readArtifactWithStreams(jobRoot, bytes.NewReader(requestLine), &stdout, &stderr); code != 0 {
+		t.Fatalf("read artifact exit=%d stderr=%q", code, stderr.String())
+	}
+	if !bytes.Equal(stdout.Bytes(), content) || stderr.Len() != 0 {
+		t.Fatalf("artifact stream=%v stderr=%q", stdout.Bytes(), stderr.String())
+	}
+}
+
+func TestGuestRunnerArtifactReadRejectsTamperingBeforeStreaming(t *testing.T) {
+	archive := sourceExtractionTestArchive(t)
+	root := privateSourceRoot(t, archive)
+	jobRoot := filepath.Join(root, guestprotocol.GuestJobRootName)
+	if err := os.Mkdir(jobRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(jobRoot, "project"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobRoot, "project", "result.bin"), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceExtractionTestSpec(archive)
+	spec.Artifacts = []job.Artifact{{Path: "project/result.bin", Required: true}}
+	wasInspected := []byte("original")
+	evidence := job.ArtifactEvidence{Path: "project/result.bin", Status: job.ArtifactPresent, Size: int64(len(wasInspected)), SHA256: artifactDigestForRunner(wasInspected)}
+	var stdout, stderr bytes.Buffer
+	if code := readArtifactWithStreams(jobRoot, bytes.NewReader(artifactReadRequestLine(t, spec, evidence)), &stdout, &stderr); code == 0 {
+		t.Fatalf("tampered artifact read succeeded with %q", stdout.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("tampered artifact bytes were streamed before verification: %q", stdout.Bytes())
+	}
+}
+
 func privateSourceRoot(t *testing.T, archiveBytes []byte) string {
 	t.Helper()
 	root := t.TempDir()
@@ -257,6 +309,28 @@ func artifactInspectionRequestLine(t *testing.T, spec job.Spec) []byte {
 		t.Fatal(err)
 	}
 	encoded, err := guestprotocol.EncodeArtifactInspectRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func artifactReadRequestLine(t *testing.T, spec job.Spec, evidence job.ArtifactEvidence) []byte {
+	t.Helper()
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := job.DispatchTicket{
+		RunID: "run-artifact-read", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: spec.RequestID, SpecDigest: identity.Digest,
+		Nonce: strings.Repeat("c", 64), SpecJSON: identity.JSON,
+	}
+	request, err := guestprotocol.NewArtifactReadRequest(ticket, spec, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := guestprotocol.EncodeArtifactReadRequest(request)
 	if err != nil {
 		t.Fatal(err)
 	}
