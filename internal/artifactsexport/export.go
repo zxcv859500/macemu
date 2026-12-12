@@ -44,7 +44,7 @@ type finalizedRunIdentity struct {
 }
 
 // Write creates or atomically replaces output with a deterministic tar of
-// allowlisted final results, run logs, and per-job command/artifact outputs.
+// allowlisted final results, run logs, and the SPEC-shaped per-job result bundle.
 func Write(runDir, runID, output string) (Result, error) {
 	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir || !validRunID(runID) {
 		return Result{}, errors.New("artifact export: run directory must be absolute and clean")
@@ -65,7 +65,7 @@ func Write(runDir, runID, output string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	entries, artifactDigests, err := collectEntries(runRoot, runIdentity)
+	entries, artifactDigests, generated, err := collectEntries(runRoot, runIdentity)
 	if err != nil {
 		return Result{}, err
 	}
@@ -120,10 +120,16 @@ func Write(runDir, runID, output string) (Result, error) {
 	archiveEntries := make([]string, 0, len(entries))
 	for _, name := range entries {
 		archiveName := archivePath(name, runID)
-		if err := writeEntry(runRoot, archive, name, archiveName, artifactDigests); err != nil {
+		var writeErr error
+		if entry, ok := generated[name]; ok {
+			writeErr = writeGeneratedEntry(runRoot, archive, archiveName, entry)
+		} else {
+			writeErr = writeEntry(runRoot, archive, name, archiveName, artifactDigests)
+		}
+		if writeErr != nil {
 			_ = archive.Close()
 			_ = temporary.Close()
-			return Result{}, err
+			return Result{}, writeErr
 		}
 		archiveEntries = append(archiveEntries, archiveName)
 	}
@@ -148,148 +154,192 @@ func Write(runDir, runID, output string) (Result, error) {
 	return Result{Path: outputPath, SizeBytes: counted.count, SHA256: hex.EncodeToString(digest.Sum(nil)), Entries: archiveEntries}, nil
 }
 
-func collectEntries(root *os.Root, run finalizedRunIdentity) ([]string, map[string]string, error) {
+func collectEntries(root *os.Root, run finalizedRunIdentity) ([]string, map[string]string, map[string]generatedArchiveEntry, error) {
 	runID := run.RunID
 	entries := make([]string, 0, 16)
+	generated := map[string]generatedArchiveEntry{}
 	resultPath := path.Join("journal", runID, "result.json")
 	if err := requirePrivateDirectory(root, "journal"); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := requirePrivateDirectory(root, path.Join("journal", runID)); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, name := range []string{
 		path.Join("journal", runID, "events.jsonl"), resultPath, "stdout.log", "stderr.log", "serial.log", "qmp.jsonl",
 	} {
 		added, err := appendIfRegular(root, name, &entries)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if name == resultPath && !added {
-			return nil, nil, errors.New("artifact export: finalized run result is missing")
+			return nil, nil, nil, errors.New("artifact export: finalized run result is missing")
 		}
 	}
 	artifactDigests := map[string]string{}
 	jobsInfo, err := root.Lstat("jobs")
 	if errors.Is(err, fs.ErrNotExist) {
+		if run.JobResult != nil {
+			if run.JobID == nil || *run.JobID != run.JobResult.JobID || !validJobID(run.JobResult.JobID) {
+				return nil, nil, nil, errors.New("artifact export: finalized job identity is invalid")
+			}
+			jobPath := path.Join("jobs", run.JobResult.JobID)
+			if err := appendGeneratedJobBundle(root, jobPath, *run.JobResult, &entries, generated); err != nil {
+				return nil, nil, nil, err
+			}
+			if err := appendGeneratedArtifactManifest(root, jobPath, *run.JobResult, &entries, generated); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 		sort.Strings(entries)
-		return entries, artifactDigests, nil
+		return entries, artifactDigests, generated, nil
 	}
 	if err != nil || jobsInfo.Mode()&os.ModeSymlink != 0 || !jobsInfo.IsDir() || jobsInfo.Mode().Perm()&0o077 != 0 {
 		if err != nil {
-			return nil, nil, fmt.Errorf("artifact export: inspect jobs directory: %w", err)
+			return nil, nil, nil, fmt.Errorf("artifact export: inspect jobs directory: %w", err)
 		}
-		return nil, nil, errors.New("artifact export: jobs path is not a private real directory")
+		return nil, nil, nil, errors.New("artifact export: jobs path is not a private real directory")
 	}
 	jobDirs, err := readDirectory(root, "jobs")
 	if err != nil {
-		return nil, nil, fmt.Errorf("artifact export: read jobs directory: %w", err)
+		return nil, nil, nil, fmt.Errorf("artifact export: read jobs directory: %w", err)
 	}
+	jobOutputFound := false
 	for _, item := range jobDirs {
 		jobID := item.Name()
 		if !validJobID(jobID) || run.JobResult == nil || run.JobID == nil || *run.JobID != jobID {
-			return nil, nil, fmt.Errorf("artifact export: invalid job directory %q", jobID)
+			return nil, nil, nil, fmt.Errorf("artifact export: invalid job directory %q", jobID)
 		}
 		jobPath := path.Join("jobs", jobID)
 		info, err := root.Lstat(filepath.FromSlash(jobPath))
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 			if err != nil {
-				return nil, nil, fmt.Errorf("artifact export: inspect job directory: %w", err)
+				return nil, nil, nil, fmt.Errorf("artifact export: inspect job directory: %w", err)
 			}
-			return nil, nil, fmt.Errorf("artifact export: job path %q is not a private real directory", jobID)
+			return nil, nil, nil, fmt.Errorf("artifact export: job path %q is not a private real directory", jobID)
 		}
+		if err := appendGeneratedJobBundle(root, jobPath, *run.JobResult, &entries, generated); err != nil {
+			return nil, nil, nil, err
+		}
+		jobOutputFound = true
 		manifestPath := path.Join(jobPath, "artifacts-manifest.json")
 		if added, err := appendIfRegular(root, manifestPath, &entries); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		} else if added {
 			manifest, err := readManifest(root, manifestPath)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if manifest.JobID != jobID || manifest.RunID != runID {
-				return nil, nil, fmt.Errorf("artifact export: manifest run/job identity does not match directory %q", jobID)
+				return nil, nil, nil, fmt.Errorf("artifact export: manifest run/job identity does not match directory %q", jobID)
 			}
 			if run.JobResult.RunID != runID || run.JobResult.JobID != jobID || run.JobResult.RequestID != manifest.RequestID ||
 				run.JobResult.JobSpecDigest != manifest.JobSpecSHA256 || run.JobResult.Collection == nil ||
 				!reflect.DeepEqual(run.JobResult.ExpectedArtifacts, manifest.ExpectedArtifacts) ||
 				!reflect.DeepEqual(*run.JobResult.Collection, manifest.Collection) {
-				return nil, nil, fmt.Errorf("artifact export: manifest does not match finalized job result for %q", jobID)
+				return nil, nil, nil, fmt.Errorf("artifact export: manifest does not match finalized job result for %q", jobID)
 			}
 			for _, item := range manifest.Collection.Items {
 				if item.Status != job.ArtifactCollected {
 					continue
 				}
 				if !validArtifactPath(item.Path) || !validDigest(item.SHA256) {
-					return nil, nil, fmt.Errorf("artifact export: collected manifest item %q has invalid path or digest", item.Path)
+					return nil, nil, nil, fmt.Errorf("artifact export: collected manifest item %q has invalid path or digest", item.Path)
 				}
 				archivePath := path.Join(jobPath, "artifacts", item.Path)
 				if _, exists := artifactDigests[archivePath]; exists {
-					return nil, nil, fmt.Errorf("artifact export: duplicate artifact manifest path %q", item.Path)
+					return nil, nil, nil, fmt.Errorf("artifact export: duplicate artifact manifest path %q", item.Path)
 				}
 				artifactDigests[archivePath] = strings.TrimPrefix(item.SHA256, "sha256:")
 			}
+		} else if err := appendGeneratedArtifactManifest(root, jobPath, *run.JobResult, &entries, generated); err != nil {
+			return nil, nil, nil, err
 		}
 		commandsPath := path.Join(jobPath, "commands")
+		expectedCommandLogs := expectedCommandLogPaths(jobPath, run.JobResult.Commands)
+		actualCommandLogs := make(map[string]struct{}, len(expectedCommandLogs))
 		commandInfo, err := root.Lstat(filepath.FromSlash(commandsPath))
 		if err == nil {
 			if commandInfo.Mode()&os.ModeSymlink != 0 || !commandInfo.IsDir() || commandInfo.Mode().Perm()&0o077 != 0 {
-				return nil, nil, fmt.Errorf("artifact export: command output %q is not a private real directory", commandsPath)
+				return nil, nil, nil, fmt.Errorf("artifact export: command output %q is not a private real directory", commandsPath)
 			}
 			commands, err := readDirectory(root, commandsPath)
 			if err != nil {
-				return nil, nil, fmt.Errorf("artifact export: read command output directory: %w", err)
+				return nil, nil, nil, fmt.Errorf("artifact export: read command output directory: %w", err)
 			}
 			for _, command := range commands {
 				if !validCommandIndex(command.Name()) {
-					return nil, nil, fmt.Errorf("artifact export: invalid command output directory %q", command.Name())
+					return nil, nil, nil, fmt.Errorf("artifact export: invalid command output directory %q", command.Name())
 				}
 				commandDir := path.Join(commandsPath, command.Name())
 				if err := requirePrivateDirectory(root, commandDir); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				files, err := readDirectory(root, commandDir)
 				if err != nil {
-					return nil, nil, fmt.Errorf("artifact export: read command output: %w", err)
+					return nil, nil, nil, fmt.Errorf("artifact export: read command output: %w", err)
 				}
 				for _, file := range files {
 					if file.Name() != "stdout.log" && file.Name() != "stderr.log" {
-						return nil, nil, fmt.Errorf("artifact export: unexpected command output file %q", file.Name())
+						return nil, nil, nil, fmt.Errorf("artifact export: unexpected command output file %q", file.Name())
 					}
-					if _, err := appendIfRegular(root, path.Join(commandDir, file.Name()), &entries); err != nil {
-						return nil, nil, err
+					name := path.Join(commandDir, file.Name())
+					if _, expected := expectedCommandLogs[name]; !expected {
+						return nil, nil, nil, fmt.Errorf("artifact export: command output %q is not referenced by the finalized result", name)
 					}
+					var ignored []string
+					if _, err := appendIfRegular(root, name, &ignored); err != nil {
+						return nil, nil, nil, err
+					}
+					actualCommandLogs[name] = struct{}{}
 				}
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, fmt.Errorf("artifact export: inspect command outputs: %w", err)
+			return nil, nil, nil, fmt.Errorf("artifact export: inspect command outputs: %w", err)
+		}
+		for name := range expectedCommandLogs {
+			if _, ok := actualCommandLogs[name]; !ok {
+				return nil, nil, nil, fmt.Errorf("artifact export: finalized command output %q is missing", name)
+			}
 		}
 		artifactsPath := path.Join(jobPath, "artifacts")
 		artifactInfo, err := root.Lstat(filepath.FromSlash(artifactsPath))
 		if err == nil {
 			if artifactInfo.Mode()&os.ModeSymlink != 0 || !artifactInfo.IsDir() || artifactInfo.Mode().Perm()&0o077 != 0 {
-				return nil, nil, fmt.Errorf("artifact export: artifact path %q is not a private real directory", artifactsPath)
+				return nil, nil, nil, fmt.Errorf("artifact export: artifact path %q is not a private real directory", artifactsPath)
 			}
 			files, err := walkRegularFiles(root, artifactsPath)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			for _, file := range files {
 				if _, expected := artifactDigests[file]; !expected {
-					return nil, nil, fmt.Errorf("artifact export: unlisted artifact file %q", file)
+					return nil, nil, nil, fmt.Errorf("artifact export: unlisted artifact file %q", file)
 				}
 				entries = append(entries, file)
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, fmt.Errorf("artifact export: inspect artifacts: %w", err)
+			return nil, nil, nil, fmt.Errorf("artifact export: inspect artifacts: %w", err)
 		}
 		for name := range artifactDigests {
 			if strings.HasPrefix(name, jobPath+"/artifacts/") && !contains(entries, name) {
-				return nil, nil, fmt.Errorf("artifact export: collected artifact %q is missing", name)
+				return nil, nil, nil, fmt.Errorf("artifact export: collected artifact %q is missing", name)
 			}
 		}
 	}
+	if run.JobResult != nil && !jobOutputFound {
+		if run.JobID == nil || *run.JobID != run.JobResult.JobID || !validJobID(run.JobResult.JobID) {
+			return nil, nil, nil, errors.New("artifact export: finalized job identity is invalid")
+		}
+		if err := appendGeneratedJobBundle(root, path.Join("jobs", run.JobResult.JobID), *run.JobResult, &entries, generated); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := appendGeneratedArtifactManifest(root, path.Join("jobs", run.JobResult.JobID), *run.JobResult, &entries, generated); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	sort.Strings(entries)
-	return entries, artifactDigests, nil
+	return entries, artifactDigests, generated, nil
 }
 
 func readFinalizedRunIdentity(root *os.Root, runID string) (finalizedRunIdentity, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
 	"context"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -372,6 +374,54 @@ func TestArtifactsExportSucceedsForFailedFinalRun(t *testing.T) {
 	}
 	if info, err := os.Stat(outputPath); err != nil || info.Size() == 0 {
 		t.Fatalf("archive info=%v err=%v", info, err)
+	}
+	archiveFile, err := os.Open(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archiveFile.Close()
+	archiveReader := tar.NewReader(archiveFile)
+	jobPath := filepath.ToSlash(filepath.Join("jobs", jobResult.JobID))
+	want := map[string]bool{
+		jobPath + "/job.json": false, jobPath + "/exit.json": false,
+		jobPath + "/assertions.json": false, jobPath + "/stdout.log": false,
+		jobPath + "/stderr.log": false, jobPath + "/artifacts-manifest.json": false,
+	}
+	var artifactManifestData []byte
+	for {
+		header, err := archiveReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read exported tar: %v", err)
+		}
+		if _, exists := want[header.Name]; !exists {
+			continue
+		}
+		want[header.Name] = true
+		if header.Name == jobPath+"/artifacts-manifest.json" {
+			artifactManifestData, err = io.ReadAll(archiveReader)
+			if err != nil {
+				t.Fatalf("read generated artifact manifest: %v", err)
+			}
+		}
+		if (strings.HasSuffix(header.Name, "/stdout.log") || strings.HasSuffix(header.Name, "/stderr.log")) && header.Size != 0 {
+			t.Errorf("pre-dispatch %s size=%d, want empty", header.Name, header.Size)
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Errorf("exported failed-run bundle is missing %q", name)
+		}
+	}
+	var artifactManifest job.ArtifactManifest
+	if err := json.Unmarshal(artifactManifestData, &artifactManifest); err != nil {
+		t.Fatalf("decode generated empty artifact manifest: %v", err)
+	}
+	if artifactManifest.SchemaVersion != job.ArtifactManifestSchemaVersion || artifactManifest.RunID != config.RunID ||
+		artifactManifest.JobID != jobResult.JobID || artifactManifest.Collection.Status != "complete" || len(artifactManifest.Collection.Items) != 0 {
+		t.Fatalf("generated empty artifact manifest=%+v", artifactManifest)
 	}
 }
 

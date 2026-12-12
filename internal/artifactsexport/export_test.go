@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -35,11 +36,15 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 	}
 	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "000", "stdout.log")), []byte("native output\n"))
 	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "000", "stderr.log")), []byte(""))
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "001", "stdout.log")), []byte("second output\n"))
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "001", "stderr.log")), []byte("warning\n"))
 	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "artifacts", "nested", "result.bin")), artifactBytes)
 	if err := job.WriteArtifactManifest(runDir, ticket, spec, exportCollection(artifactBytes)); err != nil {
 		t.Fatal(err)
 	}
-	writeFinalizedExportResult(t, runDir, ticket, spec, exportCollection(artifactBytes))
+	writeFinalizedExportResultWithCommandLogs(t, runDir, ticket, spec, exportCollection(artifactBytes), [][]byte{
+		[]byte("native output\n"), []byte("second output\n"),
+	}, [][]byte{[]byte(""), []byte("warning\n")})
 	outputPath := filepath.Join(t.TempDir(), "result.tar")
 	result, err := Write(runDir, ticket.RunID, outputPath)
 	if err != nil {
@@ -78,12 +83,41 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 	}
 	manifestPath := filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "artifacts-manifest.json"))
 	artifactPath := filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "artifacts", "nested", "result.bin"))
+	jobPath := job.JobOutputDirectory(ticket)
 	if len(files["result.json"]) == 0 || string(files["qemu.stdout.log"]) != "qemu stdout\n" ||
 		string(files[artifactPath]) != string(artifactBytes) || len(files[manifestPath]) == 0 {
 		t.Fatalf("missing or changed exported file: files=%v", sortedKeys(files))
 	}
+	if string(files[filepath.ToSlash(filepath.Join(jobPath, "stdout.log"))]) != "native output\nsecond output\n" ||
+		string(files[filepath.ToSlash(filepath.Join(jobPath, "stderr.log"))]) != "warning\n" ||
+		len(files[filepath.ToSlash(filepath.Join(jobPath, "job.json"))]) == 0 ||
+		len(files[filepath.ToSlash(filepath.Join(jobPath, "exit.json"))]) == 0 ||
+		len(files[filepath.ToSlash(filepath.Join(jobPath, "assertions.json"))]) == 0 {
+		t.Fatalf("SPEC job bundle is missing or changed: files=%v", sortedKeys(files))
+	}
+	jobMetadata := string(files[filepath.ToSlash(filepath.Join(jobPath, "job.json"))])
+	if strings.Contains(jobMetadata, "argv") || strings.Contains(jobMetadata, "environment") || strings.Contains(jobMetadata, "vault://") {
+		t.Fatal("sanitized job metadata included raw command or environment fields")
+	}
+	var exitBundle exportedJobExit
+	if err := json.Unmarshal(files[filepath.ToSlash(filepath.Join(jobPath, "exit.json"))], &exitBundle); err != nil {
+		t.Fatal(err)
+	}
+	if len(exitBundle.Commands) != 2 || exitBundle.Commands[0].Stdout == nil || exitBundle.Commands[0].Stdout.Path != "stdout.log" ||
+		exitBundle.Commands[0].Stdout.OffsetBytes != 0 || exitBundle.Commands[1].Stdout == nil ||
+		exitBundle.Commands[1].Stdout.OffsetBytes != int64(len("native output\n")) {
+		t.Fatalf("exported command log offsets are invalid: %+v", exitBundle.Commands)
+	}
 	if !contains(result.Entries, "result.json") || !contains(result.Entries, "events.jsonl") || !contains(result.Entries, "qemu.stderr.log") || !contains(result.Entries, "qmp-events.jsonl") {
 		t.Fatalf("export entries do not use SPEC result/log paths: %v", result.Entries)
+	}
+	for _, name := range []string{"job.json", "stdout.log", "stderr.log", "exit.json", "assertions.json"} {
+		if !contains(result.Entries, filepath.ToSlash(filepath.Join(jobPath, name))) {
+			t.Fatalf("export is missing required job entry %q: %v", name, result.Entries)
+		}
+	}
+	if contains(result.Entries, filepath.ToSlash(filepath.Join(jobPath, "commands", "000", "stdout.log"))) {
+		t.Fatal("per-command chunks were duplicated into the export archive")
 	}
 	digest := sha256.Sum256(mustRead(t, outputPath))
 	if result.SHA256 != hex.EncodeToString(digest[:]) {
@@ -109,6 +143,85 @@ func TestWriteRejectsChangedCollectedArtifactAndDoesNotPublish(t *testing.T) {
 	}
 	if _, err := os.Lstat(artifactPath); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWriteRejectsChangedCommandLogAndDoesNotPublish(t *testing.T) {
+	runDir, ticket, spec, _ := exportFixture(t)
+	writePrivate(t, runDir, "journal/run-export-001/events.jsonl", []byte("event\n"))
+	stdout := []byte("recorded output\n")
+	stderr := []byte("")
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "000", "stdout.log")), []byte("tampered output\n"))
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "000", "stderr.log")), stderr)
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "001", "stdout.log")), []byte(""))
+	writePrivate(t, runDir, filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "commands", "001", "stderr.log")), []byte(""))
+	writeFinalizedExportResultWithCommandLogs(t, runDir, ticket, spec, exportCollection([]byte("unused")), [][]byte{stdout, []byte{}}, [][]byte{stderr, []byte{}})
+	outputPath := filepath.Join(t.TempDir(), "result.tar")
+	if _, err := Write(runDir, ticket.RunID, outputPath); err == nil || !strings.Contains(err.Error(), "finalized job result digest") {
+		t.Fatalf("changed command log export error=%v", err)
+	}
+	if _, err := os.Lstat(outputPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed export published output: %v", err)
+	}
+}
+
+func TestWriteGeneratesUnknownArtifactManifestWhenCollectionNeverStarted(t *testing.T) {
+	runDir, ticket, spec, _ := exportFixture(t)
+	writePrivate(t, runDir, "journal/run-export-001/events.jsonl", []byte("event\n"))
+	document := job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: ticket.RunID, JobID: ticket.JobID,
+		RequestID: ticket.RequestID, JobSpecDigest: ticket.SpecDigest, Profile: spec.Profile,
+		SourceSHA256: spec.Source.SHA256, JobTimeoutSeconds: spec.TimeoutSeconds,
+		Outcome: job.OutcomeInfrastructureError, PrimaryReasonCode: "PRE_DISPATCH_FAILURE",
+		GuestJobOutcome: job.GuestJobUnknown, InfrastructureReasons: []string{"PRE_DISPATCH_FAILURE"},
+		Commands: []job.JobCommandResult{
+			{Index: 0, Status: job.CommandNotStarted, TimeoutSeconds: spec.Commands[0].TimeoutSeconds},
+			{Index: 1, Status: job.CommandNotStarted, TimeoutSeconds: spec.Commands[1].TimeoutSeconds},
+		},
+		Assertions: []job.JobAssertionResult{}, ExpectedArtifacts: append([]job.Artifact{}, spec.Artifacts...),
+		CleanupReasonCodes: []string{},
+	}
+	writeFinalizedExportResultDocument(t, runDir, ticket, document)
+	outputPath := filepath.Join(t.TempDir(), "result.tar")
+	result, err := Write(runDir, ticket.RunID, outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.ToSlash(filepath.Join(job.JobOutputDirectory(ticket), "artifacts-manifest.json"))
+	if !contains(result.Entries, manifestPath) {
+		t.Fatalf("generated artifact manifest is missing from archive entries: %v", result.Entries)
+	}
+	archive, err := os.Open(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	reader := tar.NewReader(archive)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			t.Fatal("archive ended before generated artifact manifest")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name != manifestPath {
+			continue
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest job.ArtifactManifest
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		if manifest.RunID != ticket.RunID || manifest.JobID != ticket.JobID || manifest.Collection.Status != "partial" ||
+			len(manifest.Collection.Items) != 1 || manifest.Collection.Items[0].Status != job.ArtifactCollectionError ||
+			manifest.Collection.Items[0].ReasonCode != job.ArtifactReasonGuestUnknown {
+			t.Fatalf("pre-dispatch artifact manifest=%+v", manifest)
+		}
+		return
 	}
 }
 
@@ -168,6 +281,43 @@ func writeFinalizedExportResult(t *testing.T, runDir string, ticket job.Dispatch
 		RequestID: ticket.RequestID, JobSpecDigest: ticket.SpecDigest,
 		ExpectedArtifacts: append([]job.Artifact{}, spec.Artifacts...), Collection: &collection,
 	}
+	writeFinalizedExportResultDocument(t, runDir, ticket, document)
+}
+
+func writeFinalizedExportResultWithCommandLogs(t *testing.T, runDir string, ticket job.DispatchTicket, spec job.Spec, collection job.CollectionResult, stdout, stderr [][]byte) {
+	t.Helper()
+	document := job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: ticket.RunID, JobID: ticket.JobID,
+		RequestID: ticket.RequestID, JobSpecDigest: ticket.SpecDigest, Profile: spec.Profile,
+		SourceSHA256: spec.Source.SHA256, JobTimeoutSeconds: spec.TimeoutSeconds,
+		Outcome: job.OutcomePassed, PrimaryReasonCode: "PASSED", GuestJobOutcome: job.GuestJobPassed,
+		ExpectedArtifacts: append([]job.Artifact{}, spec.Artifacts...), Collection: &collection,
+		Assertions: []job.JobAssertionResult{{Name: "command_outputs_verified", Required: true, Status: job.AssertionPassed}},
+	}
+	outputDirectory := job.JobOutputDirectory(ticket)
+	document.OutputDirectory = &outputDirectory
+	for index := range spec.Commands {
+		zero := 0
+		document.BytesCaptured += int64(len(stdout[index]) + len(stderr[index]))
+		document.Commands = append(document.Commands, job.JobCommandResult{
+			Index: index, Status: job.CommandExited, TimeoutSeconds: spec.Commands[index].TimeoutSeconds, ExitCode: &zero,
+			Stdout: exportCommandOutput(index, "stdout.log", stdout[index]),
+			Stderr: exportCommandOutput(index, "stderr.log", stderr[index]),
+		})
+	}
+	writeFinalizedExportResultDocument(t, runDir, ticket, document)
+}
+
+func exportCommandOutput(index int, name string, data []byte) *job.CommandOutput {
+	digest := sha256.Sum256(data)
+	return &job.CommandOutput{
+		Path:      filepath.ToSlash(filepath.Join("commands", fmt.Sprintf("%03d", index), name)),
+		SizeBytes: int64(len(data)), SHA256: "sha256:" + hex.EncodeToString(digest[:]),
+	}
+}
+
+func writeFinalizedExportResultDocument(t *testing.T, runDir string, ticket job.DispatchTicket, document job.JobResultDocument) {
+	t.Helper()
 	result := struct {
 		RunID         string                 `json:"run_id"`
 		JobID         *string                `json:"job_id"`
@@ -195,8 +345,8 @@ func exportFixture(t *testing.T) (string, job.DispatchTicket, job.Spec, []byte) 
 		SchemaVersion: job.SchemaVersion, RequestID: "request-export-001",
 		Profile:          job.Profile{Name: "native-cli", Version: 1},
 		Source:           job.Source{Archive: "source.tar", SHA256: strings.Repeat("a", 64)},
-		WorkingDirectory: "project", Commands: []job.Command{{Argv: []string{"/usr/bin/true"}, TimeoutSeconds: 30}},
-		Environment: map[string]string{}, SecretRefs: []string{}, Artifacts: []job.Artifact{{Path: "nested/result.bin", Required: true}},
+		WorkingDirectory: "project", Commands: []job.Command{{Argv: []string{"/usr/bin/true"}, TimeoutSeconds: 30}, {Argv: []string{"/usr/bin/true"}, TimeoutSeconds: 30}},
+		Environment: map[string]string{"BUILD_TOKEN": "vault://team/build-token"}, SecretRefs: []string{"vault://team/build-token"}, Artifacts: []job.Artifact{{Path: "nested/result.bin", Required: true}},
 		ArtifactLimitMiB: 1, TimeoutSeconds: 60,
 	}
 	identity, err := spec.CanonicalIdentity()

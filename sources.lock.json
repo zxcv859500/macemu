@@ -6203,5 +6203,62 @@
     ],
     "evidence_note_sha256": "6d41b36968de11ae765d1e3f2b0adc560ab0a0efaf09981be3a5a7587c1504c6",
     "private_log_sha256": "bb5fd781035b12dedb20f019805b23063fbf8d2ef2795c44609dd1a34343a8bc"
+  },
+  "mv007_job_result_bundle": {
+    "run_id": "mv-007-job-result-bundle-2026-12-12-01",
+    "work_item": "MV-007",
+    "decision": "D-081",
+    "evidence": "reproduced",
+    "scope": "Materialize the SPEC §13.4 per-job archive from finalized host results, aggregate digest-verified command logs, and represent collection state when execution never started.",
+    "source_sha256": {
+      "cmd/macemu/main_test.go": "a100371c39a3189d36f34438c03455c5b34cc25735182b39caa3d2d29636ad1a",
+      "docs/DECISIONS.md": "1f5e6d5bd8e32b321cc8762eefbbe5222fba47b40dce54f451ae8c56273ca058",
+      "docs/PROGRESS.md": "9136c22441ea9e65af3b024e35d7436cc164034af149e7cdbb698c3a4db08e7c",
+      "internal/artifactsexport/export.go": "665d3186f0a2aa2e991b9123c2685d1bf1ae4ae20d796691defac11a7dc2b41a",
+      "internal/artifactsexport/export_test.go": "ec71143eb5a318248726fabddaa4cda04abce220da4082c8d99e517a63acd3e8",
+      "internal/artifactsexport/job_bundle.go": "a3980e4181b462d222c86e43c5fae9ad81f1108404946ef0800639624b0c6c2d",
+      "macos-cloud-emulator-spec.en.md": "36ecee845ab62c5b25be05bd916b4dbc3d5e55828bd1559aa71d4e697707a1ee"
+    },
+    "builder": {
+      "provider": "cloud",
+      "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "toolchain_path": "/tmp/macemu-go1.26.5",
+      "temporary_build_cache": "/tmp/macemu-go-cache",
+      "workspace_free_storage_bytes_at_verification": 665370624,
+      "network": "Cloud runtime status reported connected; unrestricted network policy."
+    },
+    "commands": {
+      "focused_tests": "go test -count=1 ./internal/artifactsexport ./internal/job ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_test_compiles": [
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/artifactsexport -o /tmp/macemu-darwin-arm64-tests/_internal_artifactsexport.test",
+        "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./cmd/macemu -o /tmp/macemu-darwin-arm64-tests/_cmd_macemu.test"
+      ],
+      "format": "gofmt -l cmd/macemu/main_test.go internal/artifactsexport/export.go internal/artifactsexport/export_test.go internal/artifactsexport/job_bundle.go",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed all 3 packages",
+      "full_race_tests": "passed all repository packages",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_test_compiles": "passed for both changed test packages; compile-only",
+      "format": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "Per-job job.json sanitization; command-order stdout/stderr aggregation; size and SHA-256 verification during streaming; command log path/offset/size/digest mapping in exit.json; collection manifest preservation and generation; pre-dispatch empty logs and empty artifact collections; unknown collection state for declared artifacts; no duplicate archive copies of private command chunks; tamper rejection before archive publication.",
+    "qualification_boundary": "Linux archive/filesystem tests with synthetic results do not establish Darwin runtime behavior, actual macOS boot, guest execution, or M4 acceptance. No actual guest ran. M0 image supply, post-restore bootstrap, Cloud host identity, and applicable Apple use authorization remain unresolved; no licensing conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-job-result-bundle-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-result-bundle-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "0538cea2918e1db2cd546c40c1c67a61bd5d1f9fe94b393069ee33aec5acc9fe",
+    "private_log_sha256": "a338e24cbe277e08d76957632b5c638746e94c826cac92a4ceb7a51c65cf10e2"
   }
 }
