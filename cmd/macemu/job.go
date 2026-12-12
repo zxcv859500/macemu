@@ -181,6 +181,17 @@ func runJobManagement(ctx context.Context, parsed jobCLIArgs, config supervisor.
 		response.Error = "supervisor returned no durable job response"
 		return encodeResponse(stdout, response, 4)
 	}
+	if parsed.operation == "cancel" && control.Job.State != string(job.StateCompleted) && control.Job.State != string(job.StateResultUnknown) {
+		completed, waitErr := waitForManagedJobCancellation(config, parsed.runID, parsed.jobID)
+		if waitErr != nil {
+			response.Error = waitErr.Error()
+			if current, readErr := readRecoveredRun(config); readErr == nil {
+				applyRecoveredRun(&response, current)
+			}
+			return encodeResponse(stdout, response, 7)
+		}
+		control.Job = &completed
+	}
 	response.OperationStatus = "succeeded"
 	response.Job = control.Job
 	if control.Job.State == string(job.StateCompleted) || control.Job.State == string(job.StateResultUnknown) {
@@ -202,6 +213,48 @@ func runJobManagement(ctx context.Context, parsed jobCLIArgs, config supervisor.
 		applyRecoveredRun(&response, recovered)
 	}
 	return encodeResponse(stdout, response, 0)
+}
+
+func waitForManagedJobCancellation(config supervisor.DaemonConfig, runID, jobID string) (supervisor.ControlJobResponse, error) {
+	wait := jobShutdownWait(config)
+	if wait <= 0 {
+		wait = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	for {
+		if recovered, err := readRecoveredRun(config); err == nil {
+			if final, ok := finalJobResponse(recovered, jobID); ok {
+				return *final, nil
+			}
+		}
+		pollCtx, pollCancel := context.WithTimeout(ctx, jobControlWait)
+		control, err := supervisor.Control(pollCtx, config.ControlSocketPath, supervisor.ControlRequest{
+			Version: supervisor.ControlProtocolVersion, RunID: runID, Operation: "job_status", JobID: jobID,
+		})
+		pollCancel()
+		if err == nil && control.OperationStatus == "succeeded" && control.Job != nil {
+			if control.Job.State == string(job.StateCompleted) || control.Job.State == string(job.StateResultUnknown) {
+				return *control.Job, nil
+			}
+		} else if err == nil && control.OperationStatus == "failed" && strings.Contains(control.Error, "job not found") {
+			return supervisor.ControlJobResponse{}, errors.New(control.Error)
+		}
+		if ctx.Err() != nil {
+			return supervisor.ControlJobResponse{}, errors.New("job cancellation was requested but a terminal result was not confirmed before the bounded shutdown deadline")
+		}
+		timer := time.NewTimer(jobPollInterval)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
+		}
+	}
 }
 
 func runJobAndWait(ctx context.Context, parsed jobCLIArgs, config supervisor.DaemonConfig, recovered supervisor.RecoveredRun, stdout io.Writer) int {
@@ -507,5 +560,23 @@ func runOutcomeExitCode(outcome supervisor.RunOutcome) int {
 }
 
 func jobShutdownWait(config supervisor.DaemonConfig) time.Duration {
-	return config.QEMU.GracefulStopTimeout + config.QEMU.QMPQuitTimeout + config.QEMU.TERMTimeout + config.QEMU.KILLTimeout + 20*time.Second
+	// Match qemuStopBound plus the guest job-tree cleanup allowance.
+	qemu := config.QEMU
+	if qemu.CommandTimeout <= 0 {
+		qemu.CommandTimeout = 3 * time.Second
+	}
+	if qemu.GracefulStopTimeout <= 0 {
+		qemu.GracefulStopTimeout = 30 * time.Second
+	}
+	if qemu.QMPQuitTimeout <= 0 {
+		qemu.QMPQuitTimeout = 5 * time.Second
+	}
+	if qemu.TERMTimeout <= 0 {
+		qemu.TERMTimeout = 10 * time.Second
+	}
+	if qemu.KILLTimeout <= 0 {
+		qemu.KILLTimeout = 3 * time.Second
+	}
+	return 3*qemu.CommandTimeout + qemu.GracefulStopTimeout + qemu.QMPQuitTimeout +
+		qemu.TERMTimeout + qemu.KILLTimeout + 10*time.Second + 20*time.Second
 }

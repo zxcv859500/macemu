@@ -104,7 +104,7 @@ func TestParseJobCLIArgs(t *testing.T) {
 func TestRunJobManagementRoutesStatusAndCancel(t *testing.T) {
 	for _, operation := range []string{"status", "cancel"} {
 		t.Run(operation, func(t *testing.T) {
-			config, path, _ := testCLIState(t, false)
+			config, path, _ := testCLIState(t, operation == "cancel")
 			root := filepath.Dir(filepath.Dir(path))
 			t.Setenv("MACEMU_RUN_ROOT", root)
 			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
@@ -115,25 +115,44 @@ func TestRunJobManagementRoutesStatusAndCancel(t *testing.T) {
 			serverDone := make(chan error, 1)
 			jobID := "job-0123456789abcdef"
 			go func() {
-				conn, err := listener.AcceptUnix()
-				if err != nil {
-					serverDone <- err
-					return
+				requestCount := 1
+				if operation == "cancel" {
+					requestCount = 2
 				}
-				defer conn.Close()
-				var request supervisor.ControlRequest
-				if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
-					serverDone <- err
-					return
+				for index := 0; index < requestCount; index++ {
+					conn, err := listener.AcceptUnix()
+					if err != nil {
+						serverDone <- err
+						return
+					}
+					var request supervisor.ControlRequest
+					if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+						_ = conn.Close()
+						serverDone <- err
+						return
+					}
+					wantOperation := "job_" + operation
+					wantState := string(job.StateRunning)
+					if index == 1 {
+						wantOperation = "job_status"
+						wantState = string(job.StateCompleted)
+					}
+					if request.Operation != wantOperation || request.JobID != jobID || request.RunID != config.RunID {
+						_ = conn.Close()
+						serverDone <- fmt.Errorf("request %d operation=%q run=%q job=%q; want %q", index, request.Operation, request.RunID, request.JobID, wantOperation)
+						return
+					}
+					err = json.NewEncoder(conn).Encode(supervisor.ControlResponse{
+						Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+						Job: &supervisor.ControlJobResponse{JobID: jobID, State: wantState, Result: json.RawMessage(`{"outcome":"CANCELLED"}`)},
+					})
+					_ = conn.Close()
+					if err != nil {
+						serverDone <- err
+						return
+					}
 				}
-				if request.Operation != "job_"+operation || request.JobID != jobID || request.RunID != config.RunID {
-					serverDone <- os.ErrInvalid
-					return
-				}
-				serverDone <- json.NewEncoder(conn).Encode(supervisor.ControlResponse{
-					Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
-					Job: &supervisor.ControlJobResponse{JobID: jobID, State: "running", Result: json.RawMessage(`{"outcome":"INFRASTRUCTURE_ERROR"}`)},
-				})
+				serverDone <- nil
 			}()
 
 			var stdout strings.Builder
@@ -151,7 +170,11 @@ func TestRunJobManagementRoutesStatusAndCancel(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
 				t.Fatalf("decode CLI JSON: %v", err)
 			}
-			if response.Operation != "job_"+operation || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID != jobID || response.Job.State != "running" {
+			wantState := string(job.StateRunning)
+			if operation == "cancel" {
+				wantState = string(job.StateCompleted)
+			}
+			if response.Operation != "job_"+operation || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID != jobID || response.Job.State != wantState {
 				t.Fatalf("response=%+v, want successful run-scoped job %s", response, operation)
 			}
 		})
@@ -185,6 +208,86 @@ func TestRunJobManagementRecoversFinalResultWhenSupervisorSocketIsGone(t *testin
 				t.Fatalf("response=%+v, want the final unchanged run result after socket loss", response)
 			}
 		})
+	}
+}
+
+func TestJobShutdownWaitCoversDefaultAndConfiguredStopWindows(t *testing.T) {
+	if got, want := jobShutdownWait(supervisor.DaemonConfig{}), 87*time.Second; got != want {
+		t.Fatalf("default job shutdown wait=%s, want %s", got, want)
+	}
+	config := supervisor.DaemonConfig{QEMU: supervisor.Config{
+		CommandTimeout: 7 * time.Second, GracefulStopTimeout: 40 * time.Second,
+		QMPQuitTimeout: 8 * time.Second, TERMTimeout: 11 * time.Second, KILLTimeout: 4 * time.Second,
+	}}
+	if got, want := jobShutdownWait(config), 114*time.Second; got != want {
+		t.Fatalf("configured job shutdown wait=%s, want %s", got, want)
+	}
+}
+
+func TestFinalizeAndWaitRunRetriesWhileQEMUIsStopping(t *testing.T) {
+	config, _, journal := testCLIValidationReadyRun(t)
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Errorf("close test run journal: %v", err)
+		}
+	})
+	_, spec, identity := writeCLIJobSpec(t, t.TempDir())
+	jobID := "job-0123456789abcdef"
+	document := testCLIJobResult(config.RunID, jobID, spec, identity.Digest, job.OutcomeCancelled, job.GuestJobCancelled)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	go func() {
+		for index := 0; index < 2; index++ {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				serverDone <- err
+				return
+			}
+			var request supervisor.ControlRequest
+			if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			if request.Operation != "finalize" || request.RunID != config.RunID {
+				_ = conn.Close()
+				serverDone <- fmt.Errorf("request %d operation=%q run=%q; want finalize for %s", index, request.Operation, request.RunID, config.RunID)
+				return
+			}
+			response := supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, RunID: config.RunID}
+			if index == 0 {
+				response.OperationStatus = "failed"
+				response.ProcessRunning = true
+				response.Error = "cannot finalize while QEMU is stopping"
+			} else {
+				if err := finishCLICancelledJobJournal(journal, document); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				response.OperationStatus = "succeeded"
+				response.ProcessRunning = false
+			}
+			if err := json.NewEncoder(conn).Encode(response); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			_ = conn.Close()
+		}
+		serverDone <- nil
+	}()
+
+	recovered, err := finalizeAndWaitRun(config)
+	if err != nil || recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil || recovered.Result.JobResult == nil || recovered.Result.JobResult.JobID != jobID {
+		t.Fatalf("finalized run=%+v error=%v; want the terminal job result after QEMU stop retry", recovered, err)
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
 	}
 }
 

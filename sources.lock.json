@@ -7713,5 +7713,53 @@
       "internal/supervisor/daemon_job_test.go": "5701d1a0f318ba4def401848473f9fd08db6d7a916152fbad17f20ee47c5eb00",
       "macos-cloud-emulator-spec.en.md": "58736c8640ccda40b22890fdb13b385115a22b80c3ade2c909ae469d5d44c796"
     }
+  },
+  "mv007_synchronous_job_cancel_d109": {
+    "run_id": "mv007-synchronous-job-cancel-2026-12-12-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-109",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "scope": "Make job cancellation synchronous at the CLI, returning only after a terminal job state and finalized run result, within bounded cleanup waits.",
+    "implementation": {
+      "cancel_cli": "macemu job cancel polls durable job status until completed or result_unknown; it also checks the finalized journal if the supervisor socket disappears. job status remains an immediate query.",
+      "run_finalization": "Retry finalize while the supervisor explicitly reports QEMU still running; stop retrying at the cleanup deadline or on a non-transient error.",
+      "shutdown_bound": "The CLI wait matches three QEMU command windows, graceful shutdown, QMP quit, TERM, KILL, supervisor margin, and the 20-second guest job-tree cleanup allowance; zero values use supervisor defaults."
+    },
+    "toolchain": {
+      "go_version": "go1.26.5 linux/amd64",
+      "temporary_storage": "/dev/shm"
+    },
+    "commands": {
+      "focused_repeat": "go test -race ./cmd/macemu -run 'Test(RunJobManagementRoutesStatusAndCancel|JobShutdownWaitCoversDefaultAndConfiguredStopWindows|FinalizeAndWaitRunRetriesWhileQEMUIsStopping)$' -count=3",
+      "full_race_suite": "go test -race ./... -count=1",
+      "vet": "go vet ./...",
+      "linux_build": "CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./cmd/macemu ./cmd/macemu-supervisor",
+      "darwin_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c ./cmd/macemu and ./internal/supervisor"
+    },
+    "result": {
+      "focused_repeat": "passed three consecutive runs",
+      "full_race_suite": "passed all packages; internal/supervisor 65.498s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_test_compile": "passed; compile-only",
+      "format": "gofmt clean",
+      "diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-synchronous-job-cancel-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv007-synchronous-job-cancel-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic Unix control socket and journal only. No guest SSH, macOS execution, native Darwin runtime, or Cloud executor lifetime was tested.",
+    "source_sha256": {
+      "TODO.md": "9429bcccb4f221899840ca96cca90d6a98c27580cba0754b7badc6eb11fbdf3a",
+      "docs/DECISIONS.md": "12e9b1772965720ffcf021dc659372e91e56fa1d6d8f7faad4f7d35ba79421f9",
+      "docs/PROGRESS.md": "4036c04dadda86371ad4ec948e2d3180e920b8f18f3eab6a3c3bb9a68892f593",
+      "cmd/macemu/job.go": "5fdb0f5350c7df023d4e69e29ebd8ce72e849be0647d0594d114c599cb935f32",
+      "cmd/macemu/main.go": "8162484ec0e7075c01d71ae16a1f98904d52a8d7c7c52d605066e962be3bf29f",
+      "cmd/macemu/main_test.go": "828ce389b3481162d0fac13ee036e45715cc373e8264297bded183fe159ec992",
+      "macos-cloud-emulator-spec.en.md": "690eacb9bb806e613a6a2d4ff1177bc87bce7ca26b4c69ced8898e719460f762"
+    }
   }
 }

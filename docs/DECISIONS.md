@@ -1093,3 +1093,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8.3, 11.1–11.2, 13.2; MV-006/MV-007.
 - **Verification:** regression tests compare the serialized OS_READY deadline with the actual context deadline, verify the synthetic daemon result includes its configured OS_READY timeout, and force a job to time out during runner deployment while checking the job result and recorded global deadline. Three race-instrumented repeats, the full repository race suite, vet, Linux builds, Darwin/arm64 cross-builds, Darwin supervisor test compilation, formatting, and diff checks pass.
 - **Open evidence:** the job timeout test uses a synthetic deploy operation and ends before guest dispatch; no macOS guest, SSH readiness, Darwin runtime, or Cloud restart-resumption behavior was exercised.
+
+## D-109 · Wait for job cancellation and run cleanup
+
+- **Date:** 2026-12-12
+- **Status:** implemented and verified with CLI control-socket regressions and the full host-side suite.
+- **Decision:** `macemu job cancel` waits, within the configured shutdown bound, until the durable job state is `completed` or `result_unknown`, then waits for the final run journal. If finalization is rejected only because QEMU is still stopping, retry it until the same bounded cleanup wait expires. `job status` remains an immediate state query.
+- **Reason:** the cancellation endpoint can acknowledge a cancellation request while guest cleanup and QEMU shutdown are still active; returning success with a `running` job did not meet the V1 synchronous command contract.
+- **Affected contracts:** SPEC §§10, 13.2; MV-006/MV-007.
+- **Verification:** a synthetic Unix control-socket regression verifies `job cancel` first requests cancellation, polls the job status, and returns only after a terminal result; the paired `job status` regression still returns the current running state. Existing Ctrl-C and final-run-result tests pass. Full Linux race tests, vet, Linux builds, Darwin/arm64 cross-builds and supervisor test compilation pass.
+- **Open evidence:** the control-socket fixture is synthetic. No guest SSH, actual macOS execution, native Darwin runtime, or Cloud executor lifetime was tested.

@@ -169,21 +169,41 @@ func finalizeAndWaitRun(config supervisor.DaemonConfig) (supervisor.RecoveredRun
 	if recovered, err := readRecoveredRun(config); err == nil && recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
 		return recovered, nil
 	}
-	control, err := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
-		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: "finalize",
-	})
-	if err != nil {
-		if recovered, readErr := readRecoveredRun(config); readErr == nil {
-			if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
-				return recovered, nil
+	for {
+		control, err := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
+			Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: "finalize",
+		})
+		if err != nil {
+			if recovered, readErr := readRecoveredRun(config); readErr == nil {
+				if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
+					return recovered, nil
+				}
+				return recovered, fmt.Errorf("request run finalization: %w", err)
 			}
-			return recovered, fmt.Errorf("request run finalization: %w", err)
+			return supervisor.RecoveredRun{}, fmt.Errorf("request run finalization: %w", err)
 		}
-		return supervisor.RecoveredRun{}, fmt.Errorf("request run finalization: %w", err)
-	}
-	if control.OperationStatus != "succeeded" {
-		recovered, _ := readRecoveredRun(config)
-		return recovered, fmt.Errorf("request run finalization: %s", control.Error)
+		if control.OperationStatus == "succeeded" {
+			break
+		}
+		if !control.ProcessRunning {
+			recovered, _ := readRecoveredRun(config)
+			return recovered, fmt.Errorf("request run finalization: %s", control.Error)
+		}
+		if err := ctx.Err(); err != nil {
+			recovered, _ := readRecoveredRun(config)
+			return recovered, fmt.Errorf("request run finalization while QEMU was stopping: %w", err)
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
+		}
 	}
 	for {
 		recovered, readErr := readRecoveredRun(config)
