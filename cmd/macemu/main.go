@@ -33,6 +33,7 @@ type cliResponse struct {
 	RunOutcome      *supervisor.RunOutcome              `json:"run_outcome,omitempty"`
 	Finalization    string                              `json:"finalization,omitempty"`
 	Result          *supervisor.FinalRunResult          `json:"result,omitempty"`
+	Job             *supervisor.ControlJobResponse      `json:"job,omitempty"`
 	Error           string                              `json:"error,omitempty"`
 }
 
@@ -56,6 +57,9 @@ func mainWithSignals() int {
 func run(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "backend" {
 		return runBackendProfile(args, stdout)
+	}
+	if len(args) > 0 && args[0] == "job" {
+		return runJobCLI(ctx, args, stdout)
 	}
 	parsed, err := parseArgs(args)
 	response := cliResponse{SchemaVersion: cliSchemaVersion, OperationStatus: "failed"}
@@ -172,7 +176,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {

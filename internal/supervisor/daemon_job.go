@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -95,8 +94,12 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	if len(spec.Artifacts) != 0 {
 		return ControlJobResponse{}, errors.New("job artifact inspection and collection are not configured")
 	}
-	if err := sourceArchiveMustBeRunPrivate(service.runDir, request.SourceArchivePath); err != nil {
+	expectedArchivePath, err := job.StagedSourceArchivePath(service.runDir, spec.RequestID)
+	if err != nil {
 		return ControlJobResponse{}, err
+	}
+	if request.SourceArchivePath != expectedArchivePath {
+		return ControlJobResponse{}, errors.New("source archive path does not match the request-scoped private staging path")
 	}
 
 	service.mu.Lock()
@@ -124,6 +127,9 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 		default:
 			return controlJobResponseForRecord(submission.Record), nil
 		}
+	}
+	if _, err := job.StageSourceArchive(ctx, request.SourceArchivePath, service.runDir, spec.RequestID, spec.Source.SHA256); err != nil {
+		return ControlJobResponse{}, err
 	}
 	ticket, err := service.store.BeginDispatch(submission.Record.JobID)
 	if err != nil {
@@ -179,14 +185,20 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	if executionErr != nil {
 		execution = notStartedExecution(spec, service.executionInterruption(jobContext, executionErr))
 	}
+	cleanupReasons := []string{}
+	sourceCleanupErr := job.RemoveStagedSourceArchive(service.runDir, spec.RequestID)
+	if sourceCleanupErr != nil {
+		cleanupReasons = append(cleanupReasons, "JOB_SOURCE_CLEANUP_FAILED")
+	}
 	completedAt := time.Now()
-	input := job.OutcomeInput{Execution: &execution, ExpectedArtifacts: []job.Artifact{}}
+	input := job.OutcomeInput{Execution: &execution, ExpectedArtifacts: []job.Artifact{}, CleanupReasonCodes: cleanupReasons}
 	_, document, persistErr := service.store.CompleteOutcome(ticket, spec, input, completedAt, completedAt.Sub(started))
 	if persistErr != nil {
 		_, unknownErr := service.store.MarkUnknown(ticket.JobID, ticket.Nonce, "JOB_RESULT_PERSIST_FAILED")
 		persistErr = errors.Join(persistErr, unknownErr)
 		document = job.JobResultDocument{}
 	}
+	persistErr = errors.Join(persistErr, sourceCleanupErr)
 	var result *job.JobResultDocument
 	if document.RunID != "" {
 		result = &document
@@ -246,17 +258,6 @@ func notStartedExecution(spec job.Spec, reason string) job.CommandExecutionSumma
 		State: state, PrimaryReasonCode: reason, InfrastructureReasons: infrastructure,
 		Commands: commands,
 	}
-}
-
-func sourceArchiveMustBeRunPrivate(runDir, sourcePath string) error {
-	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath {
-		return errors.New("source archive path must be absolute and clean")
-	}
-	relative, err := filepath.Rel(runDir, sourcePath)
-	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return errors.New("source archive must be staged beneath the private run directory")
-	}
-	return nil
 }
 
 func validJobReasonCode(value string) bool {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,9 @@ func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	}
 	if !fixture.started.Load() {
 		t.Fatal("run journal JOB_RUNNING transition was not invoked")
+	}
+	if _, err := os.Lstat(fixture.request.SourceArchivePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source archive was not removed after job completion: %v", err)
 	}
 	select {
 	case finished := <-fixture.finished:
@@ -137,7 +141,11 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 		ValidationReadiness: &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60},
 	}
 	archive := []byte("source archive fixture")
-	archivePath := filepath.Join(runDir, "source.tar")
+	spec := daemonGuestJobTestSpec()
+	archivePath, err := job.StagedSourceArchivePath(runDir, spec.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +154,6 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 		t.Fatal(err)
 	}
 	runnerDigest := sha256.Sum256([]byte("runner fixture"))
-	spec := daemonGuestJobTestSpec()
 	archiveDigest := sha256.Sum256(archive)
 	spec.Source.SHA256 = hex.EncodeToString(archiveDigest[:])
 	specJSON, err := json.Marshal(spec)

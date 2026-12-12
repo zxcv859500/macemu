@@ -3,7 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
@@ -67,6 +74,372 @@ func TestRunControlStatusEmitsOneVersionedJSONObject(t *testing.T) {
 	}
 	if response.RunState == nil || *response.RunState != journal.State || response.QEMUStatus == nil || response.QEMUStatus.Status != "prelaunch" {
 		t.Fatalf("response=%+v, want QMP and journal status", response)
+	}
+}
+
+func TestParseJobCLIArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"job", "run", "--run", "run-001", "--spec", "job.json", "--json"},
+		{"job", "status", "--run", "run-001", "--job", "job-0123456789abcdef", "--json"},
+		{"job", "cancel", "--run", "run-001", "--job", "job-0123456789abcdef", "--json"},
+	} {
+		if _, err := parseJobCLIArgs(args); err != nil {
+			t.Errorf("parseJobCLIArgs(%q): %v", args, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"job", "run", "--run", "../escape", "--spec", "job.json", "--json"},
+		{"job", "run", "--run", "run-001", "--spec", "job.json"},
+		{"job", "status", "--run", "run-001", "--job", "../escape", "--json"},
+		{"job", "cancel", "--run", "run-001", "--job", "job-001", "--spec", "job.json", "--json"},
+	} {
+		if _, err := parseJobCLIArgs(args); err == nil {
+			t.Errorf("parseJobCLIArgs(%q) accepted invalid inputs", args)
+		}
+	}
+}
+
+func TestRunJobManagementRoutesStatusAndCancel(t *testing.T) {
+	for _, operation := range []string{"status", "cancel"} {
+		t.Run(operation, func(t *testing.T) {
+			config, path, _ := testCLIState(t, false)
+			root := filepath.Dir(filepath.Dir(path))
+			t.Setenv("MACEMU_RUN_ROOT", root)
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			serverDone := make(chan error, 1)
+			jobID := "job-0123456789abcdef"
+			go func() {
+				conn, err := listener.AcceptUnix()
+				if err != nil {
+					serverDone <- err
+					return
+				}
+				defer conn.Close()
+				var request supervisor.ControlRequest
+				if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+					serverDone <- err
+					return
+				}
+				if request.Operation != "job_"+operation || request.JobID != jobID || request.RunID != config.RunID {
+					serverDone <- os.ErrInvalid
+					return
+				}
+				serverDone <- json.NewEncoder(conn).Encode(supervisor.ControlResponse{
+					Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+					Job: &supervisor.ControlJobResponse{JobID: jobID, State: "running", Result: json.RawMessage(`{"outcome":"INFRASTRUCTURE_ERROR"}`)},
+				})
+			}()
+
+			var stdout strings.Builder
+			code := run(context.Background(), []string{"job", operation, "--run", config.RunID, "--job", jobID, "--json"}, &stdout)
+			if code != 0 {
+				t.Fatalf("run exit=%d, output=%s", code, stdout.String())
+			}
+			if got := strings.Count(stdout.String(), "\n"); got != 1 {
+				t.Fatalf("stdout has %d lines, want exactly one JSON object: %q", got, stdout.String())
+			}
+			if err := <-serverDone; err != nil {
+				t.Fatalf("fake control server: %v", err)
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatalf("decode CLI JSON: %v", err)
+			}
+			if response.Operation != "job_"+operation || response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID != jobID || response.Job.State != "running" {
+				t.Fatalf("response=%+v, want successful run-scoped job %s", response, operation)
+			}
+		})
+	}
+}
+
+func TestRunJobManagementRecoversFinalResultWhenSupervisorSocketIsGone(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	_, spec, identity := writeCLIJobSpec(t, t.TempDir())
+	jobID := "job-0123456789abcdef"
+	jobResult := testCLIJobResult(config.RunID, jobID, spec, identity.Digest, job.OutcomeInfrastructureError, job.GuestJobIncomplete)
+	if err := finishCLIJobJournal(journal, config.RunID, jobResult); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"status", "cancel"} {
+		t.Run(operation, func(t *testing.T) {
+			var stdout strings.Builder
+			code := run(context.Background(), []string{"job", operation, "--run", config.RunID, "--job", jobID, "--json"}, &stdout)
+			if code != 0 {
+				t.Fatalf("run exit=%d, want idempotent management success despite prior failure: %s", code, stdout.String())
+			}
+			if got := strings.Count(stdout.String(), "\n"); got != 1 {
+				t.Fatalf("stdout has %d lines, want exactly one JSON object: %q", got, stdout.String())
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.OperationStatus != "succeeded" || response.Operation != "job_"+operation || response.Job == nil || response.Job.JobID != jobID || response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeInfrastructureError || response.Finalization != "complete" {
+				t.Fatalf("response=%+v, want the final unchanged run result after socket loss", response)
+			}
+		})
+	}
+}
+
+func TestRunJobRequiresValidationReadyBeforeStaging(t *testing.T) {
+	_, path, _ := testCLIState(t, false)
+	root := filepath.Dir(filepath.Dir(path))
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	specPath, _, _ := writeCLIJobSpec(t, t.TempDir())
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"job", "run", "--run", "cli-test-run-001", "--spec", specPath, "--json"}, &stdout)
+	if code != 3 {
+		t.Fatalf("run exit=%d, want prerequisite code 3: %s", code, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OperationStatus != "failed" || !strings.Contains(response.Error, "VALIDATION_READY") {
+		t.Fatalf("response=%+v, want a readiness prerequisite", response)
+	}
+}
+
+func TestRunJobSubmitsAndWaitsForFinalRunResult(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	sourceDir := t.TempDir()
+	t.Chdir(sourceDir)
+	specPath, spec, identity := writeCLIJobSpec(t, sourceDir)
+	runnerPath := filepath.Join(t.TempDir(), "macemu-guest-runner")
+	if err := os.WriteFile(runnerPath, []byte("runner fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_GUEST_RUNNER", runnerPath)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	jobID := "job-0123456789abcdef"
+	jobResult := testCLIJobResult(config.RunID, jobID, spec, identity.Digest, job.OutcomeInfrastructureError, job.GuestJobIncomplete)
+	go func() {
+		for index := 0; index < 2; index++ {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				serverDone <- err
+				return
+			}
+			var request supervisor.ControlRequest
+			if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			if request.RunID != config.RunID {
+				_ = conn.Close()
+				serverDone <- fmt.Errorf("request %d run ID %q: %w", index, request.RunID, os.ErrInvalid)
+				return
+			}
+			var response supervisor.ControlResponse
+			if index == 0 {
+				if request.Operation != "job_run" || request.Job == nil || request.Job.SourceArchivePath != filepath.Join(filepath.Dir(config.QEMU.QMPPath), ".macemu-source-"+spec.RequestID+".archive") {
+					_ = conn.Close()
+					serverDone <- os.ErrInvalid
+					return
+				}
+				staged, err := os.ReadFile(request.Job.SourceArchivePath)
+				if err != nil || string(staged) != "CLI source archive fixture" {
+					_ = conn.Close()
+					serverDone <- errors.Join(err, os.ErrInvalid)
+					return
+				}
+				if err := job.RemoveStagedSourceArchive(filepath.Dir(config.QEMU.QMPPath), spec.RequestID); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+					Job: &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateDispatching)}}
+			} else {
+				if request.Operation != "job_status" || request.JobID != jobID {
+					_ = conn.Close()
+					serverDone <- os.ErrInvalid
+					return
+				}
+				if err := finishCLIJobJournal(journal, config.RunID, jobResult); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				encoded, _ := json.Marshal(jobResult)
+				response = supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+					Job: &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateCompleted), Result: encoded}}
+			}
+			if err := json.NewEncoder(conn).Encode(response); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			_ = conn.Close()
+		}
+		serverDone <- nil
+	}()
+
+	var stdout strings.Builder
+	code := run(context.Background(), []string{"job", "run", "--run", config.RunID, "--spec", specPath, "--json"}, &stdout)
+	if code != 4 {
+		t.Fatalf("run exit=%d, want infrastructure result code 4: %s", code, stdout.String())
+	}
+	if got := strings.Count(stdout.String(), "\n"); got != 1 {
+		t.Fatalf("stdout has %d lines, want exactly one JSON object: %q", got, stdout.String())
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID != jobID || response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeInfrastructureError || response.Result == nil || response.Result.JobResult == nil {
+		t.Fatalf("job run response=%+v, want final nested job result", response)
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(config.QEMU.QMPPath), ".macemu-source-"+spec.RequestID+".archive")); err == nil {
+		t.Fatal("CLI source archive staging file remained after the run")
+	}
+}
+
+func TestRunJobInterruptRequestsCancellationAndWaitsForFinalRunResult(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	sourceDir := t.TempDir()
+	t.Chdir(sourceDir)
+	specPath, spec, identity := writeCLIJobSpec(t, sourceDir)
+	runnerPath := filepath.Join(t.TempDir(), "macemu-guest-runner")
+	if err := os.WriteFile(runnerPath, []byte("runner fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_GUEST_RUNNER", runnerPath)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	jobID := "job-0123456789abcdef"
+	jobResult := testCLIJobResult(config.RunID, jobID, spec, identity.Digest, job.OutcomeCancelled, job.GuestJobCancelled)
+	jobResult.PrimaryReasonCode = "USER_CANCELLED"
+	jobResult.InfrastructureReasons = []string{}
+	serverDone := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for index := 0; index < 3; index++ {
+			conn, err := listener.AcceptUnix()
+			if err != nil {
+				serverDone <- err
+				return
+			}
+			var request supervisor.ControlRequest
+			if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			if request.RunID != config.RunID {
+				_ = conn.Close()
+				serverDone <- fmt.Errorf("request %d run ID %q: %w", index, request.RunID, os.ErrInvalid)
+				return
+			}
+			response := supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID}
+			switch index {
+			case 0:
+				if request.Operation != "job_run" || request.Job == nil {
+					_ = conn.Close()
+					serverDone <- fmt.Errorf("request %d operation %q job present=%t: %w", index, request.Operation, request.Job != nil, os.ErrInvalid)
+					return
+				}
+				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateDispatching)}
+			case 1:
+				if request.Operation != "job_cancel" || request.JobID != jobID {
+					_ = conn.Close()
+					serverDone <- fmt.Errorf("request %d operation %q job ID %q: %w", index, request.Operation, request.JobID, os.ErrInvalid)
+					return
+				}
+				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateRunning)}
+			case 2:
+				if request.Operation != "job_status" || request.JobID != jobID {
+					_ = conn.Close()
+					serverDone <- fmt.Errorf("request %d operation %q job ID %q: %w", index, request.Operation, request.JobID, os.ErrInvalid)
+					return
+				}
+				if err := job.RemoveStagedSourceArchive(filepath.Dir(config.QEMU.QMPPath), spec.RequestID); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				if err := finishCLICancelledJobJournal(journal, jobResult); err != nil {
+					_ = conn.Close()
+					serverDone <- err
+					return
+				}
+				encoded, _ := json.Marshal(jobResult)
+				response.Job = &supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateCompleted), Result: encoded}
+			}
+			if err := json.NewEncoder(conn).Encode(response); err != nil {
+				_ = conn.Close()
+				serverDone <- err
+				return
+			}
+			if index == 0 {
+				// Wait until the CLI has consumed the accepted job ID before simulating Ctrl-C.
+				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+				var drained [1]byte
+				_, _ = conn.Read(drained[:])
+				cancel()
+			}
+			_ = conn.Close()
+		}
+		serverDone <- nil
+	}()
+
+	var stdout strings.Builder
+	code := run(ctx, []string{"job", "run", "--run", config.RunID, "--spec", specPath, "--json"}, &stdout)
+	if code != 7 {
+		t.Fatalf("run exit=%d, want user-cancellation code 7: %s", code, stdout.String())
+	}
+	if got := strings.Count(stdout.String(), "\n"); got != 1 {
+		t.Fatalf("stdout has %d lines, want exactly one JSON object: %q", got, stdout.String())
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OperationStatus != "succeeded" || response.Job == nil || response.Job.JobID != jobID || response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeCancelled || response.Result == nil || response.Result.JobResult == nil || response.Result.JobResult.Outcome != job.OutcomeCancelled {
+		t.Fatalf("job run response=%+v, want confirmed cancelled final result", response)
+	}
+}
+
+func TestCompleteJobCLIResponseRejectsMismatchedFinalRequestIdentity(t *testing.T) {
+	config, _, journal := testCLIValidationReadyRun(t)
+	sourceDir := t.TempDir()
+	_, spec, identity := writeCLIJobSpec(t, sourceDir)
+	jobID := "job-0123456789abcdef"
+	jobResult := testCLIJobResult(config.RunID, jobID, spec, strings.Repeat("0", 64), job.OutcomeInfrastructureError, job.GuestJobIncomplete)
+	if err := finishCLIJobJournal(journal, config.RunID, jobResult); err != nil {
+		t.Fatal(err)
+	}
+	response := cliResponse{SchemaVersion: cliSchemaVersion, Operation: "job_run", OperationStatus: "failed", RunID: config.RunID}
+	var stdout strings.Builder
+	code := completeJobCLIResponse(&response, config, supervisor.ControlJobResponse{JobID: jobID, State: string(job.StateCompleted)}, spec.RequestID, identity.Digest, &stdout)
+	if code != 4 {
+		t.Fatalf("completion exit=%d, want identity error 4: %s", code, stdout.String())
+	}
+	if response.OperationStatus != "failed" || !strings.Contains(response.Error, "identity does not match") {
+		t.Fatalf("response=%+v, want fail-closed request identity mismatch", response)
 	}
 }
 
@@ -393,4 +766,191 @@ func emptyCLIBudget() storage.Inputs {
 		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero, JobSourceArchiveBytes: zero,
 		JobSourceExtractedBytes: zero, JobArtifactBytes: zero, RetainedFreeSpaceBytes: zero,
 	}
+}
+
+func writeCLIJobSpec(t *testing.T, sourceDir string) (string, job.Spec, job.CanonicalIdentity) {
+	t.Helper()
+	if err := os.MkdirAll(sourceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sourceBytes := []byte("CLI source archive fixture")
+	sourcePath := filepath.Join(sourceDir, "source.tar")
+	if err := os.WriteFile(sourcePath, sourceBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceDigest := sha256.Sum256(sourceBytes)
+	spec := job.Spec{
+		SchemaVersion: job.SchemaVersion, RequestID: "request-cli-job-001",
+		Profile:          job.Profile{Name: "native-cli", Version: 1},
+		Source:           job.Source{Archive: "source.tar", SHA256: hex.EncodeToString(sourceDigest[:])},
+		WorkingDirectory: "project",
+		Commands:         []job.Command{{Argv: []string{"/usr/bin/true"}, TimeoutSeconds: 30}},
+		Environment:      map[string]string{}, SecretRefs: []string{}, Artifacts: []job.Artifact{},
+		ArtifactLimitMiB: 64, TimeoutSeconds: 60,
+	}
+	identity, err := spec.CanonicalIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(t.TempDir(), "job.json")
+	if err := os.WriteFile(specPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return specPath, spec, identity
+}
+
+func testCLIValidationReadyRun(t *testing.T) (supervisor.DaemonConfig, string, *supervisor.Journal) {
+	t.Helper()
+	privateRoot, err := os.MkdirTemp("", "mc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(privateRoot) })
+	root := filepath.Join(privateRoot, "runs")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runID := "cli-test-run-001"
+	runDir := filepath.Join(root, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identityFile := filepath.Join(runDir, "id_ed25519")
+	knownHostsFile := filepath.Join(runDir, "known_hosts")
+	if err := os.WriteFile(identityFile, []byte("synthetic private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostKeyAlias := guestprobe.HostKeyAlias("hostkey://macemu/cli-test")
+	if err := os.WriteFile(knownHostsFile, []byte(hostKeyAlias+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := supervisor.DaemonConfig{
+		Version: supervisor.DaemonConfigVersion, RunID: runID,
+		Resources:         runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512},
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		Network:           supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: 10022},
+		GuestReadiness: &supervisor.GuestReadinessConfig{
+			SSHProgram: guestprobe.DefaultSSHProgram, Username: "builder", IdentityFile: identityFile,
+			KnownHostsFile: knownHostsFile, HostKeyAlias: hostKeyAlias, TimeoutSeconds: 10,
+		},
+		ValidationReadiness: &supervisor.ValidationReadinessConfig{
+			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version, TimeoutSeconds: 60,
+		},
+		VMappleDisks: &supervisor.VMappleDiskConfig{
+			ImageStoreDir: filepath.Join(runDir, "images"), ImageID: "image-cli-test-001",
+			BackendID: "backend-cli-test-001", QEMUImg: "/usr/bin/qemu-img",
+		},
+		Storage: supervisor.StoragePreflightConfig{Directory: runDir, Budget: emptyCLIBudget()},
+		QEMU: supervisor.Config{
+			Program: "/usr/bin/qemu-system-aarch64", Args: []string{"-machine", "vmapple"},
+			QMPPath: filepath.Join(runDir, "qmp.sock"), Stdout: filepath.Join(runDir, "stdout.log"),
+			Stderr: filepath.Join(runDir, "stderr.log"), QMPLogPath: filepath.Join(runDir, "qmp.jsonl"),
+			ConnectTimeout: time.Second, CommandTimeout: time.Second, GracefulStopTimeout: time.Second,
+			QMPQuitTimeout: time.Second, TERMTimeout: time.Second, KILLTimeout: time.Second,
+		},
+	}
+	if err := os.Mkdir(config.VMappleDisks.ImageStoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(runDir, "daemon.json")
+	if err := supervisor.WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("write test daemon config: %v", err)
+	}
+	journal, err := supervisor.NewJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	for _, state := range []supervisor.LifecycleState{supervisor.StatePreflight, supervisor.StatePreparing, supervisor.StateBooting} {
+		if err := journal.Transition(state, "CLI validation-ready fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	osReady := supervisor.OSReadyEvidence{
+		Authenticated: true, Host: "127.0.0.1", Port: 10022, GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
+		GuestArchitecture: "arm64", BootIdentity: "{ sec = 123, usec = 0 }", FileIOVerified: true,
+		IdentityFileSHA256: strings.Repeat("a", 64), KnownHostsSHA256: strings.Repeat("b", 64),
+	}
+	if err := journal.TransitionWithOSReady("CLI test guest identity and SSH evidence", osReady); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(supervisor.StateValidatingCapabilities, "CLI test native profile"); err != nil {
+		t.Fatal(err)
+	}
+	profile := readiness.NativeSmokeV1()
+	executable := []byte("native-smoke-v1 fixture executable")
+	executableDigest := sha256.Sum256(executable)
+	executableSHA256 := hex.EncodeToString(executableDigest[:])
+	if err := os.WriteFile(filepath.Join(runDir, "native-smoke-v1"), executable, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exitZero := 0
+	observation := readiness.Observation{
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
+		SDKIdentity: "14.6", SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk",
+		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
+		CompileTarget: profile.Target, CompilerOutput: "compiler completed\n",
+		Compile: readiness.CommandOutcome{ExitCode: &exitZero}, ExecutableArchitecture: "arm64",
+		ExecutableSHA256: executableSHA256, Execution: readiness.CommandOutcome{ExitCode: &exitZero},
+		ExecutionStdout: profile.SuccessText,
+	}
+	validation := supervisor.NativeReadinessEvidence{
+		Observation: observation, Evaluation: readiness.EvaluateNativeSmokeV1(observation),
+		ExecutableArtifact: "native-smoke-v1", ExecutableSizeBytes: int64(len(executable)), ExecutableSHA256: executableSHA256,
+	}
+	if err := journal.TransitionWithValidationReady("CLI test native-smoke evidence", validation); err != nil {
+		t.Fatal(err)
+	}
+	return config, root, journal
+}
+
+func testCLIJobResult(runID, jobID string, spec job.Spec, specDigest string, outcome job.Outcome, guestOutcome job.GuestJobOutcome) job.JobResultDocument {
+	now := time.Now().UTC()
+	acceptedAt := now.Add(-time.Second)
+	startedAt := acceptedAt.Format(time.RFC3339Nano)
+	return job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: runID, JobID: jobID,
+		RequestID: spec.RequestID, JobSpecDigest: specDigest, Profile: spec.Profile, SourceSHA256: spec.Source.SHA256,
+		JobTimeoutSeconds: spec.TimeoutSeconds, AcceptedAtUTC: acceptedAt.Format(time.RFC3339Nano),
+		StartedAtUTC: &startedAt, CompletedAtUTC: now.Format(time.RFC3339Nano), ElapsedNanos: int64(time.Second),
+		Outcome: outcome, PrimaryReasonCode: job.OutcomeReasonInfrastructure, GuestJobOutcome: guestOutcome,
+		InfrastructureReasons: []string{job.OutcomeReasonInfrastructure}, Warnings: []string{},
+		Commands:   []job.JobCommandResult{{Index: 0, Status: "not_started", TimeoutSeconds: spec.Commands[0].TimeoutSeconds}},
+		Assertions: []job.JobAssertionResult{}, ExpectedArtifacts: []job.Artifact{}, CleanupReasonCodes: []string{},
+	}
+}
+
+func finishCLIJobJournal(journal *supervisor.Journal, runID string, document job.JobResultDocument) error {
+	if err := journal.Transition(supervisor.StateJobRunning, "CLI test job accepted"); err != nil {
+		return err
+	}
+	if err := journal.Transition(supervisor.StateCollecting, "CLI test job completed"); err != nil {
+		return err
+	}
+	if err := journal.Transition(supervisor.StateStopping, "CLI test run cleanup"); err != nil {
+		return err
+	}
+	infrastructureError := "fixture does not start a guest"
+	return journal.FinishWithEvidence(supervisor.OutcomeInfrastructureError, "fixture does not start a guest", supervisor.RunResultEvidence{
+		JobResult: &document, InfrastructureError: &infrastructureError, PrimaryReasonCode: "TEST_INFRASTRUCTURE",
+	})
+}
+
+func finishCLICancelledJobJournal(journal *supervisor.Journal, document job.JobResultDocument) error {
+	if err := journal.Transition(supervisor.StateJobRunning, "CLI cancellation test job accepted"); err != nil {
+		return err
+	}
+	if err := journal.Transition(supervisor.StateCollecting, "CLI cancellation test job ended"); err != nil {
+		return err
+	}
+	if err := journal.Transition(supervisor.StateStopping, "CLI cancellation test run cleanup"); err != nil {
+		return err
+	}
+	return journal.FinishWithEvidence(supervisor.OutcomeCancelled, "user requested cancellation", supervisor.RunResultEvidence{
+		JobResult: &document, PrimaryReasonCode: "USER_CANCELLED",
+	})
 }

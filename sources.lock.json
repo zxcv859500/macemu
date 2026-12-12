@@ -5605,5 +5605,66 @@
       "../macemu-private/evidence/mv007-run-owned-job-service-2026-12-12-01.log"
     ],
     "evidence_note_sha256": "ec05a37cf8aa684257e2a3991c598cf2da26c48f7e465de6a7276cf043d05b60"
+  },
+  "mv007_job_cli": {
+    "run_id": "mv-007-job-cli-2026-12-12-01",
+    "work_item": "D-072",
+    "decision": "D-072",
+    "evidence": "reproduced",
+    "scope": "Add synchronous run-scoped guest-job run/status/cancel CLI operations, private request-scoped source staging, durable final-result waiting and handled-interrupt cancellation.",
+    "source_sha256": {
+      "cmd/macemu/main.go": "e3ad787a2c7292bb858d786337d543acd92feaece35ec810693600d4320b4c65",
+      "cmd/macemu/main_test.go": "fb63af840eaaa48c1520ea099e6c6783914f2f3028e6d3f2dfdbf38cebfa25b4",
+      "cmd/macemu/job.go": "19cbf0444ac9a698d8355c5573bc41ef077e16f6edfc6714a87b67626059c768",
+      "internal/job/stage.go": "d58c498cf1d42eb65bb084b2abfeada21e4470acabc07714e1a8ff6139a34109",
+      "internal/job/stage_test.go": "f19a0f5c8b1de8107ed874736160da3db358b5cfec862d09c0e613feead6f916",
+      "internal/supervisor/daemon_job.go": "8671d6356f9b6138d5fe404433a71df24e3682b86abf7815993bb3c8ab52c4f2",
+      "internal/supervisor/daemon_job_test.go": "3e528a0c9eee3c930c800cd5e90e2d5c4be1338fe35cb9d2571768c0811d234e",
+      "docs/DECISIONS.md": "3426c49c03f6730f878ce4cfc21bba2b9d60cc87ae438a1680cd315182adcfdc",
+      "docs/PROGRESS.md": "9987fedfc7cbaa9e09af6acd758c903824e8ba3254513e230724932aa04c5340"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none",
+      "test_tmpfs": "2 GiB executable /tmp; TMPDIR=/tmp; GOCACHE=/tmp/go-cache"
+    },
+    "commands": {
+      "focused_tests": "go test ./cmd/macemu ./internal/job ./internal/supervisor",
+      "focused_interrupt_race_tests": "go test -race -timeout=120s -run \"TestRunJob(Interrupt|Submits|Requires|Management)|TestParseJobCLIArgs\" ./cmd/macemu",
+      "full_race_tests": "go test -race -timeout=180s ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_cli_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/macemu-cli.test ./cmd/macemu",
+      "darwin_arm64_job_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/macemu-job.test ./internal/job",
+      "darwin_arm64_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c -o /tmp/macemu-supervisor.test ./internal/supervisor",
+      "format": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed before interrupt case addition",
+      "focused_interrupt_race_tests": "passed 10 repetitions",
+      "full_race_tests": "passed all packages; supervisor 56.897s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_cli_test_compile": "passed; compile-only",
+      "darwin_arm64_job_test_compile": "passed; compile-only",
+      "darwin_arm64_supervisor_test_compile": "passed; compile-only",
+      "format": "clean",
+      "diff_check": "passed",
+      "cli_package_race_tests": "passed 3 repetitions"
+    },
+    "coverage": "Tests verify strict CLI arguments, VALIDATION_READY gating before staging, private source copy/hash/reuse/removal, job_run/job_status/job_cancel routing, synchronous final-result mapping and request-identity matching, exactly one explicit cancellation request after handled Ctrl-C, and durable status/cancel fallback after socket loss. The host-flow fixture uses a local Unix socket and a synthetic final infrastructure result; it does not run a guest.",
+    "qualification_boundary": "No qualified image tuple, actual SSH/SFTP session, macOS guest command, Cloud process-lifetime qualification, or Apple Silicon runtime occurred. Darwin validation is compile-only. Secret-value delivery and artifact inspection/collection remain unsupported and are rejected before dispatch; full remote runner/source/output cleanup, base integrity, complete run cleanup, and M4 qualification remain open. Cloud host identity and applicable Apple authorization remain undetermined; no license-compliance conclusion is drawn.",
+    "evidence_note": "../macemu-private/evidence/mv007-job-cli-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-job-cli-2026-12-12-01.log"
+    ],
+    "evidence_note_sha256": "fee2e0573c83ae81012797480d427aa43b2b89b4da07f547db7f7ade3b21132c",
+    "private_log_sha256": "098af46b4e671d47c28ac3699cb1621b13cbbb88cd7ba011253f6693a6d72150"
   }
 }
