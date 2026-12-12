@@ -45,7 +45,15 @@
 
 **Verification:** full pinned Go race suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 protocol test-binary compilation passed. Linux integration tests exercise ACK/COMMIT, ABORT, argv execution, output framing, timeout, path traversal, symlink escape, bounded request parsing, and strict JSON. The retained Darwin executable is a 3,486,514-byte ARM64 Mach-O with SHA-256 `71d6b90f796b59f4b784ad7d51129f3e15041be76afe6145a9c958580c845ea7`; its private build path is `../macemu-private/build/macemu-guest-runner-darwin-arm64`.
 
-**Boundary:** this runner is not yet copied through SFTP or invoked by the host, `RunDaemon`, or `job run`; source transfer, guest artifact inspection, cleanup integration, and the result aggregation path remain open. Tests use a local executable fixture on Linux. Darwin checks are compile-only; no actual macOS process group, guest runner, job, or Apple Silicon runtime was exercised. M0's missing qualified guest tuple remains the environment gate, not a determination of technical impossibility or Apple license status.
+**Boundary:** D-067 adds a host SFTP deployment and nonce/version handshake, but no command-frame SSH adapter invokes the runner from `RunDaemon` or `job run`. Source transfer, guest artifact inspection, cleanup integration, and result aggregation remain open. Tests use a local executable fixture on Linux. Darwin checks are compile-only; no actual macOS process group, guest runner, job, or Apple Silicon runtime was exercised. M0's missing qualified guest tuple remains the environment gate, not a determination of technical impossibility or Apple license status.
+
+### MV-007 · Pinned runner SFTP deployment and handshake — partial implementation (D-067)
+
+`guestprobe.DeployGuestRunner` hashes and inspects the local helper as a thin ARM64 Mach-O executable, uploads it with a bounded SFTP batch into a fresh 256-bit nonce directory under `/private/tmp`, sets private modes, and invokes only the fixed runner `--handshake` command through the existing pinned-host-key OpenSSH policy. The handshake must match exact protocol-v1 JSON and the deployment nonce. Failed transfers/handshakes attempt bounded private-directory cleanup. The function records the binary and SSH credential digests, and returns stable unavailable, authentication, host-key, timeout, protocol, and deployment errors.
+
+**Verification:** race tests cover the exact SFTP batch/SSH flags, local binary hash and CPU validation, quoted local paths, nonce/version mismatch, best-effort cleanup, host-key rejection, and timeout. Full repository tests, vet, Linux build, Darwin/arm64 cross-build and Darwin/arm64 guestprobe test compilation are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-guest-runner-deployment-2026-12-12-01.md`.
+
+**Boundary:** executable uploads and handshakes are tested with local SFTP/SSH shims; no SFTP connection to a macOS guest occurred. The runner is not yet invoked with a job command, source files are not transferred to its job root, and the operation is not wired into supervisor or CLI lifecycle. M4 remains unaccepted.
 
 ## MV-007 · Job request validation — partial implementation
 

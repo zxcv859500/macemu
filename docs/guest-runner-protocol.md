@@ -1,16 +1,19 @@
 # Guest command runner protocol
 
 `cmd/macemu-guest-runner` is the pinned ARM64/macOS helper intended for private
-deployment into one run's job directory. The host SSH adapter and supervisor
-integration are separate follow-up work; this document describes the runner's
+deployment into one run's job directory. The host can now copy and handshake
+with it over strict SFTP/SSH. The command-streaming adapter and supervisor
+integration remain follow-up work; this document describes the runner's
 current protocol contract.
 
 ## Handshake
 
-The host invokes the copied executable with `--handshake NONCE`. `NONCE` is a
-host-generated 64-character lowercase hexadecimal value. The runner writes one
-JSON line containing `protocol_version: 1` and the same nonce. The host must
-check both before sending a command request.
+The host uploads the binary to a nonce-named private directory under
+`/private/tmp` with SFTP, changes the directory and executable to mode 0700,
+then invokes the copied executable with `--handshake NONCE` over SSH. `NONCE`
+is a host-generated 64-character lowercase hexadecimal value. The runner
+writes one JSON line containing `protocol_version: 1` and the same nonce. The
+host checks both before reporting deployment success.
 
 ## Command session
 
@@ -46,9 +49,8 @@ The runner rejects duplicate/unknown JSON fields, invalid ticket values,
 traversal paths, symlink-resolved working directories or relative executables
 outside the private job root, reserved environment keys, and unresolved secret
 references. It does not invoke a shell. Secret-value delivery, source archive
-transfer/extraction in the guest, SFTP deployment, host-side frame decoding,
-supervisor wiring, and actual macOS execution are not implemented by this
-protocol slice.
+transfer/extraction in the guest, host-side command-frame decoding, supervisor
+wiring, and actual macOS execution are not implemented by this protocol slice.
 
 Linux shim tests exercise control flow and command-result framing. Darwin/arm64
 checks are compile-only and do not qualify the runner on a macOS guest.

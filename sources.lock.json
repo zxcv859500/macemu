@@ -5364,5 +5364,50 @@
     "private_logs": [
       "../macemu-private/evidence/mv007-guest-runner-protocol-2026-12-12-01.log"
     ]
+  },
+  "mv007_guest_runner_deployment": {
+    "run_id": "mv-007-guest-runner-deployment-2026-12-12-01",
+    "work_item": "D-067",
+    "decision": "D-067",
+    "evidence": "reproduced",
+    "scope": "Verify the pinned guest runner as a thin ARM64 Mach-O, stage and rehash a private copy, upload through strict loopback SFTP, set private remote modes, and require exact protocol-version/nonce SSH handshake before accepting deployment.",
+    "source_sha256": {
+      "internal/guestprobe/guest_runner.go": "7f0f1ab20ae7206656e6d3e34eb6065fa780cf93f65983ded1c03bb65f5eef65",
+      "internal/guestprobe/guest_runner_test.go": "0354cba818e2ce3da20c9c2bd706ae24939138ef19189db5a412d61836bd0c08",
+      "docs/guest-runner-protocol.md": "52f0a7c5d3b457a250348cdac73a7f3409c51b962ded007d56a8821edddd2176",
+      "docs/PROGRESS.md": "01d16ebaabbd0cc8c4675529500e380a726edb95f6067b281876b219d2189977",
+      "docs/DECISIONS.md": "0162b356bdf2d92645dc83347e45222dcb9152b769dd5cac29fb917a0261cb6a"
+    },
+    "builder": {
+      "image": "golang:1.26.5-bookworm@sha256:0d327c83532d3cdeeeebab56ce85962bf09cb89545355b10207c7771b0c3713f",
+      "image_id": "sha256:9d092f39a10348f82e2c858d9205463b7dc1c37a651bee91df26b9faec502bae",
+      "platform": "linux/amd64",
+      "go_version": "go1.26.5",
+      "network": "none"
+    },
+    "commands": {
+      "full_race_tests": "go test -race ./...",
+      "vet": "go vet ./...",
+      "linux_build": "go build -buildvcs=false ./...",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...",
+      "darwin_arm64_guestprobe_test_compile": "GOOS=darwin GOARCH=arm64 go test -buildvcs=false -c ./internal/guestprobe",
+      "gofmt": "test -z \"$(gofmt -l cmd internal)\"",
+      "diff_check": "git diff --check"
+    },
+    "result": {
+      "full_race_tests": "passed all packages; supervisor 53.728s",
+      "vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed; compile-only",
+      "darwin_arm64_guestprobe_test_compile": "passed; compile-only",
+      "gofmt": "clean",
+      "diff_check": "passed"
+    },
+    "coverage": "SFTP/SSH shim tests verify strict pinned-identity flags, batch command quoting, private remote directory/file modes, 256-bit nonce path, staged local binary cleanup, protocol version/nonce exact match, wrong hash and CPU rejection before network, remote cleanup on mismatch, host-key failure classification, and bounded transfer timeout.",
+    "qualification_boundary": "All transfer and handshake behavior was tested with local process shims; no SFTP/SSH connection to a macOS guest occurred. The private Cloud image store still has no qualified tuple. This helper is not wired into RunDaemon/job execution and does not provide M4 evidence.",
+    "evidence_note": "../macemu-private/evidence/mv007-guest-runner-deployment-2026-12-12-01.md",
+    "private_logs": [
+      "../macemu-private/evidence/mv007-guest-runner-deployment-2026-12-12-01.log"
+    ]
   }
 }
