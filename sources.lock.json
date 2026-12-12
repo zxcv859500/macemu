@@ -8576,5 +8576,70 @@
       "patches/qemu-clean-shutdown-flush-status.patch": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
       "scripts/probe-qemu-clean-shutdown-flush.py": "8fe54d68fdc6ed3284056f709d74ffc09c46b6cfd549218403466a62b504d336"
     }
+  },
+  "mv006_qemu_exit_failure_rundaemon_d124": {
+    "run_id": "mv006-qemu-exit-failure-rundaemon-2026-12-12-01",
+    "work_item": "MV-006",
+    "decision": "D-124",
+    "related_spec_test": "T24",
+    "evidence": "reproduced",
+    "provider": "cloud",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "based_on_commit": "49875a6",
+    "scope": "Propagate a nonzero QEMU exit through production RunDaemon finalization even when QMP also reports SHUTDOWN guest=true, retaining guest-job evidence while rejecting run-level success.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "fixture": {
+      "qemu_helper": "Synthetic test binary emits SHUTDOWN guest=true after system_powerdown and exits with status 1.",
+      "guest_job": "Production RunDaemon control path with synthetic readiness and a passing synthetic guest command.",
+      "expected_run_outcome": "INFRASTRUCTURE_ERROR",
+      "expected_stop_result": {
+        "guest_shutdown": true,
+        "forced": false,
+        "method": "guest-powerdown",
+        "process_exited": true,
+        "exit_code": 1,
+        "reason_contains": "QEMU process exited with status 1"
+      }
+    },
+    "commands": {
+      "focused_race_regression": "go test -race ./internal/supervisor -run 'TestStopPreservesGuestShutdownButReportsNonzeroQEMUExit|TestRunDaemonDoesNotPassAfterGuestShutdownWithNonzeroQEMUExit|TestJournalRejectsPassedRunWithoutAcceptanceEvidence' -count=3",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh",
+      "suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "focused_race_regression": "passed three repetitions; internal/supervisor 2.721s",
+      "run_daemon_integration": "passed; guest job result remained passed while run finalized INFRASTRUCTURE_ERROR with QEMU exit code 1 and explicit error",
+      "pass_validator": "rejected exit code 1 with otherwise complete guest-shutdown and native-smoke evidence",
+      "cloud_validation_suite": "passed with exit status 0; race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile; race-test cache referenced the preceding uncached package results",
+      "private_evidence_sha256": "5b86304cab4dfa19978b5f73d8620ec7f05bee665d2d9752149e4b6ca02768d6",
+      "private_log_sha256": "f9a583f028567f82bea48695b40cd45856ddb5af00bcd7005de7cf437cba4d1d"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-exit-failure-rundaemon-2026-12-12-01.md",
+    "private_log": "../macemu-private/evidence/mv006-qemu-exit-failure-rundaemon-2026-12-12-01.log",
+    "qualification_boundary": "Synthetic guest job, readiness evidence, and QEMU test helper. No patched QEMU flush, actual guest shutdown, macOS execution, baseline promotion/sealing, or T24/M2/M4 acceptance was tested.",
+    "source_sha256": {
+      "AGENTS.md": "af0f962997cc336da40ba9d9d8c8d590df23718855a7229c54dc3a9e9fc274ed",
+      "TODO.md": "65a750bc51f03af507da0ed3fcb43e314cd1c6e86857ffb20b87f3c05e6e5597",
+      "docs/DECISIONS.md": "ae85dccdc11cc8a1a1a0dd24c595cd0447d139e84c0ee87f388d58fbce0d878c",
+      "docs/PROGRESS.md": "1faff3e1448684f4e32f86568b5b6eb92d8652adc18efd4f66c283e9c33472dd",
+      "internal/supervisor/daemon.go": "0e6b4e1bcd2434a0ed97241a1780c6bd030e2bd00ad9f5b7354761fb993760ef",
+      "internal/supervisor/daemon_test.go": "0bdae54438986e1938bd04d559eec63068ced94797f6471f6fb6dcc952a1705f",
+      "internal/supervisor/journal_test.go": "b04390554d9c90813aa5e1808a5cac2ca23172113c497296cc76fa9dcbcb15b3",
+      "internal/supervisor/qemu.go": "b8cfd5ec6e002f46cec1d755ae1c4fc549ec47e5aabdea1f825c8bfcc852561c",
+      "internal/supervisor/qemu_test.go": "da35e69237e435cbc9e45c5639a9fed3dd3d594983a7426e2a194ad786fcc070",
+      "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    }
   }
 }

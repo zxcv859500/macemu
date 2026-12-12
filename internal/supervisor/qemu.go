@@ -611,6 +611,9 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	result.GuestShutdown = p.guestShutdown
 	p.eventMu.Unlock()
 	result.ProcessExited = p.exited()
+	if result.ProcessExited && result.ExitCode != 0 {
+		result.Reason = joinReason(result.Reason, fmt.Sprintf("QEMU process exited with status %d", result.ExitCode))
+	}
 	outputStats := p.output.stats()
 	result.OutputStdoutBytes = outputStats.StdoutBytes
 	result.OutputStderrBytes = outputStats.StderrBytes

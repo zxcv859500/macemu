@@ -1273,6 +1273,9 @@ func describeStop(reason string, result StopResult) string {
 
 func stopResultError(result StopResult) error {
 	if result.ProcessExited {
+		if result.ExitCode != 0 {
+			return fmt.Errorf("supervisor daemon: QEMU process exited with status %d", result.ExitCode)
+		}
 		return nil
 	}
 	return fmt.Errorf("supervisor daemon: QEMU exit is unconfirmed: %s", result.Reason)

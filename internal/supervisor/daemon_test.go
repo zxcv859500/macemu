@@ -943,6 +943,54 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 	}
 }
 
+func TestRunDaemonDoesNotPassAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T) {
+	ops := daemonGuestJobOps{
+		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
+			return guestprobe.RunnerDeployment{
+				ProtocolVersion: 1, Nonce: strings.Repeat("f", 64),
+				RemoteDirectory: "/private/tmp/macemu-runner-flush-test", RemoteRunnerPath: "/private/tmp/macemu-runner-flush-test/macemu-guest-runner",
+				RunnerSHA256: request.RunnerSHA256, IdentityFileSHA256: strings.Repeat("a", 64), KnownHostsSHA256: strings.Repeat("b", 64),
+			}, nil
+		},
+		transfer: func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error {
+			return nil
+		},
+		execute: func(_ context.Context, _ string, _ guestprobe.GuestCommandSession, store *job.Store, ticket job.DispatchTicket, spec job.Spec, _ map[string][]byte) (job.CommandExecutionSummary, error) {
+			if _, err := store.Acknowledge(ticket.JobID, ticket.Nonce); err != nil {
+				return job.CommandExecutionSummary{}, err
+			}
+			return passedDaemonCommandExecution(spec), nil
+		},
+		cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error { return nil },
+	}
+	nativeEvidence := validTestNativeReadinessEvidence()
+	nativeResult := guestprobe.NativeSmokeResult{
+		Observation: nativeEvidence.Observation,
+		Evaluation:  nativeEvidence.Evaluation,
+		Executable:  []byte("native-smoke-v1 fixture executable"),
+	}
+	fixture := startDaemonJobRunIntegrationWithNativeResultAndQEMU(t, &ops, nativeResult, StateValidationReady, "guest-shutdown-exit-failure")
+	submitDaemonJobRunIntegration(t, fixture)
+	waitDaemonJobRunIntegration(t, fixture, "QEMU shutdown flush failure")
+
+	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
+	if err != nil || completed.State != StateFinished || completed.Finalization != "complete" ||
+		completed.Outcome != OutcomeInfrastructureError || completed.Result == nil || completed.Result.JobResult == nil {
+		t.Fatalf("nonzero QEMU exit was accepted or not finalized: journal=%+v error=%v", completed, err)
+	}
+	if completed.Result.JobResult.GuestJobOutcome != job.GuestJobPassed {
+		t.Fatalf("synthetic guest-job evidence was not preserved: %+v", completed.Result.JobResult)
+	}
+	stop := completed.Result.Cleanup.StopResult
+	if stop == nil || !stop.GuestShutdown || stop.Forced || !stop.ProcessExited || stop.Method != "guest-powerdown" || stop.ExitCode != 1 {
+		t.Fatalf("shutdown result=%+v, want guest shutdown retained with exit status 1", stop)
+	}
+	if completed.Result.InfrastructureError == nil || !strings.Contains(*completed.Result.InfrastructureError, "QEMU process exited with status 1") ||
+		!containsDaemonJobString(completed.Result.Cleanup.Errors, "QEMU process exited with status 1") {
+		t.Fatalf("final run evidence omitted the failed QEMU exit: %+v", completed.Result)
+	}
+}
+
 func TestRunDaemonFinalizesCancelledJobWithCleanupEvidence(t *testing.T) {
 	commandStarted := make(chan struct{})
 	ops := daemonGuestJobOps{

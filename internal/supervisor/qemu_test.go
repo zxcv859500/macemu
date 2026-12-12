@@ -111,12 +111,15 @@ func TestQEMUHelperProcess(t *testing.T) {
 					}
 				}
 			}
-			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "graceful-delay" || mode == "guest-false" || mode == "host-shutdown") {
+			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "graceful-delay" || mode == "guest-false" || mode == "host-shutdown" || mode == "guest-shutdown-exit-failure") {
 				reason := "guest-shutdown"
 				if mode == "host-shutdown" {
 					reason = "host-qmp-quit"
 				}
 				_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": mode != "guest-false", "reason": reason}})
+				if mode == "guest-shutdown-exit-failure" {
+					os.Exit(1)
+				}
 				if mode == "graceful-delay" {
 					time.Sleep(300 * time.Millisecond)
 				}
@@ -268,6 +271,17 @@ func TestStopObservesGuestShutdownAndIsIdempotent(t *testing.T) {
 	}
 	if second := p.Stop(context.Background()); second != result {
 		t.Fatalf("second Stop=%+v, want cached result %+v", second, result)
+	}
+}
+
+func TestStopPreservesGuestShutdownButReportsNonzeroQEMUExit(t *testing.T) {
+	p := newHelperProcess(t, "guest-shutdown-exit-failure")
+	result := p.Stop(context.Background())
+	if result.Method != "guest-powerdown" || result.Forced || !result.GuestShutdown || !result.ProcessExited || result.ExitCode != 1 {
+		t.Fatalf("Stop result=%+v, want guest shutdown evidence with QEMU exit status 1", result)
+	}
+	if !strings.Contains(result.Reason, "QEMU process exited with status 1") {
+		t.Fatalf("Stop reason=%q, want explicit nonzero QEMU exit diagnostic", result.Reason)
 	}
 }
 

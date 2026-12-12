@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 QEMU shutdown flush-error propagation (D-123; actual guest shutdown and T24 acceptance remain open)
+**Active work item:** MV-006 supervisor handling of QEMU shutdown flush failures (D-124; actual guest shutdown and T24 acceptance remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -686,3 +686,11 @@ The pinned QEMU `qemu_cleanup()` discarded the return value from `vm_shutdown()`
 **Verification:** the patched Linux QEMU rebuilt with six incremental Ninja actions. A synthetic `blkdebug` `flush_to_disk` EIO probe wrote and verified a test block, then requested QMP `quit`: normal flush exited 0; injected flush failure logged the shutdown error and exited 1. The unmodified binary failed the same test by exiting 0 without a diagnostic. `TestQCOW2OverlayVMapplePrelaunch` also passed with the patched binary. The Cloud Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test compile passed with pinned Go 1.26.5. Evidence and hashes are in D-123 and private evidence `../macemu-private/evidence/mv006-qemu-clean-shutdown-flush-2026-12-12-01.md` and `.log`.
 
 **Boundary:** both QEMU tests use synthetic disks. The flush probe uses `-machine none` and host-issued QMP `quit`; the vmapple integration stays at `prelaunch` with `-S`. No guest instructions or macOS ran. This verifies backend error propagation but does not prove guest-initiated shutdown, baseline promotion, T24, M2, or M4 acceptance.
+
+### MV-006 · Reject nonzero QEMU exit after guest shutdown (D-124, T24)
+
+The supervisor now turns any observed nonzero QEMU exit status into an explicit shutdown error. `StopResult` still preserves a `SHUTDOWN guest=true` event, but also records the failed exit status and reason. The daemon treats that exit as a finalization error. A successful synthetic guest job therefore remains visible as guest evidence while the run is finalized as `INFRASTRUCTURE_ERROR`; the QEMU exit code cannot be mistaken for a clean flush.
+
+**Verification:** the focused race regressions passed three repetitions. One drives a test QEMU helper that emits `SHUTDOWN guest=true` and exits 1; the production `RunDaemon` path preserves the passing synthetic guest job and finalizes the run with exit code 1 and an explicit infrastructure error. The run-result validator rejects `PASSED` with exit code 1 even when all other evidence and the guest-shutdown event are present. The complete Cloud suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed. Commands and hashes are recorded in D-124 and private evidence `../macemu-private/evidence/mv006-qemu-exit-failure-rundaemon-2026-12-12-01.md` and `.log`.
+
+**Boundary:** the guest job, readiness evidence, and QEMU helper are synthetic. This validates host-side propagation from QEMU's process status into run finalization; no actual guest shutdown or macOS execution occurred. Baseline promotion/sealing remains unimplemented, and T24/M2/M4 acceptance is not claimed.

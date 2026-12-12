@@ -340,6 +340,13 @@ func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
 	if err := validatePassedRunEvidence(forcedStopEvidence); err == nil || !strings.Contains(err.Error(), "unforced guest-initiated QEMU exit") {
 		t.Fatalf("PASSED validation after forced shutdown error=%v, want forced-stop rejection despite passing native smoke", err)
 	}
+	flushFailureEvidence := passingEvidence
+	flushFailureStop := *passingEvidence.Cleanup.StopResult
+	flushFailureStop.ExitCode = 1
+	flushFailureEvidence.Cleanup.StopResult = &flushFailureStop
+	if err := validatePassedRunEvidence(flushFailureEvidence); err == nil || !strings.Contains(err.Error(), "unforced guest-initiated QEMU exit") {
+		t.Fatalf("PASSED validation after failed QEMU shutdown error=%v, want nonzero-exit rejection despite guest shutdown evidence", err)
+	}
 
 	root := privateJournalRoot(t)
 	journal, err := NewJournal(root, "run-unqualified-pass")
