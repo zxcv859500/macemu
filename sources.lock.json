@@ -10413,5 +10413,47 @@
       "internal/runconfig/resolve.go": "2e3a07a716c86bc1272b18c257f44fb5698dbe2f9608d8d839811bcb80f42897",
       "internal/runconfig/resolve_test.go": "c668a066a00188b35a41774715a7e7efeb586135e1b442cdd2ec3bf105570f0c"
     }
+  },
+  "mv006_provisioning_resource_bounds_d153": {
+    "run_id": "mv006-provisioning-resource-bounds-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-153",
+    "related_spec": "SPEC §§5.3, 8.3, 14, 15.2; MV-006; T02, T20",
+    "evidence": "bounded_provisioning_download_reservation_and_mode_specific_idle_deadline",
+    "provider": "cloud",
+    "based_on_commit": "3bc18ef",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "limits": {
+      "provisioning_download_bytes": 17179869184,
+      "provisioning_idle_seconds": 14400,
+      "other_network_idle_seconds": 300
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/runconfig ./internal/supervisor -run 'TestResolve(BuildsRestrictedProvisioningNetworkWithoutNativeReadiness|RejectsInvalidProvisioningNetworkRequests)|TestDaemonConfig(AllowsExtendedIdleOnlyForProvisioning|AllowsProvisioningForManagedGuestButNotValidation)'",
+      "focused_output": "ok github.com/zxcv859500/macemu/internal/runconfig 2.451s; ok github.com/zxcv859500/macemu/internal/supervisor 1.114s",
+      "focused_log_sha256": "7d8653d0f38f057da47d1871dd270a2e079171f8ac8231b536f6064ad90281c6",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "c4b551d00691ad98a9a301a0d5293c449c8b17222d17ad3dc535ab7505299ff7",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.md",
+    "private_evidence_sha256": "f2e665ddbc5e1299b39988fb4c75ada7a15fd942f9d37c2af2e03e64d4ca6bc7",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.log",
+    "private_log_sha256": "fed070883d5b695ff93a1a556639ddd0be7bff098c1f4ec2e4eb0abb50887873",
+    "qualification_boundary": "Configuration limits only. The future public provisioning command does not yet pass manifests into the resolver; no guest or downloads ran.",
+    "source_sha256": {
+      "TODO.md": "81b304ef49731acdc7292c527122de5e2eacd76ca0ae6dfc1da62463fe1c3b3a",
+      "docs/DECISIONS.md": "fcb817ad25499701e0fd5a2f6b59509c396000050fcfc300395104845faaccdd",
+      "docs/PROGRESS.md": "cd475ac2b31c2f704c6f2aa69da443ed77845a9b3c5c004377821c41f407cd33",
+      "internal/runconfig/resolve.go": "e691136cf44d860b9c82ccb6fb15036a72f2141576f05cf10b8470b162aa52a0",
+      "internal/runconfig/resolve_test.go": "8f6934c38f777c27806fd0079a6e2fb738b9711a7b2a566c9b963cf70fcda96c",
+      "internal/supervisor/daemon_config.go": "a45c6876fd0d1158155b3220a87b5cd64ad50729f1ae512bc9a430a08ee4f72c",
+      "internal/supervisor/daemon_config_test.go": "8417acce8cadc5a443b5160aa5f6b78705ff6ebeca347dd38d98ea87c56c0110"
+    }
   }
 }

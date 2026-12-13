@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning run resolution (D-152; exact source policy and OS_READY gate)
+**Active work item:** MV-006 provisioning resource bounds (D-153; download reserve and idle deadline)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -922,3 +922,12 @@ The private daemon config now supports `provisioning` with an exact source-host 
 **Verification:** focused race tests cover a native-smoke runtime resolved as OS_READY-only provisioning, exact source-host propagation, and rejection of empty, wildcard, incompatible, unsupported, or promotion-retaining requests. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this is run-config resolution only. `vm start` still selects offline-validation and has no user-facing provisioning workflow; no guest started, no Apple source was contacted, and no installer or seal handoff ran. Apple license applicability remains undetermined.
+
+
+### MV-006 · Bound provisioning lifetime and download storage (D-153)
+
+Provisioning run resolution now accepts an exact manifest download-byte total, caps it at 16 GiB, and reserves it in the prelaunch storage estimate. Provisioning-mode supervisor configs receive a four-hour OS_READY idle deadline so large, explicitly bounded toolchain transfers can complete; other network modes remain capped at five minutes. Provisioning still cannot retain promotion disks.
+
+**Verification:** focused race tests verify 12 GiB input-budget propagation, reject a total over 16 GiB and offline-mode download reservations, and confirm the four-hour limit is accepted only in provisioning mode. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.md` and `.log`.
+
+**Boundary:** these limits are not yet driven by a public `vm start` manifest workflow. No guest was started and no downloads were performed; Apple source access, installation, and seal handoff remain open.

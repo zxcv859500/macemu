@@ -1539,3 +1539,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
 - **Verification:** focused runconfig race tests prove valid allowlist propagation for a native-smoke runtime while limiting the run to guest OS_READY; tests also reject empty/wildcard hosts, provisioning hosts under offline mode, unsupported modes, and promotion retention. Full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile passed. Hashes and logs are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.md` and `.log`.
 - **Boundary:** `vm start` still does not request this mode. No guest execution, Apple artifact access, toolchain install, package provenance validation, or seal handoff was exercised. This is not macOS/VMapple T20 evidence and makes no Apple license determination.
+
+
+## D-153 · Bound provisioning lifetime and download storage
+
+- **Date:** 2026-12-13
+- **Status:** the resolver can reserve bounded manifest downloads and provisioning mode has a separate finite idle cap.
+- **Decision:** accept an optional exact provisioning input-byte count, reject totals over 16 GiB or any such budget in offline-validation, and include the count in `DownloadExtractionPeakBytes` before the supervisor starts QEMU. Allow a four-hour idle bound only when the daemon network mode is `provisioning`; keep all other modes at the V1 five-minute maximum.
+- **Reason:** the artifact path added by D-150/D-151 could require large files and longer transfers than the normal five-minute pre-job idle window, while an unbounded wait would leave a guest alive indefinitely.
+- **Affected contracts:** SPEC §§5.3, 8.3, 14, 15.2; MV-006; T02, T20.
+- **Verification:** focused runconfig/supervisor race tests cover download-budget propagation, 16 GiB overflow, network-mode misuse, and the provisioning-only four-hour bound. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile passed. Exact logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.md` and `.log`.
+- **Boundary:** no production `vm start` path passes a manifest or the byte total yet. No guest, artifact download, install, or image seal ran. Apple license applicability remains undetermined.

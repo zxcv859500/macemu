@@ -25,6 +25,7 @@ const DaemonConfigVersion = daemonConfigVersion
 const maxDaemonConfigBytes = 1 << 20
 const maxDaemonPhaseTimeout = 10 * time.Minute
 const maxDaemonIdleTimeoutSeconds = 300
+const maxDaemonProvisioningIdleTimeoutSeconds = 4 * 60 * 60
 
 // DaemonConfig contains the private inputs for one standalone supervisor
 // process. Keep it in a mode-0600 file under a mode-0700 run directory.
@@ -215,8 +216,12 @@ func validateDaemonConfig(config DaemonConfig) error {
 	if err := runtimeconfig.ValidateResources(config.Resources); err != nil {
 		return fmt.Errorf("supervisor config: resources: %w", err)
 	}
-	if config.IdleTimeoutSeconds < 1 || config.IdleTimeoutSeconds > maxDaemonIdleTimeoutSeconds {
-		return fmt.Errorf("supervisor config: idle timeout must be between 1 and %d seconds", maxDaemonIdleTimeoutSeconds)
+	maxIdleTimeout := maxDaemonIdleTimeoutSeconds
+	if config.Network.Mode == NetworkModeProvisioning {
+		maxIdleTimeout = maxDaemonProvisioningIdleTimeoutSeconds
+	}
+	if config.IdleTimeoutSeconds < 1 || config.IdleTimeoutSeconds > maxIdleTimeout {
+		return fmt.Errorf("supervisor config: idle timeout must be between 1 and %d seconds for %s", maxIdleTimeout, config.Network.Mode)
 	}
 	if !filepath.IsAbs(config.ControlSocketPath) || !filepath.IsAbs(config.QEMU.QMPPath) {
 		return errors.New("supervisor config: control and QMP socket paths must be absolute")

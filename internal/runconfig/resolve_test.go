@@ -169,6 +169,7 @@ func TestResolveBuildsRestrictedProvisioningNetworkWithoutNativeReadiness(t *tes
 	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: "native-smoke", Version: readiness.NativeSmokeV1Version}
 	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
 	fixture.request.ProvisioningHosts = []string{"packages.example", "updates.example"}
+	fixture.request.ProvisioningInputBytes = 12 << 30
 	resolved, err := Resolve(context.Background(), fixture.request)
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +181,10 @@ func TestResolveBuildsRestrictedProvisioningNetworkWithoutNativeReadiness(t *tes
 	}
 	if config.GuestReadiness == nil || config.ValidationReadiness != nil {
 		t.Fatalf("provisioning readiness config guest=%+v validation=%+v", config.GuestReadiness, config.ValidationReadiness)
+	}
+	if config.IdleTimeoutSeconds != int(provisioningIdleTimeout.Seconds()) ||
+		config.Storage.Budget.DownloadExtractionPeakBytes.Bytes != fixture.request.ProvisioningInputBytes {
+		t.Fatalf("provisioning timeout or download budget idle=%d budget=%+v", config.IdleTimeoutSeconds, config.Storage.Budget.DownloadExtractionPeakBytes)
 	}
 }
 
@@ -195,6 +200,7 @@ func TestResolveRejectsInvalidProvisioningNetworkRequests(t *testing.T) {
 			request.ProvisioningHosts = []string{"*.example"}
 		}, want: "exact DNS name"},
 		{name: "hosts with offline mode", mutate: func(request *Request) { request.ProvisioningHosts = []string{"packages.example"} }, want: "does not accept provisioning hosts"},
+		{name: "bytes with offline mode", mutate: func(request *Request) { request.ProvisioningInputBytes = 1 }, want: "does not accept provisioning input bytes"},
 		{name: "unsupported mode", mutate: func(request *Request) { request.NetworkMode = "network-test" }, want: "unsupported network mode"},
 		{name: "candidate retention", mutate: func(request *Request) {
 			request.NetworkMode = supervisor.NetworkModeProvisioning
@@ -203,6 +209,11 @@ func TestResolveRejectsInvalidProvisioningNetworkRequests(t *testing.T) {
 			request.Runtime.Storage.RetainForPromotion = true
 			request.Runtime.Storage.PromotionBootstrapCredentialRef = "secret://new-baseline-key"
 		}, want: "cannot retain"},
+		{name: "oversized provisioning budget", mutate: func(request *Request) {
+			request.NetworkMode = supervisor.NetworkModeProvisioning
+			request.ProvisioningHosts = []string{"packages.example"}
+			request.ProvisioningInputBytes = maxProvisioningInputBytes + 1
+		}, want: "exceed the bounded download budget"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

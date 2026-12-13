@@ -96,6 +96,20 @@ func TestDaemonConfigAllowsProvisioningForManagedGuestButNotValidation(t *testin
 	}
 }
 
+func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.Network = NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}
+	config.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	config.IdleTimeoutSeconds = maxDaemonProvisioningIdleTimeoutSeconds
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig provisioning lifetime: %v", err)
+	}
+	config.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "idle timeout") {
+		t.Fatalf("ValidateDaemonConfig accepted extended offline-validation idle timeout: %v", err)
+	}
+}
+
 func testDaemonConfigForGuestReadiness(t *testing.T) DaemonConfig {
 	t.Helper()
 	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n")

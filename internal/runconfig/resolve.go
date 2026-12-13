@@ -31,6 +31,8 @@ import (
 const (
 	minimumRetainedFreeSpaceBytes = uint64(1) << 30
 	minimumAuxCopyBytes           = uint64(32) << 20
+	maxProvisioningInputBytes     = uint64(16) << 30
+	provisioningIdleTimeout       = 4 * time.Hour
 )
 
 // Backend identifies the pinned executables and firmware for a trusted
@@ -55,18 +57,19 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime            runtimeconfig.Runtime
-	NetworkMode        string
-	ProvisioningHosts  []string
-	RunID              string
-	RunRoot            string
-	ImageStoreDir      string
-	SecretRoot         string
-	SecretIndexPath    string
-	SSHHostPort        int
-	GuestSSH           guestprobe.Credentials
-	PromotionBootstrap guestprobe.Credentials
-	Backend            Backend
+	Runtime                runtimeconfig.Runtime
+	NetworkMode            string
+	ProvisioningHosts      []string
+	ProvisioningInputBytes uint64
+	RunID                  string
+	RunRoot                string
+	ImageStoreDir          string
+	SecretRoot             string
+	SecretIndexPath        string
+	SSHHostPort            int
+	GuestSSH               guestprobe.Credentials
+	PromotionBootstrap     guestprobe.Credentials
+	Backend                Backend
 }
 
 // Resolution is an execution configuration plus the evidence needed by the
@@ -227,12 +230,18 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		if len(request.ProvisioningHosts) != 0 {
 			return Resolution{}, errors.New("run config: offline-validation does not accept provisioning hosts")
 		}
+		if request.ProvisioningInputBytes != 0 {
+			return Resolution{}, errors.New("run config: offline-validation does not accept provisioning input bytes")
+		}
 	case supervisor.NetworkModeProvisioning:
 		if _, err := provisionproxy.New(request.ProvisioningHosts); err != nil {
 			return Resolution{}, fmt.Errorf("run config: provisioning hosts: %w", err)
 		}
 		if request.Runtime.Storage.RetainForPromotion {
 			return Resolution{}, errors.New("run config: provisioning mode cannot retain a promotion candidate")
+		}
+		if request.ProvisioningInputBytes > maxProvisioningInputBytes {
+			return Resolution{}, errors.New("run config: provisioning input bytes exceed the bounded download budget")
 		}
 	default:
 		return Resolution{}, fmt.Errorf("run config: unsupported network mode %q", networkMode)
@@ -357,19 +366,27 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if request.Runtime.Storage.RetainForPromotion {
 		promotionCopyBytes = storage.Bound{Bytes: uint64(verified.RootVirtualBytes) + uint64(verified.AuxBytes), Known: true}
 	}
+	downloadBound := zero
+	if request.ProvisioningInputBytes != 0 {
+		downloadBound = storage.Bound{Bytes: request.ProvisioningInputBytes, Known: true}
+	}
 	budget := storage.Inputs{
-		BaseImageDataBytes: promotionCopyBytes, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
+		BaseImageDataBytes: promotionCopyBytes, DownloadExtractionPeakBytes: downloadBound, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
 		RunWritableGrowthBytes: storage.Bound{Bytes: uint64(verified.RootVirtualBytes), Known: true},
 		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero,
 		JobArtifactBytes:       storage.Bound{Bytes: uint64(job.DefaultPolicy().MaxArtifactLimitMiB) << 20, Known: true},
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
 	}
+	idleTimeoutSeconds := request.Runtime.Timeouts.Idle
+	if networkMode == supervisor.NetworkModeProvisioning {
+		idleTimeoutSeconds = int(provisioningIdleTimeout.Seconds())
+	}
 	config := supervisor.DaemonConfig{
 		Version:            supervisor.DaemonConfigVersion,
 		RunID:              request.RunID,
 		Resources:          request.Runtime.Resources,
-		IdleTimeoutSeconds: request.Runtime.Timeouts.Idle,
+		IdleTimeoutSeconds: idleTimeoutSeconds,
 		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
 		Network: supervisor.NetworkConfig{
 			Mode: networkMode, SSHHostPort: request.SSHHostPort,
