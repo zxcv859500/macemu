@@ -12693,5 +12693,53 @@
       "scripts/run-restore-validation-linux.sh": "b04d87ffa4978514fa40779d822ac7e169bc82206bd14ead3e81d3635be5ad08"
     },
     "qualification_boundary": "Cloud Linux tests only. No Apple TSS response or ticket, IPSW body, restore output, imported tuple, native Apple Silicon execution, or macOS guest was produced. Cloud storage and Apple TSS reachability remain environmental constraints; Apple image-use status remains undetermined and separate."
+  },
+  "mv001_current_restore_capacity_d204": {
+    "run_id": "mv001-current-restore-capacity-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-204",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
+    "evidence": "current_cloud_restore_output_filesystem_capacity",
+    "provider": "cloud",
+    "based_on_commit": "93a2ce5f3d03",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "environment": {
+      "connectivity": "connected",
+      "observed_phase": "running",
+      "network_policy": "unrestricted",
+      "disk_resize_configuration_available": false
+    },
+    "capacity": {
+      "overlay_available_bytes": 3015675904,
+      "shm_available_bytes": 2512723968,
+      "separate_filesystems_can_be_combined_for_output": false,
+      "default_import_reserve_bytes": 67108864,
+      "qcow2_lower_bound_with_import_reserve_bytes": 3355443200,
+      "raw_lower_bound_with_import_reserve_bytes": 23105859402,
+      "overlay_qcow2_shortfall_bytes": 339767296,
+      "shm_qcow2_shortfall_bytes": 842719232,
+      "overlay_raw_shortfall_bytes": 20090183498,
+      "shm_raw_shortfall_bytes": 20593135434
+    },
+    "checks": {
+      "filesystem_measurement": "df -Pk reported current available KiB on workspace overlay and /dev/shm; calculations use the restore runner D-203 reserve",
+      "cloud_environment_status": "connected/running with unrestricted network; available environment change schema has no disk or volume size setting",
+      "restore_attempted": false,
+      "ipsw_requested": false,
+      "tss_request_sent": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-current-restore-capacity-2026-12-13-01.md",
+    "private_evidence_sha256": "b09b6622a64915b7ede6e4d7d27366eb686e31c0e8076ff802412b3b32670e8f",
+    "private_log": "../macemu-private/evidence/mv001-current-restore-capacity-2026-12-13-01.log",
+    "private_log_sha256": "8f56967fe1803203042dd6fc4ef834c6ffefe0c3d681d98802959b05da7c882e",
+    "source_sha256": {
+      "TODO.md": "2c2b0e46c5f3c778deec1b5df56aa7616d725c1343af49ab4abb19849ad28ead",
+      "docs/DECISIONS.md": "a3b3ca7f50f62bacb4795eaacf7ab8e0fe466f2ce4d26f4def85b2fb65d14853",
+      "docs/PROGRESS.md": "db23de0537beb7721714776eaffcd220eebc2a1d574e34325390f5c21d5d39a4"
+    },
+    "qualification_boundary": "Capacity observation only. No disk change, restore, Apple service request, output tuple, or guest was produced. This does not diagnose the separate Apple TSS reachability constraint or determine Apple image-use status."
   }
 }

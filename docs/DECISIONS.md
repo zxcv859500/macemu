@@ -2067,3 +2067,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001, MV-003; T02.
 - **Verification:** `scripts/run-restore-validation-linux.sh` passed pinned patch checks, Rust formatting, 149 restore library tests (two live Apple-service tests ignored), all three pinned-QEMU synthetic integrations, and all-target checks for `reims-restore` and `reims-ctl`. Script checks passed Bash syntax, all embedded Python compilation, the default and custom reserve formulas, and malformed/overflow rejection. `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5, including race tests, vet, Linux build, and Darwin/arm64 cross-build/test compilation. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-restore-import-space-handoff-2026-12-13-01.md` and `.log`.
 - **Boundary:** a correct reserve does not provide writable capacity or Apple TSS access. No IPSW body, ticket, restore output, imported tuple, or guest boot is produced by Cloud validation. Apple image-use status remains undetermined and separate.
+
+
+## D-204 · Recheck current restore filesystem capacity
+
+- **Date:** 2026-12-13
+- **Status:** no single writable filesystem currently meets the restore runner's conservative QCOW2 lower-bound preflight after D-203's import reserve.
+- **Decision:** use free bytes available on the selected output filesystem for restore admission; do not add capacity figures from separate mounts because restore output and its importer store share one filesystem. Record the current mount shortfall and keep the restore attempt gated until a suitable filesystem is available.
+- **Reason:** D-182's capacity snapshot predates the latest environment state and D-203's additional import handoff reserve. A fresh measurement determines whether the updated local workflow can pass its first storage gate.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001/MV-003; T02.
+- **Verification:** `df -Pk` reported 3,015,675,904 bytes available on the overlay and 2,512,723,968 bytes on `/dev/shm`. With the default 64 MiB import reserve, the local QCOW2 lower-bound check is 3,355,443,200 bytes and the RAW check is 23,105,859,402 bytes. Neither mount meets even the QCOW2 lower bound. The Cloud environment status exposes networking, repository, and environment-variable configuration; its change tool has no disk-size setting. Details and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-restore-capacity-2026-12-13-01.md` and `.log`.
+- **Boundary:** this is a capacity snapshot, not an IPSW restore or storage resize. It does not diagnose Apple TSS reachability; the two constraints remain separate. Apple image-use status remains undetermined.
