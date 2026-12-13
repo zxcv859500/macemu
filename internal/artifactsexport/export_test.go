@@ -121,6 +121,11 @@ func TestWriteExportsAllowlistedResultsAndArtifactsOnly(t *testing.T) {
 			t.Fatalf("SPEC run evidence %q is missing: entries=%v files=%v", name, result.Entries, sortedKeys(files))
 		}
 	}
+	preflight, err := runevidence.ParseHostPreflight(files["host-preflight.json"])
+	if err != nil || preflight.Resources.RequiredMemoryBytes == nil || *preflight.Resources.RequiredMemoryBytes != 8<<30 ||
+		preflight.Resources.MissingMemoryBytes == nil || *preflight.Resources.MissingMemoryBytes != 0 {
+		t.Fatalf("exported memory capacity evidence=%+v err=%v", preflight.Resources, err)
+	}
 	if strings.Contains(string(files["build-manifest.json"]), "/workspace/") ||
 		strings.Contains(string(files["runtime-resolved.json"]), "/private/") {
 		t.Fatal("exported run evidence contains local filesystem paths")
@@ -180,12 +185,14 @@ func writeRunEvidenceFixtures(t *testing.T, runDir, runID string) {
 	}
 	effectiveVCPUs := 4
 	availableMemory := uint64(16 << 30)
+	requiredMemory, missingMemory := uint64(8<<30), uint64(0)
 	hostPreflight := runevidence.HostPreflight{
 		SchemaVersion: runevidence.SchemaVersion, RunID: runID,
 		ObservedAtUTC: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), Status: "passed",
 		HostOS: "linux", HostArch: "amd64",
 		Resources: runevidence.ResourcePreflight{Status: "passed", Requested: runtime.Resources,
-			EffectiveVCPUs: &effectiveVCPUs, AvailableMemoryBytes: &availableMemory, MeasurementSource: "fixture"},
+			EffectiveVCPUs: &effectiveVCPUs, AvailableMemoryBytes: &availableMemory,
+			RequiredMemoryBytes: &requiredMemory, MissingMemoryBytes: &missingMemory, MeasurementSource: "fixture"},
 		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: &storage.Estimate{PlannedPeakBytes: 1024,
 			RequiredFreeBytes: 1024, AvailableFreeBytes: 4096, RetainedFreeSpaceBytes: 512}},
 	}

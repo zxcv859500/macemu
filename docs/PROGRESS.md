@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 VM host-memory preflight (D-143; exact capacity shortfall reporting)
+**Active work item:** MV-006 VM host-memory preflight (D-144; structured capacity evidence)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -541,7 +541,7 @@ Job `secret_refs` now bind to environment names by using the exact reference as 
 
 ### MV-007 · SPEC top-level run evidence (D-083)
 
-`runconfig.Resolve` now persists path-free `build-manifest.json` and `runtime-resolved.json` records after verifying inputs and constructing the daemon config. Records contain verified backend/image/runtime digests and selected runtime settings. The backend record identifies its scope as verified artifact digests and marks source revisions as absent from the backend profile. The supervisor writes `host-preflight.json` for both blocked and passed admission, including requested resources, observed CPU/memory capacity, storage estimate, status, and stable reason codes; private sparse-file paths and raw error text are omitted. Artifact export validates and reserializes those records, adds explicit unavailable documents when older or unmanaged runs lack them, and projects sanitized `guest-info.json` from the finalized result.
+`runconfig.Resolve` now persists path-free `build-manifest.json` and `runtime-resolved.json` records after verifying inputs and constructing the daemon config. Records contain verified backend/image/runtime digests and selected runtime settings. The backend record identifies its scope as verified artifact digests and marks source revisions as absent from the backend profile. The supervisor writes `host-preflight.json` for both blocked and passed admission, including requested resources, observed CPU/memory capacity, exact required and missing memory bytes, storage estimate, status, and stable reason codes; private sparse-file paths and raw error text are omitted. Artifact export validates and reserializes those records, adds explicit unavailable documents when older or unmanaged runs lack them, and projects sanitized `guest-info.json` from the finalized result.
 
 **Verification:** runevidence schema/write tests cover digest validation, private file mode, strict unknown-field rejection, runtime identity mismatch, required measured values, and path omission. Export tests verify all four top-level SPEC records, the unavailable guest status, and exclusion of local paths. Supervisor, vmstart, and artifact-export package tests passed with Go 1.26.5. Additional race, vet, build, Darwin/arm64 compile, archive safety, and full-suite checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-top-level-run-evidence-2026-12-12-01.md`.
 
@@ -839,10 +839,18 @@ The restore CLI now includes exact decimal byte totals for required capacity, cu
 
 **Boundary:** T02 now reports the required and missing capacity explicitly. This does not resolve the storage shortage, measure compressed target output, obtain an Apple ticket, create a restored tuple, or establish guest boot. Apple software-license status remains undetermined.
 
-### MV-006 · Report exact VM host-memory capacity (D-143)
+### MV-006 · Report exact VM host-memory capacity (D-143, D-144)
 
 The VM startup host-resource gate now reports the exact required bytes for guest RAM plus the SPEC's 4 GiB headroom, the currently available bytes, and the missing-byte shortfall. Its existing overflow checks remain in place.
 
 **Verification:** a regression at the one-byte boundary asserts 6,442,450,944 bytes required, 6,442,450,943 available, and 1 byte short. A focused production supervisor race test verifies the error and durable termination reason retain these values, and the host-preflight record keeps measured memory and the reason code. The full Cloud Go race suite, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Results and source hashes are in D-143, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.md` and `.log`.
 
 **Boundary:** capacity is a synthetic test fixture. This improves T02 reporting before VM startup; it does not change Cloud memory, start QEMU, or establish macOS execution.
+
+### MV-006 · Preserve memory capacity in host-preflight evidence (D-144)
+
+`host-preflight.json` now carries machine-readable required and missing memory bytes alongside available memory. New records include the required guest RAM plus 4 GiB headroom even if the host capacity probe is unavailable; when capacity is measured, missing bytes are recorded exactly, including zero for a sufficient or CPU-only admission failure. Validation checks the figures against requested resources and measured capacity. Historical schema-v1 records without these optional fields remain readable. The artifact exporter validates and preserves the structured values.
+
+**Verification:** focused tests cover the one-byte memory boundary, required and zero-missing values in supervisor evidence, optional-field consistency, host-probe-unavailable compatibility, and tar-export preservation. The full Cloud race/vet/build/cross-build checks and source hashes are recorded in D-144 and private evidence `../macemu-private/evidence/mv006-host-preflight-memory-capacity-2026-12-13-01.md` and `.log`.
+
+**Boundary:** these records contain measured or fixture capacities, not guest execution evidence. QEMU was not started; Cloud capacity, macOS boot/native acceptance, and Apple image-use status remain unchanged or undetermined.

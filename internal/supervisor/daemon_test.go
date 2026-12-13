@@ -150,8 +150,19 @@ func TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU(t *testing.T) {
 				preflightBytes, readErr := os.ReadFile(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "host-preflight.json"))
 				preflight, parseErr := runevidence.ParseHostPreflight(preflightBytes)
 				if readErr != nil || parseErr != nil || preflight.Resources.AvailableMemoryBytes == nil ||
-					*preflight.Resources.AvailableMemoryBytes != (6<<30)-1 || preflight.Resources.ReasonCode != test.wantCode {
+					*preflight.Resources.AvailableMemoryBytes != (6<<30)-1 || preflight.Resources.RequiredMemoryBytes == nil ||
+					*preflight.Resources.RequiredMemoryBytes != 6<<30 || preflight.Resources.MissingMemoryBytes == nil ||
+					*preflight.Resources.MissingMemoryBytes != 1 || preflight.Resources.ReasonCode != test.wantCode {
 					t.Fatalf("memory host-preflight=%+v read=%v parse=%v", preflight, readErr, parseErr)
+				}
+			}
+			if test.name == "host probe unavailable" {
+				preflightBytes, readErr := os.ReadFile(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "host-preflight.json"))
+				preflight, parseErr := runevidence.ParseHostPreflight(preflightBytes)
+				if readErr != nil || parseErr != nil || preflight.Resources.RequiredMemoryBytes == nil ||
+					*preflight.Resources.RequiredMemoryBytes != (uint64(512)<<20)+(4<<30) ||
+					preflight.Resources.AvailableMemoryBytes != nil || preflight.Resources.MissingMemoryBytes != nil {
+					t.Fatalf("unavailable host-preflight=%+v read=%v parse=%v", preflight, readErr, parseErr)
 				}
 			}
 			if _, err := os.Lstat(config.QEMU.QMPPath); !errors.Is(err, os.ErrNotExist) {

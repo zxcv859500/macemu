@@ -84,6 +84,8 @@ type ResourcePreflight struct {
 	Requested            runtimeconfig.Resources `json:"requested"`
 	EffectiveVCPUs       *int                    `json:"effective_vcpus,omitempty"`
 	AvailableMemoryBytes *uint64                 `json:"available_memory_bytes,omitempty"`
+	RequiredMemoryBytes  *uint64                 `json:"required_memory_bytes,omitempty"`
+	MissingMemoryBytes   *uint64                 `json:"missing_memory_bytes,omitempty"`
 	MeasurementSource    string                  `json:"measurement_source,omitempty"`
 	ReasonCode           string                  `json:"reason_code,omitempty"`
 }
@@ -249,6 +251,31 @@ func (r HostPreflight) Validate() error {
 	}
 	if r.Resources.Status == "passed" && (r.Resources.EffectiveVCPUs == nil || r.Resources.AvailableMemoryBytes == nil || r.Resources.MeasurementSource == "") {
 		return errors.New("run evidence: passed resource preflight is missing measurements")
+	}
+	if r.Resources.RequiredMemoryBytes != nil || r.Resources.MissingMemoryBytes != nil {
+		if r.Resources.RequiredMemoryBytes == nil {
+			return errors.New("run evidence: memory shortfall evidence is missing the required capacity")
+		}
+		required, err := runtimeconfig.RequiredHostMemoryBytes(r.Resources.Requested)
+		if err != nil || *r.Resources.RequiredMemoryBytes != required {
+			return errors.New("run evidence: required memory capacity does not match requested resources")
+		}
+		if r.Resources.AvailableMemoryBytes == nil {
+			if r.Resources.MissingMemoryBytes != nil {
+				return errors.New("run evidence: memory shortfall requires a measured available capacity")
+			}
+		} else {
+			if r.Resources.MissingMemoryBytes == nil {
+				return errors.New("run evidence: measured memory capacity is missing its shortfall value")
+			}
+			missing := uint64(0)
+			if required > *r.Resources.AvailableMemoryBytes {
+				missing = required - *r.Resources.AvailableMemoryBytes
+			}
+			if *r.Resources.MissingMemoryBytes != missing {
+				return errors.New("run evidence: memory shortfall does not match required and available capacity")
+			}
+		}
 	}
 	if r.Storage.Status == "passed" && r.Storage.Estimate == nil {
 		return errors.New("run evidence: passed storage preflight is missing its estimate")

@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestRequiredHostMemoryBytesIncludesRuntimeHeadroom(t *testing.T) {
+	got, err := RequiredHostMemoryBytes(Resources{VCPUs: 1, GuestMemoryMiB: 2048})
+	if err != nil || got != 6<<30 {
+		t.Fatalf("RequiredHostMemoryBytes=%d err=%v, want %d", got, err, uint64(6<<30))
+	}
+	if _, err := RequiredHostMemoryBytes(Resources{}); err == nil {
+		t.Fatal("RequiredHostMemoryBytes accepted invalid guest resources")
+	}
+}
+
 func TestValidateHostReportsExactMemoryShortfall(t *testing.T) {
 	err := ValidateHostResources(
 		Resources{VCPUs: 1, GuestMemoryMiB: 2048},

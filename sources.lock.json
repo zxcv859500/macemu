@@ -9436,7 +9436,7 @@
     "run_id": "mv006-retained-run-key-handoff-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-139",
-    "related_spec": "SPEC §§9.3, 11.1, 14.2, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC \u00a7\u00a79.3, 11.1, 14.2, 16.1; MV-006; T23/T24",
     "evidence": "retained_run_baseline_key_handoff_and_audit_production",
     "provider": "cloud",
     "based_on_commit": "ed8b578",
@@ -9498,7 +9498,7 @@
     "run_id": "mv001-restore-linux-validation-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-140",
-    "related_spec": "SPEC §§5.3, 6–8, 14; MV-001, MV-003; T02/T04",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6\u20138, 14; MV-001, MV-003; T02/T04",
     "evidence": "pinned_restore_patch_chain_and_synthetic_qcow2_validation_on_linux",
     "provider": "cloud",
     "based_on_commit": "ffc8868",
@@ -9576,7 +9576,7 @@
     "run_id": "mv001-range-restore-space-preflight-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-141",
-    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14; MV-001; T02",
     "evidence": "live_range_backed_restore_capacity_gate",
     "provider": "cloud",
     "based_on_commit": "2c044d1",
@@ -9633,7 +9633,7 @@
     "run_id": "mv001-exact-restore-space-shortfall-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-142",
-    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14; MV-001; T02",
     "evidence": "exact_capacity_shortfall_report_and_live_range_preflight",
     "provider": "cloud",
     "based_on_commit": "d89768d",
@@ -9731,7 +9731,7 @@
     "run_id": "mv006-host-memory-shortfall-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-143",
-    "related_spec": "SPEC §§5.1, 5.2, 8; MV-006; T02",
+    "related_spec": "SPEC \u00a7\u00a75.1, 5.2, 8; MV-006; T02",
     "evidence": "synthetic_one_byte_host_memory_admission_shortfall",
     "provider": "cloud",
     "based_on_commit": "20cfe0f",
@@ -9784,6 +9784,68 @@
       "docs/PROGRESS.md": "1a6ed588dc50931dac6e019e61c6689183ac911c17cdc156e0e151927811a348",
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
       "internal/supervisor/daemon_test.go": "86a21f5ffa10e4a14df8b33f3e56ddd374c3649c830cfc38419b65bf627ece3d"
+    }
+  },
+  "mv006_host_preflight_memory_capacity_d144": {
+    "run_id": "mv006-host-preflight-memory-capacity-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-144",
+    "related_spec": "SPEC \u00a7\u00a75.1, 5.2, 8, 13.2; MV-006; T02",
+    "evidence": "structured_memory_capacity_in_sanitized_host_preflight",
+    "provider": "cloud",
+    "based_on_commit": "0ed7c18",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "go1.26.5 linux/amd64",
+      "scratch": "/dev/shm",
+      "synthetic_shortfall_required_bytes": 6442450944,
+      "synthetic_shortfall_available_bytes": 6442450943,
+      "synthetic_shortfall_missing_bytes": 1,
+      "unavailable_probe_required_bytes": 4831838208,
+      "export_fixture_required_bytes": 8589934592,
+      "export_fixture_available_bytes": 17179869184
+    },
+    "script": {
+      "path": "scripts/run-full-suite-cloud.sh",
+      "sha256": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "checks": {
+      "focused_packages": "go test ./internal/runtimeconfig ./internal/runevidence ./internal/supervisor ./internal/artifactsexport",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh",
+      "production_shortfall_and_probe_unavailable_records": "go test -race ./internal/supervisor -run TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU -count=1"
+    },
+    "result": {
+      "required_memory_bytes": 6442450944,
+      "available_memory_bytes": 6442450943,
+      "missing_memory_bytes": 1,
+      "zero_shortfall_is_preserved": true,
+      "unavailable_probe_records_required_bytes_only": true,
+      "legacy_schema_v1_without_capacity_fields_remains_valid": true,
+      "artifact_export_preserves_capacity_fields": true,
+      "full_cloud_race_suite": "passed",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed",
+      "darwin_arm64_supervisor_test_compile": "passed",
+      "guest_started": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-host-preflight-memory-capacity-2026-12-13-01.md",
+    "private_evidence_sha256": "3917c381bf387b1265ce9325754d98e0696cb41edc8b8936ba33f7a2ebbf394f",
+    "private_log": "../macemu-private/evidence/mv006-host-preflight-memory-capacity-2026-12-13-01.log",
+    "private_log_sha256": "b51c76dd0b3b8285fc4232c611b06c5420be4369faa27078e23a7ac9008c54ef",
+    "qualification_boundary": "Capacity values are measured schema fields exercised with synthetic limits; no QEMU guest started and no capacity changed. This is not macOS boot/native acceptance. Apple image-use status remains undetermined.",
+    "source_sha256": {
+      "TODO.md": "25c8e0ff2a8b17cb210f1196e22f5e13583cae65a560ec053c0b9cfebf639f53",
+      "docs/DECISIONS.md": "181d82445723305ab6ed4644c7013a3831ac5615ebfc0917c2c46691a939b742",
+      "docs/PROGRESS.md": "21fd8bfc6fd155f2e80d41fd7e8c666febe221be1dbf293b0ce1395e992456d6",
+      "internal/runtimeconfig/host.go": "cd09c68f87b4b7f82e56bc5943a0c3bcfe79a89684d29b5b989958b311a6c94a",
+      "internal/runtimeconfig/host_test.go": "42c1f2a57213cbf84d745cc728c2b76fbab53957fb214190d03903ceeb0f4ada",
+      "internal/runevidence/records.go": "5938b69e8e98dc7b14a55aa69ae681c6b72268264d6e8056fbcb35bc9563b14a",
+      "internal/runevidence/records_test.go": "44dd5f6caed4068c243cc7485b61a81ca35cdd79601fc1601dac6c585a4bb19c",
+      "internal/supervisor/daemon.go": "dddb89fb97c2fed56b0a4d6b7df541eaae6c6a18004619d84fd3723591a53e37",
+      "internal/supervisor/daemon_test.go": "a0ad19d5a0f801079987aab5472144136647d56bac10e4514a82faec9c1fc4aa",
+      "internal/artifactsexport/export_test.go": "d3a36a84ea9e28ac26425e0e40148896694b558a755d9aa8453601461e4a9b65"
     }
   }
 }

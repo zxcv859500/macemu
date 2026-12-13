@@ -153,6 +153,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	} else {
 		hostCapacityErr = runtimeconfig.ValidateHostResources(config.Resources, hostLimits)
 	}
+	requiredMemory, missingMemory := preflightMemoryCapacity(config.Resources, hostLimits.AvailableMemoryBytes, hostProbeErr == nil)
 	if hostCapacityErr != nil {
 		reasonCode := "HOST_CAPACITY_INSUFFICIENT"
 		if hostProbeErr != nil {
@@ -162,8 +163,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		preflight := runevidence.HostPreflight{
 			SchemaVersion: runevidence.SchemaVersion, RunID: config.RunID, ObservedAtUTC: time.Now().UTC(),
 			Status: "blocked", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
-			Resources: runevidence.ResourcePreflight{Status: "blocked", Requested: config.Resources, ReasonCode: reasonCode},
-			Storage:   runevidence.StoragePreflight{Status: "not_checked"}, ReasonCode: reasonCode,
+			Resources: runevidence.ResourcePreflight{Status: "blocked", Requested: config.Resources,
+				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory, ReasonCode: reasonCode},
+			Storage: runevidence.StoragePreflight{Status: "not_checked"}, ReasonCode: reasonCode,
 		}
 		if hostProbeErr != nil {
 			preflight.Resources.Status = "unavailable"
@@ -212,6 +214,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			Status: "blocked", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
 			Resources: runevidence.ResourcePreflight{Status: "passed", Requested: config.Resources,
 				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
+				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
 			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code}, ReasonCode: code,
 		}
@@ -241,6 +244,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		Status: "passed", HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
 		Resources: runevidence.ResourcePreflight{Status: "passed", Requested: config.Resources,
 			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
+			RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
 		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate)},
 	}
@@ -1346,6 +1350,22 @@ func stopResultError(result StopResult) error {
 func intPointer(value int) *int { return &value }
 
 func uint64Pointer(value uint64) *uint64 { return &value }
+
+func preflightMemoryCapacity(resources runtimeconfig.Resources, available uint64, measured bool) (*uint64, *uint64) {
+	required, err := runtimeconfig.RequiredHostMemoryBytes(resources)
+	if err != nil {
+		return nil, nil
+	}
+	requiredPointer := uint64Pointer(required)
+	if !measured {
+		return requiredPointer, nil
+	}
+	missing := uint64(0)
+	if required > available {
+		missing = required - available
+	}
+	return requiredPointer, uint64Pointer(missing)
+}
 
 func preflightMeasurementSource(value string) string {
 	if value == "" || len(value) > 64 {

@@ -1445,3 +1445,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.1, 5.2, 8; MV-006; T02.
 - **Verification:** the complete Cloud Go race suite passed, including the new one-byte-short case: 6,442,450,944 bytes required for a 2 GiB guest plus 4 GiB host headroom, 6,442,450,943 available, and exactly 1 byte missing. A focused production supervisor test confirms the error and durable termination reason keep those exact values while host-preflight evidence records measured memory and the reason code. `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. The recorded run and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.md` and `.log`.
 - **Boundary:** this is host-side admission reporting verified with synthetic limits. No QEMU guest started and no Cloud resource capacity changed. macOS boot/native acceptance and Apple software-license status remain undetermined.
+
+## D-144 · Preserve exact memory capacity in host-preflight evidence
+
+- **Date:** 2026-12-13
+- **Status:** implemented; host-preflight records now carry machine-readable capacity details.
+- **Decision:** add optional `required_memory_bytes` and `missing_memory_bytes` values to `host-preflight.json`. New supervisor records include required capacity even when a host probe is unavailable, and include the exact measured shortfall (zero when sufficient) whenever available memory was measured. Validate the values against requested resources and measured capacity. Keep schema-v1 records without the new optional fields readable.
+- **Reason:** D-143 made the diagnostic and journal exact, but public exported host-preflight evidence retained only available memory and a reason code. Consumers should be able to calculate/report the same result without parsing human-readable text.
+- **Affected contracts:** SPEC §§5.1, 5.2, 8, 13.2; MV-006; T02.
+- **Verification:** focused package tests cover the one-byte shortage, zero shortage, probe-unavailable record, optional-field consistency, compatibility with existing schema-v1 evidence, and archive export preservation. The full Cloud verification command and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-host-preflight-memory-capacity-2026-12-13-01.md` and `.log`.
+- **Boundary:** values are calculated from measured or synthetic host limits; no QEMU guest is started and Cloud capacity is unchanged. This improves evidence shape but does not establish macOS boot/native acceptance. Apple image-use status remains undetermined.

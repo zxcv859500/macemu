@@ -136,6 +136,30 @@ func TestHostPreflightRequiresMeasuredValuesAndOmitsPrivateSparsePaths(t *testin
 	if err := record.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// Existing schema-v1 JSON without the optional capacity values remains valid.
+	legacyBytes, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseHostPreflight(legacyBytes); err != nil {
+		t.Fatalf("parse legacy schema-v1 host preflight: %v", err)
+	}
+	required, missing := uint64(8<<30), uint64(0)
+	record.Resources.RequiredMemoryBytes = &required
+	record.Resources.MissingMemoryBytes = &missing
+	if err := record.Validate(); err != nil {
+		t.Fatalf("host preflight with exact memory capacity: %v", err)
+	}
+	record.Resources.MissingMemoryBytes = nil
+	if err := record.Validate(); err == nil {
+		t.Fatal("host preflight accepted measured memory without a missing-byte value")
+	}
+	record.Resources.MissingMemoryBytes = &missing
+	missing = 1
+	if err := record.Validate(); err == nil {
+		t.Fatal("host preflight accepted an inconsistent memory shortfall")
+	}
+	missing = 0
 	record.Storage.Estimate.SparseFiles = []storage.SparseFileObservation{{Path: "/private/disk.raw", LogicalBytes: 1024}}
 	if err := record.Validate(); err == nil {
 		t.Fatal("host preflight accepted an absolute private path")
