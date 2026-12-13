@@ -15,7 +15,10 @@ import (
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
-const sealEvidenceSchemaVersion = 1
+const (
+	sealEvidenceSchemaVersion           = 1
+	bootstrapIdentityAuditSchemaVersion = 2
+)
 
 type SupplierAuthenticationAudit struct {
 	SchemaVersion                  int    `json:"schema_version"`
@@ -54,6 +57,8 @@ type BootstrapIdentityAudit struct {
 	RunID                           string `json:"run_id"`
 	ParentImageID                   string `json:"parent_image_id"`
 	PreviousBootstrapIdentitySHA256 string `json:"previous_bootstrap_identity_sha256"`
+	PerRunIdentitySHA256            string `json:"per_run_identity_sha256"`
+	PerRunIdentityRemoved           bool   `json:"per_run_identity_removed"`
 	NewBootstrapIdentitySHA256      string `json:"new_bootstrap_identity_sha256"`
 	CredentialRef                   string `json:"credential_ref"`
 	HostKeyEnrollment               string `json:"host_key_enrollment"`
@@ -163,14 +168,17 @@ func validateBootstrapIdentityAudit(data []byte, runID string, parent imagemanif
 		return audit, err
 	}
 	if ready == nil || parent.Qualification == nil || parent.Bootstrap.CredentialRef == nil || parent.Bootstrap.HostKeyEnrollment == nil ||
-		audit.SchemaVersion != sealEvidenceSchemaVersion || audit.RunID != runID || audit.ParentImageID != parent.ImageID ||
+		audit.SchemaVersion != bootstrapIdentityAuditSchemaVersion || audit.RunID != runID || audit.ParentImageID != parent.ImageID ||
 		audit.PreviousBootstrapIdentitySHA256 != parent.Qualification.BootstrapIdentitySHA256 ||
 		audit.PreviousBootstrapIdentitySHA256 != auth.BootstrapPublicKeySHA256 ||
-		audit.NewBootstrapIdentitySHA256 != auth.PerRunPublicKeySHA256 ||
+		audit.PerRunIdentitySHA256 != auth.PerRunPublicKeySHA256 || !audit.PerRunIdentityRemoved ||
+		audit.NewBootstrapIdentitySHA256 == audit.PreviousBootstrapIdentitySHA256 ||
+		audit.NewBootstrapIdentitySHA256 == audit.PerRunIdentitySHA256 ||
 		audit.CredentialRef == *parent.Bootstrap.CredentialRef || audit.HostKeyEnrollment != *parent.Bootstrap.HostKeyEnrollment ||
 		audit.HostKeySHA256 != ready.KnownHostsSHA256 || !audit.PublicKeyInstalled || !audit.NewIdentityAuthenticated ||
-		!audit.PreviousIdentityRejected || !audit.PrivateKeyOutsideImage {
-		return audit, errors.New("bootstrap-identity audit does not prove a new verified identity bound to the retained guest")
+		!audit.PreviousIdentityRejected || !audit.PrivateKeyOutsideImage ||
+		!validSHA256(audit.PerRunIdentitySHA256) || !validSHA256(audit.NewBootstrapIdentitySHA256) {
+		return audit, errors.New("bootstrap-identity audit must bind a distinct new baseline key, record per-run key removal, and match the retained guest")
 	}
 	return audit, nil
 }

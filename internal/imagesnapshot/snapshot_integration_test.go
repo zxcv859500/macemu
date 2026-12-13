@@ -112,6 +112,30 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	runIdentityDir := filepath.Join(runDir, "credentials")
+	if err := os.Mkdir(runIdentityDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runIdentityPath := filepath.Join(runIdentityDir, "per-run-ed25519")
+	runKeygen := exec.Command("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", runIdentityPath)
+	runKeygen.Dir = runIdentityDir
+	runKeygen.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runIdentityDir, "TMPDIR=" + runIdentityDir, "LC_ALL=C"}
+	if output, err := runKeygen.CombinedOutput(); err != nil {
+		t.Fatalf("generate temporary per-run identity: %v: %s", err, output)
+	}
+	perRunIdentityDigest, err := publicIdentityDigest(context.Background(), runIdentityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(runIdentityPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(runIdentityPath + ".pub"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(runIdentityDir); err != nil {
+		t.Fatal(err)
+	}
 	const newCredentialRef = "secret://bootstrap/resealed"
 	secretIndexPath := filepath.Join(secretRoot, "index.json")
 	secretIndex := map[string]any{
@@ -255,7 +279,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	authRotation := guestprobe.AuthRotationEvidence{
 		SchemaVersion: 1, RunID: runID, GuestHostKeySHA256: ready.KnownHostsSHA256,
 		BootstrapPublicKeySHA256: manifest.Qualification.BootstrapIdentitySHA256,
-		PerRunPublicKeySHA256:    newBootstrapIdentityDigest, PerRunAuthorizationInstalled: true,
+		PerRunPublicKeySHA256:    perRunIdentityDigest, PerRunAuthorizationInstalled: true,
 		PerRunAuthorizationVerified: true, BootstrapAuthorizationRemoved: true,
 		BootstrapAuthorizationRejected: true, KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
 	}
@@ -269,9 +293,10 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootstrapAuditBytes, err := encodeSealEvidence(BootstrapIdentityAudit{
-		SchemaVersion: sealEvidenceSchemaVersion, RunID: runID, ParentImageID: sourceImageID,
+		SchemaVersion: bootstrapIdentityAuditSchemaVersion, RunID: runID, ParentImageID: sourceImageID,
 		PreviousBootstrapIdentitySHA256: manifest.Qualification.BootstrapIdentitySHA256,
-		NewBootstrapIdentitySHA256:      newBootstrapIdentityDigest, CredentialRef: newCredentialRef,
+		PerRunIdentitySHA256:            perRunIdentityDigest, PerRunIdentityRemoved: true,
+		NewBootstrapIdentitySHA256: newBootstrapIdentityDigest, CredentialRef: newCredentialRef,
 		HostKeyEnrollment: hostKeyRef, HostKeySHA256: ready.KnownHostsSHA256,
 		PublicKeyInstalled: true, NewIdentityAuthenticated: true, PreviousIdentityRejected: true, PrivateKeyOutsideImage: true,
 	})

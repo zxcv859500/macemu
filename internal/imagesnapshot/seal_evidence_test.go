@@ -80,8 +80,8 @@ func TestValidateBackendFlushReportRequiresExactGuestTupleAndShutdown(t *testing
 	}
 }
 
-func TestValidateBootstrapIdentityAuditBindsRotatedSecretAndHostIdentity(t *testing.T) {
-	oldKey, newKey, hostKey := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
+func TestValidateBootstrapIdentityAuditSeparatesBaselineAndRunKeys(t *testing.T) {
+	oldKey, runKey, newKey, hostKey := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
 	oldCredential, hostEnrollment := "secret://bootstrap/old", "hostkey://bootstrap/known"
 	parent := imagemanifest.Manifest{
 		ImageID: "parent-image", Qualification: &imagemanifest.Qualification{BootstrapIdentitySHA256: oldKey},
@@ -90,14 +90,15 @@ func TestValidateBootstrapIdentityAuditBindsRotatedSecretAndHostIdentity(t *test
 	ready := &supervisor.OSReadyEvidence{KnownHostsSHA256: hostKey}
 	auth := guestprobe.AuthRotationEvidence{
 		SchemaVersion: 1, RunID: "seal-run-001", GuestHostKeySHA256: hostKey,
-		BootstrapPublicKeySHA256: oldKey, PerRunPublicKeySHA256: newKey,
+		BootstrapPublicKeySHA256: oldKey, PerRunPublicKeySHA256: runKey,
 		PerRunAuthorizationInstalled: true, PerRunAuthorizationVerified: true,
 		BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
 		KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
 	}
 	audit := BootstrapIdentityAudit{
-		SchemaVersion: sealEvidenceSchemaVersion, RunID: auth.RunID, ParentImageID: parent.ImageID,
+		SchemaVersion: bootstrapIdentityAuditSchemaVersion, RunID: auth.RunID, ParentImageID: parent.ImageID,
 		PreviousBootstrapIdentitySHA256: oldKey, NewBootstrapIdentitySHA256: newKey,
+		PerRunIdentitySHA256: runKey, PerRunIdentityRemoved: true,
 		CredentialRef: "secret://bootstrap/new", HostKeyEnrollment: hostEnrollment, HostKeySHA256: hostKey,
 		PublicKeyInstalled: true, NewIdentityAuthenticated: true, PreviousIdentityRejected: true, PrivateKeyOutsideImage: true,
 	}
@@ -108,6 +109,18 @@ func TestValidateBootstrapIdentityAuditBindsRotatedSecretAndHostIdentity(t *test
 	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err != nil {
 		t.Fatalf("valid bootstrap-identity audit rejected: %v", err)
 	}
+	audit.NewBootstrapIdentitySHA256 = runKey
+	data, _ = json.Marshal(audit)
+	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err == nil {
+		t.Fatal("bootstrap identity audit accepted the temporary per-run identity as the next baseline identity")
+	}
+	audit.NewBootstrapIdentitySHA256 = newKey
+	audit.PerRunIdentityRemoved = false
+	data, _ = json.Marshal(audit)
+	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err == nil {
+		t.Fatal("bootstrap identity audit accepted a candidate retaining its temporary per-run identity")
+	}
+	audit.PerRunIdentityRemoved = true
 	audit.CredentialRef = oldCredential
 	data, _ = json.Marshal(audit)
 	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err == nil {

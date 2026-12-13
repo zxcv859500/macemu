@@ -9321,5 +9321,58 @@
       "docs/image-snapshot.md": "6b70c859403fc4ff9ba6c049805ea9802df2fcb5d1594c2949614c60ac28418a",
       "internal/imagesnapshot/snapshot_integration_test.go": "972b9f51f2fe6098f15c3f30f6fc8f03ba5173fed88e79d5189a65f4f42a8d4b"
     }
+  },
+  "mv006_bootstrap_key_separation_d137": {
+    "run_id": "mv006-bootstrap-key-separation-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-137",
+    "related_spec": "SPEC \u00a7\u00a79.3, 16.1; MV-006; T23/T24",
+    "evidence": "schema2_distinct_previous_per_run_and_replacement_baseline_keys",
+    "provider": "cloud",
+    "based_on_commit": "6f82207",
+    "scope": "Version bootstrap-identity evidence to distinguish the previous baseline, temporary per-run, and replacement baseline SSH identities; require per-run authorization removal and a replacement private key matching the new external secret reference.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "focused_tests": "go test -race -count=1 ./internal/imagesnapshot -run 'TestValidateBootstrapIdentityAuditSeparatesBaselineAndRunKeys|TestCreateFlattensRetainedRunIntoUnverifiedTuple' -v",
+      "full_suite": "scripts/run-full-suite-cloud.sh (set -euo pipefail; pinned backend profile configured)",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt over changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed under the race detector",
+      "integration": "passed; generated distinct ephemeral per-run and replacement baseline Ed25519 identities; removed temporary private files; sealed a separately identified qualified fixture",
+      "negative_cases": "rejected using the per-run key as replacement baseline identity; rejected absent per-run authorization removal assertion",
+      "cloud_validation_suite": "exit 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "guest_auth_mutation": "not performed; guest assertions are synthetic"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-bootstrap-key-separation-2026-12-13-01.md",
+    "private_evidence_sha256": "501264a7354e2b83038d2e448b4b59f9b925d8ce547bd539bfce0e27332d0c65",
+    "private_log": "../macemu-private/evidence/mv006-bootstrap-key-separation-2026-12-13-01.log",
+    "private_log_sha256": "467657108071fc49fafd2c884c69c1d2075076646754e9e2fcf516d7f87ea9f1",
+    "qualification_boundary": "Host-side validator and publication mechanics only. No macOS authorized_keys inspection, macOS guest boot, or actual macOS root/AUX flush occurred. Apple software-license status remains undetermined.",
+    "source_sha256": {
+      "TODO.md": "cfb6551bd201b2936a9160e344fbd406e49df1e62252312f6b9fa8a86a5f0986",
+      "docs/DECISIONS.md": "5ddbda32a592a295adf1e5d84d523ad8bc97e7e25bed174cdb0b63f96b3bf90a",
+      "docs/PROGRESS.md": "95b661420fa8c86a167ec85cd1503b8c3c8182b9f697bd7edb4542556c02ed40",
+      "docs/image-snapshot.md": "8f83e83b1c0b006c62e2f3adcd6e81552895b367d4f7983eacf06bd7576be39b",
+      "internal/imagesnapshot/seal_evidence.go": "eaeb6e99072099a98a12fb9a41d0d57ce391f6ebf72d07d64be882b905d76476",
+      "internal/imagesnapshot/seal_evidence_test.go": "9bd7ddc5fbc12a819e06910600add672a433743f124ff63ae62a0c163eb7ab50",
+      "internal/imagesnapshot/snapshot_integration_test.go": "aec58406b22c6972cd71047fa3eafd5172baf297703caf938ad9c3c2564eaac0"
+    }
   }
 }

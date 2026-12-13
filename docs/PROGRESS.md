@@ -790,3 +790,11 @@ The pinned-QEMU snapshot integration now constructs the parent supplier-authenti
 **Verification:** the forced pinned-QEMU integration and Cloud race/vet/Linux/Darwin-arm64 build suite pass. The test uses synthetic evidence and a temporary test key under its private test directory; no secret or guest record is committed. Output and source hashes are in D-136, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-image-seal-integration-2026-12-13-01.md` and `../macemu-private/evidence/mv006-image-seal-integration-2026-12-13-01.log`.
 
 **Boundary:** the test exercises the complete host-side seal path, not the truth of its records. Its guest, QMP event, supplier-auth audit, key changes, and disks are synthetic. It does not establish macOS bootability, macOS root/AUX flush behavior, T23/T24 acceptance, or Apple software-license status.
+
+### MV-006 · Separate baseline and per-run SSH identities (D-137)
+
+The bootstrap-identity audit now uses schema 2 and identifies the previous baseline key, ephemeral per-run key, and replacement baseline key independently. The validator requires the per-run digest to match `auth-rotation.json`, explicit removal from the sealed guest, and a new baseline key distinct from both. The resolved external private key must match that replacement. The pinned-QEMU seal integration now generates separate run and baseline keys, deletes the temporary private file, and completes publication using the external replacement identity.
+
+**Verification:** focused tests reject use of the per-run key as the next baseline key and reject missing guest-side per-run authorization removal. The full synthetic seal integration and Cloud suite pass. Evidence and source hashes are in D-137, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-bootstrap-key-separation-2026-12-13-01.md` and `../macemu-private/evidence/mv006-bootstrap-key-separation-2026-12-13-01.log`.
+
+**Boundary:** guest authorization changes remain synthetic claims; this does not verify a real macOS `authorized_keys` file, boot macOS, or demonstrate macOS root/AUX flush behavior. It does not determine Apple software-license status.
