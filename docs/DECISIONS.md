@@ -1528,3 +1528,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§9.4, 12.2, 13.2, 15.1–15.2, 16.1; MV-005, MV-006.
 - **Verification:** focused race tests cover host digest preflight, SFTP upload with strict SSH settings, guest-side digest verification, remote mismatch cleanup, partial upload cleanup, remote path validation, and explicit cleanup. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile suite passed. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.md` and `.log`.
 - **Boundary:** tests use local SSH/SFTP shims and do not demonstrate a live macOS guest, package installation, toolchain availability, public provisioning workflow, or image seal. No Apple source was contacted and no license determination is made.
+
+
+## D-152 · Resolve provisioning runs with restricted network policy
+
+- **Date:** 2026-12-13
+- **Status:** internal run-config resolution supports the existing supervisor provisioning mode; public startup workflow remains open.
+- **Decision:** add optional `NetworkMode` and exact `ProvisioningHosts` to `runconfig.Request`. The empty/default mode remains `offline-validation`. A provisioning request must provide the exact source-host allowlist, which is copied into the private daemon config with the loopback SSH forward. Do not configure native validation readiness or promotion retention for provisioning runs. Reject mixed/unsupported policies before producing a run config.
+- **Reason:** D-149 implemented supervisor-owned restricted proxy transport, and D-150/D-151 added deterministic artifact acquisition and transfer, but runconfig always emitted `offline-validation` and could not construct the D-149 mode.
+- **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
+- **Verification:** focused runconfig race tests prove valid allowlist propagation for a native-smoke runtime while limiting the run to guest OS_READY; tests also reject empty/wildcard hosts, provisioning hosts under offline mode, unsupported modes, and promotion retention. Full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile passed. Hashes and logs are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.md` and `.log`.
+- **Boundary:** `vm start` still does not request this mode. No guest execution, Apple artifact access, toolchain install, package provenance validation, or seal handoff was exercised. This is not macOS/VMapple T20 evidence and makes no Apple license determination.

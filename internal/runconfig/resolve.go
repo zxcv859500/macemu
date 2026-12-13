@@ -20,6 +20,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/provisionproxy"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
@@ -55,6 +56,8 @@ type Backend struct {
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
 	Runtime            runtimeconfig.Runtime
+	NetworkMode        string
+	ProvisioningHosts  []string
 	RunID              string
 	RunRoot            string
 	ImageStoreDir      string
@@ -215,6 +218,25 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if request.Runtime.RetryCount != 0 {
 		return Resolution{}, errors.New("run config: retry_count is unsupported until retries create a separate run")
 	}
+	networkMode := request.NetworkMode
+	if networkMode == "" {
+		networkMode = supervisor.NetworkModeOfflineValidation
+	}
+	switch networkMode {
+	case supervisor.NetworkModeOfflineValidation:
+		if len(request.ProvisioningHosts) != 0 {
+			return Resolution{}, errors.New("run config: offline-validation does not accept provisioning hosts")
+		}
+	case supervisor.NetworkModeProvisioning:
+		if _, err := provisionproxy.New(request.ProvisioningHosts); err != nil {
+			return Resolution{}, fmt.Errorf("run config: provisioning hosts: %w", err)
+		}
+		if request.Runtime.Storage.RetainForPromotion {
+			return Resolution{}, errors.New("run config: provisioning mode cannot retain a promotion candidate")
+		}
+	default:
+		return Resolution{}, fmt.Errorf("run config: unsupported network mode %q", networkMode)
+	}
 	if request.Backend.ID == "" || request.Runtime.BackendID != request.Backend.ID {
 		return Resolution{}, fmt.Errorf("run config: runtime backend %q does not match resolved backend %q", request.Runtime.BackendID, request.Backend.ID)
 	}
@@ -349,7 +371,10 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		Resources:          request.Runtime.Resources,
 		IdleTimeoutSeconds: request.Runtime.Timeouts.Idle,
 		ControlSocketPath:  filepath.Join(runDir, "control.sock"),
-		Network:            supervisor.NetworkConfig{Mode: supervisor.NetworkModeOfflineValidation, SSHHostPort: request.SSHHostPort},
+		Network: supervisor.NetworkConfig{
+			Mode: networkMode, SSHHostPort: request.SSHHostPort,
+			ProvisioningHosts: append([]string(nil), request.ProvisioningHosts...),
+		},
 		GuestReadiness: &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
@@ -387,7 +412,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			Root: request.SecretRoot, IndexPath: request.SecretIndexPath,
 		}
 	}
-	if request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
+	if request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID && networkMode != supervisor.NetworkModeProvisioning {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
 			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
 			TimeoutSeconds: request.Runtime.Timeouts.Readiness,

@@ -10372,5 +10372,46 @@
       "internal/guestprobe/provisioning_artifact_test.go": "3991a04f51a03419e88b46a501c86f345284637e212fe5fe0471bfcd6cea5848",
       "internal/provisioning/fetch.go": "b79ca5cade5f085a2c3918cc50e69d40299b26dd30a335cbb385dea8a2810a35"
     }
+  },
+  "mv006_provisioning_run_resolution_d152": {
+    "run_id": "mv006-provisioning-run-resolution-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-152",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
+    "evidence": "runconfig_resolves_exact_host_provisioning_network_without_native_validation",
+    "provider": "cloud",
+    "based_on_commit": "2029e1c",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "network_policy": {
+      "default": "offline-validation",
+      "provisioning": "exact source host allowlist; QEMU restrict=on and IPv6 off; loopback SSH; guestfwd to supervisor CONNECT proxy",
+      "readiness": "OS_READY only; ValidationReadiness omitted even for a native-smoke runtime",
+      "retention": "promotion retention rejected"
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/runconfig -run 'TestResolve(BuildsRestrictedProvisioningNetworkWithoutNativeReadiness|RejectsInvalidProvisioningNetworkRequests)'",
+      "focused_output": "ok github.com/zxcv859500/macemu/internal/runconfig 2.123s",
+      "focused_log_sha256": "e7d5f8f93ce91ad48798caafc3470da1d75a389530103d19923a76c2303058d9",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "23c9b80d1874acd140b448dcc9844b5518f604bd29e0c20b4666502691d0e628",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.md",
+    "private_evidence_sha256": "1e864a33977f41adead56bef5df4b33bd259e080d63ec8db85306608bbc33d7e",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.log",
+    "private_log_sha256": "22dd66a8d17f3a5c283358a9fd88d843e6e9f745b640be2e153218b7090d54b5",
+    "qualification_boundary": "Run-config resolution and test fixtures only. No supervisor daemon or guest launched; no Apple source, provisioning command, installer, seal handoff, or license determination.",
+    "source_sha256": {
+      "TODO.md": "8012d712e3ab54653927240d0aab10cff0dfee9547d0134178ead9f81f7e54a9",
+      "docs/DECISIONS.md": "bce4d7e2eaf17fbaa62842db91e02021b6dcf962f8294bd9a0daef1480243c5c",
+      "docs/PROGRESS.md": "14284632954c16f01a7b0a4b29336bb120b86504a895693cb6b2e2cdbbb3fade",
+      "internal/runconfig/resolve.go": "2e3a07a716c86bc1272b18c257f44fb5698dbe2f9608d8d839811bcb80f42897",
+      "internal/runconfig/resolve_test.go": "c668a066a00188b35a41774715a7e7efeb586135e1b442cdd2ec3bf105570f0c"
+    }
   }
 }

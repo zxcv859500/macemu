@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning artifact transfer (D-151; pinned SFTP and guest digest verification)
+**Active work item:** MV-006 provisioning run resolution (D-152; exact source policy and OS_READY gate)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -913,3 +913,12 @@ The private daemon config now supports `provisioning` with an exact source-host 
 **Verification:** focused race tests cover successful upload and guest digest verification, local digest mismatch rejection before SFTP, remote digest mismatch cleanup, SFTP partial-upload cleanup, path/ID validation, and explicit staged-file cleanup. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.md` and `.log`.
 
 **Boundary:** test SSH/SFTP shims exercised host-side flow; no live guest was used. This uploads and verifies bytes but does not install a package or authorize its source, expose a public provisioning command, create a provisioning-mode `vm start`, or hand off to image sealing. Apple license applicability remains undetermined.
+
+
+### MV-006 · Resolve provisioning runs with restricted network policy (D-152)
+
+`runconfig.Resolve` now supports the supervisor's `provisioning` network mode when the caller supplies an exact validated DNS source allowlist. It carries that policy into the private daemon config, keeps loopback SSH forwarding, and omits `ValidationReadiness` even when the selected runtime normally requests native-smoke. `provisioning` and `offline-validation` cannot be mixed, and provisioning runs cannot retain promotion candidates. The default remains offline-validation.
+
+**Verification:** focused race tests cover a native-smoke runtime resolved as OS_READY-only provisioning, exact source-host propagation, and rejection of empty, wildcard, incompatible, unsupported, or promotion-retaining requests. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-run-resolution-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this is run-config resolution only. `vm start` still selects offline-validation and has no user-facing provisioning workflow; no guest started, no Apple source was contacted, and no installer or seal handoff ran. Apple license applicability remains undetermined.

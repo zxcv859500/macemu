@@ -164,6 +164,57 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	}
 }
 
+func TestResolveBuildsRestrictedProvisioningNetworkWithoutNativeReadiness(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: "native-smoke", Version: readiness.NativeSmokeV1Version}
+	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
+	fixture.request.ProvisioningHosts = []string{"packages.example", "updates.example"}
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.Network.Mode != supervisor.NetworkModeProvisioning || config.Network.SSHHostPort != fixture.request.SSHHostPort ||
+		len(config.Network.ProvisioningHosts) != 2 || config.Network.ProvisioningHosts[0] != "packages.example" || config.Network.ProvisioningHosts[1] != "updates.example" {
+		t.Fatalf("provisioning network config=%+v", config.Network)
+	}
+	if config.GuestReadiness == nil || config.ValidationReadiness != nil {
+		t.Fatalf("provisioning readiness config guest=%+v validation=%+v", config.GuestReadiness, config.ValidationReadiness)
+	}
+}
+
+func TestResolveRejectsInvalidProvisioningNetworkRequests(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Request)
+		want   string
+	}{
+		{name: "empty source list", mutate: func(request *Request) { request.NetworkMode = supervisor.NetworkModeProvisioning }, want: "allowed host count"},
+		{name: "wildcard source", mutate: func(request *Request) {
+			request.NetworkMode = supervisor.NetworkModeProvisioning
+			request.ProvisioningHosts = []string{"*.example"}
+		}, want: "exact DNS name"},
+		{name: "hosts with offline mode", mutate: func(request *Request) { request.ProvisioningHosts = []string{"packages.example"} }, want: "does not accept provisioning hosts"},
+		{name: "unsupported mode", mutate: func(request *Request) { request.NetworkMode = "network-test" }, want: "unsupported network mode"},
+		{name: "candidate retention", mutate: func(request *Request) {
+			request.NetworkMode = supervisor.NetworkModeProvisioning
+			request.ProvisioningHosts = []string{"packages.example"}
+			request.Runtime.Readiness = runtimeconfig.Readiness{Profile: "native-smoke", Version: readiness.NativeSmokeV1Version}
+			request.Runtime.Storage.RetainForPromotion = true
+			request.Runtime.Storage.PromotionBootstrapCredentialRef = "secret://new-baseline-key"
+		}, want: "cannot retain"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newResolveFixture(t, "qualified")
+			test.mutate(&fixture.request)
+			if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Resolve error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestResolveCarriesNativeReadinessProfileAndDeadline(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")
 	fixture.request.Runtime.Readiness.Profile = readiness.NativeSmokeV1ID
