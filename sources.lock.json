@@ -10274,5 +10274,56 @@
       "internal/supervisor/provisioning_proxy.go": "69d9e35283bf2fa643623b337e2e5554a07df8ff51c40edc11da49ec0d0a21cf",
       "internal/supervisor/provisioning_proxy_test.go": "059bdf5941864ab267159872cbb43969ac3ac41c8bcdde0a25a6603856d7e66a"
     }
+  },
+  "mv006_pinned_provisioning_artifacts_d150": {
+    "run_id": "mv006-pinned-provisioning-artifacts-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-150",
+    "related_spec": "SPEC §§8, 12.2, 15.2; MV-005, MV-006",
+    "evidence": "strict_exact_host_manifest_and_verified_bounded_https_artifact_fetcher",
+    "provider": "cloud",
+    "based_on_commit": "d68415f",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "artifact_policy": {
+      "source_hosts": "exact fully qualified ASCII DNS names; no wildcard or IP literal",
+      "url": "HTTPS port 443 only; no credentials, query, or fragment",
+      "integrity": "exact response size and lowercase SHA-256",
+      "limits": {
+        "artifacts": 64,
+        "per_artifact_bytes": 8589934592,
+        "total_bytes": 17179869184,
+        "manifest_bytes": 262144
+      },
+      "storage": "create-only, mode 0600, private run directory",
+      "redirects": "HTTPS port 443 and exact host allowlist only",
+      "network": "host HTTP_PROXY/HTTPS_PROXY; guest never receives host proxy credentials"
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/provisioning",
+      "focused_output": "ok github.com/zxcv859500/macemu/internal/provisioning 1.083s",
+      "focused_log_sha256": "ab3a8dcb62a95ac4ca2cf947c3f5c0df41a45fc555a8ac76e8b4c9e845d5b509",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "9c47606cf85e10408f40b3540a1b4287b5bbaa31c3969de162ab9ca40fa0546f",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-pinned-provisioning-artifacts-2026-12-13-01.md",
+    "private_evidence_sha256": "220514a88a2cbf2c18ce3c6d98787dfb33512499628fc4ca3efc6063b89a3747",
+    "private_log": "../macemu-private/evidence/mv006-pinned-provisioning-artifacts-2026-12-13-01.log",
+    "private_log_sha256": "074677e57580f10454e7642a636a2b9f670c055cd33d0a0525d34d58b4cb26bf",
+    "qualification_boundary": "Artifact-ingestion core with local TLS fixture tests only. No Apple source was selected/contacted; no guest installer, public provisioning command, seal handoff, macOS boot, or license determination.",
+    "source_sha256": {
+      "TODO.md": "f2c1be4b4c99f285195a6114fdc5da90e75e0a105b2fffa7d1b755975f003eab",
+      "docs/DECISIONS.md": "cce270b7b47c8336bb26bb4ca1fd72ad55ff7b9e81027ec5268b01e60264127b",
+      "docs/PROGRESS.md": "e0e212357895d0f5014984a932dde6a0162314bd592b843abbd5737e9f881df7",
+      "internal/provisioning/manifest.go": "91a6911812c4160180c12f76de68d15a8c29342d1148fb9e07e6614dda27cc82",
+      "internal/provisioning/fetch.go": "b79ca5cade5f085a2c3918cc50e69d40299b26dd30a335cbb385dea8a2810a35",
+      "internal/provisioning/manifest_test.go": "96cf7e9d50d28ff7947dabdffeb70db3f38ee0c80f7329c32b72b6b14e53ed2c",
+      "internal/provisioning/fetch_test.go": "86e4feb630121f370a2c3cf38ccb47caafb925a03564748d024bfcaab0be9364"
+    }
   }
 }

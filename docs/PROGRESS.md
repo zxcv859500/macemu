@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning networking (D-149; supervisor/QEMU integration)
+**Active work item:** MV-006 provisioning artifact acquisition (D-150; strict manifest and verified HTTPS fetcher)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -896,3 +896,11 @@ The private daemon config now supports `provisioning` with an exact source-host 
 **Verification:** focused race tests and the full Cloud race/vet/Linux/Darwin arm64 build suite passed. A pinned Alpine guest sent a CONNECT request through the same QEMU guestfwd syntax to a loopback mock host proxy and received HTTP 200 plus `PONG`; QEMU exited 0. The probe result, generated initramfs digest, full command output, and source hashes are recorded in D-149, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-provisioning-network-integration-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this adds private supervisor/QEMU wiring only. No public provisioning command, toolchain/package manifest, guest installer, or image-sealing handoff is available yet, so provisioning remains incomplete. This was an Alpine/QEMU `virt` transport test, not a macOS/VMapple boot.
+
+### MV-006 · Add pinned provisioning artifact fetching (D-150)
+
+`internal/provisioning` parses a strict, bounded JSON plan with exact DNS source hosts and create-only artifacts pinned by HTTPS URL, byte size, and lowercase SHA-256. Its host-side fetcher honors configured HTTP(S) proxies, validates redirects against the same exact host allowlist, enforces per-request deadlines and download limits, and stores verified files privately under the run directory. Results expose digests and local paths without repeating source URLs.
+
+**Verification:** `go test -race -count=1 ./internal/provisioning`, `gofmt`, `git diff --check`, and the full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Logs and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pinned-provisioning-artifacts-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this is artifact-ingestion plumbing only. No Apple source URL or digest was selected, no Apple service was contacted, and no guest installer, public provisioning command, or baseline-seal handoff exists yet. Artifact provenance/authorization and Cloud network policy must be established for any concrete source plan. The tests use a local TLS fixture, not macOS/VMapple. Apple software-license applicability remains undetermined.
