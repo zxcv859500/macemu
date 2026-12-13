@@ -72,12 +72,47 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDaemonConfig: %v", err)
 	}
-	if got.Version != config.Version || got.RunID != config.RunID || got.Resources != config.Resources || got.IdleTimeoutSeconds != config.IdleTimeoutSeconds || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || got.Network != config.Network || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
+	if got.Version != config.Version || got.RunID != config.RunID || got.Resources != config.Resources || got.IdleTimeoutSeconds != config.IdleTimeoutSeconds || got.ControlSocketPath != config.ControlSocketPath || got.QEMU.Program != config.QEMU.Program || got.QEMU.QMPPath != config.QEMU.QMPPath || !reflect.DeepEqual(got.Network, config.Network) || len(got.QEMU.Args) != 1 || got.QEMU.Args[0] != "-S" {
 		t.Fatalf("read config=%+v, want %+v", got, config)
 	}
 	if err := WriteDaemonConfig(path, config); err == nil || !strings.Contains(err.Error(), "file exists") {
 		t.Fatalf("second WriteDaemonConfig error=%v, want exclusive-create error", err)
 	}
+}
+
+func TestDaemonConfigAllowsProvisioningForManagedGuestButNotValidation(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.Network = NetworkConfig{
+		Mode: NetworkModeProvisioning, SSHHostPort: 10022,
+		ProvisioningHosts: []string{"packages.example"},
+	}
+	config.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig provisioning guest: %v", err)
+	}
+	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60}
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "native readiness requires") {
+		t.Fatalf("ValidateDaemonConfig accepted native validation with provisioning networking: %v", err)
+	}
+}
+
+func testDaemonConfigForGuestReadiness(t *testing.T) DaemonConfig {
+	t.Helper()
+	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n")
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	config.Version = daemonConfigVersion
+	config.RunID = "run-provisioning-config-001"
+	config.Resources = runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 512}
+	config.IdleTimeoutSeconds = 300
+	config.ControlSocketPath = filepath.Join(runDir, "control.sock")
+	config.QEMU.Program = "/usr/bin/qemu-system-aarch64"
+	config.QEMU.Args = []string{"-machine", "vmapple,graphics=off"}
+	config.QEMU.Stdout = filepath.Join(runDir, "stdout.log")
+	config.QEMU.Stderr = filepath.Join(runDir, "stderr.log")
+	config.QEMU.QMPLogPath = filepath.Join(runDir, "qmp.jsonl")
+	config.VMappleDisks.QEMUImg = "/usr/bin/qemu-img"
+	config.Storage = StoragePreflightConfig{Directory: runDir, Budget: emptyStorageBudget()}
+	return config
 }
 
 func TestDaemonConfigRoundTripsPrivateJobSecretStorePaths(t *testing.T) {

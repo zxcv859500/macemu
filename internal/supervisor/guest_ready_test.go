@@ -162,6 +162,24 @@ func TestValidateOSReadyEvidenceMatchesRestrictedRunAndQualifiedImage(t *testing
 	}
 }
 
+func TestValidateOSReadyEvidenceMatchesProvisioningRun(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "images")
+	manifest := validOSReadyManifest()
+	if _, err := imagemanifest.SavePrivate(store, manifest); err != nil {
+		t.Fatal(err)
+	}
+	config := DaemonConfig{
+		Network: NetworkConfig{
+			Mode: NetworkModeProvisioning, SSHHostPort: 10022,
+			ProvisioningHosts: []string{"packages.example"},
+		},
+		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: store, ImageID: manifest.ImageID, BackendID: "backend-ready-001"},
+	}
+	if err := validateOSReadyForRun(config, validTestOSReadyEvidence()); err != nil {
+		t.Fatalf("validateOSReadyForRun provisioning mode: %v", err)
+	}
+}
+
 func validOSReadyManifest() imagemanifest.Manifest {
 	build := "23G93"
 	sshEnabled := true

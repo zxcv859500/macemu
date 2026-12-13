@@ -25,10 +25,27 @@ func TestNetworkQEMUArgs(t *testing.T) {
 				"-device", "virtio-net-pci,netdev=macemu-net0,romfile=",
 			},
 		},
+		{
+			name: "provisioning restricted to loopback proxy and SSH",
+			config: NetworkConfig{
+				Mode: NetworkModeProvisioning, SSHHostPort: 10022,
+				ProvisioningHosts: []string{"packages.example", "updates.example"},
+			},
+			want: []string{
+				"-netdev", "user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:10022-:22,guestfwd=tcp:10.0.2.100:39801-tcp:127.0.0.1:43210",
+				"-device", "virtio-net-pci,netdev=macemu-net0,romfile=",
+			},
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := networkQEMUArgs(test.config)
+			var got []string
+			var err error
+			if test.config.Mode == NetworkModeProvisioning {
+				got, err = networkQEMUArgsWithProxyPort(test.config, 43210)
+			} else {
+				got, err = networkQEMUArgs(test.config)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -46,11 +63,15 @@ func TestNetworkConfigRejectsInvalidPolicy(t *testing.T) {
 		want   string
 	}{
 		{name: "missing mode", config: NetworkConfig{}, want: "unsupported mode"},
-		{name: "provisioning not implemented", config: NetworkConfig{Mode: "provisioning"}, want: "unsupported mode"},
+		{name: "provisioning requires SSH port and sources", config: NetworkConfig{Mode: NetworkModeProvisioning}, want: "requires an SSH host port"},
 		{name: "disabled with port", config: NetworkConfig{Mode: NetworkModeDisabled, SSHHostPort: 10022}, want: "does not accept"},
+		{name: "disabled with provisioning sources", config: NetworkConfig{Mode: NetworkModeDisabled, ProvisioningHosts: []string{"packages.example"}}, want: "does not accept provisioning hosts"},
 		{name: "missing host port", config: NetworkConfig{Mode: NetworkModeOfflineValidation}, want: "requires an SSH host port"},
 		{name: "privileged host port", config: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 1023}, want: "requires an SSH host port"},
 		{name: "host port exceeds range", config: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 65536}, want: "requires an SSH host port"},
+		{name: "offline validation with sources", config: NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}, want: "does not accept provisioning hosts"},
+		{name: "provisioning without sources", config: NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022}, want: "allowed host count"},
+		{name: "provisioning wildcard source", config: NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"*.example"}}, want: "invalid allowed host"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -59,6 +80,14 @@ func TestNetworkConfigRejectsInvalidPolicy(t *testing.T) {
 				t.Fatalf("networkQEMUArgs(%+v) error=%v, want %q", test.config, err, test.want)
 			}
 		})
+	}
+	if _, err := networkQEMUArgs(NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}); err == nil || !strings.Contains(err.Error(), "bound loopback proxy port") {
+		t.Fatalf("provisioning without bound listener error=%v, want proxy-port requirement", err)
+	}
+	for _, port := range []int{1, 1023, 65536} {
+		if _, err := networkQEMUArgsWithProxyPort(NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}, port); err == nil || !strings.Contains(err.Error(), "bound loopback proxy port") {
+			t.Fatalf("provisioning proxy port %d error=%v, want proxy-port validation", port, err)
+		}
 	}
 }
 

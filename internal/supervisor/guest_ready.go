@@ -121,8 +121,8 @@ func validateOSReadyForRun(config DaemonConfig, evidence OSReadyEvidence) error 
 	if err := evidence.Validate(); err != nil {
 		return err
 	}
-	if config.Network.Mode != NetworkModeOfflineValidation || config.Network.SSHHostPort != evidence.Port {
-		return errors.New("OS_READY endpoint does not match this run's restricted loopback SSH port")
+	if !networkAllowsGuestSSH(config.Network.Mode) || config.Network.SSHHostPort != evidence.Port {
+		return errors.New("OS_READY endpoint does not match this run's managed loopback SSH port")
 	}
 	if config.VMappleDisks == nil {
 		return errors.New("OS_READY cannot be matched without this run's image tuple")

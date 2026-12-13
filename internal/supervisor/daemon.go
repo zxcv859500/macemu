@@ -77,9 +77,15 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	if err != nil {
 		return err
 	}
-	managedNetworkArgs, err := networkQEMUArgs(config.Network)
-	if err != nil {
+	if err := validateNetworkConfig(config.Network); err != nil {
 		return fmt.Errorf("supervisor daemon: configure network policy: %w", err)
+	}
+	var managedNetworkArgs []string
+	if config.Network.Mode != NetworkModeProvisioning {
+		managedNetworkArgs, err = networkQEMUArgs(config.Network)
+		if err != nil {
+			return fmt.Errorf("supervisor daemon: configure network policy: %w", err)
+		}
 	}
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	journalRoot := filepath.Join(runDir, "journal")
@@ -318,6 +324,31 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		overlayMonitorPath = overlay.Path
 		qemuConfig.Args = preparedArgs
+	}
+	if config.Network.Mode == NetworkModeProvisioning {
+		proxyServer, proxyPort, proxyErr := startProvisioningProxy(ctx, config.Network.ProvisioningHosts)
+		if proxyErr != nil {
+			startErr := fmt.Errorf("supervisor daemon: start provisioning proxy: %w", proxyErr)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = "PROVISIONING_PROXY_START_FAILED"
+			evidence.InfrastructureError = stringPointer(startErr.Error())
+			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, startErr.Error(), evidence)
+			return errors.Join(startErr, journalErr)
+		}
+		defer func() {
+			if closeErr := proxyServer.Close(); closeErr != nil {
+				retErr = errors.Join(retErr, closeErr)
+			}
+		}()
+		managedNetworkArgs, err = networkQEMUArgsWithProxyPort(config.Network, proxyPort)
+		if err != nil {
+			startErr := fmt.Errorf("supervisor daemon: configure provisioning network: %w", err)
+			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
+			evidence.PrimaryReasonCode = "PROVISIONING_PROXY_START_FAILED"
+			evidence.InfrastructureError = stringPointer(startErr.Error())
+			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, startErr.Error(), evidence)
+			return errors.Join(startErr, journalErr)
+		}
 	}
 	qemuConfig.Args = append(qemuResourceArgs(config.Resources), qemuConfig.Args...)
 	qemuConfig.Args = append(qemuConfig.Args, managedNetworkArgs...)

@@ -10213,5 +10213,66 @@
       "internal/provisionproxy/proxy.go": "0e2b9d923d285d23bf5b03f1bf673d20d238d4d3a9beaa781661b8786754b8f2",
       "internal/provisionproxy/proxy_test.go": "6ad54055b494f762d513e9f57369b97ab40677b10a77b4e912e4c18b907e331d"
     }
+  },
+  "mv006_provisioning_network_integration_d149": {
+    "run_id": "mv006-provisioning-network-integration-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-149",
+    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "evidence": "supervisor_owned_exact_host_proxy_guestfwd_network_and_restricted_guest_connect_roundtrip",
+    "provider": "cloud",
+    "based_on_commit": "52ddf08",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "daemon_config": {
+      "version": 12,
+      "network_mode": "provisioning",
+      "ssh_forward": "loopback-only",
+      "source_policy": "exact fully qualified ASCII DNS host allowlist",
+      "listener": "ephemeral IPv4 127.0.0.1",
+      "guest_proxy_endpoint": "10.0.2.100:39801",
+      "qemu_usernet": "restrict=on,ipv6=off"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "target": "aarch64-softmmu",
+      "acceleration": "TCG",
+      "machine": "virt",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/supervisor -run 'TestDaemonConfigAllowsProvisioningForManagedGuestButNotValidation|TestNetworkQEMUArgs|TestNetworkConfigRejectsInvalidPolicy|TestStartProvisioningProxy|TestValidateOSReadyEvidenceMatchesProvisioningRun'",
+      "focused_log_sha256": "b5ea000df0a3464dec283446e3fb27d907105314760a283a38dda7a8a9b9f882",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "fcb22d626a624876eb0265593db6b5b40ec6e6e2104b1bf3b05c592043996e85",
+      "qemu_guestfwd_probe": "Alpine ARM64 guest sent CONNECT packages.example:443 to 10.0.2.100:39801; host loopback mock received request and returned HTTP 200 plus PONG; guest observed response; QEMU exited 0",
+      "generated_initramfs_sha256": "a1ea89fac5e73d2e17658e7a976dc517eb5dced0c68717131ad03ed0fc6f6a2c",
+      "qemu_probe_result_sha256": "8424e66fccc1ff3006a2759ae7fd2e86cd7bfe816b9cc83cadd52e888130bd58",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-network-integration-2026-12-13-01.md",
+    "private_evidence_sha256": "165e549cc7c359842d08fe805d1c7e4e2d3ea4d48c060457fdceb164051058e0",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-network-integration-2026-12-13-01.log",
+    "private_log_sha256": "3145fa014fca45839343e159a27b4be7c013685bcd78807bf68e9df772c52681",
+    "qualification_boundary": "Private supervisor network mode plus Alpine QEMU transport only. No public provisioning command, package/toolchain manifest, guest installer, image sealing, Apple service, macOS/VMapple guest, or license determination.",
+    "source_sha256": {
+      "TODO.md": "eff78de3565d195e70ddf574dc1749d18de8d162804e5d3ec040ebfc67e484c7",
+      "docs/DECISIONS.md": "696f4e99b6f05c0356945704c98fe87529024b5c3cd8cf7d3d19cd144392290a",
+      "docs/PROGRESS.md": "5c88e217d94df047ff046bde2e30d3baa74e3d916956d6a662b6509215b6cc42",
+      "internal/supervisor/daemon.go": "45620cc012814daccfc3dc7b231e19e9ce5bb9d360612c407bc2b4bbb88ca4d9",
+      "internal/supervisor/daemon_config.go": "c1a3413b499ff2da0b906bff075196bfbeb3ab79f0a8a74bc76103d8689aec7b",
+      "internal/supervisor/daemon_config_test.go": "510ec1c62e0f96b5936783d72946abe580307adfe4e9758c3d442c1bd43b2779",
+      "internal/supervisor/guest_ready.go": "a0628dfecfabf3b0013f9096e28cfd243b5d9ebe9482367132e11b30b4182f54",
+      "internal/supervisor/guest_ready_test.go": "dce02ee252a967f4ac4da4aaf4e7b3609389e012c1b0cbdf501cc57f7a08adfc",
+      "internal/supervisor/network.go": "d6a006be3d8a3cceb633fefd80646b4828422f18b9322844910e1af04a14776c",
+      "internal/supervisor/network_test.go": "6d9e2b675a39e2f25ed442f24f3f6193fa3cd61f5498a403421b56f0b6d09134",
+      "internal/supervisor/provisioning_proxy.go": "69d9e35283bf2fa643623b337e2e5554a07df8ff51c40edc11da49ec0d0a21cf",
+      "internal/supervisor/provisioning_proxy_test.go": "059bdf5941864ab267159872cbb43969ac3ac41c8bcdde0a25a6603856d7e66a"
+    }
   }
 }

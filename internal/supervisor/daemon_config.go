@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 11
+const daemonConfigVersion = 12
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -308,8 +308,8 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 	}
 	if config.GuestReadiness != nil {
-		if config.VMappleDisks == nil || config.Network.Mode != NetworkModeOfflineValidation {
-			return errors.New("supervisor config: guest readiness requires a managed image and restricted loopback SSH")
+		if config.VMappleDisks == nil || !networkAllowsGuestSSH(config.Network.Mode) {
+			return errors.New("supervisor config: guest readiness requires a managed image and supervisor-managed loopback SSH")
 		}
 		if config.GuestReadiness.SSHProgram != guestprobe.DefaultSSHProgram {
 			return errors.New("supervisor config: guest readiness must use the system OpenSSH client")

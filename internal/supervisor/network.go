@@ -4,19 +4,25 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/provisionproxy"
 )
 
 const (
 	NetworkModeDisabled          = "disabled"
 	NetworkModeOfflineValidation = "offline-validation"
+	NetworkModeProvisioning      = "provisioning"
 	managedUserNetworkID         = "macemu-net0"
 	minimumUnprivilegedHostPort  = 1024
+	provisionProxyGuestAddress   = "10.0.2.100"
+	provisionProxyGuestPort      = 39801
 )
 
 // NetworkConfig selects one supervisor-owned QEMU network policy.
 type NetworkConfig struct {
-	Mode        string `json:"mode"`
-	SSHHostPort int    `json:"ssh_host_port,omitempty"`
+	Mode              string   `json:"mode"`
+	SSHHostPort       int      `json:"ssh_host_port,omitempty"`
+	ProvisioningHosts []string `json:"provisioning_hosts,omitempty"`
 }
 
 func validateNetworkConfig(config NetworkConfig) error {
@@ -25,9 +31,22 @@ func validateNetworkConfig(config NetworkConfig) error {
 		if config.SSHHostPort != 0 {
 			return errors.New("supervisor network: disabled mode does not accept an SSH host port")
 		}
+		if len(config.ProvisioningHosts) != 0 {
+			return errors.New("supervisor network: disabled mode does not accept provisioning hosts")
+		}
 	case NetworkModeOfflineValidation:
-		if config.SSHHostPort < minimumUnprivilegedHostPort || config.SSHHostPort > 65535 {
-			return fmt.Errorf("supervisor network: offline-validation requires an SSH host port from %d through 65535", minimumUnprivilegedHostPort)
+		if err := validateSSHHostPort(config); err != nil {
+			return err
+		}
+		if len(config.ProvisioningHosts) != 0 {
+			return errors.New("supervisor network: offline-validation does not accept provisioning hosts")
+		}
+	case NetworkModeProvisioning:
+		if err := validateSSHHostPort(config); err != nil {
+			return err
+		}
+		if _, err := provisionproxy.New(config.ProvisioningHosts); err != nil {
+			return fmt.Errorf("supervisor network: provisioning sources: %w", err)
 		}
 	default:
 		return fmt.Errorf("supervisor network: unsupported mode %q", config.Mode)
@@ -35,18 +54,49 @@ func validateNetworkConfig(config NetworkConfig) error {
 	return nil
 }
 
-// networkQEMUArgs derives all NIC and backend arguments from the selected
-// policy. Offline validation permits only loopback SSH forwarding and blocks
-// guest-originated outbound connections through QEMU user networking.
+func validateSSHHostPort(config NetworkConfig) error {
+	if config.SSHHostPort < minimumUnprivilegedHostPort || config.SSHHostPort > 65535 {
+		return fmt.Errorf("supervisor network: %s requires an SSH host port from %d through 65535", config.Mode, minimumUnprivilegedHostPort)
+	}
+	return nil
+}
+
+func networkAllowsGuestSSH(mode string) bool {
+	return mode == NetworkModeOfflineValidation || mode == NetworkModeProvisioning
+}
+
+// networkQEMUArgs derives managed NIC and backend arguments from the selected
+// policy. Provisioning requires networkQEMUArgsWithProxyPort after the
+// supervisor has bound its loopback listener.
 func networkQEMUArgs(config NetworkConfig) ([]string, error) {
+	return networkQEMUArgsWithProxyPort(config, 0)
+}
+
+// networkQEMUArgsWithProxyPort derives managed NIC arguments. Provisioning
+// requires a bound loopback proxy listener so QEMU cannot pick an arbitrary
+// host destination.
+func networkQEMUArgsWithProxyPort(config NetworkConfig, proxyPort int) ([]string, error) {
 	if err := validateNetworkConfig(config); err != nil {
 		return nil, err
 	}
 	switch config.Mode {
 	case NetworkModeDisabled:
+		if proxyPort != 0 {
+			return nil, errors.New("supervisor network: disabled mode does not accept a provisioning proxy port")
+		}
 		return []string{"-nic", "none"}, nil
 	case NetworkModeOfflineValidation:
+		if proxyPort != 0 {
+			return nil, errors.New("supervisor network: offline-validation does not accept a provisioning proxy port")
+		}
 		backend := fmt.Sprintf("user,id=%s,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22", managedUserNetworkID, config.SSHHostPort)
+		device := fmt.Sprintf("virtio-net-pci,netdev=%s,romfile=", managedUserNetworkID)
+		return []string{"-netdev", backend, "-device", device}, nil
+	case NetworkModeProvisioning:
+		if proxyPort < minimumUnprivilegedHostPort || proxyPort > 65535 {
+			return nil, fmt.Errorf("supervisor network: provisioning requires a bound loopback proxy port from %d through 65535", minimumUnprivilegedHostPort)
+		}
+		backend := fmt.Sprintf("user,id=%s,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22,guestfwd=tcp:%s:%d-tcp:127.0.0.1:%d", managedUserNetworkID, config.SSHHostPort, provisionProxyGuestAddress, provisionProxyGuestPort, proxyPort)
 		device := fmt.Sprintf("virtio-net-pci,netdev=%s,romfile=", managedUserNetworkID)
 		return []string{"-netdev", backend, "-device", device}, nil
 	default:
