@@ -12456,5 +12456,58 @@
       "scripts/build-vmapple-backend-macos.sh": "ddbf80ffdf9a0ba437e48c207230aa07d74edb4f3c1ce967025ce907eb77232a"
     },
     "qualification_boundary": "The native build path has only passed static, Linux race, and cross-compilation checks. No Darwin binary, Alpine poweroff result, local QEMU VMapple prelaunch result, IPSW restore output, macOS guest boot, SSH bootstrap, or Apple image-use assessment was produced."
+  },
+  "mv003_restore_image_import_cli_d199": {
+    "run_id": "mv003-restore-image-import-cli-2026-12-13-01",
+    "work_item": "MV-003",
+    "decision": "D-199",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; T02",
+    "evidence": "restore_output_import_cli_reproduced",
+    "provider": "cloud",
+    "based_on_commit": "501fd36",
+    "host": {
+      "os": "linux",
+      "architecture": "x86_64",
+      "go_version": "go1.26.5"
+    },
+    "operation": {
+      "command": "macemu image import-restore",
+      "restore_adapter_outputs": [
+        "disk.img",
+        "aux.img",
+        "machine-identifier.bin"
+      ],
+      "max_image_allocation_bytes_required": true,
+      "retained_free_space_bytes_required": true,
+      "storage_monitor": "storage.Monitor on the private image-store filesystem",
+      "consume_mode": "opt-in; same-filesystem moves, otherwise importer copies",
+      "manifest_status": "unverified",
+      "source_digest": null,
+      "review_reference_is_usage_authorization": false
+    },
+    "checks": {
+      "focused_cli_race_tests": "passed: go test -race -count=1 ./cmd/macemu",
+      "full_race_tests": "passed, uncached, all packages: go test -race -count=1 -timeout=180s ./...",
+      "vet": "passed: go vet ./...",
+      "linux_build": "passed: CGO_ENABLED=0 go build -buildvcs=false ./...",
+      "darwin_arm64_cross_build": "passed: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false ./... (compile only)",
+      "darwin_arm64_supervisor_test_compile": "passed (compile only)",
+      "gofmt": "passed for changed Go files",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv003-restore-image-import-cli-2026-12-13-01.md",
+    "private_evidence_sha256": "421f12cf1662b0e58aa2b23de156b7e8f7057531aea8e86fe0d783efdcb839d8",
+    "private_log": "../macemu-private/evidence/mv003-restore-image-import-cli-2026-12-13-01.log",
+    "private_log_sha256": "aeef82365da6dd3ed60708eb29bcb0aab17d672833724cb15bba13ef56828656",
+    "source_sha256": {
+      "README.md": "6587384767506c6ce700e454e24e7ca5598e09a8c7f9749bde6c16d1e037d819",
+      "TODO.md": "de40617750688e67825db6cb98ee83130b2d3457f850f9578e8fbbb21e24535b",
+      "cmd/macemu/images.go": "a61f8c9a32c35db817afaf0adbb5efb71838f56df1146b39f337943aa29d5155",
+      "cmd/macemu/images_test.go": "b7430d835d417094f0362dd5c604f09b31d7462374dd12e7fda286cb739842f0",
+      "docs/DECISIONS.md": "adb9d5f252ef2920c65b0d460ca199a41eabec156eeb8a58580ace71b85a5b18",
+      "docs/PROGRESS.md": "82c9c9dbccd48237e87b522c09725913d0f950caf41b674ad03e43cfb9dae01d",
+      "docs/image-import.md": "063b566890d5fccf809260834b081ba80ac9963a2e07c79c263abd5b8e385ef5"
+    },
+    "qualification_boundary": "Synthetic fixtures only; no Apple IPSW, signed ticket, actual restore output, source digest-to-output proof, qualified image tuple, native Darwin runtime, or macOS guest boot. Apple image-use status remains undetermined and separate."
   }
 }

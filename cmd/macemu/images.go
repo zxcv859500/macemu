@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/imagesnapshot"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 type imageSnapshotArgs struct {
@@ -52,9 +56,44 @@ type imageSealResponse struct {
 	Error           string                    `json:"error,omitempty"`
 }
 
+type imageImportArgs struct {
+	restoreOutputDir  string
+	imageStore        string
+	imageID           string
+	sourceURI         *string
+	usageReviewRef    *string
+	guestVersion      string
+	guestBuild        *string
+	maxImageDataBytes uint64
+	retainedFreeBytes uint64
+	consume           bool
+}
+
+type imageImportSummary struct {
+	ImageID      string  `json:"image_id"`
+	Directory    string  `json:"directory"`
+	ManifestPath string  `json:"manifest_path"`
+	Status       string  `json:"status"`
+	GuestVersion string  `json:"guest_version"`
+	GuestBuild   *string `json:"guest_build"`
+	RootFormat   string  `json:"root_format"`
+}
+
+type imageImportResponse struct {
+	SchemaVersion   int                 `json:"schema_version"`
+	Operation       string              `json:"operation"`
+	OperationStatus string              `json:"operation_status"`
+	Import          *imageImportSummary `json:"import,omitempty"`
+	StorageEstimate *storage.Estimate   `json:"storage_estimate,omitempty"`
+	Error           string              `json:"error,omitempty"`
+}
+
 func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) >= 2 && args[0] == "image" && args[1] == "seal" {
 		return runImageSealCLI(ctx, args, stdout)
+	}
+	if len(args) >= 2 && args[0] == "image" && args[1] == "import-restore" {
+		return runImageImportCLI(ctx, args, stdout)
 	}
 	parsed, err := parseImageSnapshotArgs(args)
 	response := imageSnapshotResponse{SchemaVersion: cliSchemaVersion, Operation: "image_snapshot", OperationStatus: "failed"}
@@ -76,6 +115,154 @@ func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	response.OperationStatus = "succeeded"
 	response.Snapshot = &result
 	return encodeImageSnapshotResponse(stdout, response, 0)
+}
+
+func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int {
+	parsed, err := parseImageImportArgs(args)
+	response := imageImportResponse{SchemaVersion: cliSchemaVersion, Operation: "image_import_restore", OperationStatus: "failed"}
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageImportResponse(stdout, response, 2)
+	}
+	if err := os.MkdirAll(parsed.imageStore, 0o700); err != nil {
+		response.Error = fmt.Sprintf("create private image store: %v", err)
+		return encodeImageImportResponse(stdout, response, 4)
+	}
+	knownZero := storage.Bound{Known: true}
+	monitor, estimate, err := storage.NewMonitor(parsed.imageStore, storage.Inputs{
+		BaseImageDataBytes:          storage.Bound{Bytes: parsed.maxImageDataBytes, Known: true},
+		DownloadExtractionPeakBytes: knownZero,
+		BuildToolchainBytes:         knownZero,
+		RunRootAuxCopyBytes:         knownZero,
+		RunWritableGrowthBytes:      knownZero,
+		JobSourceArchiveBytes:       knownZero,
+		JobSourceExtractedBytes:     knownZero,
+		JobArtifactBytes:            knownZero,
+		RetainedFreeSpaceBytes:      storage.Bound{Bytes: parsed.retainedFreeBytes, Known: true},
+	})
+	response.StorageEstimate = &estimate
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageImportResponse(stdout, response, 4)
+	}
+	result, err := imagemanifest.ImportRestoreOutput(ctx, imagemanifest.ImportRequest{
+		RestoreOutputDir: parsed.restoreOutputDir, ImageStoreDir: parsed.imageStore,
+		StorageMonitor: monitor, ConsumeRestoreOutput: parsed.consume, ImageID: parsed.imageID,
+		SourceURI: parsed.sourceURI, UsageReviewRef: parsed.usageReviewRef,
+		GuestVersion: parsed.guestVersion, GuestBuild: parsed.guestBuild,
+	})
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageImportResponse(stdout, response, 4)
+	}
+	response.OperationStatus = "succeeded"
+	response.Import = &imageImportSummary{
+		ImageID: result.Manifest.ImageID, Directory: result.Directory, ManifestPath: result.ManifestPath,
+		Status: result.Manifest.Status, GuestVersion: result.Manifest.Guest.Version,
+		GuestBuild: result.Manifest.Guest.Build, RootFormat: result.Manifest.Root.Format,
+	}
+	return encodeImageImportResponse(stdout, response, 0)
+}
+
+func parseImageImportArgs(args []string) (imageImportArgs, error) {
+	var parsed imageImportArgs
+	if len(args) < 4 || args[0] != "image" || args[1] != "import-restore" {
+		return parsed, errors.New("usage: macemu image import-restore --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --max-image-data-bytes N --retained-free-bytes N [--guest-build BUILD] [--source-uri URI] [--usage-review-ref REF] [--consume] --json")
+	}
+	values := map[string]*string{
+		"--restore-output": &parsed.restoreOutputDir,
+		"--image-store":    &parsed.imageStore,
+		"--image-id":       &parsed.imageID,
+		"--guest-version":  &parsed.guestVersion,
+	}
+	uintValues := map[string]*uint64{
+		"--max-image-data-bytes": &parsed.maxImageDataBytes,
+		"--retained-free-bytes":  &parsed.retainedFreeBytes,
+	}
+	seen := make(map[string]struct{}, len(values)+len(uintValues)+4)
+	jsonRequested := false
+	for i := 2; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--json" {
+			if jsonRequested {
+				return parsed, errors.New("--json may be provided only once")
+			}
+			jsonRequested = true
+			continue
+		}
+		if flag == "--consume" {
+			if _, duplicate := seen[flag]; duplicate {
+				return parsed, errors.New("--consume may be provided only once")
+			}
+			seen[flag] = struct{}{}
+			parsed.consume = true
+			continue
+		}
+		var target *string
+		switch flag {
+		case "--source-uri":
+			target = new(string)
+			parsed.sourceURI = target
+		case "--usage-review-ref":
+			target = new(string)
+			parsed.usageReviewRef = target
+		case "--guest-build":
+			target = new(string)
+			parsed.guestBuild = target
+		default:
+			target = values[flag]
+		}
+		if target != nil {
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, fmt.Errorf("%s must be provided exactly once with a value", flag)
+			}
+			seen[flag] = struct{}{}
+			*target = args[i+1]
+			i++
+			continue
+		}
+		uintTarget, ok := uintValues[flag]
+		if !ok {
+			return parsed, fmt.Errorf("unsupported argument %q", flag)
+		}
+		if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) {
+			return parsed, fmt.Errorf("%s must be provided exactly once with an integer value", flag)
+		}
+		value, err := strconv.ParseUint(args[i+1], 10, 64)
+		if err != nil || value == 0 {
+			return parsed, fmt.Errorf("%s must be a positive uint64 byte count", flag)
+		}
+		seen[flag] = struct{}{}
+		*uintTarget = value
+		i++
+	}
+	if !jsonRequested {
+		return parsed, errors.New("--json is required")
+	}
+	for flag, value := range values {
+		if *value == "" {
+			return parsed, fmt.Errorf("%s is required", flag)
+		}
+	}
+	for flag, value := range uintValues {
+		if *value == 0 {
+			return parsed, fmt.Errorf("%s is required and must be positive", flag)
+		}
+	}
+	for flag, path := range map[string]string{
+		"--restore-output": parsed.restoreOutputDir,
+		"--image-store":    parsed.imageStore,
+	} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return parsed, fmt.Errorf("%s must be an absolute clean path", flag)
+		}
+	}
+	if parsed.guestBuild != nil && strings.TrimSpace(*parsed.guestBuild) == "" ||
+		parsed.sourceURI != nil && strings.TrimSpace(*parsed.sourceURI) == "" ||
+		parsed.usageReviewRef != nil && strings.TrimSpace(*parsed.usageReviewRef) == "" {
+		return parsed, errors.New("optional metadata values must not be empty")
+	}
+	return parsed, nil
 }
 
 func runImageSealCLI(ctx context.Context, args []string, stdout io.Writer) int {
@@ -234,6 +421,13 @@ func encodeImageSnapshotResponse(stdout io.Writer, response imageSnapshotRespons
 }
 
 func encodeImageSealResponse(stdout io.Writer, response imageSealResponse, exitCode int) int {
+	if err := json.NewEncoder(stdout).Encode(response); err != nil {
+		return 4
+	}
+	return exitCode
+}
+
+func encodeImageImportResponse(stdout io.Writer, response imageImportResponse, exitCode int) int {
 	if err := json.NewEncoder(stdout).Encode(response); err != nil {
 		return 4
 	}

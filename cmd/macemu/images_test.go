@@ -2,9 +2,18 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"hash/adler32"
+	"hash/crc32"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 )
 
 func TestParseImageSnapshotArgs(t *testing.T) {
@@ -119,6 +128,198 @@ func TestRunImageSealCLIEmitsOneVersionedJSONError(t *testing.T) {
 	if strings.Count(line, "\n") != 0 || !strings.Contains(line, `"operation":"image_seal"`) || !strings.Contains(line, `"operation_status":"failed"`) {
 		t.Fatalf("response=%q, want one versioned JSON error object", line)
 	}
+}
+
+func TestParseImageImportArgs(t *testing.T) {
+	args := imageImportTestArgs("/private/restore", "/private/images")
+	args = append(args[:len(args)-1], "--guest-build", "23G93", "--source-uri", "file:///restore/14.6.1",
+		"--usage-review-ref", "review-2026-12", "--consume", "--json")
+	parsed, err := parseImageImportArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.imageID != "restore-candidate" || parsed.guestVersion != "14.6.1" || parsed.guestBuild == nil || *parsed.guestBuild != "23G93" ||
+		parsed.sourceURI == nil || *parsed.sourceURI != "file:///restore/14.6.1" || parsed.usageReviewRef == nil || *parsed.usageReviewRef != "review-2026-12" || !parsed.consume ||
+		parsed.maxImageDataBytes != 134217728 || parsed.retainedFreeBytes != 16777216 {
+		t.Fatalf("parsed args=%+v", parsed)
+	}
+}
+
+func TestParseImageImportArgsRejectsMalformedInput(t *testing.T) {
+	valid := imageImportTestArgs("/private/restore", "/private/images")
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "missing JSON", args: valid[:len(valid)-1], want: "--json is required"},
+		{name: "unknown option", args: append(append([]string(nil), valid...), "--force"), want: "unsupported argument"},
+		{name: "duplicate image ID", args: append(append([]string(nil), valid...), "--image-id", "other"), want: "provided exactly once"},
+		{name: "relative image store", args: replaceArg(valid, "--image-store", "relative"), want: "absolute clean path"},
+		{name: "zero max bytes", args: replaceArg(valid, "--max-image-data-bytes", "0"), want: "positive uint64"},
+		{name: "missing retained margin", args: withoutArg(valid, "--retained-free-bytes"), want: "--retained-free-bytes is required"},
+		{name: "blank review reference", args: append(append([]string(nil), valid[:len(valid)-1]...), "--usage-review-ref", " ", "--json"), want: "optional metadata values"},
+		{name: "duplicate consume", args: append(append([]string(nil), valid[:len(valid)-1]...), "--consume", "--consume", "--json"), want: "only once"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseImageImportArgs(test.args); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("parse error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestRunImageImportCLICreatesUnverifiedTuple(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "images")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenFile(filepath.Join(restoreDir, "disk.img"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Truncate(2 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.WriteAt([]byte("synthetic root"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), imageImportAuxFixture(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identifier, err := hex.DecodeString("62706c6973743030d10102544543494413123456789abcdef0080b100000000000000101000000000000000300000000000000000000000000000019")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), identifier, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := imageImportTestArgs(restoreDir, storeDir)
+	args = append(args[:len(args)-1], "--guest-build", "23G93", "--source-uri", "file:///restore/14.6.1", "--usage-review-ref", "review-2026-12", "--consume", "--json")
+	var output bytes.Buffer
+	if status := runImageCLI(t.Context(), args, &output); status != 0 {
+		t.Fatalf("status=%d response=%s", status, output.String())
+	}
+	var response imageImportResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Operation != "image_import_restore" || response.OperationStatus != "succeeded" || response.Import == nil || response.StorageEstimate == nil || response.Import.Status != "unverified" || response.Import.RootFormat != "raw" ||
+		response.Import.GuestVersion != "14.6.1" || response.Import.GuestBuild == nil || *response.Import.GuestBuild != "23G93" {
+		t.Fatalf("response=%+v", response)
+	}
+	manifestBytes, err := os.ReadFile(response.Import.ManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest imagemanifest.Manifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Status != "unverified" || manifest.Source.Digest != nil || manifest.Source.URI == nil || *manifest.Source.URI != "file:///restore/14.6.1" ||
+		manifest.Source.UsageReviewRef == nil || *manifest.Source.UsageReviewRef != "review-2026-12" || manifest.Machine.ECIDDecimal == nil || *manifest.Machine.ECIDDecimal != "1311768467463790320" {
+		t.Fatalf("manifest overstates or loses import metadata: %+v", manifest)
+	}
+	for _, name := range []string{"disk.img", "aux.img"} {
+		if _, err := os.Stat(filepath.Join(restoreDir, name)); !os.IsNotExist(err) {
+			t.Errorf("consumed restore output %s still exists: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(restoreDir, "machine-identifier.bin")); err != nil {
+		t.Errorf("machine identifier should remain in the restore output: %v", err)
+	}
+}
+
+func TestRunImageImportCLIReturnsStoragePreflightFailureAsJSON(t *testing.T) {
+	args := imageImportTestArgs("/missing/restore", filepath.Join(t.TempDir(), "images"))
+	args = replaceArg(args, "--max-image-data-bytes", "18446744073709551614")
+	args = replaceArg(args, "--retained-free-bytes", "1")
+	var output bytes.Buffer
+	if status := runImageCLI(t.Context(), args, &output); status != 4 {
+		t.Fatalf("status=%d response=%s, want operation error", status, output.String())
+	}
+	var response imageImportResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Operation != "image_import_restore" || response.OperationStatus != "failed" || !strings.Contains(response.Error, "INSUFFICIENT_SPACE") || response.StorageEstimate == nil || response.StorageEstimate.MissingFreeBytes == 0 {
+		t.Fatalf("response=%+v", response)
+	}
+}
+
+func imageImportTestArgs(restoreDir, storeDir string) []string {
+	return []string{
+		"image", "import-restore", "--restore-output", restoreDir, "--image-store", storeDir,
+		"--image-id", "restore-candidate", "--guest-version", "14.6.1", "--max-image-data-bytes", "134217728",
+		"--retained-free-bytes", "16777216", "--json",
+	}
+}
+
+func imageImportAuxFixture() []byte {
+	const (
+		payloadSize = 32 << 20
+		nvramOffset = 0x00a00000
+		eanOffset   = 0x01a00000
+		eanBytes    = 0x00600000
+		eanPage     = 0x1000
+		eanCRCAt    = 0x0ffc
+	)
+	base := make([]byte, payloadSize)
+	writeBank := func(bank []byte, generation uint32) {
+		writeImageImportCHRPHeader(bank[:16], 0x5a, 0x20, "nvram")
+		writeImageImportCHRPPartition(bank[0x20:0x60000], 0x71, "common", "restore-perform-shutdown=SHUTDOWN", "restore-outcome=initial_engine_success")
+		writeImageImportCHRPPartition(bank[0x60000:], 0x70, "system", "auto-boot=true", "boop-storage-nonces=12345678901234567890123456789012", "boop-storage-misc=111", "boot-volume=type:container:group", "boot-args=", "bootdelay=0")
+		binary.LittleEndian.PutUint32(bank[0x14:0x18], generation)
+		binary.LittleEndian.PutUint32(bank[0x10:0x14], adler32.Checksum(bank[0x14:]))
+	}
+	writeBank(base[nvramOffset:nvramOffset+(512<<10)], 2)
+	writeBank(base[nvramOffset+(512<<10):nvramOffset+(1<<20)], 1)
+	ean := base[eanOffset : eanOffset+eanBytes]
+	manifest := []byte("synthetic-localpolicy-manifest")
+	slotBytes := eanPage
+	copy(ean[eanPage:eanPage+len(manifest)], manifest)
+	binary.LittleEndian.PutUint32(ean[0:4], 1)
+	binary.LittleEndian.PutUint32(ean[4:8], 0xeaea_eaea)
+	binary.LittleEndian.PutUint32(ean[8:12], 1)
+	binary.LittleEndian.PutUint32(ean[0x0c:0x10], eanBytes)
+	binary.LittleEndian.PutUint32(ean[0x10:0x14], uint32(eanPage+slotBytes))
+	copy(ean[0x1ec:0x1f0], "ktpa")
+	binary.LittleEndian.PutUint32(ean[0x1f0:0x1f4], eanPage)
+	binary.LittleEndian.PutUint32(ean[0x1f4:0x1f8], uint32(slotBytes))
+	binary.LittleEndian.PutUint32(ean[0x1f8:0x1fc], 1)
+	binary.LittleEndian.PutUint32(ean[0x1fc:0x200], crc32.ChecksumIEEE(ean[eanPage:eanPage+slotBytes]))
+	binary.LittleEndian.PutUint32(ean[eanCRCAt:eanCRCAt+4], crc32.ChecksumIEEE(ean[:eanCRCAt]))
+	return base
+}
+
+func writeImageImportCHRPPartition(partition []byte, signature byte, name string, entries ...string) {
+	writeImageImportCHRPHeader(partition[:16], signature, len(partition), name)
+	position := 16
+	for _, entry := range entries {
+		copy(partition[position:], entry)
+		position += len(entry)
+		partition[position] = 0
+		position++
+	}
+}
+
+func writeImageImportCHRPHeader(header []byte, signature byte, length int, name string) {
+	clear(header)
+	header[0] = signature
+	binary.LittleEndian.PutUint16(header[2:4], uint16(length/16))
+	copy(header[4:16], name)
+	sum := uint32(header[0])
+	for _, value := range header[2:16] {
+		sum += uint32(value)
+		sum = (sum & 0xff) + (sum >> 8)
+	}
+	header[1] = byte(sum)
 }
 
 func replaceArg(args []string, flag, value string) []string {

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-001 current Cloud restore-capacity recheck (D-166)
+**Active work item:** MV-003 restore-output import CLI (D-199)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -10,6 +10,7 @@
 **D-093 restore estimate:** the pinned restore pipeline now rejects overflow in APFS allocated-byte multiplication, copied-image size totals, and the final space estimate. The release library suite passed serially (146 passed, 2 ignored); parallel execution first hit ENOSPC in six EACS temp-directory setups, then passed with one test thread.
 **D-094 TSS path:** after environment restart, a fresh pinned range/TSS test again got proxy HTTP 503 for all five ticket classes (four attempts each), with zero Apple responses or tickets. TLS to the explicitly trusted proxy passed; no ticket-output directory or restore was created. Do not repeat absent a changed network hypothesis.
 **D-095 execution status:** removed the ambiguous guest-permission flag. The source lock now records “not attempted,” the outstanding technical prerequisites, and undetermined Apple image-use status as separate fields.
+**D-199 restore-output image CLI:** `macemu image import-restore` now calls the existing pinned-output importer, requires explicit maximum image-allocation and retained-free-space byte bounds, and attaches the storage monitor to the destination filesystem. The result is concise JSON with the private tuple/manifest paths and no ECID; imported tuples remain `unverified`. Optional `--consume` moves only root and aux outputs when a same-filesystem rename is possible; source and review-reference flags are plain provenance metadata and do not establish usage rights. Focused race tests cover parser failures, JSON error responses, storage-overflow preflight, and a synthetic end-to-end import with ECID, aux normalization, and consume behavior. See [D-199](DECISIONS.md#d-199--connect-restore-output-import-to-the-image-cli) and [image import](image-import.md).
 **D-096 interruption result:** aligned the final result validator with SPEC §14.2; `HOST_INTERRUPTED` is now a valid run outcome, while ambiguous guest-job completion still resolves to `RESULT_UNKNOWN`.
 **D-097/D-103 process identity:** Linux QEMU starts persist a private, fsynced PID/start-time/boot-ID/executable/argv/QMP identity record. `/proc/PID/cmdline` reads retry the short exec/exit transition; malformed persistent state and PID reuse fail closed. Pinned QEMU active, orphan-exit, and resume probes pass.
 **D-098/D-100 scope wording:** removed Cloud host-authorization investigation as an implementation instruction and removed host-identity/terms verification from the M0 technical checklist. Image-use status remains undetermined and outside M0 technical acceptance.
