@@ -12553,5 +12553,51 @@
       "docs/image-import.md": "dc6600e277d22371eabd3b0806551f7e04384ca21419118b211bfabb83cc7083"
     },
     "qualification_boundary": "Synthetic filesystem fixtures only; no real Apple restore data, Apple Silicon filesystem, qualified tuple, macOS guest, or Apple image-use assessment."
+  },
+  "mv001_local_restore_import_workflow_d201": {
+    "run_id": "mv001-local-restore-import-workflow-2026-12-13-01",
+    "work_item": "MV-001/MV-003",
+    "decision": "D-201",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; T02",
+    "evidence": "apple_silicon_range_restore_and_image_import_runner_prepared",
+    "provider": "cloud",
+    "based_on_commit": "c3317aa",
+    "host": {
+      "os": "linux",
+      "architecture": "x86_64",
+      "go_version": "go1.26.5"
+    },
+    "script": {
+      "path": "scripts/run-and-import-live-restore-macos.sh",
+      "restore_runner": "scripts/run-live-restore-macos.sh",
+      "builds_pinned_qemu_tools_if_path_is_new": true,
+      "uses_conditional_ipsw_ranges": true,
+      "saves_full_ipsw_body": false,
+      "requires_restore_and_store_same_filesystem": true,
+      "imports_with_consume_mode": true,
+      "default_max_new_allocation_bytes": 67108864,
+      "default_retained_free_bytes": 1073741824,
+      "manifest_status": "unverified"
+    },
+    "checks": {
+      "bash_syntax": "passed",
+      "embedded_python": "all three blocks compiled",
+      "linux_platform_guard": "exit 2 before directory creation, build, or network",
+      "cloud_full_suite": "passed: scripts/run-full-suite-cloud.sh; race tests, vet, Linux build, Darwin/arm64 cross-build, Darwin supervisor test-binary compilation",
+      "git_diff_check": "passed",
+      "native_darwin_execution": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-local-restore-import-workflow-2026-12-13-01.md",
+    "private_evidence_sha256": "6bbac4b7e5b1d0fc2da9925c412226ebd596bcedecdf77bbb8700a88a2879d84",
+    "private_log": "../macemu-private/evidence/mv001-local-restore-import-workflow-2026-12-13-01.log",
+    "private_log_sha256": "0629000f5b3d65b3b86449be2f7fe1263e2aa152a584089f3cd90973ca0deb4f",
+    "source_sha256": {
+      "TODO.md": "ea043f2f6e0da936d2c7be17442f26e661e5119e8d1aea9d7f4c17d56b4cbf1d",
+      "docs/DECISIONS.md": "f4204ea52cf2892884f341a4ea5df1871f2955dc848f3759930ad55d3f9a683e",
+      "docs/PROGRESS.md": "6d95a24a16b8921ebe97accc9bd5f9834dfe3159cfdb29bb72a1d9c787966dde",
+      "docs/image-import.md": "5f860025df4213662441412df086160ef9a8fe34868c4140561a3eef417a56d8",
+      "scripts/run-and-import-live-restore-macos.sh": "a96b83a584e9d2c3e4b6775fb65a36b64f74ae41fd745e4152d7c134df7a4305"
+    },
+    "qualification_boundary": "Linux static validation and platform guard only; no Darwin run, QEMU tools, Apple range reads, TSS ticket, restore output, tuple, or macOS boot. Apple image-use status remains undetermined and separate."
   }
 }

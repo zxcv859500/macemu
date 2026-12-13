@@ -2034,3 +2034,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6; MV-001, MV-003; T02.
 - **Verification:** focused race tests passed for `internal/imagemanifest` and `cmd/macemu`. The consume importer now passes with a 40 MiB cap for a 32 MiB normalized aux output and manifest, while the CLI end-to-end consume test uses the same cap; copy-mode overflow and cleanup tests remain passing. Full Cloud race, vet, Linux build, Darwin/arm64 cross-build, and test-binary compilation will be recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-consume-allocation-accounting-2026-12-13-01.md` and `.log`.
 - **Boundary:** the tests use synthetic restore files and the temporary filesystem; they do not measure an actual Apple restore or Mac filesystem allocation. The explicit bound and retained margin still need values appropriate for the actual output and destination filesystem. Apple image-use status remains undetermined and separate.
+
+
+## D-201 · Automate local restore and image import
+
+- **Date:** 2026-12-13
+- **Status:** one Apple Silicon script now chains the pinned range-backed restore into the private image importer.
+- **Decision:** require explicit restore-output, image-store, and image-ID paths; require the QEMU-tools path for QCOW2; validate private directories, path separation, same-filesystem placement, storage byte bounds, and Go version before the restore starts. Create missing owner-only output directories, build pinned QEMU tools when the QCOW2 tools path is new, invoke the existing restore runner, and only after success invoke `macemu image import-restore --consume` with the pinned IPSW URL metadata. Keep the allocation cap and retained margin configurable and retain failed output for investigation.
+- **Reason:** the restore runner and image importer were separately executable on Apple Silicon but required manual handoff. A single runner makes the tested range restore, private file move, normalization, and manifest publication a repeatable local workflow.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001, MV-003; T02.
+- **Verification:** `bash -n` passed; all embedded Python blocks compile; Cloud Linux invocation exits 2 at the Darwin/arm64 guard before changing directories, building tools, or network access. Full Cloud Go race/vet/build validation and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-local-restore-import-workflow-2026-12-13-01.md` and `.log`.
+- **Boundary:** this Linux Cloud run did not execute the Darwin script, build QEMU tools, download IPSW ranges, request TSS, restore an image, or boot a guest. The script prepares automation only. The resulting image remains unverified until qualification succeeds; Apple image-use status remains undetermined and separate.

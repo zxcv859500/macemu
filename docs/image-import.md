@@ -24,3 +24,17 @@ Both paths must be absolute and clean. The restore-output and image-store direct
 `--source-uri` and `--usage-review-ref` are optional provenance metadata. A review reference is only a record identifier; it does not establish permission to download, execute, or redistribute software. The importer does not prove a source IPSW digest-to-output relationship, so `source.digest` remains `null`. Every imported manifest is `unverified`, has no compatible backend IDs, and is not executable by `vm start`. A later qualification step must establish the required image, backend, guest, bootstrap, and flush evidence.
 
 The CLI emits one versioned JSON response. It returns the image ID, private tuple and manifest paths, guest version/build, root format, and the storage estimate without printing the private manifest or ECID to stdout.
+
+## Run the local restore and import together
+
+On Apple Silicon, `scripts/run-and-import-live-restore-macos.sh` runs the pinned conditional-range restore and then imports its output with `--consume`. Set the three required paths/identity first:
+
+```sh
+export MACEMU_RESTORE_OUTPUT_DIR=/Volumes/macemu/restore-output
+export MACEMU_IMAGE_STORE_DIR=/Volumes/macemu/images
+export MACEMU_IMAGE_ID=macos-14.6.1-candidate
+export MACEMU_QEMU_TOOLS_DIR=/private/macemu/qemu-restore-tools
+scripts/run-and-import-live-restore-macos.sh
+```
+
+The output and image store must be private directories on the same filesystem. The script creates missing directories with owner-only permissions and verifies the paths before downloading build sources or contacting Apple. For QCOW2, it builds the pinned QEMU tools if the selected output path does not exist; this requires Xcode Command Line Tools, Ninja, Python 3, and Homebrew `glib`, `zstd`, and `pkg-config`. It also needs the pinned nightly Rust toolchain used by the restore runner. It requires Go 1.26.5, defaults to macOS 14.6.1 (23G93), a 64 MiB new-allocation cap, and a 1 GiB retained-space margin. Override the guest and storage values with `MACEMU_GUEST_VERSION`, `MACEMU_GUEST_BUILD`, `MACEMU_MAX_IMAGE_ALLOCATION_BYTES`, and `MACEMU_RETAINED_FREE_BYTES` when needed. A failed restore leaves its output for diagnosis; a failed import rolls back ordinary moves so the output can be retried. A successful import still creates an `unverified` tuple and does not boot macOS.
