@@ -9270,5 +9270,56 @@
       "internal/supervisor/qmp_shutdown_evidence.go": "560ea6a706dbf6358c5556dc741eff59215f762c78359dd6877f5ddea973640b",
       "internal/supervisor/qmp_shutdown_evidence_test.go": "f214db7e480c575d44b4c967d7ae15dcaf8b3c072ffc434fb28289779a1a8c86"
     }
+  },
+  "mv006_image_seal_integration_d136": {
+    "run_id": "mv006-image-seal-integration-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-136",
+    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "evidence": "synthetic_end_to_end_seal_publication_and_qmp_mismatch_rejection",
+    "provider": "cloud",
+    "based_on_commit": "7fefa43",
+    "scope": "Extend the pinned-qemu-img snapshot integration through full baseline-seal publication using synthetic guest/run audits and temporary test credentials. Verify QMP mismatch fail-closed behavior and that successful sealing publishes a new identity while retaining the candidate.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "integration": "MACEMU_TEST_BACKEND_PROFILE=/dev/shm/macemu-d129-test/backend.json go test -race -count=1 ./internal/imagesnapshot -run '^TestCreateFlattensRetainedRunIntoUnverifiedTuple$' -v",
+      "full_suite": "scripts/run-full-suite-cloud.sh (set -euo pipefail; pinned backend profile configured)",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt on changed Go file; git diff --check"
+    },
+    "result": {
+      "integration": "passed; full synthetic snapshot and seal path published a separately identified qualified tuple",
+      "negative_case": "a valid QMP record with changed shutdown timestamp was rejected and no destination directory remained",
+      "positive_case": "new manifest is qualified and usable; disk tuple and evidence digests verified; original unverified candidate remains intact",
+      "cloud_validation_suite": "exit 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "macos_guest_execution": "not performed; all guest/run/audit/QMP/disk evidence was synthetic"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-image-seal-integration-2026-12-13-01.md",
+    "private_evidence_sha256": "d8715f11ecf42b3c3ce93a2f30993a5961d01989c09c6023d118a91faa441b23",
+    "private_log": "../macemu-private/evidence/mv006-image-seal-integration-2026-12-13-01.log",
+    "private_log_sha256": "5b12055738d36a6858374409e05f52f5c403430e997a11defeaf3fa962402de8",
+    "qualification_boundary": "This test verifies host-side publication mechanics only. It does not validate the truth of synthetic guest/audit records, macOS bootability, macOS root/AUX flush, T23/T24 acceptance, or Apple software-license status.",
+    "source_sha256": {
+      "TODO.md": "e516e00a620413ddfe5f9b05ffa3c6820b55bf5615cdb39aa37588147043fc54",
+      "docs/DECISIONS.md": "4657a559d4bf85b824cd0d6411f4cecd57a46a37fef2ec43534455a2c4cee2a6",
+      "docs/PROGRESS.md": "6e2113f4d2033ef81d543d712b1851ab05b7000faae529f521d5ed778a3ebe20",
+      "docs/image-snapshot.md": "6b70c859403fc4ff9ba6c049805ea9802df2fcb5d1594c2949614c60ac28418a",
+      "internal/imagesnapshot/snapshot_integration_test.go": "972b9f51f2fe6098f15c3f30f6fc8f03ba5173fed88e79d5189a65f4f42a8d4b"
+    }
   }
 }

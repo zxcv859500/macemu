@@ -18,7 +18,7 @@ Before publishing, it also reads the finalized run's private `qmp.jsonl` and req
 
 The output manifest is always `unverified`, has no compatible backend IDs or bootstrap credentials, and cannot be used by `vm start`. This is an immutable audit snapshot only. The D-127 backend profile still binds the pinned QEMU to a Linux guest and synthetic-disk flush-error probe. The per-run report adds evidence for one observed clean shutdown and the retained tuple; neither alone claims that a real macOS guest or macOS root/AUX flush was tested. Section 16.1 sealing still requires actual guest records for supplier-auth removal, bootstrap identity rotation, and clean guest-initiated shutdown.
 
-Cloud tests use synthetic image files and a finalized journal fixture. The integration test can additionally run against a locally pinned backend profile by setting `MACEMU_TEST_BACKEND_PROFILE`; it invokes that profile's verified `qemu-img` on synthetic disks and does not boot a guest.
+Cloud tests use synthetic image files and a finalized journal fixture. The integration test can additionally run against a locally pinned backend profile by setting `MACEMU_TEST_BACKEND_PROFILE`; it invokes that profile's verified `qemu-img` on synthetic disks, builds synthetic parent/run/seal evidence and a temporary secret index, publishes an unverified snapshot and then exercises a complete qualified-seal publication. A changed QMP shutdown timestamp is rejected without creating an output image. This verifies the host-side publication path and fail-closed bindings; it does not boot a guest or prove the synthetic audit claims describe macOS.
 
 ## Qualify a retained snapshot
 

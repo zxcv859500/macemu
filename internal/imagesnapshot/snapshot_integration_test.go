@@ -39,7 +39,8 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	root := t.TempDir()
 	imageStore := filepath.Join(root, "images")
 	runRoot := filepath.Join(root, "runs")
-	for _, directory := range []string{imageStore, runRoot} {
+	secretRoot := filepath.Join(root, "secrets")
+	for _, directory := range []string{imageStore, runRoot, secretRoot} {
 		if err := os.Mkdir(directory, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -76,13 +77,54 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "available", GUISession: "unknown"},
 	}
 	fixtureQualification(&manifest, backend.ID)
+	supplierAudit, err := encodeSealEvidence(SupplierAuthenticationAudit{
+		SchemaVersion: sealEvidenceSchemaVersion, ImageID: sourceImageID, RunID: manifest.Qualification.RunID,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build, GuestArchitecture: manifest.Guest.Arch,
+		SupplierAuthenticationSHA256: strings.Repeat("c", 64), SupplierAuthenticationRemoved: true, SupplierAuthenticationRejected: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Qualification.SupplierAuthenticationAuditSHA256 = digestBytes(supplierAudit)
 	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sourceDir := filepath.Dir(manifestPath)
+	parentQualificationDir := filepath.Join(sourceDir, sealEvidenceDirectory)
+	if err := os.Mkdir(parentQualificationDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(parentQualificationDir, "supplier-authentication-audit.json"), supplierAudit, 0o400)
 	writeFixtureFile(t, filepath.Join(sourceDir, "disk.raw"), rootBytes, 0o400)
 	writeFixtureFile(t, filepath.Join(sourceDir, "aux.img.trimmed"), auxBytes, 0o400)
+	knownHostsData := []byte(guestprobe.HostKeyAlias(hostKeyRef) + " ssh-ed25519 c3ludGhldGlj\n")
+	knownHostsPath := filepath.Join(secretRoot, "known_hosts")
+	writeFixtureFile(t, knownHostsPath, knownHostsData, 0o600)
+	bootstrapIdentityPath := filepath.Join(secretRoot, "bootstrap-ed25519")
+	keygen := exec.Command("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", bootstrapIdentityPath)
+	keygen.Dir = secretRoot
+	keygen.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + secretRoot, "TMPDIR=" + secretRoot, "LC_ALL=C"}
+	if output, err := keygen.CombinedOutput(); err != nil {
+		t.Fatalf("generate replacement bootstrap identity: %v: %s", err, output)
+	}
+	newBootstrapIdentityDigest, err := publicIdentityDigest(context.Background(), bootstrapIdentityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const newCredentialRef = "secret://bootstrap/resealed"
+	secretIndexPath := filepath.Join(secretRoot, "index.json")
+	secretIndex := map[string]any{
+		"schema_version": 1,
+		"credentials":    map[string]any{newCredentialRef: map[string]string{"username": "macemu", "identity_file": "bootstrap-ed25519"}},
+		"host_keys":      map[string]string{hostKeyRef: "known_hosts"},
+		"job_values":     map[string]string{},
+	}
+	secretIndexBytes, err := json.Marshal(secretIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, secretIndexPath, append(secretIndexBytes, '\n'), 0o600)
 	identifier, err := hex.DecodeString("62706c6973743030d10102544543494413123456789abcdef0080b100000000000000101000000000000000300000000000000000000000000000019")
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +193,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		}
 	}
 	ready := validSnapshotOSReady()
+	ready.KnownHostsSHA256 = hashFixture(knownHostsData)
 	if err := journal.TransitionWithOSReady("integration fixture", ready); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +255,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	authRotation := guestprobe.AuthRotationEvidence{
 		SchemaVersion: 1, RunID: runID, GuestHostKeySHA256: ready.KnownHostsSHA256,
 		BootstrapPublicKeySHA256: manifest.Qualification.BootstrapIdentitySHA256,
-		PerRunPublicKeySHA256:    strings.Repeat("b", 64), PerRunAuthorizationInstalled: true,
+		PerRunPublicKeySHA256:    newBootstrapIdentityDigest, PerRunAuthorizationInstalled: true,
 		PerRunAuthorizationVerified: true, BootstrapAuthorizationRemoved: true,
 		BootstrapAuthorizationRejected: true, KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
 	}
@@ -221,6 +264,30 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixtureFile(t, filepath.Join(runDir, "auth-rotation.json"), append(authRotationBytes, '\n'), 0o600)
+	runQualificationDir := filepath.Join(runDir, sealEvidenceDirectory)
+	if err := os.Mkdir(runQualificationDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapAuditBytes, err := encodeSealEvidence(BootstrapIdentityAudit{
+		SchemaVersion: sealEvidenceSchemaVersion, RunID: runID, ParentImageID: sourceImageID,
+		PreviousBootstrapIdentitySHA256: manifest.Qualification.BootstrapIdentitySHA256,
+		NewBootstrapIdentitySHA256:      newBootstrapIdentityDigest, CredentialRef: newCredentialRef,
+		HostKeyEnrollment: hostKeyRef, HostKeySHA256: ready.KnownHostsSHA256,
+		PublicKeyInstalled: true, NewIdentityAuthenticated: true, PreviousIdentityRejected: true, PrivateKeyOutsideImage: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(runQualificationDir, "bootstrap-identity.json"), bootstrapAuditBytes, 0o600)
+	baselineChangesBytes, err := encodeSealEvidence(BaselineChangesAudit{
+		SchemaVersion: sealEvidenceSchemaVersion, RunID: runID,
+		AccountChanges: []string{"supplier authentication disabled"}, KeyChanges: []string{"bootstrap key rotated"},
+		PackageChanges: []string{}, SettingChanges: []string{"headless ssh enabled"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(runQualificationDir, "baseline-changes.json"), baselineChangesBytes, 0o600)
 
 	result, err := Create(context.Background(), Request{
 		RunRoot: runRoot, RunID: runID, ImageStoreDir: imageStore, BackendProfile: profilePath,
@@ -256,6 +323,49 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(imageStore, snapshotID, "manifest.json")); err != nil {
 		t.Fatal(err)
+	}
+	wrongQMPLog := strings.Replace(qmpLog, `"seconds":1797120000`, `"seconds":1797120001`, 1)
+	writeFixtureFile(t, filepath.Join(runDir, "qmp.jsonl"), []byte(wrongQMPLog), 0o600)
+	_, err = Seal(context.Background(), SealRequest{
+		RunRoot: runRoot, RunID: runID, ImageStoreDir: imageStore, BackendProfile: profilePath,
+		CandidateImageID: snapshotID, NewImageID: "sealed-wrong-qmp-001", SecretRoot: secretRoot,
+		SecretIndex: secretIndexPath, Timeout: 2 * time.Minute,
+	})
+	if err == nil || !strings.Contains(err.Error(), "backend-flush report") {
+		t.Fatalf("seal accepted a QMP log with a different shutdown timestamp: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(imageStore, "sealed-wrong-qmp-001")); !os.IsNotExist(err) {
+		t.Fatalf("failed seal left a destination behind: %v", err)
+	}
+	writeFixtureFile(t, filepath.Join(runDir, "qmp.jsonl"), []byte(qmpLog), 0o600)
+	sealed, err := Seal(context.Background(), SealRequest{
+		RunRoot: runRoot, RunID: runID, ImageStoreDir: imageStore, BackendProfile: profilePath,
+		CandidateImageID: snapshotID, NewImageID: "sealed-image-001", SecretRoot: secretRoot,
+		SecretIndex: secretIndexPath, Timeout: 2 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("seal synthetic evidence snapshot: %v", err)
+	}
+	if sealed.Manifest.Status != "qualified" || sealed.Manifest.Lineage != nil || sealed.Manifest.Qualification == nil ||
+		sealed.Manifest.Qualification.BackendFlushReportSHA256 != result.BackendFlushReportSHA256 ||
+		sealed.Manifest.Qualification.SupplierAuthenticationAuditSHA256 != digestBytes(supplierAudit) ||
+		sealed.Manifest.Qualification.BootstrapIdentitySHA256 != newBootstrapIdentityDigest ||
+		sealed.Manifest.Bootstrap.CredentialRef == nil || *sealed.Manifest.Bootstrap.CredentialRef != newCredentialRef {
+		t.Fatalf("sealed result=%+v", sealed)
+	}
+	if err := imagemanifest.CheckUsable(sealed.Manifest, backend.ID); err != nil {
+		t.Fatalf("qualified synthetic seal is not runnable: %v", err)
+	}
+	if _, err := imagemanifest.VerifyFiles(context.Background(), sealed.ImageDir, sealed.Manifest); err != nil {
+		t.Fatalf("published sealed tuple verification: %v", err)
+	}
+	guestValidationPath := filepath.Join(sealed.ImageDir, sealEvidenceDirectory, "guest-validation.json")
+	guestValidationBytes, err := os.ReadFile(guestValidationPath)
+	if err != nil || digestBytes(guestValidationBytes) != sealed.GuestValidationSHA256 {
+		t.Fatalf("published guest-validation evidence digest=%s err=%v", digestBytes(guestValidationBytes), err)
+	}
+	if _, err := imagemanifest.LoadPrivate(imageStore, snapshotID); err != nil {
+		t.Fatalf("original unverified candidate changed during sealing: %v", err)
 	}
 }
 
