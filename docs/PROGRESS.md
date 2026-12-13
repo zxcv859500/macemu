@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 offline-validation networking (D-145; local-service restriction comparison)
+**Active work item:** MV-006 provisioning networking (D-148; bounded HTTPS proxy core)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -878,3 +878,12 @@ The VM startup host-resource gate now reports the exact required bytes for guest
 **Verification:** focused tests cover the one-byte memory boundary, required and zero-missing values in supervisor evidence, optional-field consistency, host-probe-unavailable compatibility, and tar-export preservation. The full Cloud race/vet/build/cross-build checks and source hashes are recorded in D-144 and private evidence `../macemu-private/evidence/mv006-host-preflight-memory-capacity-2026-12-13-01.md` and `.log`.
 
 **Boundary:** these records contain measured or fixture capacities, not guest execution evidence. QEMU was not started; Cloud capacity, macOS boot/native acceptance, and Apple image-use status remain unchanged or undetermined.
+
+
+### MV-006 · Add a provisioning HTTPS proxy core (D-148)
+
+`internal/provisionproxy` implements an exact-hostname HTTPS CONNECT allowlist on port 443, bounded request headers and sessions, and host-side HTTP(S) proxy forwarding. Invalid hosts and denied destinations are rejected before outbound dialing.
+
+**Verification:** focused race tests and the full Cloud Go race/vet/build/cross-build suite passed. A pinned QEMU Alpine guest also received a host TCP response over `guestfwd` under `restrict=on`, while direct TCP to that same host service was blocked. Evidence and hashes are recorded in D-148, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-provisioning-proxy-core-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this is proxy protocol code plus a disposable QEMU transport probe. Supervisor lifecycle, QEMU guestfwd wiring, runtime configuration, and guest provisioning tools remain unimplemented, so SPEC §15.2 provisioning is still open. The guest was Alpine ARM64 on QEMU `virt`; this is not macOS/VMapple T20 evidence.

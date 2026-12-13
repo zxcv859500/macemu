@@ -10158,5 +10158,60 @@
       "internal/supervisor/network.go": "48e7790a205693cd627844a1e791cb7d5c0dbb95b1a9952a82ef6a37f95dd0d1",
       "internal/supervisor/network_test.go": "3963927ad236a16163851fcc580951e5b43119fa5ea2831c43971bfc68e63d14"
     }
+  },
+  "mv006_provisioning_proxy_core_d148": {
+    "run_id": "mv006-provisioning-proxy-core-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-148",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
+    "evidence": "bounded_exact_host_https_connect_proxy_core_and_guestfwd_transport_probe",
+    "provider": "cloud",
+    "based_on_commit": "7d49a21",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "target": "aarch64-softmmu",
+      "acceleration": "TCG",
+      "machine": "virt",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+    },
+    "proxy_contract": {
+      "protocol": "HTTP/1.1 CONNECT",
+      "destination_port": "443",
+      "allowlist": "exact fully qualified ASCII DNS names; no wildcard or IP literal",
+      "limits": {
+        "request_header_bytes": 16384,
+        "allowed_hosts": 256,
+        "concurrent_sessions": 64
+      },
+      "host_proxy": "http.ProxyFromEnvironment; outbound proxy auth remains host-side"
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/provisionproxy",
+      "focused_log_sha256": "8579191cb2fec6404833255a97266ba007613c6139e0e7643425c6d6d7b7011f",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "c46a4fb0adaaed86cfdc5c177f470a78978e46e5b4ed4b843dc5e3c352cb1462",
+      "qemu_guestfwd_probe": "restrict=on guest received host TCP reply through guestfwd; direct TCP to same local service blocked; QEMU exit 0",
+      "qemu_probe_result_sha256": "c6ae189a2884013a327639cd32b918b9ae42f79a62827ee3463042a06f182a9c",
+      "format_and_diff": "gofmt, go test, and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-proxy-core-2026-12-13-01.md",
+    "private_evidence_sha256": "1f15e75e1e60f6d237ffad2ef4e14efb2b00c129140c0eba3229538b8e5611cc",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-proxy-core-2026-12-13-01.log",
+    "private_log_sha256": "acfab14c7d8f153ddf06fa7769dcc7ab3d96904e0c37b0b90f8d66f040d93e9c",
+    "qualification_boundary": "Proxy protocol core plus disposable Alpine guestfwd transport probe only. No supervisor lifecycle, runtime configuration, QEMU launch wiring, guest provisioning command, Apple service, macOS boot, or license determination.",
+    "source_sha256": {
+      "TODO.md": "7156f27f9e0ee63c3d874ab87a21291bb1d65563ad9c2eceeb3657a70d977b8a",
+      "docs/DECISIONS.md": "70818f892e1a4daa5dfc62715b4c8865bd845913396c964294ffc0775d0b1814",
+      "docs/PROGRESS.md": "6d51145b8824f5b916b6d8f5f1c9c9c4db4e2c6cc5955a94f53f21ad0324d847",
+      "internal/provisionproxy/proxy.go": "0e2b9d923d285d23bf5b03f1bf673d20d238d4d3a9beaa781661b8786754b8f2",
+      "internal/provisionproxy/proxy_test.go": "6ad54055b494f762d513e9f57369b97ab40677b10a77b4e912e4c18b907e331d"
+    }
   }
 }

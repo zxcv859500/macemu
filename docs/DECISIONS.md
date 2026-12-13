@@ -1485,3 +1485,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§4.1, 15.2; MV-006; T20.
 - **Verification:** pinned QEMU 11.1.50 `-device help` exposed 29 network model names and two aliases; the regression table covers all 31 names/aliases and permits `i82801b11-bridge`. The focused supervisor race tests passed after adding the complete table. `scripts/run-full-suite-cloud.sh` passed the full Go race suite, vet, Linux build, and Darwin/arm64 cross-build/test-binary compile. The command outputs, QEMU list, and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-network-model-audit-2026-12-13-01.md` and `.log`.
 - **Boundary:** this is an audit of the pinned QEMU build's advertised aarch64 models. Other QEMU revisions or targets may expose additional NIC models and require a fresh audit. It does not establish guest execution or macOS/VMapple T20. Apple image-use status remains undetermined.
+
+
+## D-148 · Add a bounded provisioning HTTPS proxy core
+
+- **Date:** 2026-12-13
+- **Status:** reusable proxy core implemented and verified; supervisor/QEMU integration remains open.
+- **Decision:** add `internal/provisionproxy` for exact-hostname HTTPS CONNECT to port 443. Reject invalid or duplicate allowlist entries, wildcard and IP destinations, non-CONNECT requests, mismatched/duplicate Host headers, and destinations outside the allowlist before dialing. Bound request headers and active sessions. Use the host's configured HTTP(S) proxy for outbound connections when applicable and keep host-proxy authentication on the host side.
+- **Reason:** SPEC §15.2 requires a provisioning mode that uses predefined sources while preserving Cloud outbound policy. D-146 verified loopback forwarding under QEMU `restrict=on`; this core provides the host-side protocol endpoint that can later be wired to QEMU `guestfwd`.
+- **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
+- **Verification:** proxy tests passed under the Go race detector, including allowed tunnel bytes, exact-host/port enforcement, malformed and oversized requests, and host proxy authentication. The full Cloud race/vet/Linux build/Darwin arm64 cross-build suite passed. A pinned QEMU 11.1.50 Alpine guest received a host TCP response through `guestfwd` under `restrict=on`, while direct TCP to the same service was blocked; QEMU exited 0. Commands, results, and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-proxy-core-2026-12-13-01.md` and `.log`.
+- **Boundary:** the proxy module does not own a listener, alter supervisor or QEMU launch configuration, or provide a guest package/bootstrap tool. No Apple endpoint or macOS guest was contacted. Provisioning mode remains incomplete; the probe is Alpine on QEMU `virt`, not VMapple/macOS T20. Apple image-use status remains undetermined.
