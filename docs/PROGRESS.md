@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 Linux process scan robustness (D-165)
+**Active work item:** MV-001 current Cloud restore-capacity recheck (D-166)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -20,6 +20,7 @@
 **D-104 detached descendant detection:** before stopping a live verified Linux QEMU orphan, recovery snapshots and refreshes live descendants by PID/start time even when they use a different session or process group. The bounded exit check blocks while a captured instance remains live and never signals it. A descendant already reparented before recovery, or between the final scan and QEMU exit, remains undiscoverable.
 **D-164 recovery discovery boundary:** a Linux fixture confirmed this Cloud executor cannot read `/proc/PID/environ` after a same-user child is reparented; `CAP_SYS_PTRACE` is absent and cgroup v2 is not writable by the executor user. The marker-scan prototype was removed because it cannot reliably enumerate reparented descendants here. D-104 still covers descendants visible in the live process tree; T19 remains open.
 **D-165 `/proc` parser:** accept Linux process-group ID zero for unrelated processes in generic stat scans; process cleanup still compares only against a positive verified QEMU process-group ID. Parser regressions, full Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation pass. Reparented descendants remain undiscoverable; T19 remains open.
+**D-166 current restore recheck:** Apple CDN metadata and three conditional one-byte ranges still match. The range-backed CLI opened macOS 14.6.1's System-image path, then stopped before TSS at the `/dev/shm` preflight: 8,126,185,472 available against 21,965,008,714 required, leaving a 13,838,823,242-byte deficit. No IPSW was saved and no output was written.
 **D-105 pre-job idle timeout:** the runtime's bounded idle value now reaches daemon config v9. The supervisor starts its host-monotonic timer at the selected durable readiness gate, atomically rejects a racing late job when the deadline expires, stops QEMU, and records `TIMED_OUT`/`VM_IDLE_TIMEOUT` with the deadline and timeout. Restart recovery still interrupts the prior run rather than resuming it.
 **D-106 job readiness admission:** a new guest job is rejected before durable acceptance unless the run is `VALIDATION_READY`. Readiness is rechecked before dispatch; retries for existing active/completed jobs still return their durable response.
 **D-107 idle timeout integration:** a run-owned daemon regression with a synthetic image tuple and QMP helper proves timer arming, durable `VM_IDLE_TIMEOUT` finalization, and owned-QEMU cleanup; it passed three repeated race-instrumented runs and the full suite. The readiness evidence is injected and no guest ran.
@@ -1000,11 +1001,17 @@ Provisioning manifests can now bind staged artifacts to exact macOS package rece
 
 **Boundary:** no production package manifest, package artifact, macOS guest, or actual `pkgutil`/`installer` invocation was available. This implements a bounded installer engine, not the SPEC toolchain package set, bootstrap, native smoke, image sealing, or baseline promotion. Interrupted SSH after an install request may leave the guest outcome unknown; no success is inferred without a correlated receipt result. Cloud storage remains too small for the full raw restore preflight. Apple image-use status remains undetermined and is separate from these technical results.
 
-### MV-001 · Recheck live IPSW ranges and restore capacity (D-162)
+### MV-001 · Prior range and capacity recheck (D-162)
 
-The current Cloud executor still reaches the pinned Apple CDN. The metadata probe matched the 14,790,601,661-byte length, ETag, and CDN-published digest metadata; it read only three one-byte ranges. The range-backed restore CLI identified macOS 14.6.1 (23G93), opened the System-image path, and stopped before TSS or output writes. At the contemporaneous filesystem snapshot, /dev/shm had 8,272,969,728 bytes free against the 21,965,008,714-byte preflight minimum, leaving 13,692,038,986 bytes missing. The IPSW was not saved.
+At the D-162 check, the Cloud executor reached the pinned Apple CDN. The metadata probe matched the 14,790,601,661-byte length, ETag, and CDN-published digest metadata; it read only three one-byte ranges. The range-backed restore CLI identified macOS 14.6.1 (23G93), opened the System-image path, and stopped before TSS or output writes. At the contemporaneous filesystem snapshot, `/dev/shm` had 8,272,969,728 bytes free against the 21,965,008,714-byte preflight minimum, leaving 13,692,038,986 bytes missing. The IPSW was not saved.
 
 **Boundary:** this recheck does not independently hash the full IPSW, retrieve TSS tickets, measure QCOW2 compression on Apple data, restore an image, create a tuple, or boot a guest. The measured capacity remains a technical blocker; Apple image-use authorization remains undetermined and separate.
+
+### MV-001 · Current Cloud range and capacity recheck (D-166)
+
+The selected Cloud environment is connected with unrestricted networking enforced. The pinned metadata probe returned HTTP 200 for HEAD and HTTP 206 for three conditional one-byte ranges; only three metadata response-body bytes were read. The restore binary matched its pinned SHA-256, identified macOS 14.6.1 (23G93), and opened the System-image path by range reads. Its preflight stopped before TSS and output writes: `/dev/shm` had 8,126,185,472 bytes free against the 21,965,008,714-byte minimum, leaving 13,838,823,242 bytes short. The output directory was empty and removed.
+
+**Boundary:** this confirms current range access, not a full IPSW hash or restore. No TSS request, image tuple, or guest boot occurred. Apple image-use authorization remains undetermined and separate.
 
 
 ### MV-005 · Preserve structured missing-toolchain and SDK evidence (D-163)

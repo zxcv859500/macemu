@@ -11086,5 +11086,60 @@
       "docs/PROGRESS.md": "793d462f13e2a4124109850f336c9231ea310091d4dc0d0462497bd9f246727a"
     },
     "qualification_boundary": "This fixes generic Linux /proc scanning only. It does not detect reparented descendants or complete T19. No Cloud restart or macOS guest was run; Apple image-use authorization remains undetermined and separate."
+  },
+  "mv001_current_cloud_range_capacity_recheck_d166": {
+    "run_id": "mv001-current-cloud-range-capacity-recheck-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-166",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
+    "evidence": "current_pinned_range_access_and_restore_space_gate",
+    "provider": "cloud",
+    "based_on_commit": "c50815c",
+    "cloud_environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "network_policy": "unrestricted_enforced",
+      "scratch": "/dev/shm",
+      "scratch_free_bytes": 8126185472,
+      "workspace_overlay_free_bytes": 4292608
+    },
+    "input": {
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "cdn_published_sha256": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
+      "body_sha256_recomputed": false,
+      "metadata_probe_body_bytes": 3
+    },
+    "restore_preflight": {
+      "minimum_bytes": 21965008714,
+      "available_bytes": 8126185472,
+      "shortfall_bytes": 13838823242,
+      "ipsw_resolved_os": "macOS 14.6.1 (23G93)",
+      "binary_sha256": "11757808da0b3ee85607a811e0539f51b146c38591dab17850c17b362a65b41c",
+      "exit_status": 1,
+      "output_directory": "empty_then_removed",
+      "ipsw_archive_saved": false,
+      "tss_requested": false,
+      "qemu_started": false
+    },
+    "checks": {
+      "metadata_probe": "scripts/probe-ipsw-object-metadata.sh passed: HTTP 200 HEAD, three HTTP 206 one-byte ranges, pinned metadata matched",
+      "restore_input_probe": "range-backed CLI opened the System-image path then stopped before TSS and output writes",
+      "capacity_report": "CLI capacity message was rounded; exact shortfall was calculated from the contemporaneous df snapshot",
+      "log_sha256": "3bec976a77e0c67ece8837d7dd91d1e46edc4d648554d13aa5eb77de8d24e93a"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-current-cloud-range-capacity-recheck-2026-12-13-01.md",
+    "private_evidence_sha256": "daf4bba7395b425b0a7058dd4cc7fa1feaa277d785a8198fffb2bbc482a199d5",
+    "private_log": "../macemu-private/evidence/mv001-current-cloud-range-capacity-recheck-2026-12-13-01.log",
+    "private_log_sha256": "3bec976a77e0c67ece8837d7dd91d1e46edc4d648554d13aa5eb77de8d24e93a",
+    "source_sha256": {
+      "TODO.md": "cdf50506d2b1ccf4809b7571e557c08e4401ed5357b954cf37468c9e03cf177a",
+      "docs/DECISIONS.md": "8453a0a4f75461dd26aa07548501d8df966da44e9f574ee9f3b110b7ef52e77c",
+      "docs/PROGRESS.md": "8c944a3d6a819d4bfa5a48777bfde77b151de1d80704a85ca7641d184cc2933a",
+      "docs/m0-inputs.md": "91da319f192a95bb21c35a91ce5c9c8a3d0b3ef08117ec6d521a84bab8ccd17a",
+      "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
+    },
+    "qualification_boundary": "Current range and capacity gate only. The full IPSW body was not hashed or saved, no TSS request/ticket or restore output was produced, and no VM was booted. Apple image-use authorization remains undetermined and separate."
   }
 }

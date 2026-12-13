@@ -1675,3 +1675,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** parser regression tests accept group zero and reject negative values. The uncached Cloud race suite passed, including supervisor tests (79.165s); vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation also passed. A subsequent recorded suite run exited 0. The log and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-linux-proc-stat-pgrp-zero-2026-12-13-01.md` and `.log`.
 - **Boundary:** this only avoids rejecting an unrelated `/proc` entry. It does not discover reparented descendants, establish Cloud restart survival, or complete T19. Apple image-use authorization remains undetermined and separate.
+
+## D-166 · Recheck ranged restore in the current Cloud environment
+
+- **Date:** 2026-12-13
+- **Status:** current Apple CDN range access is verified; restore remains blocked by the selected output filesystem's capacity preflight.
+- **Decision:** refresh the exact range and capacity evidence after the Cloud executor changed. Keep the pinned IPSW metadata, use conditional one-byte ranges, then let the range-backed restore CLI resolve the System-image path and enforce its existing pre-TSS capacity gate.
+- **Reason:** Cloud executor state can change between runs. The prior D-162 byte count is historical and the current M0 report needs evidence from the selected environment.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
+- **Verification:** current environment status reported connected with unrestricted network policy enforced. Apple CDN HEAD returned HTTP 200; three `If-Match` one-byte ranges returned HTTP 206 and matched the pinned length, ETag, and CDN-published SHA-256 metadata. The metadata script read only three body bytes. The pinned range-backed `reims-restore` binary identified macOS 14.6.1 (23G93), opened the System-image path, then exited at preflight before TSS or output writes. `/dev/shm` had 8,126,185,472 bytes available against 21,965,008,714 required, a 13,838,823,242-byte deficit; the output directory was empty and removed. Logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-cloud-range-capacity-recheck-2026-12-13-01.md` and `.log`.
+- **Boundary:** the live check did not recompute the full IPSW digest, request TSS tickets, write restore output, create an image tuple, or boot a VM. Apple image-use authorization remains undetermined and separate.
