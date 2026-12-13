@@ -11844,5 +11844,39 @@
       "scripts/run-restore-validation-linux.sh": "162b8dce4645ec0bd7735c2c5b13e953b97b08f7ef6070610bf7b58696831b53"
     },
     "qualification_boundary": "Pinned restore code and synthetic QCOW2/EACS paths only. No full IPSW archive/body, TSS request/ticket, Apple restore output, output tuple, or guest. Cloud storage and TSS remain blockers; Apple image-use authorization is undetermined."
+  },
+  "mv006_darwin_process_identity_d186": {
+    "run_id": "mv006-darwin-process-identity-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-186",
+    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "evidence": "Darwin QEMU process identity foundation",
+    "provider": "cloud",
+    "based_on_commit": "ba367ab",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "darwin_native_lifecycle": "compiled into the Darwin supervisor test binary; not run on Linux",
+      "implementation": "private, run-bound Darwin QEMU process identity uses kern.proc.pid start time, kern.boottime, process group, executable/arguments digest, and QMP path"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-process-identity-2026-12-13-01.md",
+    "private_evidence_sha256": "76e3bf65bd8f7a2ee6393697294e97dfb5c6ff74ae1e6e022f05f4aea4b484de",
+    "private_log": "../macemu-private/evidence/mv006-darwin-process-identity-2026-12-13-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "internal/supervisor/process_identity_darwin.go": "d0ad643debee2d23d135a06e80a7694517ca8dfdef3915a8d82cf76ae7563b33",
+      "internal/supervisor/process_identity_darwin_test.go": "bcfa2eedc41bcd5f22a3f75376642f88917127ca2cca433a4369fa4d27e39cc5",
+      "internal/supervisor/process_identity_other.go": "2e2c60022ded1128b8fb777833bee343ce9d607346c49655ceb471eba656a7cb",
+      "scripts/run-supervisor-probes-macos.sh": "a8d2a88fbbec9081690adb453f204ff2fb3468b578a87ade108c7bc5fc8cb065",
+      "TODO.md": "87fa984ebb7847deba4ee0a35903dddccbed77ebf6a119b436de98008640ae6c",
+      "docs/DECISIONS.md": "7cb57bd4e5cf0d377441c225ac41a188a8b6bea43ec5ed7a6b55ae2f07d34e61",
+      "docs/PROGRESS.md": "d50cd08eced4abcd1495fa697b932367e436f1b4410f8d6c1bcf9d83ceb96a09"
+    },
+    "qualification_boundary": "Darwin process identity implementation and Linux validation only. Native macOS process inspection and Darwin restart/descendant recovery remain open; no guest boot was attempted. Apple image-use authorization remains undetermined and separate."
   }
 }
