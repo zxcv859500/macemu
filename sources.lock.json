@@ -11186,5 +11186,38 @@
       "docs/PROGRESS.md": "f9ad84af89f2ce26656e1d7334d28b5e0ed66c3b5e222ee4624b32d90c051b50"
     },
     "qualification_boundary": "Best-effort sampling narrows but does not close the reparented-descendant gap. A process can escape between samples or before the first sample; processes outside QEMU descendants are not recorded. No Cloud machine restart, macOS guest, or Darwin runtime recovery ran. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv001_direct_tss_route_check_d168": {
+    "run_id": "mv001-direct-tss-route-check-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-168",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 18; MV-001; T02",
+    "evidence": "proxy_dns_resolution_and_direct_tss_tcp_route_probe",
+    "provider": "cloud",
+    "based_on_commit": "8512d9c",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "network_policy": "unrestricted_enforced"
+    },
+    "checks": {
+      "doh_a": "Proxy-routed Cloudflare DoH returned gs.apple.com A=17.111.103.15, status 0.",
+      "doh_aaaa": "Proxy-routed Cloudflare DoH returned no AAAA records, status 0.",
+      "direct_tcp": "Three direct TCP/443 connect_ex attempts to 17.111.103.15 returned errno 111 ECONNREFUSED.",
+      "direct_curl": "An earlier direct curl to 17.137.162.1:443 failed immediately; unproxied DNS timed out after 5 seconds.",
+      "tss": "No direct HTTP/TSS request was sent; no Apple response or ticket was received.",
+      "prior_proxy_result": "D-094 remains the last live TSS request: proxy HTTP 503 before Apple responded."
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-direct-tss-route-check-2026-12-13-01.md",
+    "private_evidence_sha256": "e7045418f240ed6d697751b6c9efa6cf2adcd55c77dc4d595ccf28219ca56eb2",
+    "private_log": "../macemu-private/evidence/mv001-direct-tss-route-check-2026-12-13-01.log",
+    "private_log_sha256": "72005001080cc4aa8c885c91ce4b8056594513fde423cea78a92905172b49c7f",
+    "source_sha256": {
+      "TODO.md": "484992c32f24ba84d03e2d50891086dd984fb76961ca9183f6e55579ce43560a",
+      "docs/DECISIONS.md": "c2a01227ae466662beb8d1b690af132f1c55c684c489d27086df57204fee2451",
+      "docs/PROGRESS.md": "3ed3c83c1d467531de95afa17be7d228da230212781b12b3e64c585c6ebfd9b7",
+      "docs/m0-inputs.md": "ba3b6e10b012851c34fa1ca61e2710a7e45ac6e0f94466d5ddca30464313c5b3"
+    },
+    "qualification_boundary": "One current DNS A answer and three direct TCP attempts only; this does not establish all routes unreachable, obtain Apple application evidence, or determine image-use authorization."
   }
 }

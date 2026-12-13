@@ -1686,6 +1686,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** the Linux race regression starts a same-user child in a separate session, confirms the running recorder persisted its PID/start time, kills and reaps the QEMU-like root, then calls `recoverExistingRun`. Recovery leaves the journal unfinished while the reparented child is live and finalizes it as `HOST_INTERRUPTED` after the child exits; it never signals the child. A malformed record is rejected by both the loader and unfinished-run recovery, which leaves the verified orphan active. The full uncached Go race suite passed (including `internal/supervisor`, 80.872s), as did `go vet ./...`, Linux and Darwin/arm64 builds, Darwin/arm64 supervisor test-binary compilation, and pinned QEMU orphan-recovery and prelaunch-resume probes. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-persist-linux-descendants-2026-12-13-01.md` and `.log`.
 - **Boundary:** 250 ms sampling is best-effort: a child can detach and be reparented before the first sample or between samples, and process creation can occur in the final gap after the last sample and QEMU exit. Processes not descended from QEMU are outside the record. No Cloud machine restart or Darwin runtime recovery test ran; T19 remains incomplete. Apple image-use authorization remains undetermined and separate.
 
+## D-168 · Check a direct Apple TSS network route
+
+- **Date:** 2026-12-13
+- **Status:** the configured proxy can resolve the Apple TSS host through DoH, but direct TCP/443 to the current resolved IPv4 address was refused on all three attempts.
+- **Decision:** record direct-route evidence separately from proxy-backed TSS failures. The D-168 probe resolved `gs.apple.com` through proxy-routed Cloudflare DoH, then tested TCP/443 directly against the returned address without making an HTTP or TSS request. Keep the prior proxy HTTP 503 evidence distinct; do not infer an Apple response or ticket from DNS or socket results.
+- **Reason:** the proxy-backed TSS client previously completed TLS but received HTTP 503 before Apple responded. A direct route could distinguish the proxy's upstream failure from a usable no-proxy path, but the current Cloud observation refused the direct TCP connection.
+- **Affected contracts:** SPEC §§5.3, 6, 18; MV-001; T02.
+- **Verification:** DoH returned `gs.apple.com` A=`17.111.103.15` and no AAAA record. Direct `connect_ex` to port 443 returned `ECONNREFUSED` three times; an unproxied curl using an earlier proxy-resolved answer also failed immediately, while unproxied DNS had timed out after five seconds. No TSS request, Apple application response, ticket, or output file was produced. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-direct-tss-route-check-2026-12-13-01.md` and `.log`.
+- **Boundary:** the check covers one current IPv4 answer and three TCP attempts; it does not establish that every Apple address or network route is unreachable. It is an environment path observation, not a license finding. Apple image-use authorization remains undetermined and separate.
+
 ## D-166 · Recheck ranged restore in the current Cloud environment
 
 - **Date:** 2026-12-13
