@@ -12777,5 +12777,47 @@
       "scripts/run-restore-validation-linux.sh": "4663ad97fdee84b54496967e6209de6191a733827aa832b01ca3de1f19dc524b"
     },
     "qualification_boundary": "Synthetic Linux regression only. No Apple service request, IPSW body, restore output, image tuple, native Apple Silicon execution, or guest boot. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_full_linux_go_revalidation_d206": {
+    "run_id": "mv006-full-suite-recheck-2026-12-13-01",
+    "work_item": "MV-006/MV-008",
+    "decision": "D-206",
+    "related_spec": "SPEC §§14, 18; MV-006/MV-008; T19",
+    "evidence": "full_cloud_go_suite_and_uncached_race_revalidation",
+    "provider": "cloud",
+    "based_on_commit": "4d3ce5d513b1",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5 linux/amd64"
+    },
+    "toolchain": {
+      "archive_url": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go"
+    },
+    "checks": {
+      "cloud_full_suite": "scripts/run-full-suite-cloud.sh exited 0: Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation",
+      "fresh_uncached_race_suite": "go test -race -count=1 -timeout=180s ./... exited 0; every package passed; internal/supervisor completed in 89.956 seconds",
+      "initial_command_collision": "The first invocation resolved /usr/bin/go to the unrelated Go board-game application and failed at go version before tests; reselected the pinned Go compiler from /dev/shm and both validation runs passed",
+      "darwin_native_execution": false,
+      "apple_service_requested": false,
+      "guest_boot_attempted": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-full-suite-recheck-2026-12-13-01.md",
+    "private_evidence_sha256": "9fa41933df7f6198a10dffc9124dba3ab42f3ca3d733df68be25bce5bdf87306",
+    "private_log": "../macemu-private/evidence/mv006-full-suite-recheck-2026-12-13-02.log",
+    "private_log_sha256": "3617b7da043fd31ce93e9768e133e6e01b95669154b42600cb37f383ee0e4f22",
+    "fresh_race_log": "../macemu-private/evidence/mv006-full-race-fresh-2026-12-13-01.log",
+    "fresh_race_log_sha256": "28d9ab80992781e8712ed8ddef4457ff46300f2f7e2370e7a93b6dc7ca722817",
+    "initial_invocation_log": "../macemu-private/evidence/mv006-full-suite-recheck-2026-12-13-01.log",
+    "initial_invocation_log_sha256": "def8db7ce3fe46cee42d7a757641183dce1416402fb1625eaa43d91c27481b56",
+    "source_sha256": {
+      "TODO.md": "88d79ad1dadf8684885f29f74e273f243331578cb514ba76e1cc12c795d266a1",
+      "docs/DECISIONS.md": "a828d01f036713f178fd82bffff1e495105bcb569337be56f5613a40eb11d570",
+      "docs/PROGRESS.md": "6e7db6620706e5bffd48f092e9d78505e053d58e789c86c421a7e4e069729a64",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Linux host-side tests plus Darwin/arm64 cross-builds only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or macOS guest boot. Apple image-use status remains undetermined and separate."
   }
 }

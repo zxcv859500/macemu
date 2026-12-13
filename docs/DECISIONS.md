@@ -2089,3 +2089,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 14, 18; MV-001; T02.
 - **Verification:** the pinned Linux restore chain exited 0. Rust formatting passed; 150 restore library tests passed, 2 live Apple-service tests were ignored; all three pinned-QEMU synthetic integrations and both crates' all-target checks passed. Restore/probe script syntax and current patch-digest pins passed. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-adjusted-restore-storage-floor-2026-12-13-01.md` and `.log`.
 - **Boundary:** synthetic Linux monitoring only. No Apple TSS response or ticket, IPSW body, restore output, tuple, native Apple Silicon run, or guest boot was produced. Apple image-use status remains undetermined and separate.
+
+## D-206 · Revalidate the complete Linux Go suite
+
+- **Date:** 2026-12-13
+- **Status:** the current MacEmu checkout passes the full Cloud Go verification script and a fresh uncached race-test run.
+- **Decision:** use the repository-pinned Go 1.26.5 binary from `/dev/shm/macemu-go1.26.5/bin` for validation. The system `/usr/bin/go` is an unrelated Go board-game application in this Cloud image and must not be used as the Go language toolchain.
+- **Reason:** the current Cloud environment does not place the pinned Go compiler on `PATH`; a direct script invocation failed at `go version` before running any test. Re-selecting the already verified toolchain allows the full host-side checks to run without changing the environment or installing a new toolchain.
+- **Affected contracts:** SPEC §§14, 18; MV-006/MV-008; T19.
+- **Verification:** `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5, passing the full race suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. A separate `go test -race -count=1 -timeout=180s ./...` bypassed test-result caching and passed every package; `internal/supervisor` completed in 89.956 seconds. Exact output, toolchain archive digest, and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-full-suite-recheck-2026-12-13-01.md`, `.log`, and `../macemu-private/evidence/mv006-full-race-fresh-2026-12-13-01.log`.
+- **Boundary:** Linux host validation only. Darwin tests were cross-compiled but not executed; no Apple service request, restore, macOS guest, or guest boot occurred. Apple image-use status remains undetermined and separate.
