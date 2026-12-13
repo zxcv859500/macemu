@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	darwinDescendantRecordVersion   = 1
-	darwinDescendantRecordFilename  = "qemu-descendants.json"
-	maxRecordedDarwinDescendants    = 16384
-	maxDarwinDescendantRecordSize   = 1 << 20
-	maxDarwinDescendantCaptureError = 4096
+	darwinDescendantRecordVersion           = 1
+	darwinDescendantRecordFilename          = "qemu-descendants.json"
+	maxRecordedDarwinDescendants            = 16384
+	maxDarwinDescendantRecordSize           = 1 << 20
+	maxDarwinDescendantCaptureError         = 4096
+	darwinPostExitDescendantCaptureInterval = 100 * time.Millisecond
 )
 
 type darwinDescendantRecord struct {
@@ -92,7 +93,16 @@ func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}, r
 	go func() {
 		defer closeQEMUDescendantRecorder(recorderDone)
 		capture := func() {
-			_, _, _ = captureAndRecordDarwinDescendants(runDir, qmpPath, identity)
+			_, rootActive, captureErr := captureAndRecordDarwinDescendants(runDir, qmpPath, identity)
+			if captureErr != nil || rootActive {
+				return
+			}
+			recorded, err := loadDarwinRecordedDescendants(runDir, identity)
+			if err != nil {
+				_ = recordDarwinDescendantCaptureFailure(runDir, identity, err)
+				return
+			}
+			_, _ = captureDarwinDescendantsOfRecordedProcesses(runDir, identity, recorded)
 		}
 		close(ready)
 		ticker := time.NewTicker(250 * time.Millisecond)
@@ -287,6 +297,110 @@ func snapshotDarwinProcessDescendants(identity qemuProcessIdentity) ([]darwinPro
 		return descendants[i].pid < descendants[j].pid
 	})
 	return descendants, true, nil
+}
+
+// snapshotDarwinProcessDescendantsFromRoots follows recorded process instances
+// after QEMU exits, when new children are no longer descendants of QEMU itself.
+func snapshotDarwinProcessDescendantsFromRoots(roots []darwinProcessInstance) ([]darwinProcessInstance, error) {
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	entries, err := readDarwinProcessTable()
+	if err != nil {
+		return nil, err
+	}
+	processes := make(map[int]darwinProcessTableEntry, len(entries))
+	children := make(map[int][]int, len(entries))
+	for _, entry := range entries {
+		processes[entry.pid] = entry
+		if entry.parentPID > 0 && !strings.HasPrefix(entry.state, "Z") && !strings.HasPrefix(entry.state, "X") {
+			children[entry.parentPID] = append(children[entry.parentPID], entry.pid)
+		}
+	}
+	for parentPID := range children {
+		sort.Ints(children[parentPID])
+	}
+	queue := make([]int, 0, len(roots))
+	seen := make(map[int]struct{}, len(roots))
+	for _, root := range roots {
+		if root.pid <= 0 || root.startTimeTicks == 0 {
+			return nil, errors.New("supervisor recovery: invalid recorded Darwin descendant root")
+		}
+		entry, ok := processes[root.pid]
+		if !ok || strings.HasPrefix(entry.state, "Z") || strings.HasPrefix(entry.state, "X") {
+			continue
+		}
+		startTime, err := readDarwinProcessStartTime(root.pid)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("supervisor recovery: inspect recorded Darwin descendant root %d: %w", root.pid, err)
+		}
+		if startTime != root.startTimeTicks {
+			continue
+		}
+		if _, ok := seen[root.pid]; ok {
+			continue
+		}
+		seen[root.pid] = struct{}{}
+		queue = append(queue, root.pid)
+	}
+	var descendants []darwinProcessInstance
+	for len(queue) > 0 {
+		parentPID := queue[0]
+		queue = queue[1:]
+		for _, childPID := range children[parentPID] {
+			if _, ok := seen[childPID]; ok {
+				continue
+			}
+			seen[childPID] = struct{}{}
+			entry := processes[childPID]
+			queue = append(queue, childPID)
+			if strings.HasPrefix(entry.state, "Z") || strings.HasPrefix(entry.state, "X") {
+				continue
+			}
+			startTime, err := readDarwinProcessStartTime(childPID)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("supervisor recovery: inspect Darwin descendant %d: %w", childPID, err)
+			}
+			descendants = append(descendants, darwinProcessInstance{pid: childPID, startTimeTicks: startTime})
+			if len(descendants) > maxRecordedDarwinDescendants {
+				return nil, errors.New("supervisor recovery: too many Darwin QEMU descendants to record")
+			}
+		}
+	}
+	sort.Slice(descendants, func(i, j int) bool {
+		if descendants[i].pid == descendants[j].pid {
+			return descendants[i].startTimeTicks < descendants[j].startTimeTicks
+		}
+		return descendants[i].pid < descendants[j].pid
+	})
+	return descendants, nil
+}
+
+// captureDarwinDescendantsOfRecordedProcesses durably extends the run record
+// with children created by descendants after the QEMU root has exited.
+func captureDarwinDescendantsOfRecordedProcesses(runDir string, identity qemuProcessIdentity, descendants []darwinProcessInstance) ([]darwinProcessInstance, error) {
+	captured, err := snapshotDarwinProcessDescendantsFromRoots(descendants)
+	if err != nil {
+		return nil, darwinDescendantCaptureError(runDir, identity, err)
+	}
+	merged := mergeDarwinProcessInstances(descendants, captured)
+	if len(merged) > maxRecordedDarwinDescendants {
+		return nil, darwinDescendantCaptureError(runDir, identity, errors.New("too many Darwin QEMU descendants to record"))
+	}
+	if err := recordDarwinDescendantIdentities(runDir, identity, merged); err != nil {
+		cause := fmt.Errorf("persist post-exit Darwin QEMU descendants: %w", err)
+		return nil, errors.Join(cause, recordDarwinDescendantCaptureFailure(runDir, identity, cause))
+	}
+	if err := requireDarwinDescendantCaptureHealthy(runDir, identity); err != nil {
+		return nil, err
+	}
+	return merged, nil
 }
 
 func readDarwinProcessTable() ([]darwinProcessTableEntry, error) {
@@ -591,13 +705,19 @@ func waitForDarwinProcessGroupAndDescendantsExit(ctx context.Context, identity q
 	if err := requireDarwinDescendantCaptureHealthy(filepath.Dir(identity.QMPPath), identity); err != nil {
 		return err
 	}
-	if err := requireDarwinDescendantCaptureHealthy(filepath.Dir(identity.QMPPath), identity); err != nil {
-		return err
-	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
+	nextDescendantCapture := time.Time{}
 	for {
+		if !time.Now().Before(nextDescendantCapture) {
+			var err error
+			descendants, err = captureDarwinDescendantsOfRecordedProcesses(filepath.Dir(identity.QMPPath), identity, descendants)
+			if err != nil {
+				return err
+			}
+			nextDescendantCapture = time.Now().Add(darwinPostExitDescendantCaptureInterval)
+		}
 		members, err := readDarwinProcessGroupMembers(identity.ProcessGroup)
 		if err != nil {
 			return err

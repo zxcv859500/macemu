@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,20 +22,43 @@ import (
 
 const darwinIdentityHelperEnv = "MACEMU_DARWIN_IDENTITY_HELPER"
 const darwinIdentityChildPIDFileEnv = "MACEMU_DARWIN_IDENTITY_CHILD_PIDFILE"
+const darwinIdentityGrandchildPIDFileEnv = "MACEMU_DARWIN_IDENTITY_GRANDCHILD_PIDFILE"
+const darwinIdentityParentPIDEnv = "MACEMU_DARWIN_IDENTITY_PARENT_PID"
+const darwinIdentityParentStartEnv = "MACEMU_DARWIN_IDENTITY_PARENT_START"
+const darwinIdentityGrandchildHelperEnv = "MACEMU_DARWIN_IDENTITY_GRANDCHILD_HELPER"
 
 func TestDarwinProcessIdentityHelper(t *testing.T) {
+	if os.Getenv(darwinIdentityGrandchildHelperEnv) == "1" {
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
 	if os.Getenv(darwinIdentityHelperEnv) != "1" {
 		return
 	}
 	if pidFile := os.Getenv(darwinIdentityChildPIDFileEnv); pidFile != "" {
 		child := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")
 		for _, entry := range os.Environ() {
-			if strings.HasPrefix(entry, "MACEMU_DARWIN_IDENTITY_QMP=") || strings.HasPrefix(entry, darwinIdentityChildPIDFileEnv+"=") {
+			if strings.HasPrefix(entry, "MACEMU_DARWIN_IDENTITY_QMP=") ||
+				strings.HasPrefix(entry, darwinIdentityChildPIDFileEnv+"=") ||
+				strings.HasPrefix(entry, darwinIdentityParentPIDEnv+"=") ||
+				strings.HasPrefix(entry, darwinIdentityParentStartEnv+"=") {
 				continue
 			}
 			child.Env = append(child.Env, entry)
 		}
 		child.Env = append(child.Env, darwinIdentityHelperEnv+"=1", "LC_ALL=C")
+		if grandchildPIDFile := os.Getenv(darwinIdentityGrandchildPIDFileEnv); grandchildPIDFile != "" {
+			parentStart, err := readDarwinProcessStartTime(os.Getpid())
+			if err != nil {
+				t.Fatalf("read QEMU helper start time before spawning detached child: %v", err)
+			}
+			child.Env = append(child.Env,
+				darwinIdentityGrandchildPIDFileEnv+"="+grandchildPIDFile,
+				darwinIdentityParentPIDEnv+"="+strconv.Itoa(os.Getpid()),
+				darwinIdentityParentStartEnv+"="+strconv.FormatUint(parentStart, 10),
+			)
+		}
 		child.Stdout, child.Stderr = io.Discard, io.Discard
 		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := child.Start(); err != nil {
@@ -42,6 +66,42 @@ func TestDarwinProcessIdentityHelper(t *testing.T) {
 		}
 		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
 			t.Fatalf("write detached Darwin child PID: %v", err)
+		}
+	}
+	if parentPIDText := os.Getenv(darwinIdentityParentPIDEnv); parentPIDText != "" {
+		parentPID, err := strconv.Atoi(parentPIDText)
+		if err != nil || parentPID <= 0 {
+			t.Fatalf("invalid expected QEMU parent PID %q", parentPIDText)
+		}
+		parentStart, err := strconv.ParseUint(os.Getenv(darwinIdentityParentStartEnv), 10, 64)
+		if err != nil || parentStart == 0 {
+			t.Fatalf("invalid expected QEMU parent start time %q", os.Getenv(darwinIdentityParentStartEnv))
+		}
+		for {
+			parentInfo, err := readDarwinProcessInfo(parentPID)
+			if errors.Is(err, os.ErrNotExist) || err == nil &&
+				(parentInfo.startTimeTicks != parentStart || strings.HasPrefix(parentInfo.state, "Z") || strings.HasPrefix(parentInfo.state, "X")) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("wait for QEMU parent exit before spawning grandchild: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		grandchild := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")
+		grandchild.Env = append([]string(nil), os.Environ()...)
+		grandchild.Env = append(grandchild.Env, darwinIdentityGrandchildHelperEnv+"=1")
+		grandchild.Stdout, grandchild.Stderr = io.Discard, io.Discard
+		grandchild.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := grandchild.Start(); err != nil {
+			t.Fatalf("start post-QEMU detached grandchild: %v", err)
+		}
+		grandchildPID := grandchild.Process.Pid
+		if err := grandchild.Process.Release(); err != nil {
+			t.Fatalf("release post-QEMU grandchild process handle: %v", err)
+		}
+		if err := os.WriteFile(os.Getenv(darwinIdentityGrandchildPIDFileEnv), []byte(strconv.Itoa(grandchildPID)), 0o600); err != nil {
+			t.Fatalf("write post-QEMU grandchild PID: %v", err)
 		}
 	}
 	if qmpPath := os.Getenv("MACEMU_DARWIN_IDENTITY_QMP"); qmpPath != "" {
@@ -227,8 +287,10 @@ func TestDarwinRecoveryBlocksOnRecordedDetachedDescendant(t *testing.T) {
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(runDir, "detached-child.pid")
+	grandchildPIDFile := filepath.Join(runDir, "post-qemu-grandchild.pid")
 	command := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")
-	command.Env = append(os.Environ(), darwinIdentityHelperEnv+"=1", "MACEMU_DARWIN_IDENTITY_QMP="+qmpPath, darwinIdentityChildPIDFileEnv+"="+pidFile, "LC_ALL=C")
+	command.Env = append(os.Environ(), darwinIdentityHelperEnv+"=1", "MACEMU_DARWIN_IDENTITY_QMP="+qmpPath,
+		darwinIdentityChildPIDFileEnv+"="+pidFile, darwinIdentityGrandchildPIDFileEnv+"="+grandchildPIDFile, "LC_ALL=C")
 	command.Stdout, command.Stderr = io.Discard, io.Discard
 	command.SysProcAttr = qemuProcessSysProcAttr()
 	if err := command.Start(); err != nil {
@@ -236,14 +298,33 @@ func TestDarwinRecoveryBlocksOnRecordedDetachedDescendant(t *testing.T) {
 	}
 	var childPID int
 	var childStartTime uint64
+	var grandchildPID int
+	var grandchildStartTime uint64
 	defer func() {
 		if command.ProcessState == nil {
 			_ = command.Process.Kill()
 			_ = command.Wait()
 		}
+		if childPID == 0 {
+			if data, err := os.ReadFile(pidFile); err == nil {
+				childPID, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			}
+		}
 		if childPID > 0 {
-			if startTime, startErr := readDarwinProcessStartTime(childPID); startErr == nil && startTime == childStartTime {
+			if startTime, startErr := readDarwinProcessStartTime(childPID); startErr == nil &&
+				(childStartTime == 0 || startTime == childStartTime) {
 				_ = syscall.Kill(childPID, syscall.SIGKILL)
+			}
+		}
+		if grandchildPID == 0 {
+			if data, err := os.ReadFile(grandchildPIDFile); err == nil {
+				grandchildPID, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			}
+		}
+		if grandchildPID > 0 {
+			if startTime, startErr := readDarwinProcessStartTime(grandchildPID); startErr == nil &&
+				(grandchildStartTime == 0 || startTime == grandchildStartTime) {
+				_ = syscall.Kill(grandchildPID, syscall.SIGKILL)
 			}
 		}
 	}()
@@ -287,7 +368,7 @@ func TestDarwinRecoveryBlocksOnRecordedDetachedDescendant(t *testing.T) {
 
 	config := DaemonConfig{
 		RunID: runID, ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		QEMU: Config{QMPPath: qmpPath, ConnectTimeout: time.Second, CommandTimeout: time.Second, QMPQuitTimeout: 100 * time.Millisecond},
+		QEMU: Config{QMPPath: qmpPath, ConnectTimeout: time.Second, CommandTimeout: time.Second, QMPQuitTimeout: 2 * time.Second},
 	}
 	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
 		t.Fatalf("recovery error=%v; want live detached descendant to block finalization", err)
@@ -295,14 +376,42 @@ func TestDarwinRecoveryBlocksOnRecordedDetachedDescendant(t *testing.T) {
 	if current, readErr := ReadJournal(filepath.Join(runDir, "journal"), runID); readErr != nil || current.Finalization != "in_progress" {
 		t.Fatalf("journal after blocked recovery=%+v error=%v; want unfinished", current, readErr)
 	}
-	if live, err := darwinDescendantStatus([]darwinProcessInstance{{pid: childPID, startTimeTicks: childStartTime}}); err != nil || len(live) != 1 {
-		t.Fatalf("detached child status=%v error=%v; want child left alive", live, err)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		data, readErr := os.ReadFile(grandchildPIDFile)
+		if readErr == nil {
+			grandchildPID, readErr = strconv.Atoi(strings.TrimSpace(string(data)))
+			if readErr == nil && grandchildPID > 0 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if grandchildPID <= 0 {
+		t.Fatal("detached child did not report its post-QEMU grandchild")
+	}
+	grandchildStartTime, err = readDarwinProcessStartTime(grandchildPID)
+	if err != nil {
+		t.Fatalf("inspect post-QEMU grandchild: %v", err)
+	}
+	recorded, err := loadDarwinRecordedDescendants(runDir, identity)
+	if err != nil || !containsDarwinProcessInstance(recorded, darwinProcessInstance{pid: grandchildPID, startTimeTicks: grandchildStartTime}) {
+		t.Fatalf("recorded descendants=%+v error=%v; want post-QEMU grandchild %+v", recorded, err, darwinProcessInstance{pid: grandchildPID, startTimeTicks: grandchildStartTime})
+	}
+	if live, err := darwinDescendantStatus([]darwinProcessInstance{
+		{pid: childPID, startTimeTicks: childStartTime},
+		{pid: grandchildPID, startTimeTicks: grandchildStartTime},
+	}); err != nil || !containsDarwinPID(live, childPID) || !containsDarwinPID(live, grandchildPID) {
+		t.Fatalf("detached descendant status=%v error=%v; want child and post-QEMU grandchild left alive", live, err)
 	}
 	if startTime, err := readDarwinProcessStartTime(childPID); err != nil || startTime != childStartTime {
 		t.Fatalf("detached child identity after blocked recovery=%d error=%v; want %d", startTime, err, childStartTime)
 	}
 	if err := syscall.Kill(childPID, syscall.SIGKILL); err != nil {
 		t.Fatalf("kill detached child after verification: %v", err)
+	}
+	if err := syscall.Kill(grandchildPID, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill post-QEMU grandchild after verification: %v", err)
 	}
 	recovered, err := recoverExistingRun(context.Background(), config)
 	if err != nil {
@@ -319,6 +428,15 @@ func TestDarwinRecoveryBlocksOnRecordedDetachedDescendant(t *testing.T) {
 func containsDarwinProcessInstance(instances []darwinProcessInstance, target darwinProcessInstance) bool {
 	for _, instance := range instances {
 		if instance == target {
+			return true
+		}
+	}
+	return false
+}
+
+func containsDarwinPID(pids []int, target int) bool {
+	for _, pid := range pids {
+		if pid == target {
 			return true
 		}
 	}

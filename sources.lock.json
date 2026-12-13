@@ -12029,5 +12029,38 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Linux host-side startup cleanup and journal regression tests pass. Darwin/arm64 tests compile but were not executed. The 250 ms pre-capture child-reparenting window and native Apple Silicon process/QMP behavior remain open. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
+  },
+  "mv006_darwin_post_exit_descendant_tracking_d191": {
+    "run_id": "mv006-darwin-post-exit-descendant-capture-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-191",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "Capture new Darwin descendants after QEMU exits",
+    "provider": "cloud",
+    "based_on_commit": "43b6912",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "darwin_post_exit_regression": "Integration test compiles for Darwin/arm64 and covers a detached child creating a grandchild after the QEMU root exits; native execution unavailable on Linux",
+      "post_exit_capture": "Bounded cleanup rescans recorded Darwin descendant roots every 100 ms and persists new children"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-post-exit-descendant-capture-2026-12-13-01.md",
+    "private_evidence_sha256": "939819310c86c0d0e7146f22e424120d8f20fd6207279b6cb3468f7622722f48",
+    "private_log": "../macemu-private/evidence/mv006-darwin-post-exit-descendant-capture-2026-12-13-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "internal/supervisor/descendant_recorder_darwin.go": "305e39efb9ae1df26e61cf0427d51be05a257b4260f06180ffe1199a130b05a0",
+      "internal/supervisor/process_identity_darwin_test.go": "483fb6e63520106c71446f111819e7b9039034d29b48e9c737c5c7b967d0bd9f",
+      "TODO.md": "19b90ac092b1b3971cb24a0a248152f0afbea258b68d3cdc1e449710d8ef93dc",
+      "docs/DECISIONS.md": "1f51afd2e2c134930045412838006337f01f146c5091d850ee8d11aca28ac26f",
+      "docs/PROGRESS.md": "c55b5d1e0ba807d12c3d607db88c4d2c0ce449698351af856301fff619219a3d",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Linux Cloud race/vet/build checks and Darwin/arm64 cross-build/test compilation passed. Darwin runtime tests were not executed. The 100 ms post-exit sampling gap and 250 ms pre-recording gap while QEMU is active remain. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
   }
 }

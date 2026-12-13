@@ -1182,3 +1182,12 @@ QEMU startup failures now terminate the owned process and wait for the descendan
 **Verification:** race regressions launch a helper that creates a live detached child and never opens the configured QMP socket. They confirm the startup cleanup sentinel, a live child after leader termination, and an unfinished `PREPARING` journal. `scripts/run-full-suite-cloud.sh` passed the full Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. Source hashes and command output are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-startup-cleanup-unverified-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the detached-child tests ran on Linux. Darwin tests were compiled but not executed on an Apple Silicon Mac; its 250 ms sampling gap before durable capture remains. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-006 · Track new Darwin descendants after QEMU exits (D-191)
+
+After QEMU exits, the Darwin recorder and bounded cleanup wait now traverse the process trees rooted at previously recorded PID/start-time identities. They durably add children created by those surviving processes, and cleanup keeps the run unfinished while any recorded process remains.
+
+**Verification:** a Darwin integration fixture now has a detached child create a separate-group grandchild after its QEMU parent exits; recovery must capture the grandchild and block journal finalization. The full Cloud suite passed on Linux, including the race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. The new Darwin integration compiled but did not execute on this Linux host. Source hashes and command output are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-post-exit-descendant-capture-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the post-exit scan runs every 100 ms, so a descendant that forks and exits between scans can still escape capture. The 250 ms sampling gap before a child is first recorded while QEMU is alive remains. Native Darwin execution and macOS guest boot remain unverified; Apple image-use authorization remains undetermined and separate.
