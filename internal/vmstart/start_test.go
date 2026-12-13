@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -64,6 +65,102 @@ func TestWaitForOSReadyHonorsDeadline(t *testing.T) {
 	_, err := waitForOSReady(ctx, config)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("wait error=%v, want context deadline", err)
+	}
+}
+
+func TestReadProvisioningManifestRequiresAbsoluteCleanBoundedRegularFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "manifest.json")
+	manifest := `{"schema_version":1,"plan_id":"plan-1","source_hosts":["example.com"],"artifacts":[{"id":"package","url":"https://example.com/package.pkg","size_bytes":1,"sha256":"` + strings.Repeat("0", 64) + `"}]}`
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := readProvisioningManifest(path)
+	if err != nil || parsed.PlanID != "plan-1" || len(parsed.Artifacts) != 1 {
+		t.Fatalf("readProvisioningManifest() = %+v, %v", parsed, err)
+	}
+	if _, err := readProvisioningManifest(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("manifest reader accepted a missing file")
+	}
+	uncleanPath := root + string(os.PathSeparator) + ".." + string(os.PathSeparator) + filepath.Base(root) + string(os.PathSeparator) + "manifest.json"
+	if _, err := readProvisioningManifest(uncleanPath); err == nil {
+		t.Fatal("manifest reader accepted a non-clean path")
+	}
+	link := filepath.Join(root, "manifest-link.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProvisioningManifest(link); err == nil {
+		t.Fatal("manifest reader accepted a symlink")
+	}
+	oversized := filepath.Join(root, "oversized.json")
+	if err := os.WriteFile(oversized, make([]byte, (256<<10)+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProvisioningManifest(oversized); err == nil {
+		t.Fatal("manifest reader accepted an oversized file")
+	}
+}
+
+func TestDigestGuestRunnerRequiresPrivateExecutableFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "guest-runner")
+	contents := []byte("pinned guest runner")
+	if err := os.WriteFile(path, contents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256(contents)
+	got, err := digestGuestRunner(path)
+	if err != nil || got != hex.EncodeToString(want[:]) {
+		t.Fatalf("digestGuestRunner() = %q, %v", got, err)
+	}
+	if err := os.Chmod(path, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := digestGuestRunner(path); err == nil {
+		t.Fatal("runner digest accepted a group/world-writable executable")
+	}
+	link := filepath.Join(root, "runner-link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := digestGuestRunner(link); err == nil {
+		t.Fatal("runner digest accepted a symlink")
+	}
+}
+
+func TestWriteProvisioningStageRecordUsesPrivateDurableShape(t *testing.T) {
+	root := t.TempDir()
+	record := provisioningStageRecord{SchemaVersion: 1, RunID: "run-stage-001"}
+	if err := writeProvisioningStageRecord(root, record); err != nil {
+		t.Fatal(err)
+	}
+	privateDir := filepath.Join(root, "private")
+	info, err := os.Stat(privateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("private dir mode = %v, want 0700", info.Mode().Perm())
+	}
+	path := filepath.Join(privateDir, "provisioning-stage.json")
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("stage record mode = %v, want 0600", info.Mode().Perm())
+	}
+	var decoded provisioningStageRecord
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != record.RunID || decoded.SchemaVersion != record.SchemaVersion {
+		t.Fatalf("decoded stage record=%+v, err=%v", decoded, err)
+	}
+	if err := writeProvisioningStageRecord(root, record); err == nil {
+		t.Fatal("stage record writer overwrote an existing record")
 	}
 }
 

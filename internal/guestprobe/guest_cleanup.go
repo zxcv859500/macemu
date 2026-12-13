@@ -15,6 +15,32 @@ import (
 
 const guestJobCleanupTimeout = 15 * time.Second
 
+// CleanupDeployedGuestRunner removes the verified per-session helper directory
+// when a provisioning operation fails before it can reuse the runner.
+func CleanupDeployedGuestRunner(ctx context.Context, session GuestCommandSession) error {
+	if ctx == nil {
+		return probeError("GUEST_RUNNER_CLEANUP_INVALID", errors.New("context is required"))
+	}
+	if session.SFTPProgram == "" {
+		session.SFTPProgram = DefaultSFTPProgram
+	}
+	if err := validateGuestCommandSession(session); err != nil {
+		return probeError("GUEST_RUNNER_CLEANUP_INVALID", err)
+	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, guestJobCleanupTimeout)
+	defer cancel()
+	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: 10 * time.Second}
+	deployment := RunnerDeploymentRequest{
+		SSHProgram: session.SSHProgram, SFTPProgram: session.SFTPProgram,
+		Port: session.Port, Credentials: session.Credentials, RunDir: session.RunDir,
+		Timeout: guestJobCleanupTimeout,
+	}
+	if err := cleanupGuestRunner(cleanupCtx, deployment, target, session.Deployment.RemoteDirectory, session.Deployment.RemoteRunnerPath); err != nil {
+		return probeError("GUEST_RUNNER_CLEANUP_FAILED", errors.New("could not remove the deployed guest runner directory"))
+	}
+	return nil
+}
+
 // CleanupGuestJobTree removes the nonce-owned extracted source/output tree and
 // then removes the deployed helper directory through the enrolled SFTP path.
 func CleanupGuestJobTree(ctx context.Context, session GuestCommandSession, ticket job.DispatchTicket) error {

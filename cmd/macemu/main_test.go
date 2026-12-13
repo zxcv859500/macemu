@@ -945,6 +945,20 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if _, err := parseArgs([]string{"vm", "start", "--run", "run-001", "--json"}); err == nil {
 		t.Fatal("vm start accepted --run without a runtime config")
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--json"})
+	if err != nil || args.provisioningManifest != "/private/provisioning.json" {
+		t.Fatalf("provisioning start args=%+v, err=%v", args, err)
+	}
+	for _, invalid := range [][]string{
+		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "provisioning.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/../provisioning.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--provisioning-manifest", "/private/second.json", "--json"},
+		{"vm", "status", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--json"},
+	} {
+		if _, err := parseArgs(invalid); err == nil {
+			t.Errorf("parseArgs(%q) accepted invalid provisioning flag use", invalid)
+		}
+	}
 }
 
 func TestRunVMStartReportsMissingPrivateInputsAsPrerequisite(t *testing.T) {

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning resource bounds (D-153; download reserve and idle deadline)
+**Active work item:** MV-006 provisioning start and verified artifact staging (D-154)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -931,3 +931,12 @@ Provisioning run resolution now accepts an exact manifest download-byte total, c
 **Verification:** focused race tests verify 12 GiB input-budget propagation, reject a total over 16 GiB and offline-mode download reservations, and confirm the four-hour limit is accepted only in provisioning mode. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.md` and `.log`.
 
 **Boundary:** these limits are not yet driven by a public `vm start` manifest workflow. No guest was started and no downloads were performed; Apple source access, installation, and seal handoff remain open.
+
+
+### MV-006 · Connect provisioning to `vm start` (D-154)
+
+`macemu vm start --config ... --provisioning-manifest ... --json` now validates an absolute, bounded manifest before startup, resolves the supervisor's restricted `provisioning` network with the exact source allowlist and declared download-byte reserve, and waits for OS_READY only. Once ready, it downloads pinned artifacts into private run storage, verifies and deploys the configured Darwin/arm64 guest runner, transfers artifacts over host-key-pinned SFTP, verifies guest SHA-256 values, and writes a mode-0600 private stage record. Provisioning mode requires `MACEMU_GUEST_RUNNER`; the existing start path remains offline-validation when no manifest is given. Staging failures attempt bounded artifact/runner cleanup and stop the VM; an unconfirmed stop is reported separately.
+
+**Verification:** focused race tests cover CLI flag scope/duplicates/path cleanliness, manifest file bounds and symlink rejection, executable runner hashing, private stage-record mode and create-only behavior, plus existing guest-transfer cleanup. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed. Logs and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-start-stage-2026-12-13-01.md` and `.log`.
+
+**Boundary:** tests do not start a real VMapple/macOS guest or fetch Apple artifacts. This work stops after transfer and integrity verification; package installation, bootstrapping, and image-seal handoff remain open. No Apple service or license status is asserted.

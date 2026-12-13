@@ -38,13 +38,15 @@ type cliResponse struct {
 	Job               *supervisor.ControlJobResponse      `json:"job,omitempty"`
 	GarbageCollection *supervisor.GarbageCollectionResult `json:"garbage_collection,omitempty"`
 	ArtifactExport    *artifactsexport.Result             `json:"artifact_export,omitempty"`
+	Provisioning      *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
 	Error             string                              `json:"error,omitempty"`
 }
 
 type controlArgs struct {
-	operation string
-	config    string
-	runID     string
+	operation            string
+	config               string
+	runID                string
+	provisioningManifest string
 }
 
 func main() {
@@ -235,19 +237,19 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 		SchemaVersion: cliSchemaVersion, Operation: "start", OperationStatus: "failed",
 	}
 	result, err := vmstart.Start(ctx, vmstart.Inputs{
-		RuntimePath:        parsed.config,
+		RuntimePath: parsed.config, ProvisioningManifestPath: parsed.provisioningManifest,
+		GuestRunnerProgram: os.Getenv("MACEMU_GUEST_RUNNER"),
 		BackendProfilePath: os.Getenv("MACEMU_BACKEND_PROFILE"),
-		ImageStoreDir:      os.Getenv("MACEMU_IMAGE_STORE"),
-		RunRoot:            os.Getenv("MACEMU_RUN_ROOT"),
-		SecretRoot:         os.Getenv("MACEMU_SECRET_ROOT"),
-		SecretIndexPath:    os.Getenv("MACEMU_SECRET_INDEX"),
-		SupervisorProgram:  os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
+		ImageStoreDir:      os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
+		SecretRoot: os.Getenv("MACEMU_SECRET_ROOT"), SecretIndexPath: os.Getenv("MACEMU_SECRET_INDEX"),
+		SupervisorProgram: os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
 	})
 	if result.RunID != "" {
 		response.RunID = result.RunID
 	}
 	response.SupervisorPID = result.SupervisorPID
 	response.ProcessRunning = boolPointer(result.ProcessRunning)
+	response.Provisioning = result.Provisioning
 	if result.Recovered != nil {
 		applyRecoveredRun(&response, *result.Recovered)
 	}
@@ -266,7 +268,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -289,6 +291,12 @@ func parseArgs(args []string) (controlArgs, error) {
 			}
 			i++
 			parsed.runID = args[i]
+		case "--provisioning-manifest":
+			if parsed.provisioningManifest != "" || i+1 >= len(args) {
+				return parsed, errors.New("--provisioning-manifest must be provided exactly once with a path")
+			}
+			i++
+			parsed.provisioningManifest = args[i]
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -303,6 +311,12 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.operation == "start" && parsed.runID != "" {
 		return parsed, errors.New("vm start requires --config with a runtime config")
+	}
+	if parsed.provisioningManifest != "" && parsed.operation != "start" {
+		return parsed, errors.New("--provisioning-manifest is supported only by vm start")
+	}
+	if parsed.provisioningManifest != "" && (!filepath.IsAbs(parsed.provisioningManifest) || filepath.Clean(parsed.provisioningManifest) != parsed.provisioningManifest) {
+		return parsed, errors.New("--provisioning-manifest must name an absolute clean path")
 	}
 	if parsed.config == "" && parsed.runID == "" {
 		return parsed, errors.New("exactly one of --run or --config is required")

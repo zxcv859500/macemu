@@ -5,9 +5,12 @@ package vmstart
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
@@ -32,13 +36,15 @@ const (
 // Inputs names non-secret configuration for one run. The actual SSH private
 // key remains a path resolved from the image manifest's private references.
 type Inputs struct {
-	RuntimePath        string
-	BackendProfilePath string
-	ImageStoreDir      string
-	RunRoot            string
-	SecretRoot         string
-	SecretIndexPath    string
-	SupervisorProgram  string
+	RuntimePath              string
+	ProvisioningManifestPath string
+	GuestRunnerProgram       string
+	BackendProfilePath       string
+	ImageStoreDir            string
+	RunRoot                  string
+	SecretRoot               string
+	SecretIndexPath          string
+	SupervisorProgram        string
 }
 
 // Result contains the state observed by vm start. A nil OSReady means the
@@ -48,6 +54,16 @@ type Result struct {
 	ProcessRunning bool
 	Recovered      *supervisor.RecoveredRun
 	SupervisorPID  int
+	Provisioning   *ProvisioningStage
+}
+
+// ProvisioningStage records host-side downloads and their guest-side verified
+// locations. It contains no source URLs or credential paths.
+type ProvisioningStage struct {
+	PlanID     string                                        `json:"plan_id"`
+	PlanSHA256 string                                        `json:"plan_sha256"`
+	Downloads  []provisioning.ArtifactResult                 `json:"downloads"`
+	Transfer   guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
 }
 
 // StartError carries the SPEC CLI exit code separately from its safe reason.
@@ -81,6 +97,17 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	runtime, err := runtimeconfig.ReadFile(inputs.RuntimePath)
 	if err != nil {
 		return Result{}, startError("RUNTIME_CONFIG_INVALID", 2, err)
+	}
+	var provisioningManifest *provisioning.Manifest
+	if inputs.ProvisioningManifestPath != "" {
+		manifest, err := readProvisioningManifest(inputs.ProvisioningManifestPath)
+		if err != nil {
+			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
+		}
+		if inputs.GuestRunnerProgram == "" {
+			return Result{}, startError("GUEST_RUNNER_UNAVAILABLE", 3, errors.New("MACEMU_GUEST_RUNNER must name the pinned darwin/arm64 guest-runner binary"))
+		}
+		provisioningManifest = &manifest
 	}
 	for name, value := range map[string]string{
 		"backend profile": inputs.BackendProfilePath,
@@ -136,8 +163,19 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		_ = portListener.Close()
 		return Result{}, startError("RUN_ID_UNAVAILABLE", 4, err)
 	}
+	networkMode := ""
+	var provisioningHosts []string
+	var provisioningBytes uint64
+	if provisioningManifest != nil {
+		networkMode = supervisor.NetworkModeProvisioning
+		provisioningHosts = append([]string(nil), provisioningManifest.SourceHosts...)
+		for _, artifact := range provisioningManifest.Artifacts {
+			provisioningBytes += artifact.SizeBytes
+		}
+	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, RunID: runID, RunRoot: inputs.RunRoot,
+		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir: inputs.ImageStoreDir, SecretRoot: filepath.Clean(inputs.SecretRoot),
 		SecretIndexPath: filepath.Clean(inputs.SecretIndexPath), SSHHostPort: port,
 		GuestSSH: credentials, PromotionBootstrap: promotionCredentials, Backend: backend,
@@ -177,10 +215,21 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		return result, startError("SUPERVISOR_LAUNCH_FAILED", 4, err)
 	}
-	recovered, err := waitForReadiness(bootCtx, resolution.DaemonConfig, runtime.Readiness.Profile)
+	readinessProfile := runtime.Readiness.Profile
+	if provisioningManifest != nil {
+		readinessProfile = "os-probe"
+	}
+	recovered, err := waitForReadiness(bootCtx, resolution.DaemonConfig, readinessProfile)
 	if err == nil {
 		result.Recovered = &recovered
 		result.ProcessRunning = recovered.State != supervisor.StateFinished
+		if provisioningManifest != nil {
+			stage, stageErr := stageProvisioningArtifacts(ctx, inputs, resolution.DaemonConfig, *provisioningManifest)
+			if stageErr != nil {
+				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, stageErr, runID, inputs.RunRoot)
+			}
+			result.Provisioning = stage
+		}
 		return result, nil
 	}
 	result.Recovered = recoveredRunPointer(recovered)
@@ -350,6 +399,195 @@ func recoverTerminalLaunchFailure(config supervisor.DaemonConfig, result Result)
 
 func startError(code string, exitCode int, err error) *StartError {
 	return &StartError{Code: code, ExitCode: exitCode, Err: err}
+}
+
+type provisioningStageRecord struct {
+	SchemaVersion int                         `json:"schema_version"`
+	RunID         string                      `json:"run_id"`
+	Stage         ProvisioningStage           `json:"stage"`
+	GuestRunner   guestprobe.RunnerDeployment `json:"guest_runner"`
+}
+
+func readProvisioningManifest(path string) (provisioning.Manifest, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return provisioning.Manifest{}, errors.New("provisioning manifest path must be absolute and clean")
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		return provisioning.Manifest{}, fmt.Errorf("inspect provisioning manifest: %w", err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > 256<<10 {
+		return provisioning.Manifest{}, errors.New("provisioning manifest must be a non-empty regular file no larger than 256 KiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return provisioning.Manifest{}, fmt.Errorf("open provisioning manifest: %w", err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(before, opened) || opened.Size() != before.Size() {
+		return provisioning.Manifest{}, errors.New("provisioning manifest changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, (256<<10)+1))
+	if err != nil || len(data) > 256<<10 {
+		return provisioning.Manifest{}, errors.New("provisioning manifest could not be read within its size bound")
+	}
+	return provisioning.Parse(data)
+}
+
+func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest) (*ProvisioningStage, error) {
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning {
+		return nil, errors.New("provisioning run lacks the managed network or guest readiness configuration")
+	}
+	fetched, err := provisioning.NewFetcher().Fetch(ctx, manifest, runDir)
+	if err != nil {
+		return nil, fmt.Errorf("fetch pinned provisioning artifacts: %w", err)
+	}
+	runnerDigest, err := digestGuestRunner(inputs.GuestRunnerProgram)
+	if err != nil {
+		return nil, fmt.Errorf("guest runner prerequisite: %w", err)
+	}
+	credentials := guestprobe.Credentials{
+		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
+		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+	}
+	deployment, err := guestprobe.DeployGuestRunner(ctx, guestprobe.RunnerDeploymentRequest{
+		SSHProgram: config.GuestReadiness.SSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
+		Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
+		RunnerBinaryPath: inputs.GuestRunnerProgram, RunnerSHA256: runnerDigest, Timeout: 10 * time.Minute,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("deploy pinned guest runner: %w", err)
+	}
+	session := guestprobe.GuestCommandSession{
+		SSHProgram: config.GuestReadiness.SSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
+		Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
+		Deployment: deployment, Timeout: 30 * time.Minute,
+	}
+	transfer, err := guestprobe.TransferProvisioningArtifacts(ctx, guestprobe.ProvisioningArtifactTransferRequest{
+		Session: session, PlanID: fetched.PlanID, Artifacts: fetched.Artifacts,
+	})
+	if err != nil {
+		_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+		return nil, fmt.Errorf("transfer pinned provisioning artifacts: %w", err)
+	}
+	stage := &ProvisioningStage{PlanID: fetched.PlanID, PlanSHA256: fetched.PlanSHA256, Downloads: fetched.Artifacts, Transfer: transfer}
+	record := provisioningStageRecord{SchemaVersion: 1, RunID: config.RunID, Stage: *stage, GuestRunner: deployment}
+	if err := writeProvisioningStageRecord(runDir, record); err != nil {
+		_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+		_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+		return nil, fmt.Errorf("persist provisioning stage evidence: %w", err)
+	}
+	return stage, nil
+}
+
+func digestGuestRunner(path string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("guest runner path must be absolute and clean")
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > 64<<20 || before.Mode().Perm()&0o111 == 0 || before.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("guest runner must be an executable regular non-symlink file no larger than 64 MiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(before, opened) || opened.Size() != before.Size() {
+		return "", errors.New("guest runner changed while opening")
+	}
+	hash := sha256.New()
+	readBytes, err := io.Copy(hash, io.LimitReader(file, (64<<20)+1))
+	if err != nil {
+		return "", err
+	}
+	after, err := file.Stat()
+	if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || readBytes != before.Size() {
+		return "", errors.New("guest runner changed while hashing")
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func writeProvisioningStageRecord(runDir string, record provisioningStageRecord) error {
+	privateDir := filepath.Join(runDir, "private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil {
+		return fmt.Errorf("create private evidence directory: %w", err)
+	}
+	if err := requirePrivateRunDirectory(privateDir); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(privateDir, "provisioning-stage.json")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	dir, err := os.Open(privateDir)
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func requirePrivateRunDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("private evidence directory must be a mode-0700 non-symlink directory")
+	}
+	return nil
+}
+
+func stopAfterProvisioningFailure(ctx context.Context, result Result, config supervisor.DaemonConfig, cause error, runID, runRoot string) (Result, error) {
+	cleanupTimeout := time.Duration(config.QEMU.GracefulStopTimeout + 40*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	recovered, err := stopAndRead(cleanupCtx, config, runRoot)
+	if err != nil {
+		return result, startError("PROVISIONING_STOP_UNCONFIRMED", 4, errors.Join(cause, err))
+	}
+	result.Recovered = &recovered
+	result.ProcessRunning = false
+	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return result, startError("USER_CANCELLED", 7, errors.New("vm start was cancelled and the provisioning run was stopped"))
+		}
+		return result, startError("PROVISIONING_TIMEOUT", 6, cause)
+	}
+	return result, startError("PROVISIONING_FAILED", 4, fmt.Errorf("run %s was stopped after provisioning failed (%s)", runID, recovered.Outcome))
 }
 
 func recoveredRunPointer(run supervisor.RecoveredRun) *supervisor.RecoveredRun {

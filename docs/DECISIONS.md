@@ -1550,3 +1550,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 8.3, 14, 15.2; MV-006; T02, T20.
 - **Verification:** focused runconfig/supervisor race tests cover download-budget propagation, 16 GiB overflow, network-mode misuse, and the provisioning-only four-hour bound. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile passed. Exact logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-resource-bounds-2026-12-13-01.md` and `.log`.
 - **Boundary:** no production `vm start` path passes a manifest or the byte total yet. No guest, artifact download, install, or image seal ran. Apple license applicability remains undetermined.
+
+
+## D-154 · Connect provisioning artifact staging to `vm start`
+
+- **Date:** 2026-12-13
+- **Status:** user-facing provisioning startup and verified artifact staging are implemented; installation and image sealing remain open.
+- **Decision:** accept an optional `--provisioning-manifest` only for `vm start`. Validate its absolute clean path and bounded strict manifest before creating a run. Resolve the supervisor's exact-host restricted provisioning network and declared download reserve, wait for OS_READY rather than native readiness, fetch the pinned artifacts, deploy the configured Darwin/arm64 guest runner, transfer each artifact through pinned SFTP, and require a guest-side SHA-256 match before persisting a private stage record. On staging failure, attempt bounded staging cleanup and stop the run; report stop failure separately.
+- **Reason:** D-150 through D-153 supplied verified downloads, guest transfer, restricted network resolution, and bounded resources, but no production startup path connected those pieces.
+- **Affected contracts:** SPEC §§5.3, 7.4, 8, 9.4, 12.2, 15.1–15.2; MV-005, MV-006; T20.
+- **Verification:** focused race tests cover CLI flag validation, manifest bounds and symlink rejection, runner file hashing, private create-only stage evidence, plus guest transfer behavior. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed. Commands, outputs, and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-start-stage-2026-12-13-01.md` and `.log`.
+- **Boundary:** no production manifest or Apple artifact was supplied, and tests did not launch a real guest. The implemented boundary is verified file staging; package installation, platform bootstrap, and image-seal handoff are separate follow-up work. Apple software-license applicability remains undetermined.

@@ -10455,5 +10455,50 @@
       "internal/supervisor/daemon_config.go": "a45c6876fd0d1158155b3220a87b5cd64ad50729f1ae512bc9a430a08ee4f72c",
       "internal/supervisor/daemon_config_test.go": "8417acce8cadc5a443b5160aa5f6b78705ff6ebeca347dd38d98ea87c56c0110"
     }
+  },
+  "mv006_provisioning_start_stage_d154": {
+    "run_id": "mv006-provisioning-start-stage-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-154",
+    "related_spec": "SPEC \u00a7\u00a75.3, 7.4, 8, 9.4, 12.2, 15.1\u201315.2; MV-005, MV-006; T20",
+    "evidence": "public_vm_start_provisioning_and_verified_artifact_staging",
+    "provider": "cloud",
+    "based_on_commit": "8a922dc",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "workflow": {
+      "cli": "macemu vm start --config CONFIG --provisioning-manifest MANIFEST --json",
+      "network": "restricted provisioning mode with exact manifest source-host allowlist",
+      "readiness": "OS_READY only",
+      "artifact_path": "bounded pinned HTTPS download; host-key-pinned SFTP; guest SHA-256 verification",
+      "record": "create-only mode-0600 record under mode-0700 run/private",
+      "failure": "bounded cleanup and stop attempt; unconfirmed stop classified separately"
+    },
+    "checks": {
+      "focused_test": "go test -race ./internal/vmstart ./internal/guestprobe ./cmd/macemu",
+      "focused_output": "ok github.com/zxcv859500/macemu/internal/vmstart 1.114s; ok github.com/zxcv859500/macemu/internal/guestprobe (cached); ok github.com/zxcv859500/macemu/cmd/macemu (cached)",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: go test -race -timeout=180s ./..., go vet ./..., Linux build, Darwin/arm64 build, Darwin supervisor test-binary compile",
+      "full_suite_log_sha256": "f08bd814d610d8fec0c2b7a04e5c671e18fbccc792f5dcee98cf1a8e2f4269e1",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-start-stage-2026-12-13-01.md",
+    "private_evidence_sha256": "6c7c78fb6f28474064736151e78237c0818f3cd473bfb2bd25bcd84707015b05",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-start-stage-2026-12-13-01.log",
+    "private_log_sha256": "f08bd814d610d8fec0c2b7a04e5c671e18fbccc792f5dcee98cf1a8e2f4269e1",
+    "qualification_boundary": "Host tests only. No production manifest, Apple artifact, Apple service, or real macOS/VMapple guest. Package install, bootstrap, boot, and image-seal handoff remain open; Apple license applicability is undetermined.",
+    "source_sha256": {
+      "TODO.md": "614651ae151fefc83c017c061201737fffbe814670e223f9e093f7a08d60273b",
+      "docs/DECISIONS.md": "98d437b5050138c4e06c3f15112d7b31fd1a55680a7ee0d4f394230e3f556509",
+      "docs/PROGRESS.md": "28c67233c0471ada17844c863f0b79969ff090b7572bd369cd9da0e30d6a2a62",
+      "cmd/macemu/main.go": "9aa5b0452731b4edab13d96ecee361ebfe410b231b6e6cd4010967da57c80a04",
+      "cmd/macemu/main_test.go": "647a92e2a4a87d82b9d6a44bf87d37d65301a9050515d0793702ff4de5dc0ee6",
+      "internal/guestprobe/guest_cleanup.go": "9180cc7bd5e1759932b6cecb4b1d17904478085d77cd7d1f9f2e0e6060989cd2",
+      "internal/vmstart/start.go": "772145c276c5581d3ca2c856d9554eac25c36d268753aee317caf1e44440018f",
+      "internal/vmstart/start_test.go": "a8b96d319032f4710879a9113a1513516650a7ab99b25c53bdb46cee07405b8f"
+    }
   }
 }
