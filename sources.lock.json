@@ -11141,5 +11141,50 @@
       "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
     },
     "qualification_boundary": "Current range and capacity gate only. The full IPSW body was not hashed or saved, no TSS request/ticket or restore output was produced, and no VM was booted. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv006_persist_linux_descendants_d167": {
+    "run_id": "mv006-persist-linux-descendants-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-167",
+    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "evidence": "best_effort_durable_linux_qemu_descendant_pid_starttime_snapshots",
+    "provider": "cloud",
+    "based_on_commit": "b4e9651",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "checks": {
+      "focused_race_tests": "go test -race ./internal/supervisor -run '^(TestQEMUDescendantRecorder|TestRecoverExistingRunRejectsCorruptDescendantRecord)' -count=1 passed",
+      "full_race_suite": "go test -race -count=1 ./... passed; internal/supervisor 80.137s",
+      "full_race_log_sha256": "fbbe03afca9e7379487a925076cf7c02f81ee8a0d5d933b7e9044ee4f90fb400",
+      "pinned_qemu_tests": "TestPinnedQEMUOrphanRecovery and TestPinnedQEMUControlResumeFromPrelaunch passed with pinned QEMU/Ambrosia hashes",
+      "pinned_qemu_version": "11.1.50",
+      "pinned_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "pinned_qemu_log_sha256": "9245c14eec11016070f01e54339f6600dd72f767f4fbb54998dd0e64d4e46715",
+      "vet": "go vet ./... passed",
+      "linux_build": "go build ./... passed",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./... passed; compile-only",
+      "darwin_supervisor_test_compile": "Darwin/arm64 supervisor test binary compiled; compile-only",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-persist-linux-descendants-2026-12-13-01.md",
+    "private_evidence_sha256": "6f87f78182ea6f49ed60a22cba77c7ddb1418a8c44e9bfd603e85ab2651dd5b8",
+    "private_log": "../macemu-private/evidence/mv006-persist-linux-descendants-2026-12-13-01.log",
+    "private_log_sha256": "aeb2426bb1e107352d6f94b6b6ddba138be9e056a9f93c32531b2813cb0032f2",
+    "source_sha256": {
+      "internal/supervisor/descendant_recorder_linux.go": "7d559d1bed76f9119b3d14d00008524a568bcec0c596608895b5b5869279c0fd",
+      "internal/supervisor/descendant_recorder_other.go": "6805bc765565515a96f27a6d128917c3efc6435387a4cfca9524b041a7c2cc83",
+      "internal/supervisor/qemu.go": "79656cc8184198d06669f3e0cc7e59727d883c29852fea80cc243e47ac48aae5",
+      "internal/supervisor/recovery_linux.go": "8ffa20a86c1896cc364f0f013e49767591a77869c586faea82a0f7d3637544f1",
+      "internal/supervisor/recovery_linux_test.go": "496e5f3d28d3190275ef28cdf0d4b7f417029bee12cf980e3169bd9d4aef6e34",
+      "TODO.md": "792b67bd433c8b44df6fd04041508b1b44ef501b6cd6ae752419e51bd96cc4cc",
+      "docs/DECISIONS.md": "4363937f824a5167755715c057e5e4c311855e762790b914a1f7f5b2917ea441",
+      "docs/PROGRESS.md": "f439481725c18d1ee33ee5c8d62481897554c29c7654e17196aa00abbbe26899"
+    },
+    "qualification_boundary": "Best-effort sampling narrows but does not close the reparented-descendant gap. A process can escape between samples or before the first sample; processes outside QEMU descendants are not recorded. No Cloud machine restart, macOS guest, or Darwin runtime recovery ran. Apple image-use authorization remains undetermined and separate."
   }
 }

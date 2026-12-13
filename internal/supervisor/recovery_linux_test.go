@@ -642,6 +642,167 @@ func TestRecoveryDetachedProcessOwnerHelper(t *testing.T) {
 	select {}
 }
 
+func TestQEMUDescendantRecorderRetainsReparentedProcess(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	pidPath := filepath.Join(runDir, "descendant.pid")
+	executable, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(executable, "-test.run=^TestQEMUDescendantRecorderRootHelper$")
+	command.Env = append(os.Environ(), "MACEMU_DESCENDANT_RECORDER_ROOT=1", "MACEMU_DESCENDANT_RECORDER_PID="+pidPath)
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := command.Start(); err != nil {
+		t.Fatalf("start recorder root helper: %v", err)
+	}
+	rootExited := false
+	done := make(chan struct{})
+	doneClosed := false
+	var childPID int
+	var child linuxProcessInstance
+	defer func() {
+		if !doneClosed {
+			close(done)
+		}
+		if !rootExited {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+		if child.pid == 0 {
+			if data, readErr := os.ReadFile(pidPath); readErr == nil {
+				child.pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+				if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil {
+					child.startTimeTicks = stat.startTimeTicks
+				}
+			}
+		}
+		if child.pid > 0 {
+			if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil && stat.startTimeTicks == child.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+				_ = syscall.Kill(child.pid, syscall.SIGKILL)
+			}
+		}
+	}()
+	supported, err := persistQEMUProcessIdentity(runDir, command, qmpPath)
+	if err != nil || !supported {
+		t.Fatalf("persist helper identity supported=%t error=%v", supported, err)
+	}
+	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil || status != qemuProcessActive {
+		t.Fatalf("inspect active helper status=%q error=%v", status, err)
+	}
+	startQEMUDescendantRecorder(runDir, qmpPath, done)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, readErr := os.ReadFile(pidPath); readErr == nil {
+			childPID, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		}
+		if childPID > 0 {
+			if stat, statErr := readLinuxProcessStat(childPID); statErr == nil {
+				child = linuxProcessInstance{pid: childPID, startTimeTicks: stat.startTimeTicks}
+				if recorded, loadErr := loadLinuxRecordedDescendants(runDir, identity); loadErr == nil {
+					if containsLinuxProcessInstance(recorded, child) {
+						break
+					}
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if childPID <= 0 || child.pid <= 0 {
+		t.Fatal("detached descendant helper did not start")
+	}
+	if recorded, err := loadLinuxRecordedDescendants(runDir, identity); err != nil || !containsLinuxProcessInstance(recorded, child) {
+		t.Fatalf("recorded descendants=%+v error=%v; want %v", recorded, err, child)
+	}
+	if err := command.Process.Kill(); err != nil {
+		t.Fatalf("kill recorder root helper: %v", err)
+	}
+	if err := command.Wait(); err == nil {
+		t.Fatal("recorder root helper unexpectedly exited successfully")
+	}
+	rootExited = true
+	close(done)
+	doneClosed = true
+	stat, err := readLinuxProcessStat(childPID)
+	if err != nil || stat.parentPID == command.Process.Pid {
+		t.Fatalf("child parent PID=%d error=%v; want child reparented from QEMU root %d", stat.parentPID, err, command.Process.Pid)
+	}
+	if err := waitForLinuxProcessGroupAndDescendantsExit(command.Process.Pid, []linuxProcessInstance{child}, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
+		t.Fatalf("reparented descendant wait error=%v; want fail-closed live-descendant result", err)
+	}
+	if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil && stat.startTimeTicks == child.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+		if err := syscall.Kill(child.pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatalf("kill reparented child: %v", err)
+		}
+	}
+	if err := waitForLinuxProcessGroupAndDescendantsExit(command.Process.Pid, []linuxProcessInstance{child}, 2*time.Second); err != nil {
+		t.Fatalf("reparented child remained live after cleanup: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(runDir, linuxDescendantRecordFilename), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadLinuxRecordedDescendants(runDir, identity); err == nil {
+		t.Fatal("malformed descendant record was accepted")
+	}
+}
+
+func TestRecoverExistingRunRejectsCorruptDescendantRecord(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	config := DaemonConfig{
+		RunID: "run-recover-corrupt-descendants-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StateBooting)
+	command := startRecoveryIdentityHelper(t, runDir, config.QEMU.QMPPath, true)
+	defer reapRecoveryHelper(command)
+	if err := os.WriteFile(filepath.Join(runDir, linuxDescendantRecordFilename), []byte(`{"version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "verify recorded QEMU descendants") {
+		t.Fatalf("recovery error=%v; want corrupt descendant record to fail closed", err)
+	}
+	if _, status, err := inspectQEMUProcessIdentity(runDir, config.QEMU.QMPPath); err != nil || status != qemuProcessActive {
+		t.Fatalf("QEMU status after rejected recovery=%q error=%v; want active orphan left untouched", status, err)
+	}
+}
+
+func containsLinuxProcessInstance(instances []linuxProcessInstance, want linuxProcessInstance) bool {
+	for _, instance := range instances {
+		if instance == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestQEMUDescendantRecorderRootHelper(t *testing.T) {
+	if os.Getenv("MACEMU_DESCENDANT_RECORDER_ROOT") != "1" {
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestQEMUDescendantRecorderChildHelper$")
+	child.Env = append(os.Environ(), "MACEMU_DESCENDANT_RECORDER_ROOT=0", "MACEMU_DESCENDANT_RECORDER_CHILD=1")
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("MACEMU_DESCENDANT_RECORDER_PID"), []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+		_ = child.Process.Kill()
+		t.Fatal(err)
+	}
+	select {}
+}
+
+func TestQEMUDescendantRecorderChildHelper(t *testing.T) {
+	if os.Getenv("MACEMU_DESCENDANT_RECORDER_CHILD") == "1" {
+		select {}
+	}
+}
+
 func TestRecoveryDetachedProcessChildHelper(t *testing.T) {
 	if os.Getenv("MACEMU_RECOVERY_DETACHED_CHILD") == "1" {
 		select {}

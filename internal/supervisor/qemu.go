@@ -224,7 +224,8 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 		_ = qmpLog.Close()
 		return nil, fmt.Errorf("start QEMU: %w", err)
 	}
-	if _, err := persistQEMUProcessIdentity(privateRunDir, cmd, conf.QMPPath); err != nil {
+	identitySupported, err := persistQEMUProcessIdentity(privateRunDir, cmd, conf.QMPPath)
+	if err != nil {
 		killErr := cmd.Process.Kill()
 		waitErr := cmd.Wait()
 		_ = output.close()
@@ -248,6 +249,9 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 		phaseObserver: observe,
 	}
 	go p.wait()
+	if identitySupported {
+		startQEMUDescendantRecorder(privateRunDir, conf.QMPPath, p.done)
+	}
 	if observe != nil {
 		started := time.Now()
 		effectiveTimeout := conf.ConnectTimeout
@@ -533,6 +537,9 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	recordPhase("qemu_shutdown", qemuStopBound(p.conf))
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if p.conf.QMPPath != "" {
+		recordLinuxDescendantSnapshot(filepath.Dir(p.conf.QMPPath), p.conf.QMPPath)
 	}
 	result := StopResult{PID: p.PID(), ProcessGroup: p.pgid, ExitCode: -1}
 	if !p.exited() {
@@ -823,6 +830,9 @@ func (p *Process) waitFor(ctx context.Context, timeout time.Duration) bool {
 func (p *Process) terminateOwned() {
 	if p.exited() {
 		return
+	}
+	if p.conf.QMPPath != "" {
+		recordLinuxDescendantSnapshot(filepath.Dir(p.conf.QMPPath), p.conf.QMPPath)
 	}
 	if err := p.signalOwnedGroup(syscall.SIGTERM); err != nil {
 		_ = p.cmd.Process.Kill()

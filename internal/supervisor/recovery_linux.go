@@ -56,7 +56,21 @@ func recoverExistingRun(ctx context.Context, config DaemonConfig) (RecoveredRun,
 		if inspectErr != nil {
 			return RecoveredRun{}, fmt.Errorf("supervisor recovery: verify QEMU process identity: %w", inspectErr)
 		}
+		recordedDescendants, recordErr := loadLinuxRecordedDescendants(runDir, identity)
+		if recordErr != nil {
+			return RecoveredRun{}, fmt.Errorf("supervisor recovery: verify recorded QEMU descendants: %w", recordErr)
+		}
+		qemuDescendants = mergeLinuxProcessInstances(qemuDescendants, recordedDescendants)
 		processGroupID = identity.ProcessGroup
+		if status == qemuProcessGone {
+			bootID, bootErr := os.ReadFile("/proc/sys/kernel/random/boot_id")
+			if bootErr != nil {
+				return RecoveredRun{}, fmt.Errorf("supervisor recovery: read Linux boot ID: %w", bootErr)
+			}
+			if strings.TrimSpace(string(bootID)) != identity.BootID {
+				processGroupID = 0
+			}
+		}
 		switch status {
 		case qemuProcessGone:
 		case qemuProcessActive:
@@ -248,12 +262,26 @@ type linuxProcessInstance struct {
 }
 
 func snapshotLinuxProcessDescendants(rootPID int) ([]linuxProcessInstance, error) {
+	return snapshotLinuxProcessDescendantsWithStartTime(rootPID, 0)
+}
+
+func snapshotLinuxProcessDescendantsForIdentity(identity qemuProcessIdentity) ([]linuxProcessInstance, error) {
+	if identity.PID <= 0 || identity.StartTimeTicks == 0 {
+		return nil, errors.New("supervisor recovery: invalid QEMU descendant root identity")
+	}
+	return snapshotLinuxProcessDescendantsWithStartTime(identity.PID, identity.StartTimeTicks)
+}
+
+func snapshotLinuxProcessDescendantsWithStartTime(rootPID int, expectedStartTime uint64) ([]linuxProcessInstance, error) {
 	if rootPID <= 0 {
 		return nil, errors.New("supervisor recovery: invalid descendant root PID")
 	}
 	root, err := readLinuxProcessStat(rootPID)
 	if err != nil {
 		return nil, fmt.Errorf("inspect descendant root %d: %w", rootPID, err)
+	}
+	if expectedStartTime > 0 && root.startTimeTicks != expectedStartTime {
+		return nil, errors.New("QEMU descendant root PID was reused")
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
