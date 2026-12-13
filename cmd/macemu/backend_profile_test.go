@@ -84,6 +84,9 @@ func TestBackendProfileCLIRejectsInvalidArguments(t *testing.T) {
 		{"backend", "profile", "verify", "--profile", "/tmp/profile.json"},
 		{"backend", "profile", "create", "--id", "one", "--profile", "/tmp/profile.json", "--json"},
 		{"backend", "profile", "create", "--id", "../escape", "--qemu", "/qemu", "--qemu-img", "/qemu-img", "--data-dir", "/data", "--firmware", "/firmware", "--output", "/private/backend.json", "--json"},
+		{"backend", "profile", "list", "--json"},
+		{"backend", "profile", "list", "--directory", "relative", "--json"},
+		{"backend", "profile", "list", "--directory", "/private/profiles", "--profile", "/private/backend.json", "--json"},
 	}
 	for i, args := range cases {
 		t.Run(string(rune('a'+i)), func(t *testing.T) {
@@ -95,6 +98,107 @@ func TestBackendProfileCLIRejectsInvalidArguments(t *testing.T) {
 				t.Fatalf("run emitted multiple JSON lines: %q", output.String())
 			}
 		})
+	}
+}
+
+func TestBackendProfileListSeparatesVerifiedAndUnsafeProfiles(t *testing.T) {
+	fixture := newBackendProfileCLIState(t)
+	createArgs := []string{
+		"backend", "profile", "create",
+		"--id", "ambrosia-vmapple-tcg-candidate",
+		"--qemu", fixture.qemu,
+		"--qemu-img", fixture.qemuImg,
+		"--data-dir", fixture.dataDir,
+		"--firmware", fixture.firmware,
+		"--runtime-lib-dir", fixture.runtimeLibs,
+		"--flush-evidence", fixture.flushEvidence,
+		"--output", fixture.profile,
+		"--json",
+	}
+	var createOutput strings.Builder
+	if code := run(context.Background(), createArgs, &createOutput); code != 0 {
+		t.Fatalf("create exit=%d output=%s", code, createOutput.String())
+	}
+
+	profileDir := filepath.Join(fixture.root, "profiles")
+	if err := os.Mkdir(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	profileBytes, err := os.ReadFile(fixture.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validPath := filepath.Join(profileDir, "backend.json")
+	if err := os.WriteFile(validPath, profileBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "invalid.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(validPath, filepath.Join(profileDir, "linked.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	var output strings.Builder
+	if code := run(context.Background(), []string{"backend", "profile", "list", "--directory", profileDir, "--json"}, &output); code != 0 {
+		t.Fatalf("list exit=%d output=%s", code, output.String())
+	}
+	var listed backendProfileResponse
+	if err := json.Unmarshal([]byte(output.String()), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed.Operation != "backend_profile_list" || listed.OperationStatus != "succeeded" || listed.Profiles == nil || len(*listed.Profiles) != 3 {
+		t.Fatalf("list response=%+v", listed)
+	}
+	profiles := *listed.Profiles
+	if profiles[0].ProfileFile != "backend.json" || profiles[0].Status != "verified" || profiles[0].ID != "ambrosia-vmapple-tcg-candidate" || profiles[0].ProfileSHA256 == "" || profiles[0].ReasonCode != "" {
+		t.Fatalf("verified profile entry=%+v", profiles[0])
+	}
+	if profiles[1].ProfileFile != "invalid.json" || profiles[1].Status != "invalid" || profiles[1].ReasonCode != "PROFILE_INVALID" || profiles[1].ID != "" {
+		t.Fatalf("invalid profile entry=%+v", profiles[1])
+	}
+	if profiles[2].ProfileFile != "linked.json" || profiles[2].Status != "invalid" || profiles[2].ReasonCode != "PROFILE_UNSAFE_FILE" || profiles[2].ID != "" {
+		t.Fatalf("symlink profile entry=%+v", profiles[2])
+	}
+	if strings.Contains(output.String(), fixture.root) || listed.Backend != nil || listed.ProfilePath != "" {
+		t.Fatalf("list response exposed a private directory path: %s", output.String())
+	}
+
+	sharedDir := filepath.Join(fixture.root, "shared-profiles")
+	if err := os.Mkdir(sharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var sharedOutput strings.Builder
+	if code := run(context.Background(), []string{"backend", "profile", "list", "--directory", sharedDir, "--json"}, &sharedOutput); code != 4 {
+		t.Fatalf("shared-directory list exit=%d output=%s, want a private-directory rejection", code, sharedOutput.String())
+	}
+
+	linkedDir := filepath.Join(fixture.root, "profiles-link")
+	if err := os.Symlink(profileDir, linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	var linkedDirOutput strings.Builder
+	if code := run(context.Background(), []string{"backend", "profile", "list", "--directory", linkedDir, "--json"}, &linkedDirOutput); code != 4 {
+		t.Fatalf("symlink-directory list exit=%d output=%s, want a symlink rejection", code, linkedDirOutput.String())
+	}
+
+	emptyDir := filepath.Join(fixture.root, "empty-profiles")
+	if err := os.Mkdir(emptyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var emptyOutput strings.Builder
+	if code := run(context.Background(), []string{"backend", "profile", "list", "--directory", emptyDir, "--json"}, &emptyOutput); code != 0 {
+		t.Fatalf("empty list exit=%d output=%s", code, emptyOutput.String())
+	}
+	var empty backendProfileResponse
+	if err := json.Unmarshal([]byte(emptyOutput.String()), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty.Profiles == nil || len(*empty.Profiles) != 0 || !strings.Contains(emptyOutput.String(), `"profiles":[]`) {
+		t.Fatalf("empty list response=%s", emptyOutput.String())
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/zxcv859500/macemu/internal/runconfig"
 )
@@ -16,6 +17,7 @@ import (
 type backendProfileArgs struct {
 	operation     string
 	id            string
+	directory     string
 	qemu          string
 	qemuImg       string
 	dataDir       string
@@ -26,14 +28,23 @@ type backendProfileArgs struct {
 	profile       string
 }
 
+type backendProfileListEntry struct {
+	ProfileFile   string `json:"profile_file"`
+	ID            string `json:"id,omitempty"`
+	ProfileSHA256 string `json:"profile_sha256,omitempty"`
+	Status        string `json:"status"`
+	ReasonCode    string `json:"reason_code,omitempty"`
+}
+
 type backendProfileResponse struct {
-	SchemaVersion   int                `json:"schema_version"`
-	Operation       string             `json:"operation"`
-	OperationStatus string             `json:"operation_status"`
-	ProfilePath     string             `json:"profile_path,omitempty"`
-	ProfileSHA256   string             `json:"profile_sha256,omitempty"`
-	Backend         *runconfig.Backend `json:"backend,omitempty"`
-	Error           string             `json:"error,omitempty"`
+	SchemaVersion   int                        `json:"schema_version"`
+	Operation       string                     `json:"operation"`
+	OperationStatus string                     `json:"operation_status"`
+	ProfilePath     string                     `json:"profile_path,omitempty"`
+	ProfileSHA256   string                     `json:"profile_sha256,omitempty"`
+	Profiles        *[]backendProfileListEntry `json:"profiles,omitempty"`
+	Backend         *runconfig.Backend         `json:"backend,omitempty"`
+	Error           string                     `json:"error,omitempty"`
 }
 
 func runBackendProfile(args []string, stdout io.Writer) int {
@@ -57,8 +68,17 @@ func runBackendProfile(args []string, stdout io.Writer) int {
 			err = runconfig.WriteBackendFile(parsed.output, backend)
 		}
 		path = parsed.output
-	} else {
+	} else if parsed.operation == "verify" {
 		backend, err = runconfig.VerifyBackendProfile(parsed.profile)
+	} else {
+		profiles, listErr := listBackendProfiles(parsed.directory)
+		if listErr != nil {
+			response.Error = listErr.Error()
+			return encodeBackendProfileResponse(stdout, response, backendProfileErrorCode(listErr))
+		}
+		response.OperationStatus = "succeeded"
+		response.Profiles = &profiles
+		return encodeBackendProfileResponse(stdout, response, 0)
 	}
 	if err != nil {
 		response.Error = err.Error()
@@ -80,14 +100,14 @@ func runBackendProfile(args []string, stdout io.Writer) int {
 func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 	parsed := backendProfileArgs{}
 	if len(args) < 4 || args[0] != "backend" || args[1] != "profile" {
-		return parsed, errors.New("usage: macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu backend profile {create|verify|list} [options] --json")
 	}
 	parsed.operation = args[2]
-	if parsed.operation != "create" && parsed.operation != "verify" {
+	if parsed.operation != "create" && parsed.operation != "verify" && parsed.operation != "list" {
 		return parsed, fmt.Errorf("unsupported backend profile operation %q", parsed.operation)
 	}
 	values := map[string]*string{
-		"--id": &parsed.id, "--qemu": &parsed.qemu, "--qemu-img": &parsed.qemuImg,
+		"--id": &parsed.id, "--directory": &parsed.directory, "--qemu": &parsed.qemu, "--qemu-img": &parsed.qemuImg,
 		"--data-dir": &parsed.dataDir, "--firmware": &parsed.firmware,
 		"--runtime-lib-dir": &parsed.runtimeLibs, "--flush-evidence": &parsed.flushEvidence, "--output": &parsed.output,
 		"--profile": &parsed.profile,
@@ -124,8 +144,8 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 		if !validRunID(parsed.id) {
 			return parsed, errors.New("--id must be a path-safe backend identifier")
 		}
-		if parsed.profile != "" {
-			return parsed, errors.New("create does not accept --profile")
+		if parsed.profile != "" || parsed.directory != "" {
+			return parsed, errors.New("create does not accept --profile or --directory")
 		}
 		for name, path := range map[string]string{
 			"--qemu": parsed.qemu, "--qemu-img": parsed.qemuImg, "--data-dir": parsed.dataDir,
@@ -141,15 +161,96 @@ func parseBackendProfileArgs(args []string) (backendProfileArgs, error) {
 		if !filepath.IsAbs(parsed.flushEvidence) {
 			return parsed, errors.New("--flush-evidence must be an absolute path")
 		}
-	} else {
+	} else if parsed.operation == "verify" {
 		if parsed.profile == "" || !filepath.IsAbs(parsed.profile) {
 			return parsed, errors.New("verify requires an absolute --profile path")
 		}
-		if parsed.id != "" || parsed.qemu != "" || parsed.qemuImg != "" || parsed.dataDir != "" || parsed.firmware != "" || parsed.runtimeLibs != "" || parsed.flushEvidence != "" || parsed.output != "" {
+		if parsed.id != "" || parsed.directory != "" || parsed.qemu != "" || parsed.qemuImg != "" || parsed.dataDir != "" || parsed.firmware != "" || parsed.runtimeLibs != "" || parsed.flushEvidence != "" || parsed.output != "" {
 			return parsed, errors.New("verify accepts only --profile and --json")
+		}
+	} else {
+		if parsed.directory == "" || !filepath.IsAbs(parsed.directory) {
+			return parsed, errors.New("list requires an absolute --directory path")
+		}
+		if parsed.id != "" || parsed.profile != "" || parsed.qemu != "" || parsed.qemuImg != "" || parsed.dataDir != "" || parsed.firmware != "" || parsed.runtimeLibs != "" || parsed.flushEvidence != "" || parsed.output != "" {
+			return parsed, errors.New("list accepts only --directory and --json")
 		}
 	}
 	return parsed, nil
+}
+
+func listBackendProfiles(directory string) ([]backendProfileListEntry, error) {
+	if !filepath.IsAbs(directory) {
+		return nil, errors.New("backend profile list: directory path must be absolute")
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return nil, fmt.Errorf("backend profile list: inspect directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("backend profile list: directory must be private and not a symlink")
+	}
+	directoryHandle, err := os.Open(directory)
+	if err != nil {
+		return nil, fmt.Errorf("backend profile list: open directory: %w", err)
+	}
+	openedInfo, err := directoryHandle.Stat()
+	if err != nil {
+		_ = directoryHandle.Close()
+		return nil, fmt.Errorf("backend profile list: stat opened directory: %w", err)
+	}
+	if !os.SameFile(info, openedInfo) || !openedInfo.IsDir() || openedInfo.Mode().Perm()&0o077 != 0 {
+		_ = directoryHandle.Close()
+		return nil, errors.New("backend profile list: directory changed while opening or is not private")
+	}
+	files, err := directoryHandle.ReadDir(-1)
+	closeErr := directoryHandle.Close()
+	if err != nil {
+		return nil, fmt.Errorf("backend profile list: read directory: %w", err)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("backend profile list: close directory: %w", closeErr)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name() < files[j].Name() })
+	profiles := make([]backendProfileListEntry, 0)
+	for _, file := range files {
+		if filepath.Ext(file.Name()) != ".json" {
+			continue
+		}
+		entry := backendProfileListEntry{ProfileFile: file.Name(), Status: "invalid", ReasonCode: "PROFILE_UNSAFE_FILE"}
+		path := filepath.Join(directory, file.Name())
+		fileInfo, err := os.Lstat(path)
+		if err != nil {
+			entry.ReasonCode = "PROFILE_UNAVAILABLE"
+			profiles = append(profiles, entry)
+			continue
+		}
+		if fileInfo.Mode()&os.ModeSymlink != 0 || !fileInfo.Mode().IsRegular() || fileInfo.Mode().Perm()&0o077 != 0 || fileInfo.Size() <= 0 || fileInfo.Size() > 64<<10 {
+			profiles = append(profiles, entry)
+			continue
+		}
+		backend, err := runconfig.VerifyBackendProfile(path)
+		if err != nil {
+			entry.ReasonCode = "PROFILE_INVALID"
+			if errors.Is(err, os.ErrNotExist) {
+				entry.ReasonCode = "PROFILE_ARTIFACT_MISSING"
+			}
+			profiles = append(profiles, entry)
+			continue
+		}
+		digest, err := backendProfileDigest(path)
+		if err != nil {
+			entry.ReasonCode = "PROFILE_UNAVAILABLE"
+			profiles = append(profiles, entry)
+			continue
+		}
+		entry.ID = backend.ID
+		entry.ProfileSHA256 = digest
+		entry.Status = "verified"
+		entry.ReasonCode = ""
+		profiles = append(profiles, entry)
+	}
+	return profiles, nil
 }
 
 func backendProfileDigest(path string) (string, error) {

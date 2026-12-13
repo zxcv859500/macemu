@@ -12362,5 +12362,49 @@
       "scripts/build-restore-qemu-tools-macos.sh": "288e4da7b9867e221668802f46fac4ad4ceb9b311168fbcd9c42dec6b74217a0"
     },
     "qualification_boundary": "The source-pinned tool builder and manifest check have not run on Darwin/arm64; no Mac binaries or manifest exist. The NBD smoke fixture passed with existing pinned Linux QEMU only. Cloud QEMU configuration stopped at the missing glib development dependency before compilation. No TSS response, restore output, tuple, EACS completion, or guest boot was produced. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv006_backend_profile_discovery_d197": {
+    "run_id": "mv006-backend-profile-discovery-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-197",
+    "related_spec": "SPEC \u00a7\u00a77, 8, 11, 16; MV-006",
+    "evidence": "safe_backend_profile_discovery_and_verification",
+    "provider": "cloud",
+    "based_on_commit": "f6d40f2",
+    "operation": {
+      "command": "macemu backend profile list --directory ABSOLUTE_PRIVATE_DIR --json",
+      "enumeration": "direct .json children, sorted by filename",
+      "directory_requirements": ["absolute", "private mode", "non-symlink"],
+      "verified_entry_fields": ["profile filename", "backend ID", "profile SHA-256", "verified status"],
+      "invalid_entry_reason_codes": ["PROFILE_UNSAFE_FILE", "PROFILE_UNAVAILABLE", "PROFILE_INVALID", "PROFILE_ARTIFACT_MISSING"],
+      "absolute_paths_and_parser_details_returned": false,
+      "empty_list": "profiles: []"
+    },
+    "checks": {
+      "focused_command": "go test ./cmd/macemu -run BackendProfile -count=1",
+      "focused_result": "passed",
+      "full_command": "scripts/run-full-suite-cloud.sh",
+      "full_result": "exit 0: Linux race suite, go vet, Linux build, Darwin/arm64 cross-build, Darwin supervisor test-binary compile",
+      "coverage": ["verified profile and referenced artifacts", "sorted list", "malformed JSON", "symlink profile", "shared directory rejection", "symlink directory rejection", "empty list", "invalid arguments", "private path omission"],
+      "verification_toolchain": {
+        "version": "go1.26.5 linux/amd64",
+        "archive_url": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+        "archive_bytes": 66879095,
+        "archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053"
+      }
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-backend-profile-discovery-2026-12-13-01.md",
+    "private_evidence_sha256": "438cb530b832baa1a4791da5818132c1a4360bf7ec26d731802d5aa3749166b0",
+    "private_log": "../macemu-private/evidence/mv006-backend-profile-discovery-2026-12-13-01.log",
+    "private_log_sha256": "07699dc3026c4490de987974b1a86c93e6dbf71518dfa9c18ec202cd682244a7",
+    "source_sha256": {
+      "TODO.md": "eec49e24266a46eb3b73c9e02322781df0b12057e2bac6653b89bd5cb740dc7a",
+      "docs/DECISIONS.md": "e97b38d4144c6066e279f2af8387fe3a4d5bb86d2e53916948ab9bf86eb03492",
+      "docs/PROGRESS.md": "b819d8871de12b81b5632ce0ce634f2d3ed6e028e9bb864d86306ffcce23889e",
+      "docs/backend-profile.md": "ebdabd83a0688af5d5a56f697720a84aef2153ab340086e3cddbca2fc1f9e984",
+      "cmd/macemu/backend_profile.go": "6da7c6a7e50920e5e49dcc9c82792eb6f1aa2fb4bf29ecb958fda8182bc40435",
+      "cmd/macemu/backend_profile_test.go": "8bbe328ae2eca61cceabfbc3e30074ea6cf3418f46eb7a3fe676dc2b970681a6"
+    },
+    "qualification_boundary": "The list verifies present local file identity only and does not establish source provenance, QEMU runtime qualification, macOS guest boot, or Apple image-use status. No guest or Apple service was used."
   }
 }

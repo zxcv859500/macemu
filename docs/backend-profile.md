@@ -3,7 +3,8 @@
 `macemu backend profile create` hashes a local QEMU backend bundle and writes
 the private profile consumed by `macemu vm start`. `verify` recomputes the
 artifact hashes before a profile is used or shared with another local step.
-Both operations emit one versioned JSON response.
+`list` discovers profiles in a private directory and verifies each candidate.
+All operations emit one versioned JSON response.
 
 ## Create
 
@@ -55,6 +56,23 @@ artifact digests and revalidates the embedded flush report. It does not start
 QEMU or a guest. The report is an unsigned local probe record: the profile
 pins its contents and QEMU digest but does not provide cryptographic
 attestation against a profile creator who fabricates the report.
+
+## List
+
+```sh
+macemu backend profile list \
+  --directory /private/macemu/backend \
+  --json
+```
+
+The directory must be absolute, private, and not a symlink. The command scans
+only direct `.json` children in filename order. It verifies each regular,
+private profile and its referenced QEMU files before marking it `verified`.
+The response includes the profile filename, backend ID, and profile digest for
+verified entries. Unsafe or invalid entries are retained with a stable reason
+code, while absolute paths and parser details are omitted. An empty directory
+returns `profiles: []`. The command does not start QEMU or establish guest boot
+or image qualification.
 
 ## Use with `vm start`
 
