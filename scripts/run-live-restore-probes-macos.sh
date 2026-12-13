@@ -23,6 +23,12 @@ expected_nbd_patch_sha256="e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa1
 output_patch_file="${repo_root}/patches/reims-restore-qcow2-output.patch"
 output_patch_sha256="$(shasum -a 256 "${output_patch_file}" | awk '{print $1}')"
 expected_output_patch_sha256="8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa"
+overflow_patch_file="${repo_root}/patches/reims-restore-preflight-overflow.patch"
+overflow_patch_sha256="$(shasum -a 256 "${overflow_patch_file}" | awk '{print $1}')"
+expected_overflow_patch_sha256="2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1"
+storage_patch_file="${repo_root}/patches/reims-restore-storage-progress.patch"
+storage_patch_sha256="$(shasum -a 256 "${storage_patch_file}" | awk '{print $1}')"
+expected_storage_patch_sha256="23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   echo "Run this diagnostic on an Apple Silicon Mac (Darwin arm64)." >&2
@@ -55,6 +61,14 @@ if [[ "${output_patch_sha256}" != "${expected_output_patch_sha256}" ]]; then
   echo "The tracked QCOW2 restore output patch does not match the tested digest." >&2
   exit 2
 fi
+if [[ "${overflow_patch_sha256}" != "${expected_overflow_patch_sha256}" ]]; then
+  echo "The tracked restore preflight patch does not match the tested digest." >&2
+  exit 2
+fi
+if [[ "${storage_patch_sha256}" != "${expected_storage_patch_sha256}" ]]; then
+  echo "The tracked restore storage-progress patch does not match the tested digest." >&2
+  exit 2
+fi
 
 for command in cargo rustup curl shasum tar patch xcrun; do
   if ! command -v "${command}" >/dev/null 2>&1; then
@@ -81,6 +95,8 @@ patch --batch --forward -p1 -d "${source_dir}" < "${range_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${tss_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${nbd_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${output_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${overflow_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${storage_patch_file}"
 export CARGO_TARGET_DIR="${tmp}/target"
 cargo +nightly-2026-11-03 test \
   --manifest-path "${source_dir}/crates/reims-restore/Cargo.toml" \

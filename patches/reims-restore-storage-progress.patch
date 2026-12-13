@@ -1,0 +1,643 @@
+diff --git a/crates/reims-ctl/src/ipsw.rs b/crates/reims-ctl/src/ipsw.rs
+index c0c9f4d..31f22d4 100644
+--- a/crates/reims-ctl/src/ipsw.rs
++++ b/crates/reims-ctl/src/ipsw.rs
+@@ -104,6 +104,7 @@ impl Source for Apple {
+                         progress(&line);
+                     }
+                 }
++                Event::Storage { .. } => {}
+             },
+             cancel,
+         )
+diff --git a/crates/reims-ctl/src/restore.rs b/crates/reims-ctl/src/restore.rs
+index cb8447c..725fd07 100644
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -113,6 +113,17 @@ fn on_event(
+                 progress(&line);
+             }
+         }
++        Event::Storage {
++            allocated_bytes,
++            free_bytes,
++            retained_free_space_bytes,
++        } => {
++            let line = format!(
++                "restore storage: {allocated_bytes} bytes allocated; {free_bytes} bytes free; {retained_free_space_bytes} bytes retained"
++            );
++            log.line(&line);
++            progress(&line);
++        }
+     }
+ }
+ 
+diff --git a/crates/reims-restore/src/containers.rs b/crates/reims-restore/src/containers.rs
+index 3630cf6..bc36354 100644
+--- a/crates/reims-restore/src/containers.rs
++++ b/crates/reims-restore/src/containers.rs
+@@ -245,13 +245,19 @@ fn entries_volume<'a>(
+ }
+ 
+ /// Copy exactly `len` bytes from `r` to `w`.
+-fn copy_exact<W: Write>(r: &mut dyn Read, w: &mut W, len: u64) -> Result<()> {
++fn copy_exact<W: Write>(
++    r: &mut dyn Read,
++    w: &mut W,
++    len: u64,
++    progress: &mut dyn FnMut() -> Result<()>,
++) -> Result<()> {
+     let mut buf = vec![0u8; 1 << 20];
+     let mut left = len;
+     while left > 0 {
+         let n = (buf.len() as u64).min(left) as usize;
+         r.read_exact(&mut buf[..n])?;
+         w.write_all(&buf[..n])?;
++        progress()?;
+         left -= n as u64;
+     }
+     // Nothing past the length the stream gave.
+@@ -275,6 +281,18 @@ pub fn write_container<W: Write + Seek>(
+     part: &Partition,
+     volumes: &[plan::Volume],
+     src: &mut Sources,
++) -> Result<()> {
++    write_container_with_progress(disk, part, volumes, src, &mut || Ok(()))
++}
++
++/// [`write_container`], reporting after bounded writes so a caller can enforce live storage
++/// capacity while restore streams are materialized.
++pub fn write_container_with_progress<W: Write + Seek>(
++    disk: &mut W,
++    part: &Partition,
++    volumes: &[plan::Volume],
++    src: &mut Sources,
++    progress: &mut dyn FnMut() -> Result<()>,
+ ) -> Result<()> {
+     let block = apfs_write::geometry::BLOCK_SIZE;
+     let block_count = part.len() / block;
+@@ -308,21 +326,62 @@ pub fn write_container<W: Write + Seek>(
+     )
+     .context("lay out the container")?;
+     let base = part.offset();
++    let mut metadata_bytes = 0u64;
+     for (addr, b) in &formed.blocks {
+         disk.seek(SeekFrom::Start(base + addr * block))?;
+         disk.write_all(b)?;
++        metadata_bytes += b.len() as u64;
++        if metadata_bytes >= 1 << 20 {
++            progress()?;
++            metadata_bytes = 0;
++        }
++    }
++    if metadata_bytes > 0 {
++        progress()?;
+     }
+     for ((v, firsts), bytes) in volumes.iter().zip(&formed.stream_blocks).zip(all_bytes) {
+         for (first, b) in firsts.iter().zip(bytes) {
+             disk.seek(SeekFrom::Start(base + first * block))?;
+             match b {
+-                Bytes::Held(h) => disk.write_all(&h)?,
++                Bytes::Held(h) => {
++                    disk.write_all(&h)?;
++                    progress()?;
++                }
+                 // A stream that gives other than the length the writer laid out fails here.
+-                Bytes::Stream { len, mut r } => copy_exact(&mut r, disk, len)
++                Bytes::Stream { len, mut r } => copy_exact(&mut r, disk, len, progress)
+                     .with_context(|| format!("write {}'s files", v.name))?,
+             }
+         }
+     }
+     disk.flush()?;
++    progress()?;
+     Ok(())
+ }
++
++#[cfg(test)]
++mod storage_progress_tests {
++    use super::*;
++
++    #[test]
++    fn copy_exact_stops_when_storage_progress_rejects_a_chunk() {
++        let input = vec![0x5a; 3 << 20];
++        let mut source = std::io::Cursor::new(input);
++        let mut output = Vec::new();
++        let mut reports = 0;
++        let error = copy_exact(&mut source, &mut output, 3 << 20, &mut || {
++            reports += 1;
++            if reports == 2 {
++                anyhow::bail!("synthetic retained-space failure");
++            }
++            Ok(())
++        })
++        .unwrap_err();
++        assert!(
++            error
++                .to_string()
++                .contains("synthetic retained-space failure")
++        );
++        assert_eq!(reports, 2);
++        assert_eq!(output.len(), 2 << 20);
++    }
++}
+diff --git a/crates/reims-restore/src/main.rs b/crates/reims-restore/src/main.rs
+index e931374..e9f561c 100644
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -189,6 +189,13 @@ fn restore(
+                 last = (what, pct);
+             }
+         }
++        Event::Storage {
++            allocated_bytes,
++            free_bytes,
++            retained_free_space_bytes,
++        } => eprintln!(
++            "  restore storage: {allocated_bytes} bytes allocated; {free_bytes} bytes free; {retained_free_space_bytes} bytes retained"
++        ),
+     };
+     let done = match range_pin {
+         Some((length, etag)) => {
+@@ -284,6 +291,13 @@ fn download(version: &str, cache: Option<PathBuf>) -> Result<()> {
+                             eprintln!();
+                         }
+                     }
++                    Event::Storage {
++                        allocated_bytes,
++                        free_bytes,
++                        retained_free_space_bytes,
++                    } => eprintln!(
++                        "  restore storage: {allocated_bytes} bytes allocated; {free_bytes} bytes free; {retained_free_space_bytes} bytes retained"
++                    ),
+                 },
+                 &CANCEL,
+             )?
+diff --git a/crates/reims-restore/src/pipeline.rs b/crates/reims-restore/src/pipeline.rs
+index fc507f1..a238bb2 100644
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -4,7 +4,7 @@
+ //! sign the VM's tickets, and lays out the GPT, the three APFS containers and NVRAM as a fresh
+ //! restore by Virtualization.framework leaves them. No VM runs, and none of Apple's code.
+ 
+-use std::fs::{File, OpenOptions};
++use std::fs::{self, File, OpenOptions};
+ use std::io::Write as _;
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+@@ -57,6 +57,15 @@ pub enum Event {
+         /// Where it ends.
+         total: u64,
+     },
++    /// Allocated output and available capacity while restore files are being written.
++    Storage {
++        /// Cumulative physical allocation across restore outputs.
++        allocated_bytes: u64,
++        /// Available capacity on the restore output filesystem.
++        free_bytes: u64,
++        /// Capacity the restore preserves for the host and cleanup.
++        retained_free_space_bytes: u64,
++    },
+     /// A line for the log.
+     Note(String),
+ }
+@@ -102,6 +111,114 @@ pub const EACS_AGAIN: &str = "eacs-again";
+ /// The auxiliary storage's size as QEMU attaches it.
+ const AUX_SIZE: u64 = aux::SIZE as u64;
+ 
++/// Free capacity the restore keeps available throughout output creation.
++const RETAINED_FREE_SPACE_BYTES: u64 = 1 << 30;
++
++/// How much newly allocated output can accumulate between human-readable storage events.
++const STORAGE_EVENT_INTERVAL_BYTES: u64 = 64 << 20;
++
++struct StorageProgress<'a> {
++    dir: &'a Path,
++    events: &'a mut dyn FnMut(Event),
++    high_water: u64,
++    last_event_allocated: u64,
++    last_event_free: u64,
++}
++
++impl<'a> StorageProgress<'a> {
++    fn new(dir: &'a Path, events: &'a mut dyn FnMut(Event)) -> Self {
++        Self {
++            dir,
++            events,
++            high_water: 0,
++            last_event_allocated: 0,
++            last_event_free: 0,
++        }
++    }
++
++    fn step(&mut self, message: &str) {
++        (self.events)(Event::Step(message.to_owned()));
++    }
++
++    fn note(&mut self, message: String) {
++        (self.events)(Event::Note(message));
++    }
++
++    fn report(&mut self) -> Result<()> {
++        self.report_with_free(free_space(self.dir)?)
++    }
++
++    fn report_with_free(&mut self, free_bytes: u64) -> Result<()> {
++        let allocated_bytes = output_allocated_bytes(self.dir)?.max(self.high_water);
++        let first = self.last_event_allocated == 0 && self.last_event_free == 0;
++        let allocation_advanced = allocated_bytes
++            >= self
++                .last_event_allocated
++                .saturating_add(STORAGE_EVENT_INTERVAL_BYTES);
++        let free_space_changed =
++            self.last_event_free.saturating_sub(free_bytes) >= STORAGE_EVENT_INTERVAL_BYTES;
++        let near_floor = free_bytes
++            <= RETAINED_FREE_SPACE_BYTES.saturating_add(STORAGE_EVENT_INTERVAL_BYTES)
++            && free_bytes != self.last_event_free;
++        if first || allocation_advanced || free_space_changed || near_floor {
++            (self.events)(Event::Storage {
++                allocated_bytes,
++                free_bytes,
++                retained_free_space_bytes: RETAINED_FREE_SPACE_BYTES,
++            });
++            self.last_event_allocated = allocated_bytes;
++            self.last_event_free = free_bytes;
++        }
++        self.high_water = allocated_bytes;
++        ensure!(
++            free_bytes >= RETAINED_FREE_SPACE_BYTES,
++            "restore storage monitor found {free_bytes} bytes free in {}, below the retained floor of {RETAINED_FREE_SPACE_BYTES} bytes",
++            self.dir.display()
++        );
++        Ok(())
++    }
++}
++
++fn output_allocated_bytes(dir: &Path) -> Result<u64> {
++    let mut total = 0u64;
++    for name in [
++        DISK,
++        AUX_TRIMMED,
++        AUX,
++        CONFIG,
++        MACHINE_IDENTIFIER,
++        EACS_ISC,
++        EACS_AUX,
++        EACS_DISK,
++    ] {
++        let mut selected = None;
++        for path in [dir.join(format!("{name}.part")), dir.join(name)] {
++            match fs::symlink_metadata(&path) {
++                Ok(metadata) => {
++                    ensure!(
++                        metadata.file_type().is_file(),
++                        "restore output {} is not a regular file",
++                        path.display()
++                    );
++                    selected = Some((path, metadata));
++                    break;
++                }
++                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
++                Err(error) => {
++                    return Err(error).with_context(|| format!("inspect {}", path.display()));
++                }
++            }
++        }
++        if let Some((path, metadata)) = selected {
++            let allocated = crate::sys::allocated_at(&path, &metadata);
++            total = total
++                .checked_add(allocated)
++                .context("restore output allocation total overflows u64")?;
++        }
++    }
++    Ok(total)
++}
++
+ /// The smallest disk a restore makes. A restored system takes 25.1 GiB of 27.2.1's 64 GiB disk
+ /// (Virtualization.framework) **[measured]**; below 32 GiB the system has little room to run in.
+ pub const MIN_DISK: u64 = 32 << 30;
+@@ -204,7 +321,8 @@ fn run_with_source(
+         })?;
+     let system_bytes = allocated_bytes(system.sb.alloc_count, container.block_size())?;
+     let need = space_needed(system_bytes, images)?;
+-    check_space(&r.dir, free_space(&r.dir)?, need)?;
++    let required = required_free_space(need)?;
++    check_space(&r.dir, free_space(&r.dir)?, required)?;
+     cancelled(cancel)?;
+ 
+     step(events, "Asking Apple to sign the VM's tickets");
+@@ -316,6 +434,11 @@ fn run_with_source(
+         files.discard();
+         return Err(e);
+     }
++    let mut storage = StorageProgress::new(&r.dir, events);
++    if let Err(e) = storage.report() {
++        files.discard();
++        return Err(e);
++    }
+     let src = containers::Sources {
+         ipsw: &ipsw,
+         keys: &keys,
+@@ -324,17 +447,21 @@ fn run_with_source(
+         key_os_version: reims_apfs::write::key_os_version(&build)
+             .with_context(|| format!("macOS {version}'s build {build} is not of the form 23G93"))?,
+     };
+-    let written = write(&files, &table, &aux, &the_plan, src, events, cancel)
+-        .and_then(|()| files.keep_for_eacs(&table))
+-        .and_then(|()| files.keep_disk_for_eacs());
++    let written = write(&files, &table, &aux, &the_plan, src, &mut storage, cancel)
++        .and_then(|()| files.keep_for_eacs_with_progress(&table, &mut || storage.report()))
++        .and_then(|()| {
++            files.keep_disk_for_eacs_with_progress(&clone_file, &mut || storage.report())
++        });
+     if let Ok(Some(used)) = &written {
+-        events(Event::Note(format!(
++        storage.note(format!(
+             "kept a copy of the restored disk, {}, for finish-eacs to start the VM again from \
+              if its first boot fails: this file system makes no clones",
+             gib(*used)
+-        )));
++        ));
+     }
+-    match written.and_then(|_| files.finish(secrets.ecid, &bundle)) {
++    match written
++        .and_then(|_| files.finish_with_progress(secrets.ecid, &bundle, &mut || storage.report()))
++    {
+         Ok(()) => Ok(Restored {
+             ecid: secrets.ecid,
+             version,
+@@ -379,13 +506,14 @@ fn write(
+     aux: &[u8],
+     plan: &plan::Plan,
+     mut src: containers::Sources,
+-    events: &mut dyn FnMut(Event),
++    storage: &mut StorageProgress<'_>,
+     cancel: &AtomicBool,
+ ) -> Result<()> {
+     let mut disk = files.open_disk(DISK, false).context("open the disk")?;
+     table
+         .write(&mut disk)
+         .context("write the disk's partition table")?;
++    storage.report()?;
+     for (what, part, volumes) in [
+         (
+             "Sealing the system volume and writing the main container",
+@@ -400,17 +528,20 @@ fn write(
+         ),
+     ] {
+         cancelled(cancel)?;
+-        events(Event::Step(what.to_owned()));
+-        containers::write_container(&mut disk, part, volumes, &mut src)?;
++        storage.step(what);
++        let mut report = || storage.report();
++        containers::write_container_with_progress(&mut disk, part, volumes, &mut src, &mut report)?;
+     }
+     disk.sync_all().context("flush the disk")?;
++    storage.report()?;
+     let mut trimmed = OpenOptions::new()
+         .write(true)
+         .open(files.part(AUX_TRIMMED))
+         .context("open the auxiliary storage")?;
+-    trimmed
+-        .write_all(aux)
++    write_bytes_with_progress(&mut trimmed, aux, &mut || storage.report())
+         .context("write the auxiliary storage")?;
++    trimmed.sync_all().context("flush the auxiliary storage")?;
++    storage.report()?;
+     Ok(())
+ }
+ 
+@@ -444,6 +575,14 @@ pub fn space_needed(system: u64, images: u64) -> Result<u64> {
+     checked_bytes_add(data, fixed, "total restore space requirement")
+ }
+ 
++fn required_free_space(output_bytes: u64) -> Result<u64> {
++    checked_bytes_add(
++        output_bytes,
++        RETAINED_FREE_SPACE_BYTES,
++        "restore output and retained free-space requirement",
++    )
++}
++
+ fn allocated_bytes(blocks: u64, block_size: u32) -> Result<u64> {
+     blocks
+         .checked_mul(u64::from(block_size))
+@@ -563,11 +702,27 @@ impl Files {
+     /// Keeps the iBoot system container's partition of the disk and the auxiliary storage as
+     /// written, for [`finish_eacs`].
+     fn keep_for_eacs(&self, table: &Table) -> Result<()> {
++        self.keep_for_eacs_with_progress(table, &mut || Ok(()))
++    }
++
++    fn keep_for_eacs_with_progress(
++        &self,
++        table: &Table,
++        report: &mut dyn FnMut() -> Result<()>,
++    ) -> Result<()> {
+         let disk = self.open_disk(DISK, true)?;
+         let isc = table.isc();
+-        copy_sparse(&disk, isc.offset(), isc.len(), &self.part(EACS_ISC), 0)?;
++        copy_sparse_with_progress(
++            &disk,
++            isc.offset(),
++            isc.len(),
++            &self.part(EACS_ISC),
++            0,
++            &mut *report,
++        )?;
+         let aux = File::open(self.part(AUX_TRIMMED)).context("open the auxiliary storage")?;
+-        copy_sparse(&aux, 0, AUX_SIZE, &self.part(EACS_AUX), 0)
++        copy_sparse_with_progress(&aux, 0, AUX_SIZE, &self.part(EACS_AUX), 0, report)?;
++        report()
+     }
+ 
+     /// Keeps the disk as written for [`finish_eacs`] to start the VM again from: a clone, which
+@@ -580,36 +735,64 @@ impl Files {
+     /// [`Files::keep_disk_for_eacs`], making the clone with `clone`, whose refusal, for any
+     /// reason, falls back to the sparse copy.
+     fn keep_disk_for_eacs_with(&self, clone: &dyn Fn(&Path, &Path) -> bool) -> Result<Option<u64>> {
++        self.keep_disk_for_eacs_with_progress(clone, &mut || Ok(()))
++    }
++
++    fn keep_disk_for_eacs_with_progress(
++        &self,
++        clone: &dyn Fn(&Path, &Path) -> bool,
++        report: &mut dyn FnMut() -> Result<()>,
++    ) -> Result<Option<u64>> {
+         let (from, to) = (self.part(DISK), self.part(EACS_DISK));
+         if clone(&from, &to) {
++            report()?;
+             return Ok(None);
+         }
+         let f = File::open(&from).context("open the disk")?;
+         let m = f.metadata()?;
+         let used = crate::sys::allocated_at(&from, &m);
+-        check_space(&self.dir, free_space(&self.dir)?, used)?;
+-        copy_sparse(&f, 0, m.len(), &to, 0)?;
++        let required = checked_bytes_add(
++            used,
++            RETAINED_FREE_SPACE_BYTES,
++            "EACS disk copy and retained free-space requirement",
++        )?;
++        check_space(&self.dir, free_space(&self.dir)?, required)?;
++        copy_sparse_with_progress(&f, 0, m.len(), &to, 0, report)?;
++        report()?;
+         Ok(Some(used))
+     }
+ 
+     /// Writes `aux.img`, the machine identifier and the anchor bundle, and moves the disks into
+     /// place, with the copies [`finish_eacs`] puts back.
+     fn finish(&self, ecid: u64, bundle: &[u8]) -> Result<()> {
++        self.finish_with_progress(ecid, bundle, &mut || Ok(()))
++    }
++
++    fn finish_with_progress(
++        &self,
++        ecid: u64,
++        bundle: &[u8],
++        report: &mut dyn FnMut() -> Result<()>,
++    ) -> Result<()> {
+         let p = self.part(CONFIG);
+         std::fs::write(&p, bundle).with_context(|| format!("write {}", p.display()))?;
++        report()?;
+         let aux = self.part(AUX);
+         {
+             let mut out = File::create(&aux).with_context(|| format!("make {}", aux.display()))?;
+             out.write_all(&aux::vz_header())?;
++            report()?;
+             let mut trimmed = File::open(self.part(AUX_TRIMMED))?;
+-            std::io::copy(&mut trimmed, &mut out)
++            copy_reader_with_progress(&mut trimmed, &mut out, report)
+                 .with_context(|| format!("write {}", aux.display()))?;
+             out.sync_all()?;
+         }
++        report()?;
+         let id = self.part(MACHINE_IDENTIFIER);
+         machine_identifier(ecid)
+             .to_file_binary(&id)
+             .with_context(|| format!("write {}", id.display()))?;
++        report()?;
+         for name in [DISK, AUX_TRIMMED, EACS_DISK] {
+             let p = self.part(name);
+             if name == EACS_DISK && !p.exists() {
+@@ -620,7 +803,9 @@ impl Files {
+                 .open(&p)
+                 .and_then(|f| f.sync_all())
+                 .with_context(|| format!("flush {}", p.display()))?;
++            report()?;
+         }
++        report()?;
+         // The machine identifier goes last; a failed move takes back those made before it.
+         let mut moved = Vec::new();
+         for name in [
+@@ -715,6 +900,17 @@ fn copy_sparse<F: reims_apfs::file_at::FileAt>(
+     len: u64,
+     to: &Path,
+     to_at: u64,
++) -> Result<()> {
++    copy_sparse_with_progress(from, at, len, to, to_at, &mut || Ok(()))
++}
++
++fn copy_sparse_with_progress<F: reims_apfs::file_at::FileAt>(
++    from: &F,
++    at: u64,
++    len: u64,
++    to: &Path,
++    to_at: u64,
++    report: &mut dyn FnMut() -> Result<()>,
+ ) -> Result<()> {
+     use reims_apfs::file_at::FileAt as _;
+     let out = File::create(to).with_context(|| format!("make {}", to.display()))?;
+@@ -735,11 +931,42 @@ fn copy_sparse<F: reims_apfs::file_at::FileAt>(
+             }
+         }
+         done += n as u64;
++        report()?;
+     }
+     out.sync_all()?;
++    report()?;
++    Ok(())
++}
++
++fn write_bytes_with_progress(
++    output: &mut dyn std::io::Write,
++    bytes: &[u8],
++    report: &mut dyn FnMut() -> Result<()>,
++) -> Result<()> {
++    const CHUNK: usize = 1 << 20;
++    for chunk in bytes.chunks(CHUNK) {
++        output.write_all(chunk)?;
++        report()?;
++    }
+     Ok(())
+ }
+ 
++fn copy_reader_with_progress(
++    source: &mut dyn std::io::Read,
++    output: &mut dyn std::io::Write,
++    report: &mut dyn FnMut() -> Result<()>,
++) -> Result<()> {
++    let mut buffer = vec![0u8; 1 << 20];
++    loop {
++        let read = source.read(&mut buffer)?;
++        if read == 0 {
++            return Ok(());
++        }
++        output.write_all(&buffer[..read])?;
++        report()?;
++    }
++}
++
+ /// Makes a VM whose restore left its Data volume to EACS bootable, after
+ /// its first boot made the Data volume and reset: puts the iBoot system container back as the
+ /// restore wrote it (EACS deleted the macOS LocalPolicy, which only the restore can sign) and the
+@@ -1570,6 +1797,48 @@ mod tests {
+         std::fs::remove_dir_all(&d).unwrap();
+     }
+ 
++    #[test]
++    fn restore_preflight_reserves_free_space_and_monitors_output_allocation() {
++        let d = temp_dir();
++        let output = d.join(format!("{DISK}.part"));
++        std::fs::write(&output, vec![0x5a; 2 << 20]).unwrap();
++        let allocated = output_allocated_bytes(&d).unwrap();
++        assert!(allocated >= 2 << 20);
++
++        let mut events = Vec::new();
++        {
++            let mut emit = |event| events.push(event);
++            let mut progress = StorageProgress::new(&d, &mut emit);
++            progress.report_with_free(2 << 30).unwrap();
++            assert_eq!(progress.high_water, allocated);
++            let error = progress
++                .report_with_free(RETAINED_FREE_SPACE_BYTES - 1)
++                .unwrap_err()
++                .to_string();
++            assert!(error.contains("below the retained floor"), "{error}");
++        }
++        assert!(matches!(
++            events.first(),
++            Some(Event::Storage {
++                allocated_bytes,
++                retained_free_space_bytes,
++                ..
++            }) if *allocated_bytes == allocated && *retained_free_space_bytes == RETAINED_FREE_SPACE_BYTES
++        ));
++        assert!(matches!(
++            events.last(),
++            Some(Event::Storage { free_bytes, .. }) if *free_bytes == RETAINED_FREE_SPACE_BYTES - 1
++        ));
++
++        let output_need = space_needed(10 << 30, 8 << 30).unwrap();
++        assert_eq!(
++            required_free_space(output_need).unwrap(),
++            output_need + RETAINED_FREE_SPACE_BYTES
++        );
++        assert!(required_free_space(u64::MAX).is_err());
++        std::fs::remove_dir_all(d).unwrap();
++    }
++
+     #[test]
+     fn restore_space_calculation_rejects_overflow() {
+         assert_eq!(allocated_bytes(1024, 4096).unwrap(), 4 << 20);

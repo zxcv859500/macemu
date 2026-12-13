@@ -11606,5 +11606,45 @@
       "internal/imagesnapshot/snapshot_storage_test.go": "8443a6da1d9513a7477412776a21f5505d138bae350ffae8e7bf3e2d7bcda3a3"
     },
     "qualification_boundary": "Monitors image-snapshot root flatten and AUX output only. Initial IPSW restore and guest toolchain installation remain unmonitored; actual macOS guest execution and Apple image-use applicability remain undetermined."
+  },
+  "mv007_restore_storage_progress_d178": {
+    "run_id": "mv007-restore-storage-progress-2026-12-13-01",
+    "work_item": "MV-001/MV-007",
+    "decision": "D-178",
+    "related_spec": "SPEC §§5.3, 6, 14; MV-001/MV-007; T02",
+    "evidence": "ranged_ipsw_restore_output_storage_progress",
+    "provider": "cloud",
+    "based_on_commit": "02d7e39b0ff2d46a6a328ba585a36295865c86c2",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "source_archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "restore_storage_patch_sha256": "23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f",
+      "pinned_qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "pinned_qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "restore_validation": "scripts/run-restore-validation-linux.sh exited 0; verified and applied six patches",
+      "restore_library_tests": "148 passed, 0 failed, 2 ignored live Apple-service tests",
+      "qemu_integrations": "compressed NBD round trip, QCOW2 restore disk read/write, and APFS/EACS state discovery passed using pinned QEMU 11.1.50",
+      "all_target_checks": "cargo check --locked --all-targets passed for reims-restore and reims-ctl; optional Ambrosia module warning because its source is omitted from the archive",
+      "script_syntax": "bash -n passed for run-restore-validation-linux.sh and run-live-restore-probes-macos.sh",
+      "validation_log_sha256": "42cdcfc44215caf601e5ffde3d3df1a948f6f7e8d2b218369842a43afffe8dd2"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-restore-storage-progress-2026-12-13-01.md",
+    "private_evidence_sha256": "ecf90fbbbe36477ddb03f090836e6c2729668030dd764c86a8bd9039e7287552",
+    "private_log": "../macemu-private/evidence/mv007-restore-storage-progress-2026-12-13-01.log",
+    "private_log_sha256": "42cdcfc44215caf601e5ffde3d3df1a948f6f7e8d2b218369842a43afffe8dd2",
+    "source_sha256": {
+      "TODO.md": "71eae65098e3f2f14e3af46533d4819c711c00bb4b533cdc0fff53d838a1b52d",
+      "docs/DECISIONS.md": "74d39da5b7349f0587d3b2e3edf14ece024780d2c099e0332dce136387a8232e",
+      "docs/PROGRESS.md": "c8e55115648d28045e6d4ef7a4201a6495fe9827c08165b710d15e3ed158ae1c",
+      "patches/reims-restore-storage-progress.patch": "23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f",
+      "scripts/run-live-restore-probes-macos.sh": "55d70be6331c49278a5c8f9d2a1ac1e9028ca24096e0971401815f365bb952a7",
+      "scripts/run-restore-validation-linux.sh": "162b8dce4645ec0bd7735c2c5b13e953b97b08f7ef6070610bf7b58696831b53"
+    },
+    "qualification_boundary": "Storage monitoring is implemented and synthetically verified, but no live IPSW body or Apple ticket was fetched, no restore or guest boot was attempted, and Cloud capacity/TSS proxy constraints remain. The local Apple Silicon diagnostic is prepared but not run. Apple image-use authorization remains undetermined and separate."
   }
 }

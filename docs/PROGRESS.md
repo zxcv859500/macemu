@@ -1079,3 +1079,12 @@ The guest native-smoke script now treats compiler-version lookup and SDK metadat
 **Verification:** race tests cover root/AUX high-water tracking, phase completion and retained margin, invalid/over-bound allocation, and stopping `qemu-img` when its progress callback fails. The pinned-QEMU snapshot/seal integration passed with synthetic evidence and no guest instructions. `scripts/run-full-suite-cloud.sh` passed the full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. Logs and hashes are in D-177, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-snapshot-flatten-progress-2026-12-13-01.md` and `.log`.
 
 **Boundary:** initial IPSW restore and guest toolchain installation still lack live phase monitoring. No actual macOS guest ran; Apple image-use applicability remains undetermined.
+
+
+### MV-001/MV-007 · Monitor IPSW restore output allocation (D-178)
+
+The pinned range-backed restore now adds a 1 GiB retained-free-space floor to its checked preflight and checks free capacity while restore outputs are written. It sums measured allocated blocks across the restore's known output files and emits `Storage` events at 64 MiB allocation intervals and when approaching the floor. APFS container streams, auxiliary storage, and EACS copies report after bounded 1 MiB writes. The restore CLI and `reims-ctl` display the current allocation, free bytes, and retained floor. The restore continues to read IPSW bytes by pinned conditional ranges; no full-image download was added.
+
+**Verification:** the six-patch Linux validation script passed Rust formatting, 148 restore library tests (two live Apple-service tests ignored), all three pinned-QEMU synthetic QCOW2 integrations, and all-target checks for both Rust crates. The restore and local Mac diagnostic scripts pass shell syntax validation. The exact patch/source hashes and log are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-restore-storage-progress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this monitors restore output after the restore has obtained its tickets and started writing; it does not establish an actual restore. Cloud free space remains below the preflight requirement, and the TSS proxy has returned HTTP 503 before Apple responds. No IPSW body, ticket, output tuple, or guest was produced. The Mac diagnostic is prepared but not run here; Apple image-use authorization remains undetermined and separate.

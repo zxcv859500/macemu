@@ -22,6 +22,7 @@ declare -a patch_names=(
   reims-restore-qcow2-nbd.patch
   reims-restore-qcow2-output.patch
   reims-restore-preflight-overflow.patch
+  reims-restore-storage-progress.patch
 )
 declare -a patch_hashes=(
   1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c
@@ -29,6 +30,7 @@ declare -a patch_hashes=(
   e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b
   8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa
   2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1
+  23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f
 )
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
