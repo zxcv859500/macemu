@@ -2056,3 +2056,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14; MV-001; T02.
 - **Verification:** one HTTPS DNS query returned HTTP 200 and A record `17.137.162.1`. The direct TLS HEAD probe used a 10-second connect and 15-second total timeout, returned curl exit 7, and sent no TSS request body. Exact output and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-tss-direct-egress-dns-bypass-2026-12-13-01.md` and `.log`.
 - **Boundary:** no direct TLS session, Apple HTTP response, TSS application response, ticket, IPSW body, restore output, tuple, or guest was produced. This does not establish the cause or duration of direct egress failure. Apple image-use authorization remains undetermined and separate.
+
+
+## D-203 · Preserve import capacity through live restore
+
+- **Date:** 2026-12-13
+- **Status:** the Apple Silicon restore-to-import runner now reserves the import allocation bound during restore while retaining the requested post-import free-space margin.
+- **Decision:** extend the restore's existing 1 GiB retained-space floor by `MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES`. The combined workflow sets this to the import allocation cap plus any requested retained margin above 1 GiB. Include the same extra reserve in standalone restore preflight and the live storage monitor, and reject malformed or overflowing values.
+- **Reason:** the import CLI requires `max_image_data_bytes + retained_free_bytes` after restore. Restore previously preserved only its 1 GiB floor, so a successful restore could leave insufficient room for the following import even when the import cap and margin were valid.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001, MV-003; T02.
+- **Verification:** `scripts/run-restore-validation-linux.sh` passed pinned patch checks, Rust formatting, 149 restore library tests (two live Apple-service tests ignored), all three pinned-QEMU synthetic integrations, and all-target checks for `reims-restore` and `reims-ctl`. Script checks passed Bash syntax, all embedded Python compilation, the default and custom reserve formulas, and malformed/overflow rejection. `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5, including race tests, vet, Linux build, and Darwin/arm64 cross-build/test compilation. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-restore-import-space-handoff-2026-12-13-01.md` and `.log`.
+- **Boundary:** a correct reserve does not provide writable capacity or Apple TSS access. No IPSW body, ticket, restore output, imported tuple, or guest boot is produced by Cloud validation. Apple image-use status remains undetermined and separate.

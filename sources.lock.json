@@ -12645,5 +12645,53 @@
       "docs/DECISIONS.md": "b0557d80c5f18c1d9dc1f9cdf236f4e067a9721dace2cb8f47e266c87604327f",
       "docs/PROGRESS.md": "27b99ba3364007a6d7dee2aec9e36cb8cdf9d6cee1a0bb092597714686b5eed4"
     }
+  },
+  "mv001_restore_import_space_handoff_d203": {
+    "run_id": "mv001-restore-import-space-handoff-2026-12-13-01",
+    "work_item": "MV-001/MV-003",
+    "decision": "D-203",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001/MV-003; T02",
+    "evidence": "restore_import_free_space_handoff_and_checked_reservation",
+    "provider": "cloud",
+    "based_on_commit": "ee95d4574554",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "go": "1.26.5"
+    },
+    "reservation": {
+      "base_restore_floor_bytes": 1073741824,
+      "default_import_allocation_cap_bytes": 67108864,
+      "default_import_retained_free_bytes": 1073741824,
+      "default_extra_restore_reserve_bytes": 67108864,
+      "formula": "import allocation cap + max(0, requested final retained bytes - 1 GiB)",
+      "environment": "MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES"
+    },
+    "checks": {
+      "pinned_linux_restore_validation": "scripts/run-restore-validation-linux.sh exited 0; Rust formatting passed; 149 restore library tests passed, 2 live Apple-service tests ignored; 3 pinned-QEMU synthetic integrations passed; all-target checks passed for reims-restore and reims-ctl",
+      "script_reserve_checks": "default and 2 GiB requested retained-margin formulas passed; malformed decimal and uint64 overflow cases rejected; standalone format preflight extra reserve and overflow cases passed",
+      "script_syntax": "bash -n passed for the restore, combined restore/import, probe, and Linux validation scripts; all embedded Python blocks compiled",
+      "patch_digest_pins": "restore runner, probe runner, and Linux validation script match the current storage patch SHA-256",
+      "cloud_full_suite": "scripts/run-full-suite-cloud.sh exited 0: Go race suite, go vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation",
+      "git_diff_check": "passed",
+      "native_darwin_execution": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-restore-import-space-handoff-2026-12-13-01.md",
+    "private_evidence_sha256": "688f5a1c1a0bed6f4c790cfbaa2389e2c793ae57df16ab019367d55b6e3612c9",
+    "private_log": "../macemu-private/evidence/mv001-restore-import-space-handoff-2026-12-13-01.log",
+    "private_log_sha256": "e6cf76acf72e2aa7e9a6c2ba9c1f0344a8df2c2104c9d1f39a40fcef3ee8a862",
+    "source_sha256": {
+      "TODO.md": "3d3e4c0f122973cf18d6026943230361f5de398226567ed86bd53e019fbe1640",
+      "docs/DECISIONS.md": "825e9a29cae08731b9749a25d04a5aecd4aaba06df988f374452fc2853aa6c76",
+      "docs/PROGRESS.md": "0dbefb93a9812222b562f716eb3360fa588bb39ce9cbc7ce76484fc3070fb7c1",
+      "docs/image-import.md": "36d3d68a6a7f170733c3733e28df25ba39a96ca4be8b9c149d65c22693670d2d",
+      "patches/reims-restore-storage-progress.patch": "9cc09fb2acfacdd5e7f346b53f21051fdf89feaa091c8e817e366e4a37ecac97",
+      "scripts/run-and-import-live-restore-macos.sh": "2ff087191b068f32543bd8c2d266a13d6110c4e90b5d8bcce4ca9cd0b4f2aec6",
+      "scripts/run-live-restore-macos.sh": "16763928a5f1fed7087690dd5e6c75164597e1a98b5d8cf530de3bf67c38708a",
+      "scripts/run-live-restore-probes-macos.sh": "47936afc17857038a3fb85c120c8383300e8ff82c1125b2f0d84f62a10e0033d",
+      "scripts/run-restore-validation-linux.sh": "b04d87ffa4978514fa40779d822ac7e169bc82206bd14ead3e81d3635be5ad08"
+    },
+    "qualification_boundary": "Cloud Linux tests only. No Apple TSS response or ticket, IPSW body, restore output, imported tuple, native Apple Silicon execution, or macOS guest was produced. Cloud storage and Apple TSS reachability remain environmental constraints; Apple image-use status remains undetermined and separate."
   }
 }

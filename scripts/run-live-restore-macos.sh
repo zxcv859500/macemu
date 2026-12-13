@@ -4,7 +4,7 @@ set -euo pipefail
 # Build and run the pinned range-backed macOS 14.6.1 restore on Apple Silicon.
 # The full IPSW body is never saved; the restore CLI requests bounded HTTP ranges.
 # QCOW2 preflight is a lower bound: live allocation monitoring may abort if the
-# compressed output would consume the retained 1 GiB free-space floor.
+# compressed output would consume the configured retained free-space floor.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source_commit="a096219de829868f33d649270a6c69d62907efa1"
@@ -33,7 +33,7 @@ patch_hashes=(
   e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b
   8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa
   2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1
-  23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f
+  9cc09fb2acfacdd5e7f346b53f21051fdf89feaa091c8e817e366e4a37ecac97
   4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659
 )
 
@@ -77,27 +77,38 @@ case "${disk_format}" in
   qcow2) minimum_free_bytes=3288334336 ;;
   raw) minimum_free_bytes=23038750538 ;;
 esac
+extra_retained_free_bytes="${MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES:-0}"
 
 if [[ -n "${CARGO_HOME:-}" ]]; then
   PATH="${CARGO_HOME}/bin:${PATH}"
   export PATH
 fi
-for command in cargo rustup curl shasum tar patch awk df grep ls xcrun; do
+for command in cargo rustup curl shasum tar patch awk df grep ls xcrun python3; do
   if ! command -v "${command}" >/dev/null 2>&1; then
     echo "Missing required command: ${command}" >&2
     exit 2
   fi
 done
 xcrun --find clang >/dev/null
+minimum_free_bytes="$(python3 - "${minimum_free_bytes}" "${extra_retained_free_bytes}" <<'PY'
+import re
+import sys
+
+minimum, extra = sys.argv[1:]
+if not re.fullmatch(r"[0-9]+", extra):
+    raise SystemExit("MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES must be an unsigned decimal byte count")
+total = int(minimum) + int(extra)
+if total > (1 << 64) - 1:
+    raise SystemExit("restore free-space preflight requirement overflows uint64")
+print(total)
+PY
+)"
+export MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES="${extra_retained_free_bytes}"
 if [[ -n "${MACEMU_TSS_EXTRA_CA_FILE:-}" && ! -f "${MACEMU_TSS_EXTRA_CA_FILE}" ]]; then
   echo "MACEMU_TSS_EXTRA_CA_FILE must name a readable PEM certificate file." >&2
   exit 2
 fi
 if [[ "${disk_format}" == "qcow2" ]]; then
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "Missing required command: python3 (used to verify the pinned QEMU tool manifest)." >&2
-    exit 2
-  fi
   if [[ -z "${qemu_tools_dir}" || "${qemu_tools_dir}" != /* || ! -d "${qemu_tools_dir}" || -L "${qemu_tools_dir}" ]]; then
     echo "Build pinned Apple Silicon QEMU tools and set MACEMU_QEMU_TOOLS_DIR." >&2
     echo "Run scripts/build-restore-qemu-tools-macos.sh first." >&2
@@ -212,7 +223,7 @@ printf 'Restore format: %s\n' "${disk_format}"
 printf 'Output: %s\n' "${output_dir}"
 printf 'Available bytes: %s (minimum lower bound: %s)\n' "${available_bytes}" "${minimum_free_bytes}"
 if [[ "${disk_format}" == "qcow2" ]]; then
-  echo "QCOW2 size is content-dependent; live monitoring may stop and discard output below the 1 GiB retained-space floor."
+  echo "QCOW2 size is content-dependent; live monitoring preserves the configured retained-space floor."
   MACEMU_QEMU_IMG="${qemu_img}" MACEMU_QEMU_NBD="${qemu_nbd}" \
     "${restore_bin}" restore "${ipsw_url}" "${output_dir}" \
       --ipsw-length "${ipsw_length}" --ipsw-etag "${ipsw_etag}" --disk-format qcow2

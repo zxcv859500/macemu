@@ -202,12 +202,36 @@ index fc507f1..a238bb2 100644
      /// A line for the log.
      Note(String),
  }
-@@ -102,6 +111,114 @@ pub const EACS_AGAIN: &str = "eacs-again";
+@@ -102,6 +111,138 @@ pub const EACS_AGAIN: &str = "eacs-again";
  /// The auxiliary storage's size as QEMU attaches it.
  const AUX_SIZE: u64 = aux::SIZE as u64;
  
 +/// Free capacity the restore keeps available throughout output creation.
 +const RETAINED_FREE_SPACE_BYTES: u64 = 1 << 30;
++const EXTRA_RETAINED_FREE_SPACE_ENV: &str = "MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES";
++
++fn retained_free_space_bytes_with_extra(extra: Option<&str>) -> Result<u64> {
++    let extra = match extra {
++        Some(value) => value
++            .parse::<u64>()
++            .context("extra retained free-space bytes must be an unsigned decimal integer")?,
++        None => 0,
++    };
++    RETAINED_FREE_SPACE_BYTES
++        .checked_add(extra)
++        .context("retained free-space requirement overflows u64")
++}
++
++fn retained_free_space_bytes() -> Result<u64> {
++    let extra = std::env::var_os(EXTRA_RETAINED_FREE_SPACE_ENV)
++        .map(|value| {
++            value
++                .into_string()
++                .map_err(|_| anyhow::anyhow!("{EXTRA_RETAINED_FREE_SPACE_ENV} must be valid UTF-8"))
++        })
++        .transpose()?;
++    retained_free_space_bytes_with_extra(extra.as_deref())
++}
 +
 +/// How much newly allocated output can accumulate between human-readable storage events.
 +const STORAGE_EVENT_INTERVAL_BYTES: u64 = 64 << 20;
@@ -244,6 +268,7 @@ index fc507f1..a238bb2 100644
 +    }
 +
 +    fn report_with_free(&mut self, free_bytes: u64) -> Result<()> {
++        let retained_floor = retained_free_space_bytes()?;
 +        let allocated_bytes = output_allocated_bytes(self.dir)?.max(self.high_water);
 +        let first = self.last_event_allocated == 0 && self.last_event_free == 0;
 +        let allocation_advanced = allocated_bytes
@@ -252,22 +277,21 @@ index fc507f1..a238bb2 100644
 +                .saturating_add(STORAGE_EVENT_INTERVAL_BYTES);
 +        let free_space_changed =
 +            self.last_event_free.saturating_sub(free_bytes) >= STORAGE_EVENT_INTERVAL_BYTES;
-+        let near_floor = free_bytes
-+            <= RETAINED_FREE_SPACE_BYTES.saturating_add(STORAGE_EVENT_INTERVAL_BYTES)
++        let near_floor = free_bytes <= retained_floor.saturating_add(STORAGE_EVENT_INTERVAL_BYTES)
 +            && free_bytes != self.last_event_free;
 +        if first || allocation_advanced || free_space_changed || near_floor {
 +            (self.events)(Event::Storage {
 +                allocated_bytes,
 +                free_bytes,
-+                retained_free_space_bytes: RETAINED_FREE_SPACE_BYTES,
++                retained_free_space_bytes: retained_floor,
 +            });
 +            self.last_event_allocated = allocated_bytes;
 +            self.last_event_free = free_bytes;
 +        }
 +        self.high_water = allocated_bytes;
 +        ensure!(
-+            free_bytes >= RETAINED_FREE_SPACE_BYTES,
-+            "restore storage monitor found {free_bytes} bytes free in {}, below the retained floor of {RETAINED_FREE_SPACE_BYTES} bytes",
++            free_bytes >= retained_floor,
++            "restore storage monitor found {free_bytes} bytes free in {}, below the retained floor of {retained_floor} bytes",
 +            self.dir.display()
 +        );
 +        Ok(())
@@ -415,7 +439,7 @@ index fc507f1..a238bb2 100644
 +fn required_free_space(output_bytes: u64) -> Result<u64> {
 +    checked_bytes_add(
 +        output_bytes,
-+        RETAINED_FREE_SPACE_BYTES,
++        retained_free_space_bytes()?,
 +        "restore output and retained free-space requirement",
 +    )
 +}
@@ -477,7 +501,7 @@ index fc507f1..a238bb2 100644
 -        copy_sparse(&f, 0, m.len(), &to, 0)?;
 +        let required = checked_bytes_add(
 +            used,
-+            RETAINED_FREE_SPACE_BYTES,
++            retained_free_space_bytes()?,
 +            "EACS disk copy and retained free-space requirement",
 +        )?;
 +        check_space(&self.dir, free_space(&self.dir)?, required)?;
@@ -592,10 +616,21 @@ index fc507f1..a238bb2 100644
  /// Makes a VM whose restore left its Data volume to EACS bootable, after
  /// its first boot made the Data volume and reset: puts the iBoot system container back as the
  /// restore wrote it (EACS deleted the macOS LocalPolicy, which only the restore can sign) and the
-@@ -1570,6 +1797,48 @@ mod tests {
+@@ -1570,6 +1797,59 @@ mod tests {
          std::fs::remove_dir_all(&d).unwrap();
      }
  
++    #[test]
++    fn retained_free_space_extra_is_parsed_and_checked() {
++        assert_eq!(retained_free_space_bytes_with_extra(None).unwrap(), 1 << 30);
++        assert_eq!(
++            retained_free_space_bytes_with_extra(Some("67108864")).unwrap(),
++            (1 << 30) + (64 << 20)
++        );
++        assert!(retained_free_space_bytes_with_extra(Some("64 MiB")).is_err());
++        assert!(retained_free_space_bytes_with_extra(Some(&u64::MAX.to_string())).is_err());
++    }
++
 +    #[test]
 +    fn restore_preflight_reserves_free_space_and_monitors_output_allocation() {
 +        let d = temp_dir();

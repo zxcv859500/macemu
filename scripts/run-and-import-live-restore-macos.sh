@@ -61,8 +61,9 @@ case "${go_version}" in
     ;;
 esac
 
-python3 - "${restore_output}" "${image_store}" "${qemu_tools_dir}" "${max_image_data_bytes}" "${retained_free_bytes}" "${guest_version}" "${guest_build}" "${usage_review_ref}" <<'PY'
+restore_extra_retained_bytes="$(python3 - "${restore_output}" "${image_store}" "${qemu_tools_dir}" "${max_image_data_bytes}" "${retained_free_bytes}" "${guest_version}" "${guest_build}" "${usage_review_ref}" <<'PY'
 import os
+import re
 import sys
 
 restore, store, qemu, max_bytes, retained, guest_version, guest_build, review_ref = sys.argv[1:]
@@ -72,6 +73,8 @@ for label, path in (("restore output", restore), ("image store", store)):
 if qemu and (not os.path.isabs(qemu) or os.path.normpath(qemu) != qemu):
     raise SystemExit("QEMU tools path must be absolute and clean")
 for label, value in (("image allocation limit", max_bytes), ("retained free-space margin", retained)):
+    if not re.fullmatch(r"[0-9]+", value):
+        raise SystemExit(f"{label} must be an unsigned decimal integer")
     amount = int(value, 10)
     if amount < 1 or amount > (1 << 64) - 1:
         raise SystemExit(f"{label} must fit in a positive uint64")
@@ -82,7 +85,15 @@ if review_ref and (len(review_ref.encode()) > 2048 or any(c in review_ref for c 
 for candidate in (qemu,) if qemu else ():
     if os.path.commonpath((candidate, restore)) in (candidate, restore) or os.path.commonpath((candidate, store)) in (candidate, store):
         raise SystemExit("QEMU tools path must not overlap the restore output or image store")
+base_floor = 1 << 30
+max_allocation = int(max_bytes, 10)
+retained_floor = int(retained, 10)
+extra_reserve = max_allocation + max(0, retained_floor - base_floor)
+if base_floor + extra_reserve > (1 << 64) - 1:
+    raise SystemExit("restore plus import free-space reserve overflows uint64")
+print(extra_reserve)
 PY
+)"
 
 umask 077
 restore_parent="$(dirname "${restore_output}")"
@@ -130,6 +141,7 @@ fi
 
 export MACEMU_RESTORE_OUTPUT_DIR="${restore_output}"
 export MACEMU_QEMU_TOOLS_DIR="${qemu_tools_dir}"
+export MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES="${restore_extra_retained_bytes}"
 "${repo_root}/scripts/run-live-restore-macos.sh"
 
 source_uri="$(python3 - "${repo_root}/sources.lock.json" <<'PY'
