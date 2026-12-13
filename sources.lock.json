@@ -12296,5 +12296,71 @@
       "scripts/run-live-restore-macos.sh": "ddbe1434207576ab599822f6f6aa14d2eaaeb8b12587f7057093e0ce4d15077b"
     },
     "qualification_boundary": "The runner is prepared and shell-checked but has not executed on Darwin/arm64. Cloud Linux exited at its platform guard. It does not perform EACS, Setup Assistant, boot, or tuple qualification. Local platform-specific QEMU binary provenance must still be checked against the pinned source build; Apple image-use status remains undetermined and separate."
+  },
+  "mv001_pinned_macos_qemu_tools_d196": {
+    "run_id": "mv001-pinned-macos-qemu-tools-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-196",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "evidence": "pinned_darwin_arm64_restore_qemu_tools",
+    "provider": "cloud",
+    "based_on_commit": "c81aed1",
+    "required_host": {
+      "os": "Darwin",
+      "architecture": "arm64"
+    },
+    "qemu_source": {
+      "repository": "https://github.com/steelbrain/qemu-reims-vgpu",
+      "commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "archive_url": "https://codeload.github.com/steelbrain/qemu-reims-vgpu/tar.gz/b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "archive_bytes": 38338094,
+      "archive_sha256": "336fe6c4c1146574be87f7291be00d20ee7b6527fe13fb6fcd0184caff432b06",
+      "version": "11.1.50"
+    },
+    "builder": {
+      "path": "scripts/build-restore-qemu-tools-macos.sh",
+      "sha256": "288e4da7b9867e221668802f46fac4ad4ceb9b311168fbcd9c42dec6b74217a0",
+      "required_environment": "MACEMU_QEMU_TOOLS_DIR: absolute output path that does not already exist",
+      "builds": ["qemu-img", "qemu-nbd"],
+      "enabled_features": ["tools", "zstd"],
+      "manifest": "source archive identity, host OS/architecture, QEMU version, and both tool hashes",
+      "dependencies": ["Xcode Command Line Tools", "Python 3", "Ninja", "pkg-config", "glib", "zstd"]
+    },
+    "restore_runner": {
+      "path": "scripts/run-live-restore-macos.sh",
+      "sha256": "5cc07628b7141f1faab5eae05ead92b5936136c4ea3444876c17d58fea08c7ff",
+      "qemu_tools_environment": "MACEMU_QEMU_TOOLS_DIR",
+      "manifest_validation": "checks repository, commit, archive URL/hash/length, QEMU version, Darwin/arm64, configured target/features, and current binary hashes against sources.lock.json"
+    },
+    "checks": {
+      "bash_syntax": "passed",
+      "embedded_python_compile": "passed",
+      "manifest_valid_fixture": "passed",
+      "manifest_mutated_binary_rejected": "passed",
+      "cloud_linux_platform_guards": "both scripts exited 2 before source download or output creation",
+      "pinned_linux_qemu_nbd_socket_roundtrip": {
+        "qemu_version": "11.1.50",
+        "disk_format": "zstd QCOW2, 16 MiB virtual size, 64 KiB cluster",
+        "operations": "fixed-newstyle Unix socket negotiation; write, flush, and readback of one cluster",
+        "qemu_img_check": "passed with zero errors"
+      },
+      "qemu_source_configure_attempt": "stopped before compilation because Cloud Linux lacks glib-2.0 development files",
+      "new_qemu_binary_built": false,
+      "native_darwin_execution": false,
+      "live_restore": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-pinned-macos-qemu-tools-2026-12-13-01.md",
+    "private_evidence_sha256": "bca1842da0ea2b0e2c2d8a8fa24ebb96e99ca5b7a8032599063824186b3fa51a",
+    "private_log": "../macemu-private/evidence/mv001-pinned-macos-qemu-tools-2026-12-13-01.log",
+    "private_log_sha256": "8e2c17bbbcc4b1ecccb0764222deabbc00767a7859e5fb928b3b5f092f0d6a13",
+    "source_sha256": {
+      "TODO.md": "0ca5fee616f2fa760e03ab850ce2ab92baeb9a27c56cbf383cc77179ca99efe6",
+      "docs/DECISIONS.md": "4440192508b068b89e9d84fb0ef3694b588a301f36b26f7dd98ac04972d63b7b",
+      "docs/PROGRESS.md": "8fc3b1e15271b3f3e577af6f5daebe8324aea1fe0d99a5d26006c0876f72bd2b",
+      "docs/m0-inputs.md": "153e4ab6ec171168de93fdd31f0f0fadea723a1524b836981773e125dd8c18c7",
+      "scripts/run-live-restore-macos.sh": "5cc07628b7141f1faab5eae05ead92b5936136c4ea3444876c17d58fea08c7ff",
+      "scripts/build-restore-qemu-tools-macos.sh": "288e4da7b9867e221668802f46fac4ad4ceb9b311168fbcd9c42dec6b74217a0"
+    },
+    "qualification_boundary": "The source-pinned tool builder and manifest check have not run on Darwin/arm64; no Mac binaries or manifest exist. The NBD smoke fixture passed with existing pinned Linux QEMU only. Cloud QEMU configuration stopped at the missing glib development dependency before compilation. No TSS response, restore output, tuple, EACS completion, or guest boot was produced. Apple image-use authorization remains undetermined and separate."
   }
 }

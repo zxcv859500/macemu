@@ -16,6 +16,7 @@ ipsw_etag='"4a28235d44e83fb53c986b9f8d2383af-1764"'
 output_dir="${MACEMU_RESTORE_OUTPUT_DIR:-}"
 disk_format="${MACEMU_RESTORE_DISK_FORMAT:-qcow2}"
 scratch_root="${TMPDIR:-/tmp}"
+qemu_tools_dir="${MACEMU_QEMU_TOOLS_DIR:-}"
 
 patch_names=(
   reims-restore-conditional-range.patch
@@ -93,24 +94,75 @@ if [[ -n "${MACEMU_TSS_EXTRA_CA_FILE:-}" && ! -f "${MACEMU_TSS_EXTRA_CA_FILE}" ]
   exit 2
 fi
 if [[ "${disk_format}" == "qcow2" ]]; then
-  for name in MACEMU_QEMU_IMG MACEMU_QEMU_NBD; do
-    if [[ -z "${!name:-}" || ! -x "${!name}" ]]; then
-      echo "Set ${name} to an executable QEMU 11.1.50 tool." >&2
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "Missing required command: python3 (used to verify the pinned QEMU tool manifest)." >&2
+    exit 2
+  fi
+  if [[ -z "${qemu_tools_dir}" || "${qemu_tools_dir}" != /* || ! -d "${qemu_tools_dir}" || -L "${qemu_tools_dir}" ]]; then
+    echo "Build pinned Apple Silicon QEMU tools and set MACEMU_QEMU_TOOLS_DIR." >&2
+    echo "Run scripts/build-restore-qemu-tools-macos.sh first." >&2
+    exit 2
+  fi
+  qemu_img="${qemu_tools_dir}/qemu-img"
+  qemu_nbd="${qemu_tools_dir}/qemu-nbd"
+  build_manifest="${qemu_tools_dir}/build-manifest.json"
+  for tool in "${qemu_img}" "${qemu_nbd}"; do
+    if [[ ! -f "${tool}" || -L "${tool}" || ! -x "${tool}" ]]; then
+      echo "Pinned QEMU tool is missing, unsafe, or not executable: ${tool}" >&2
       exit 2
     fi
   done
-  if ! "${MACEMU_QEMU_IMG}" --version | grep -q 'version 11\.1\.50'; then
-    echo "MACEMU_QEMU_IMG must be QEMU 11.1.50." >&2
+  if [[ ! -f "${build_manifest}" || -L "${build_manifest}" ]]; then
+    echo "Missing or unsafe QEMU build manifest: ${build_manifest}" >&2
     exit 2
   fi
-  if ! "${MACEMU_QEMU_NBD}" --version | grep -q '11\.1\.50'; then
-    echo "MACEMU_QEMU_NBD must be QEMU 11.1.50." >&2
+  python3 - "${build_manifest}" "${lock_file}" "${qemu_img}" "${qemu_nbd}" <<'PY'
+import hashlib
+import json
+import sys
+
+manifest_path, lock_path, img_path, nbd_path = sys.argv[1:]
+with open(lock_path, encoding="utf-8") as f:
+    qemu = json.load(f)["backend"]["qemu"]
+with open(manifest_path, encoding="utf-8") as f:
+    manifest = json.load(f)
+if manifest.get("schema_version") != 1:
+    raise SystemExit("unsupported QEMU build manifest schema")
+expected = {
+    "source_repository": qemu["repository"],
+    "source_commit": qemu["commit"],
+    "source_archive_url": qemu["archive_url"],
+    "source_archive_sha256": qemu["archive_sha256"],
+    "source_archive_bytes": qemu["archive_bytes"],
+    "qemu_version": "11.1.50",
+    "host_os": "Darwin",
+    "host_architecture": "arm64",
+    "configured_target": "aarch64-softmmu",
+    "enabled_tool_features": ["tools", "zstd"],
+}
+for key, value in expected.items():
+    if manifest.get(key) != value:
+        raise SystemExit(f"QEMU build manifest does not match sources.lock.json: {key}")
+for path, key in ((img_path, "qemu_img_sha256"), (nbd_path, "qemu_nbd_sha256")):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != manifest.get(key):
+        raise SystemExit(f"QEMU binary digest does not match its build manifest: {path}")
+PY
+  if ! "${qemu_img}" --version | grep -q 'version 11\.1\.50'; then
+    echo "Pinned qemu-img must be QEMU 11.1.50." >&2
+    exit 2
+  fi
+  if ! "${qemu_nbd}" --version | grep -q '11\.1\.50'; then
+    echo "MACEMU_QEMU_TOOLS_DIR/qemu-nbd must be QEMU 11.1.50." >&2
     exit 2
   fi
   printf 'qemu_img_sha256='
-  shasum -a 256 "${MACEMU_QEMU_IMG}" | awk '{print $1}'
+  shasum -a 256 "${qemu_img}" | awk '{print $1}'
   printf 'qemu_nbd_sha256='
-  shasum -a 256 "${MACEMU_QEMU_NBD}" | awk '{print $1}'
+  shasum -a 256 "${qemu_nbd}" | awk '{print $1}'
 fi
 
 rustup toolchain install nightly-2026-11-03 --profile minimal --component rustfmt
@@ -161,7 +213,7 @@ printf 'Output: %s\n' "${output_dir}"
 printf 'Available bytes: %s (minimum lower bound: %s)\n' "${available_bytes}" "${minimum_free_bytes}"
 if [[ "${disk_format}" == "qcow2" ]]; then
   echo "QCOW2 size is content-dependent; live monitoring may stop and discard output below the 1 GiB retained-space floor."
-  MACEMU_QEMU_IMG="${MACEMU_QEMU_IMG}" MACEMU_QEMU_NBD="${MACEMU_QEMU_NBD}" \
+  MACEMU_QEMU_IMG="${qemu_img}" MACEMU_QEMU_NBD="${qemu_nbd}" \
     "${restore_bin}" restore "${ipsw_url}" "${output_dir}" \
       --ipsw-length "${ipsw_length}" --ipsw-etag "${ipsw_etag}" --disk-format qcow2
 else
