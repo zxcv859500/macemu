@@ -125,6 +125,53 @@ func snapshotLinuxAdoptedQEMUDescendants(identity qemuProcessIdentity) ([]linuxP
 	return descendants, nil
 }
 
+func waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, qmpPath string, timeout time.Duration) error {
+	if timeout <= 0 {
+		return errors.New("supervisor: invalid QEMU descendant cleanup timeout")
+	}
+	if _, err := os.Lstat(filepath.Join(runDir, qemuProcessIdentityFilename)); errors.Is(err, os.ErrNotExist) {
+		// Shell test shims are intentionally unsupported for durable process
+		// identity. The daemon still verifies their process group separately.
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("supervisor: inspect QEMU identity path before descendant cleanup: %w", err)
+	}
+	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil {
+		return fmt.Errorf("supervisor: inspect QEMU identity before descendant cleanup: %w", err)
+	}
+	if status != qemuProcessGone {
+		return fmt.Errorf("supervisor: QEMU identity status is %q during descendant cleanup; leaving the run unfinished", status)
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		adopted, err := snapshotLinuxAdoptedQEMUDescendants(identity)
+		if err != nil {
+			return fmt.Errorf("supervisor: snapshot adopted QEMU descendants: %w", err)
+		}
+		if err := recordLinuxDescendantIdentities(runDir, identity, adopted); err != nil {
+			return fmt.Errorf("supervisor: persist adopted QEMU descendants: %w", err)
+		}
+		descendants, err := loadLinuxRecordedDescendants(runDir, identity)
+		if err != nil {
+			return fmt.Errorf("supervisor: load QEMU descendant record: %w", err)
+		}
+		liveMembers, liveDescendants, err := linuxProcessGroupAndDescendantsStatus(identity.ProcessGroup, descendants)
+		if err != nil {
+			return err
+		}
+		if len(liveMembers) == 0 && len(liveDescendants) == 0 {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return linuxProcessGroupAndDescendantsError(identity.ProcessGroup, liveMembers, liveDescendants)
+		}
+		<-ticker.C
+	}
+}
+
 func recordLinuxDescendantSnapshot(runDir, qmpPath string) {
 	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
 	if err != nil || status != qemuProcessActive {

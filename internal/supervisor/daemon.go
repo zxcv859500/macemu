@@ -959,6 +959,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		finalizeCancel()
 	}
+	if result.ProcessExited {
+		if err := waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, config.QEMU.QMPPath, defaults(config.QEMU).QMPQuitTimeout); err != nil {
+			return fmt.Errorf("supervisor daemon: run-owned QEMU descendants remain; leaving the journal unfinished for recovery: %w", err)
+		}
+	}
 	stopMu.Lock()
 	if pendingFinalization != nil && journal.State() != StateFinished {
 		pending := pendingFinalization

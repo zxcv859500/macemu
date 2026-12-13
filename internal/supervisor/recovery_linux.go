@@ -389,55 +389,67 @@ func waitForLinuxProcessGroupAndDescendantsExit(processGroupID int, descendants 
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		entries, err := os.ReadDir("/proc")
+		liveMembers, liveDescendants, err := linuxProcessGroupAndDescendantsStatus(processGroupID, descendants)
 		if err != nil {
-			return fmt.Errorf("supervisor recovery: scan Linux processes: %w", err)
-		}
-		var liveMembers []int
-		for _, entry := range entries {
-			pid, err := strconv.Atoi(entry.Name())
-			if err != nil || pid <= 0 {
-				continue
-			}
-			stat, err := readLinuxProcessStat(pid)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("supervisor recovery: inspect process %d while checking process group %d: %w", pid, processGroupID, err)
-			}
-			if stat.processGroup == processGroupID && stat.state != "Z" && stat.state != "X" {
-				liveMembers = append(liveMembers, pid)
-			}
-		}
-		liveDescendants := make([]int, 0, len(descendants))
-		for _, descendant := range descendants {
-			stat, err := readLinuxProcessStat(descendant.pid)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("supervisor recovery: inspect captured descendant %d: %w", descendant.pid, err)
-			}
-			if stat.startTimeTicks == descendant.startTimeTicks && stat.state != "Z" && stat.state != "X" {
-				liveDescendants = append(liveDescendants, descendant.pid)
-			}
+			return err
 		}
 		if len(liveMembers) == 0 && len(liveDescendants) == 0 {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			var live []string
-			if len(liveMembers) > 0 {
-				live = append(live, fmt.Sprintf("live members %v in process group %d", liveMembers, processGroupID))
-			}
-			if len(liveDescendants) > 0 {
-				live = append(live, fmt.Sprintf("live detached descendants %v", liveDescendants))
-			}
-			return fmt.Errorf("supervisor recovery: %s; leaving them untouched and blocking new runs", strings.Join(live, "; "))
+			return linuxProcessGroupAndDescendantsError(processGroupID, liveMembers, liveDescendants)
 		}
 		<-ticker.C
 	}
+}
+
+func linuxProcessGroupAndDescendantsStatus(processGroupID int, descendants []linuxProcessInstance) ([]int, []int, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, nil, fmt.Errorf("supervisor recovery: scan Linux processes: %w", err)
+	}
+	var liveMembers []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		stat, err := readLinuxProcessStat(pid)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("supervisor recovery: inspect process %d while checking process group %d: %w", pid, processGroupID, err)
+		}
+		if stat.processGroup == processGroupID && stat.state != "Z" && stat.state != "X" {
+			liveMembers = append(liveMembers, pid)
+		}
+	}
+	liveDescendants := make([]int, 0, len(descendants))
+	for _, descendant := range descendants {
+		stat, err := readLinuxProcessStat(descendant.pid)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("supervisor recovery: inspect captured descendant %d: %w", descendant.pid, err)
+		}
+		if stat.startTimeTicks == descendant.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+			liveDescendants = append(liveDescendants, descendant.pid)
+		}
+	}
+	return liveMembers, liveDescendants, nil
+}
+
+func linuxProcessGroupAndDescendantsError(processGroupID int, liveMembers, liveDescendants []int) error {
+	var live []string
+	if len(liveMembers) > 0 {
+		live = append(live, fmt.Sprintf("live members %v in process group %d", liveMembers, processGroupID))
+	}
+	if len(liveDescendants) > 0 {
+		live = append(live, fmt.Sprintf("live detached descendants %v", liveDescendants))
+	}
+	return fmt.Errorf("supervisor recovery: %s; leaving them untouched and blocking new runs", strings.Join(live, "; "))
 }
 
 func preserveUncommittedResult(runDir, runID string) (string, error) {
