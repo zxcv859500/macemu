@@ -10648,5 +10648,60 @@
       "internal/guestprobe/native_smoke_test.go": "fd77848c073c5dcbfb818bdd2dabb1af26c7f14a582df00d9ecc706f698dd86c",
       "internal/supervisor/native_ready_test.go": "3df48ee3cebcdb5331ecf6956ba08f2b503142458b0e51f4b7872215604e9081"
     }
+  },
+  "mv005_swift_toolchain_sdk_audit_d158": {
+    "run_id": "mv005-swift-toolchain-sdk-audit-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-158",
+    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 16.1; MV-005; T11",
+    "evidence": "complete_pinned_swift_toolchain_payload_scan_found_no_macos_sdk",
+    "provider": "cloud",
+    "based_on_commit": "f1ad86b",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "python": "3.12",
+      "scratch": "/dev/shm"
+    },
+    "artifact": {
+      "url": "https://download.swift.org/swift-6.2.4-release/xcode/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-osx.pkg",
+      "etag": "\"762BFDD2230F6A9376DB8641CC7C84FE\"",
+      "object_size_bytes": 1727023063,
+      "sha256": "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9",
+      "payload_range": {
+        "start": 337946,
+        "end": 1727021163,
+        "size_bytes": 1726683218
+      }
+    },
+    "scan": {
+      "cpio_format": "gzip-compressed odc CPIO",
+      "entries": 6465,
+      "zero_padding_after_trailer_bytes": 180,
+      "swift_bundle_id": "org.swift.624202602241a",
+      "swift_bundle_version": "6.2.4.20260224101",
+      "sdk_related_paths": 0,
+      "package_saved": false
+    },
+    "checks": {
+      "self_test": "scripts/inspect-swift-toolchain-sdk.py --self-test passed identity, SDK-path, and trailer fixtures",
+      "live_audit": "scripts/inspect-swift-toolchain-sdk.py exited 0 after a full conditional range stream",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compile",
+      "full_suite_log_sha256": "5d066c602032769a3f319aab81dd01accc4101abf9c114306e98f5a388f487cf",
+      "format_and_diff": "Python byte-compilation, git diff --check, and JSON parse passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-swift-toolchain-sdk-audit-2026-12-13-01.md",
+    "private_evidence_sha256": "d32d569bf50877b30a9e57c6216130f9dd6ab82b2c58c7de04fa4051c3acc82c",
+    "private_log": "../macemu-private/evidence/mv005-swift-toolchain-sdk-audit-2026-12-13-01.log",
+    "private_log_sha256": "2fb820556e667c69f26790f000ffa18e34082753fba8dd1b45935073ac0cb7a1",
+    "source_sha256": {
+      "TODO.md": "6b8475e6b27c568b09f7ddeeba51dda6523d21dbec569040ee184b0b7b7b5184",
+      "docs/DECISIONS.md": "f37765787e66a7351753b0feb9352d4331f80476f016a07f15ac2d90ea1e2e8f",
+      "docs/PROGRESS.md": "536af6fdb5e08e3035e42271424f03320846d8616a15c03fc39b6d469a567fe9",
+      "profiles/toolchains/README.md": "d2b2a12c67b25c3af0a134d782df0beefa015bef1d030eb2ef0ec04b3f2595ea",
+      "scripts/inspect-swift-toolchain-sdk.py": "81ce95c37dec3585ad9d5bbded026c6b5217c40175a702c9fc404c26adaecedf"
+    },
+    "qualification_boundary": "Confirms only that the pinned Swift.org compiler package payload has no macOS SDK path. No SDK source/install, macOS xcrun/compiler, guest, native smoke, or M3 was exercised. Apple image-use status remains undetermined."
   }
 }

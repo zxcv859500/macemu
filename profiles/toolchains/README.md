@@ -4,6 +4,8 @@
 
 The package's XAR metadata identifies `installKBytes="6228039"` (6,377,511,936 bytes installed), allows macOS 10.11 or later, and lists both `x86_64` and `arm64` host architectures. The embedded installer certificate subject is `Developer ID Installer: Swift Open Source (V9AUD2URP3)`, issued by Apple's Developer ID Certification Authority; its validity ended on 2027-02-01 UTC. The installer on the guest still checks Gatekeeper trust before installation. The native-smoke probe prefers toolchain identifier `org.swift.624202602241a` when `xcrun` can find it, records which toolchain it selected, and falls back to the default `xcrun` toolchain when the package is absent.
 
+The complete XAR payload was also scanned by [`scripts/inspect-swift-toolchain-sdk.py`](../../scripts/inspect-swift-toolchain-sdk.py) using a conditional HTTP range read, without saving the package. The 6,465-entry CPIO payload contains the expected Swift bundle but no `.sdk` path or `SDKs` directory. Installing this compiler package alone therefore does not supply a macOS SDK. A separate SDK source must be pinned and validated before the native-smoke route can be considered provisioned.
+
 Verify the exact remote body without creating a package file:
 
 ```sh

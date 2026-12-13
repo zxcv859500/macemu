@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 native-smoke toolchain selection (D-157)
+**Active work item:** MV-005 Swift toolchain SDK audit (D-158)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -68,6 +68,14 @@ The fixed native-smoke SSH probe now checks whether `xcrun` can find Swift.org's
 **Verification:** race tests cover pinned selection evidence, the default fallback, rejection of an unrecognized toolchain ID, fixed command construction, shell syntax, and the supervisor's native-readiness evidence path. Full Cloud race tests, vet, Linux build, Darwin/arm64 cross-build, and formatting/diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-native-smoke-toolchain-selection-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the probe uses a fake SSH response; no installed toolchain, macOS `xcrun`, SDK, or native executable was exercised. This records selection intent and output only, not M3 evidence. Apple image-use status remains undetermined.
+
+### MV-005 · Audit the Swift package payload for an SDK (D-158)
+
+[`scripts/inspect-swift-toolchain-sdk.py`](../scripts/inspect-swift-toolchain-sdk.py) issues a conditional range request for the pinned Swift.org XAR payload and streams its gzip/odc CPIO contents without saving the package. It validates the exact ETag and `Content-Range`, requires the pinned Swift bundle identifier/version and a CPIO trailer, and lists any SDK-related paths. The full 1,726,683,218-byte compressed payload contained 6,465 CPIO entries, 180 zero padding bytes after the trailer, and no `.sdk` paths or `SDKs` directories.
+
+**Verification:** the live audit streamed the exact pinned payload range and returned no SDK entries; its URL/object is the same one whose complete 1,727,023,063-byte body and SHA-256 were verified in D-156. The script self-test checks synthetic bundle identity, SDK-path detection, and trailer parsing; Python byte-compilation passed. The repository-wide Cloud suite is recorded with D-158 before commit.
+
+**Boundary:** this confirms only that the Swift.org compiler package itself does not include a macOS SDK. It does not establish SDK availability after installation, guest `xcrun`, compiler behavior, package installation, or M3. An Apple Software Update catalog package is a promising separate source, but its catalog metadata, signature, target compatibility, and reproducible extraction are not yet verified. Apple image-use status remains undetermined and separate.
 
 ### D-065 · Native-smoke `VALIDATION_READY` path — implementation complete, runtime verification pending
 

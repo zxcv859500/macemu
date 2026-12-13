@@ -1594,3 +1594,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§9.4, 12.2, 13.2; MV-005; T11.
 - **Verification:** race tests cover both selection outcomes, toolchain-ID protocol rejection, shell syntax, command selection, and the supervisor's existing native-readiness evidence path. The full Cloud Go race suite, vet, Linux build, Darwin/arm64 cross-build, and supervisor Darwin/arm64 test-binary compilation passed; formatting and diff checks passed. Commands and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-native-smoke-toolchain-selection-2026-12-13-01.md` and `.log`.
 - **Boundary:** the guest response is synthetic. No actual `xcrun`, toolchain package, macOS SDK, guest compile, or native execution ran. The fallback selection and output schema are controller-verified only; M3 remains open. Apple image-use status remains undetermined.
+
+## D-158 · Audit the Swift toolchain payload for a macOS SDK
+
+- **Date:** 2026-12-13
+- **Status:** the complete pinned package payload was ranged and inspected; no SDK bundle is present.
+- **Decision:** treat the Swift.org compiler package and macOS SDK as separate provisioning inputs. Keep native-smoke readiness dependent on the SDK discovery already implemented; do not infer an SDK from the compiler package receipt.
+- **Reason:** D-156 pinned a compiler package, but the presence of a matching SDK remained unknown. A complete, no-save payload scan provides direct evidence about the artifact contents.
+- **Affected contracts:** SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11.
+- **Verification:** `scripts/inspect-swift-toolchain-sdk.py` used `If-Match` and the pinned XAR payload range `337946-1727021163/1727023063`. It streamed all 1,726,683,218 payload bytes, parsed 6,465 gzip/odc CPIO entries and the trailer plus 180 zero padding bytes, confirmed bundle `org.swift.624202602241a` version `6.2.4.20260224101`, and found zero `.sdk` paths or `SDKs` directories. Its synthetic self-test and Python byte-compilation passed. The full Cloud suite result is in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-swift-toolchain-sdk-audit-2026-12-13-01.md` and `.log`.
+- **Open evidence:** a separate SDK source, Apple catalog package identity/signature, minimum-host compatibility, install/extraction behavior, guest `xcrun`, native compilation, and M3 remain unverified. A public Apple Software Update catalog route is under direct verification. No macOS guest ran, and no Apple image-use determination is made.
