@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 Apple SDK signer integration and combined native-smoke plan (D-160)
+**Active work item:** MV-005 bind native smoke to the pinned macOS 15.5 SDK (D-161)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -92,6 +92,14 @@ Provisioning package actions can now pin either the existing Developer ID Instal
 **Verification:** focused provisioning, guest protocol, guest install, guest probe, and `vm start` tests pass. A package-specific test downloaded the exact Apple SDK artifact to `/dev/shm`, checked its pinned package SHA-256, and used the new Go parser to match XAR leaf certificate SHA-256 `e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4`. The full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. Logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-apple-sdk-signer-provisioning-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the real package was used to test XAR certificate extraction, but no macOS `pkgutil` or `installer` command ran. The combined profile is parsed and bound to the verified package pins; no macOS guest installation, `xcrun` discovery, compiler invocation, native smoke, or M3 result exists. Cloud is Linux. Apple image-use authorization remains undetermined and is not inferred from these technical checks.
+
+### MV-005 · Bind native smoke to the pinned macOS 15.5 SDK (D-161)
+
+The guest native-smoke script and the local Apple Silicon probe now use `/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk` explicitly with `swiftc -sdk`. Both read `SDKSettings.plist` and require version `15.5`; the readiness evaluator also requires that exact SDK version and path. The local script prefers the pinned Swift.org toolchain identifier when installed, records the selected toolchain and uses the default `xcrun` toolchain only as the existing fallback. Old synthetic readiness observations were updated to the new SDK identity.
+
+**Verification:** focused readiness, guest-probe, supervisor, VM-start, snapshot, and CLI tests pass; shell syntax validation passes for `scripts/run-native-smoke-macos.sh`. The full Cloud suite (race tests, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation) and test log hash are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the Cloud host is Linux and cannot run the macOS smoke script or guest compiler. The script is prepared for an Apple Silicon Mac, but no SDK installation, xcrun invocation, compile/run, or M3 result has been observed on macOS. Apple image-use authorization remains undetermined and separate.
 
 ### D-065 · Native-smoke `VALIDATION_READY` path — implementation complete, runtime verification pending
 

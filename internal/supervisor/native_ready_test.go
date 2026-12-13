@@ -24,7 +24,7 @@ func validTestNativeReadinessEvidence() NativeReadinessEvidence {
 	zero := 0
 	observation := readiness.Observation{
 		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
-		SDKIdentity: "14.6", SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk",
+		SDKIdentity: readiness.NativeSmokeV1SDKVersion, SDKPath: readiness.NativeSmokeV1SDKPath,
 		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
 		CompileTarget: profile.Target, CompilerOutput: "compiler completed\n",
 		Compile: readiness.CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64",
@@ -247,8 +247,8 @@ func nativeSmokeSSHResponse(compileCode int, executable []byte) string {
 		"source_sha256=" + profile.SourceSHA256,
 		"toolchain_id=default",
 		"compiler_version_b64=" + encode([]byte("Apple Swift version fixture")),
-		"sdk_identity_b64=" + encode([]byte("14.6")),
-		"sdk_path_b64=" + encode([]byte("/Applications/Xcode.app/SDKs/MacOSX14.6.sdk")),
+		"sdk_identity_b64=" + encode([]byte(readiness.NativeSmokeV1SDKVersion)),
+		"sdk_path_b64=" + encode([]byte(readiness.NativeSmokeV1SDKPath)),
 		"compile_target=" + profile.Target,
 		"compiler_output_b64=" + encode([]byte("compile output\n")),
 		"compile_exit_code=" + strconv.Itoa(compileCode),

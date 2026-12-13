@@ -1279,7 +1279,7 @@ func testCLIValidationReadyRun(t *testing.T) (supervisor.DaemonConfig, string, *
 	exitZero := 0
 	observation := readiness.Observation{
 		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
-		SDKIdentity: "14.6", SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk",
+		SDKIdentity: readiness.NativeSmokeV1SDKVersion, SDKPath: readiness.NativeSmokeV1SDKPath,
 		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
 		CompileTarget: profile.Target, CompilerOutput: "compiler completed\n",
 		Compile: readiness.CommandOutcome{ExitCode: &exitZero}, ExecutableArchitecture: "arm64",

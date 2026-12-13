@@ -10883,5 +10883,53 @@
       "internal/vmstart/start_test.go": "c7af121bb7bc9ee83ee96779f917be74e9e2cb3ba93e2eb69bd25cb4276ba032"
     },
     "qualification_boundary": "Go XAR certificate extraction matched the verified Apple SDK package; Gatekeeper/pkgutil and installer behavior are covered by command-shim tests only. No macOS guest install, xcrun, compile, native smoke or M3; Cloud is Linux. Apple image-use authorization remains undetermined and separate."
-  }
+  },
+    "mv005_native_smoke_pinned_sdk_d161": {
+      "run_id": "mv005-native-smoke-pinned-sdk-2026-12-13-01",
+      "work_item": "MV-005",
+      "decision": "D-161",
+      "related_spec": "SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11",
+      "evidence": "native_smoke_requires_exact_pinned_macos_15_5_sdk",
+      "provider": "cloud",
+      "based_on_commit": "1dc23dc",
+      "host": {
+        "os": "Linux",
+        "architecture": "amd64",
+        "go": "1.26.5",
+        "scratch": "/dev/shm"
+      },
+      "sdk": {
+        "version": "15.5",
+        "path": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+        "package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
+      },
+      "checks": {
+        "focused_tests": "go test -count=1 ./cmd/macemu ./internal/readiness ./internal/guestprobe ./internal/supervisor ./internal/vmstart ./internal/imagesnapshot passed",
+        "focused_log_sha256": "67e387d5c760b1d5c3c4b73db65e218a595abd1b360d848a66b23a129f6800a8",
+        "native_smoke_script_syntax": "/bin/bash -n scripts/run-native-smoke-macos.sh passed",
+        "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+        "full_suite_log_sha256": "f51f33b0a0134e42ceca05f9ac2ee15ee8e47132f82ccf0d6f55a9acbc3c7264",
+        "format_and_diff": "gofmt and git diff --check passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.md",
+      "private_evidence_sha256": "f96a135d3c8d0d22355a1971cf216ed53de5b25a5a39ff816569fc6298f7c956",
+      "private_log": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.log",
+      "private_log_sha256": "d060a78d4193e418ec3e59d67af0a5a0886145054f0c3d13305ed0bf76cd6230",
+      "source_sha256": {
+        "TODO.md": "426e7f94fc03eedd455ca152176f06d6e69b78bdef12cb7ad4ffe327be27ae70",
+        "docs/DECISIONS.md": "fffe94b34a0e048cb7e4c972387651d74e41aa6cde45884d32000419e1b5476a",
+        "docs/PROGRESS.md": "d5cb14b3d700d42f0367b6b5cc1c752c784e011aec4874393d2913d2007bb7c0",
+        "internal/readiness/native_smoke_v1.go": "32026a5fcb0fd6f98b0f5809f5cdea0d81994a8f394f7d4298139da5d2eff425",
+        "internal/readiness/native_smoke_v1_test.go": "89a1dd10420a3fdd52a0902995c4b6ed10d297d9f4cb5521c14d86abc017cf15",
+        "internal/guestprobe/native_smoke.go": "48b8768783340a451803f6962120b80371a1af763ae5fb3cac6c228f7d9d094e",
+        "internal/guestprobe/native_smoke_test.go": "d206c2447d449f381d232e167dfb14e3e1ee19286d2adf1b66f43faccc5a5615",
+        "internal/supervisor/native_ready_test.go": "5453ec4ed305c2ee84ea933bf003282f7ecfb1824665c5472f0f5e4140064d13",
+        "internal/vmstart/start_test.go": "33f337fa67aff28e4b811442efe60209c1ee8ff0136f2492ab01d4942ee86166",
+        "internal/imagesnapshot/snapshot_test.go": "289485989354b9fa9330e153be9f4801e6af1f113c3209958c4584f5beb08945",
+        "cmd/macemu/main_test.go": "7616e969568733f48db7495dd438de0741c124f34c9ad5eb1b3d7d83ffe6f0a3",
+        "profiles/toolchains/README.md": "6d1f810458bf6c569bf3679db97c32c3e69a20894ad6962679122d657c20e7f8",
+        "scripts/run-native-smoke-macos.sh": "c391636f4912382398bb200af3099991e368a4d512cf7f9aa9514c5e9c3b911d"
+      },
+      "qualification_boundary": "Cloud Linux verified code and command construction only; no macOS guest, PlistBuddy, xcrun, Apple SDK installation, Swift compile, native smoke, or M3. Apple image-use authorization remains undetermined and separate."
+    }
 }

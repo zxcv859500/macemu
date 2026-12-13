@@ -56,7 +56,9 @@ func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T)
 		"HostKeyAlias=" + request.Credentials.HostKeyAlias, "-i\n" + request.Credentials.IdentityFile,
 		"-p\n10022", "macemu@127.0.0.1",
 		"xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
-		"xcrun_toolchain --sdk macosx swiftc", readiness.NativeSmokeV1Target,
+		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
+		"Print :Version", "pinned macOS SDK version mismatch",
+		"xcrun_toolchain swiftc -sdk \"$sdk_path\"", readiness.NativeSmokeV1Target,
 		"lipo -archs", "MACEMU_NATIVE_SMOKE_V1_RESULT",
 	} {
 		if !strings.Contains(joined, required) {
@@ -118,7 +120,9 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
 		"selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'",
 		"selected_toolchain='default'",
-		"xcrun_toolchain --sdk macosx swiftc",
+		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
+		"xcrun_toolchain swiftc -sdk \"$sdk_path\"",
+		"/usr/libexec/PlistBuddy", "pinned macOS SDK version mismatch",
 		"toolchain_id=%s",
 	} {
 		if !strings.Contains(script, required) {
@@ -174,8 +178,8 @@ func nativeSmokeTestResponseWithToolchainAndDigest(executable []byte, sourceDige
 		"source_sha256=" + sourceDigest,
 		"toolchain_id=" + toolchainID,
 		"compiler_version_b64=" + encode([]byte("Apple Swift version 5.9.2")),
-		"sdk_identity_b64=" + encode([]byte("14.6")),
-		"sdk_path_b64=" + encode([]byte("/Applications/Xcode.app/SDKs/MacOSX14.6.sdk")),
+		"sdk_identity_b64=" + encode([]byte(readiness.NativeSmokeV1SDKVersion)),
+		"sdk_path_b64=" + encode([]byte(readiness.NativeSmokeV1SDKPath)),
 		"compile_target=" + readiness.NativeSmokeV1Target,
 		"compiler_output_b64=" + encode([]byte("compile completed\n")),
 		"compile_exit_code=0",

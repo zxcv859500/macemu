@@ -169,8 +169,8 @@ func passingSnapshotJournal() supervisor.RecoveredRun {
 	digest := sha256.Sum256(executable)
 	digestText := hex.EncodeToString(digest[:])
 	observation := readiness.Observation{
-		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift fixture", SDKIdentity: "MacOSX14.6.sdk",
-		SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk", GuestOSVersion: version, GuestOSBuild: build,
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift fixture", SDKIdentity: readiness.NativeSmokeV1SDKVersion,
+		SDKPath: readiness.NativeSmokeV1SDKPath, GuestOSVersion: version, GuestOSBuild: build,
 		GuestArchitecture: arch, CompileTarget: profile.Target, CompilerOutput: "ok\n",
 		Compile: readiness.CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64", ExecutableSHA256: digestText,
 		Execution: readiness.CommandOutcome{ExitCode: &zero}, ExecutionStdout: profile.SuccessText,

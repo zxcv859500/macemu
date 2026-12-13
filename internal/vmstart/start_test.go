@@ -379,7 +379,7 @@ func validNativeReadinessEvidence() supervisor.NativeReadinessEvidence {
 	zero := 0
 	observation := readiness.Observation{
 		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
-		SDKIdentity: "14.6", SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk",
+		SDKIdentity: readiness.NativeSmokeV1SDKVersion, SDKPath: readiness.NativeSmokeV1SDKPath,
 		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
 		CompileTarget: profile.Target, CompilerOutput: "compile output\n",
 		Compile: readiness.CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64",

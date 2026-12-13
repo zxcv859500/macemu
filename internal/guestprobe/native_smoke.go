@@ -113,11 +113,12 @@ func nativeSmokeScript(nonce string) string {
 		"  xcrun_toolchain() { /usr/bin/xcrun \"$@\"; }\n" +
 		"fi\n" +
 		"compiler_version=$(xcrun_toolchain swiftc --version 2>&1)\n" +
-		"sdk_identity=$(xcrun_toolchain --sdk macosx --show-sdk-version)\n" +
-		"sdk_path=$(xcrun_toolchain --sdk macosx --show-sdk-path)\n" +
+		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'\n" +
+		"sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\")\n" +
+		"if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then printf '%s\\n' 'pinned macOS SDK version mismatch' >&2; exit 1; fi\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
 		"compile_status=0\n" +
-		"if xcrun_toolchain --sdk macosx swiftc -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"if xcrun_toolchain swiftc -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
 		"/bin/cat \"$run_dir/compile.stdout\" \"$run_dir/compile.stderr\" > \"$run_dir/compile.output\"\n" +
 		"executable_architecture=''\n" +
 		"executable_sha256=''\n" +

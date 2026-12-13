@@ -17,6 +17,8 @@ const (
 	NativeSmokeV1Target       = "arm64-apple-macosx14.0"
 	NativeSmokeV1SuccessText  = "MACEMU_NATIVE_SMOKE_V1_OK\n"
 	NativeSmokeV1ToolchainID  = "org.swift.624202602241a"
+	NativeSmokeV1SDKVersion   = "15.5"
+	NativeSmokeV1SDKPath      = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
 	nativeSmokeV1SourceSHA256 = "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3"
 )
 
@@ -62,8 +64,8 @@ type Command struct {
 	Args    []string
 }
 
-// NativeSmokeV1CompileCommand returns the pinned xcrun/swiftc invocation. The source
-// and executable are placed directly in the supplied private run directory.
+// NativeSmokeV1CompileCommand returns the pinned xcrun/swiftc invocation using
+// the exact SDK installed by the combined native-smoke provisioning profile.
 func NativeSmokeV1CompileCommand(runDir string) (Command, error) {
 	if err := ValidateNativeSmokeV1(); err != nil {
 		return Command{}, err
@@ -76,7 +78,7 @@ func NativeSmokeV1CompileCommand(runDir string) (Command, error) {
 	executable := filepath.Join(dir, "native-smoke-v1")
 	return Command{
 		Program: "/usr/bin/xcrun",
-		Args:    []string{"--sdk", "macosx", "swiftc", "-target", NativeSmokeV1Target, source, "-o", executable},
+		Args:    []string{"swiftc", "-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target, source, "-o", executable},
 	}, nil
 }
 
@@ -145,8 +147,8 @@ func EvaluateNativeSmokeV1(observation Observation) Evaluation {
 	profile := NativeSmokeV1()
 	assertions := []Assertion{
 		check("compiler_version_recorded", strings.TrimSpace(observation.CompilerVersion) != "", "compiler version was not recorded"),
-		check("sdk_identity_recorded", strings.TrimSpace(observation.SDKIdentity) != "", "SDK identity was not recorded"),
-		check("sdk_path_recorded", filepath.IsAbs(observation.SDKPath), "SDK path is missing or not absolute"),
+		check("sdk_identity_pinned", observation.SDKIdentity == NativeSmokeV1SDKVersion, "SDK version does not match the pinned macOS 15.5 SDK"),
+		check("sdk_path_pinned", filepath.Clean(observation.SDKPath) == NativeSmokeV1SDKPath, "SDK path does not match the pinned Command Line Tools SDK"),
 		check("guest_os_identity_recorded", strings.TrimSpace(observation.GuestOSVersion) != "" && strings.TrimSpace(observation.GuestOSBuild) != "", "guest OS version or build was not recorded"),
 		check("guest_architecture_arm64", observation.GuestArchitecture == "arm64", "guest architecture is not arm64"),
 		check("source_digest_matches", strings.EqualFold(observation.SourceSHA256, profile.SourceSHA256), "transferred source digest does not match the locked profile source"),

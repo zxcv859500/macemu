@@ -36,7 +36,7 @@ func TestNativeSmokeV1CommandsUseFixedARM64Profile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCompile := []string{"--sdk", "macosx", "swiftc", "-target", NativeSmokeV1Target,
+	wantCompile := []string{"swiftc", "-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target,
 		filepath.Join(runDir, "native-smoke-v1.swift"), "-o", filepath.Join(runDir, "native-smoke-v1")}
 	if compile.Program != "/usr/bin/xcrun" || !equalStrings(compile.Args, wantCompile) {
 		t.Fatalf("compile command=%+v, want program=%q args=%q", compile, "/usr/bin/xcrun", wantCompile)
@@ -75,7 +75,9 @@ func TestEvaluateNativeSmokeV1RequiresEveryFixedAssertion(t *testing.T) {
 	}{
 		{name: "source digest", mutate: func(o *Observation) { o.SourceSHA256 = strings.Repeat("0", 64) }, check: "source_digest_matches"},
 		{name: "compiler metadata", mutate: func(o *Observation) { o.CompilerVersion = " " }, check: "compiler_version_recorded"},
-		{name: "SDK path", mutate: func(o *Observation) { o.SDKPath = "relative/SDK" }, check: "sdk_path_recorded"},
+		{name: "SDK version", mutate: func(o *Observation) { o.SDKIdentity = "15.5.1" }, check: "sdk_identity_pinned"},
+		{name: "SDK path", mutate: func(o *Observation) { o.SDKPath = "relative/SDK" }, check: "sdk_path_pinned"},
+		{name: "other absolute SDK path", mutate: func(o *Observation) { o.SDKPath = "/Applications/Xcode.app/SDKs/MacOSX15.5.sdk" }, check: "sdk_path_pinned"},
 		{name: "guest build", mutate: func(o *Observation) { o.GuestOSBuild = "" }, check: "guest_os_identity_recorded"},
 		{name: "architecture", mutate: func(o *Observation) { o.GuestArchitecture = "x86_64" }, check: "guest_architecture_arm64"},
 		{name: "compile target", mutate: func(o *Observation) { o.CompileTarget = "x86_64-apple-macosx14.0" }, check: "compile_target_arm64"},
@@ -121,7 +123,10 @@ func TestNativeSmokeV1ProfileDigestMatchesSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{nativeSmokeV1SourceSHA256, NativeSmokeV1Target, NativeSmokeV1SuccessText[:len(NativeSmokeV1SuccessText)-1]} {
+	for _, required := range []string{
+		nativeSmokeV1SourceSHA256, NativeSmokeV1Target, NativeSmokeV1SuccessText[:len(NativeSmokeV1SuccessText)-1],
+		NativeSmokeV1ToolchainID, NativeSmokeV1SDKVersion, NativeSmokeV1SDKPath,
+	} {
 		if !strings.Contains(string(script), required) {
 			t.Errorf("local macOS probe script is missing locked profile value %q", required)
 		}
@@ -133,8 +138,8 @@ func validNativeSmokeObservation() Observation {
 	executableDigest := sha256.Sum256([]byte("synthetic ARM64 Mach-O executable"))
 	zero := 0
 	return Observation{
-		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version fixture", SDKIdentity: "MacOSX14.6.sdk",
-		SDKPath: "/Applications/Xcode.app/SDKs/MacOSX14.6.sdk", GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version fixture", SDKIdentity: NativeSmokeV1SDKVersion,
+		SDKPath: NativeSmokeV1SDKPath, GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
 		GuestArchitecture: "arm64", CompileTarget: profile.Target, CompilerOutput: "compile success",
 		Compile: CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64", ExecutableSHA256: hex.EncodeToString(executableDigest[:]),
 		Execution: CommandOutcome{ExitCode: &zero}, ExecutionStdout: profile.SuccessText, ExecutionStderr: "",
