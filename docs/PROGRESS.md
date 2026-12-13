@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 baseline-seal evidence validation (D-134; macOS root/AUX flush qualification remains open)
+**Active work item:** MV-001 pinned Linux restore-chain validation (D-140; Apple restore inputs remain unavailable)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -814,3 +814,11 @@ Runtime storage policy now requires a distinct external replacement credential r
 **Verification:** focused runtime-config, secret-reference, runconfig, vmstart, and supervisor package tests pass. Synthetic supervisor integration verifies audit generation and disk retention after a successful handoff, and verifies no retention without handoff evidence or after nonzero QEMU exit. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile pass. Source hashes and full output are recorded in D-139, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-retained-run-key-handoff-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this wires D-138 into production run lifecycle, but Cloud integration uses a synthetic guest and QEMU. D-138's separate disposable Linux OpenSSH integration verifies the shell/SSH protocol; no macOS QEMU guest or actual macOS root/AUX pair ran. Baseline sealing and macOS license status remain unresolved.
+
+### MV-001 · Revalidate the complete restore patch chain on Linux (D-140)
+
+Added `scripts/run-restore-validation-linux.sh` to fetch the exact pinned `reims-vgpu` archive, verify the five restore patch digests, apply the tested order, and run the bounded-range, TSS trust, overflow-preflight, Rust NBD/QCOW2 output, and EACS integration checks. The script pins Rust nightly and both QEMU tool hashes, uses a caller-selected scratch mount, and does not fetch any IPSW bytes.
+
+**Verification:** on Linux x86_64, Rust 1.101.0-nightly and QEMU 11.1.50, formatting passed; the restore library passed 146 tests with the two live Apple-service tests ignored; all three synthetic QEMU integrations passed; and `cargo check --all-targets` passed for both `reims-restore` and `reims-ctl`. The `reims-ctl` build script warned that the source archive omits its optional Ambrosia graphics-driver module. The executable script hash, patch/tool hashes, full output, and commands are recorded in D-140, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv001-restore-linux-validation-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this verifies compilation, parsing, overflow arithmetic, and synthetic QCOW2 storage/EACS state handling only. It does not obtain TSS tickets, process Apple restore data, measure target compression, or produce a guest image. The 21,965,008,714-byte conservative raw preflight and current workspace shortfall remain; M0/M2/M3 and actual macOS execution remain open. Apple image-use status is undetermined and is not a technical blocker.

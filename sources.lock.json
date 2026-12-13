@@ -8539,7 +8539,7 @@
       "qemu_stock_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
       "qemu_patched_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
       "qemu_patched_bytes": 123122584,
-      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267a5a7a44223d80",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
       "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b",
       "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
       "flush_probe_script_sha256": "8fe54d68fdc6ed3284056f709d74ffc09c46b6cfd549218403466a62b504d336",
@@ -9492,6 +9492,84 @@
       "internal/supervisor/run_disk_cleanup.go": "62b3bc66f2039d67d9eef12d9acd5e51c47a5debfcd5484a8738ecfdffd0e230",
       "internal/supervisor/run_disk_cleanup_test.go": "260a6cbded58ff5342e7f15a1e3fe0dbc26b76acd5375f72162c106bdc795982",
       "internal/vmstart/start.go": "f366e452f7fc7884ca602d2730653557f7ea11d93212dfde1bea8ea6691b40f5"
+    }
+  },
+  "mv001_restore_linux_validation_d140": {
+    "run_id": "mv001-restore-linux-validation-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-140",
+    "related_spec": "SPEC §§5.3, 6–8, 14; MV-001, MV-003; T02/T04",
+    "evidence": "pinned_restore_patch_chain_and_synthetic_qcow2_validation_on_linux",
+    "provider": "cloud",
+    "based_on_commit": "ffc8868",
+    "source": {
+      "repository": "steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch_order": [
+        "patches/reims-restore-conditional-range.patch",
+        "patches/reims-restore-extra-tss-ca.patch",
+        "patches/reims-restore-qcow2-nbd.patch",
+        "patches/reims-restore-qcow2-output.patch",
+        "patches/reims-restore-preflight-overflow.patch"
+      ],
+      "patch_sha256": {
+        "patches/reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+        "patches/reims-restore-extra-tss-ca.patch": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+        "patches/reims-restore-qcow2-nbd.patch": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b",
+        "patches/reims-restore-qcow2-output.patch": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa",
+        "patches/reims-restore-preflight-overflow.patch": "831073ff7c5a54b33007a94c66cc74628df98abb3791b55c09943740d2804ef6"
+      }
+    },
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "rustc": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "toolchain": "nightly-2026-11-03",
+      "scratch": "/dev/shm",
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+    },
+    "script": {
+      "path": "scripts/run-restore-validation-linux.sh",
+      "sha256": "b0f8d780321378d88f018f415c2b65ecc9fa0860c0cb8e5c17eae758a826cb44"
+    },
+    "checks": {
+      "format": "cargo +nightly-2026-11-03 fmt --manifest-path crates/reims-restore/Cargo.toml --all -- --check",
+      "restore_library_tests": "cargo +nightly-2026-11-03 test --manifest-path crates/reims-restore/Cargo.toml --locked --lib -- --test-threads=1",
+      "qemu_integrations": [
+        "qcow2::tests::qemu_compressed_nbd_export_round_trips_when_configured",
+        "pipeline::tests::compressed_disk_file_round_trips_when_qemu_is_configured",
+        "pipeline::tests::qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured"
+      ],
+      "all_targets": [
+        "cargo +nightly-2026-11-03 check --manifest-path crates/reims-restore/Cargo.toml --locked --all-targets",
+        "cargo +nightly-2026-11-03 check --manifest-path crates/reims-ctl/Cargo.toml --locked --all-targets"
+      ],
+      "script_syntax": "bash -n scripts/run-restore-validation-linux.sh"
+    },
+    "result": {
+      "patch_application": "all five pinned patches applied in the recorded order",
+      "format": "passed",
+      "restore_library_tests": "146 passed, 0 failed, 2 ignored; ignored tests request live Apple IPSW/TSS services",
+      "qemu_integrations": "all three passed against synthetic QCOW2 data using pinned QEMU 11.1.50",
+      "all_targets": "restore and control crates passed; reims-ctl emitted an existing warning because the source archive omits its optional Ambrosia graphics-driver module",
+      "source_lock_correction": "the malformed 62-character qemu-img SHA-256 in the prior D-123 record was replaced with the verified 64-character digest shared by the other QEMU records",
+      "ipsw_or_restore_output": "not downloaded or produced",
+      "guest_execution": "not performed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-restore-linux-validation-2026-12-13-01.md",
+    "private_evidence_sha256": "63ae7eb2ebab9d30e93488102e50a27c3083eb5379451c9dfbbe53f7756f9bce",
+    "private_log": "../macemu-private/evidence/mv001-restore-linux-validation-2026-12-13-01.log",
+    "private_log_sha256": "8f1af29f908da3af86cc17b6e1b58c7b93b8b1f3f006f370087677d3f29e6fda",
+    "qualification_boundary": "Compilation, arithmetic tests, and QEMU QCOW2 tests use pinned source with synthetic data. Apple live-service tests are ignored. No IPSW bytes, Apple TSS tickets, restore output, qualified image tuple, macOS guest run, or macOS root/AUX flush evidence was obtained. The current restore storage shortfall remains.",
+    "source_sha256": {
+      "TODO.md": "fe07a5ca14638eeeb98d248b057549f67a87ae6b6f42459139780b27de997ebe",
+      "docs/DECISIONS.md": "71477bdf337952d8c4eef150b188d24f9ea692828424c98b6072c1be3852d66a",
+      "docs/PROGRESS.md": "89d135b3e3e9ce4ab65cd39a7024fa91e67959861684724ccc1565d830a05192",
+      "docs/m0-inputs.md": "f6c3145b044780b382691b06b736c2def90d5f95c2435a3467730067e53b3692",
+      "scripts/run-restore-validation-linux.sh": "b0f8d780321378d88f018f415c2b65ecc9fa0860c0cb8e5c17eae758a826cb44"
     }
   }
 }

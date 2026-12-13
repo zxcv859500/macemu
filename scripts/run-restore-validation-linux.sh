@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Rebuild and verify the pinned ranged restore and compressed QCOW2 patches on Linux.
+# This uses only synthetic QCOW2 data; it never downloads or restores an IPSW.
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source_commit="a096219de829868f33d649270a6c69d62907efa1"
+source_url="https://codeload.github.com/steelbrain/reims-vgpu/tar.gz/${source_commit}"
+source_sha256="a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
+qemu_img_sha256="d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80"
+qemu_nbd_sha256="62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+scratch_root="${MACEMU_CLOUD_TMP:-${TMPDIR:-/tmp}}"
+if [[ -n "${CARGO_HOME:-}" ]]; then
+  PATH="${CARGO_HOME}/bin:${PATH}"
+  export PATH
+fi
+
+declare -a patch_names=(
+  reims-restore-conditional-range.patch
+  reims-restore-extra-tss-ca.patch
+  reims-restore-qcow2-nbd.patch
+  reims-restore-qcow2-output.patch
+  reims-restore-preflight-overflow.patch
+)
+declare -a patch_hashes=(
+  1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c
+  a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87
+  e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b
+  8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa
+  831073ff7c5a54b33007a94c66cc74628df98abb3791b55c09943740d2804ef6
+)
+
+if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
+  echo "Run this verification on Linux x86_64." >&2
+  exit 2
+fi
+if [[ ! -d "${scratch_root}" || ! -w "${scratch_root}" ]]; then
+  echo "Scratch directory must exist and be writable: ${scratch_root}" >&2
+  exit 2
+fi
+for command in cargo rustup curl sha256sum tar patch grep; do
+  if ! command -v "${command}" >/dev/null 2>&1; then
+    echo "Missing required command: ${command}" >&2
+    exit 2
+  fi
+done
+for name in MACEMU_QEMU_IMG MACEMU_QEMU_NBD; do
+  if [[ -z "${!name:-}" || ! -x "${!name}" ]]; then
+    echo "Set ${name} to an executable pinned QEMU tool." >&2
+    exit 2
+  fi
+done
+
+rustup toolchain install nightly-2026-11-03 --profile minimal --component rustfmt
+printf '%s  %s\n' "${qemu_img_sha256}" "${MACEMU_QEMU_IMG}" | sha256sum --check --status
+printf '%s  %s\n' "${qemu_nbd_sha256}" "${MACEMU_QEMU_NBD}" | sha256sum --check --status
+if ! "${MACEMU_QEMU_IMG}" --version | grep -q 'version 11\.1\.50'; then
+  echo "MACEMU_QEMU_IMG must be QEMU 11.1.50." >&2
+  exit 2
+fi
+if ! "${MACEMU_QEMU_NBD}" --version | grep -q '11\.1\.50'; then
+  echo "MACEMU_QEMU_NBD must be QEMU 11.1.50." >&2
+  exit 2
+fi
+
+work="$(mktemp -d "${scratch_root%/}/macemu-restore-linux.XXXXXX")"
+trap 'rm -rf -- "${work}"' EXIT
+archive="${work}/reims-vgpu.tar.gz"
+curl --fail --location --retry 3 --output "${archive}" "${source_url}"
+printf '%s  %s\n' "${source_sha256}" "${archive}" | sha256sum --check --status
+tar -xzf "${archive}" -C "${work}"
+source="${work}/reims-vgpu-${source_commit}"
+
+for index in "${!patch_names[@]}"; do
+  patch_file="${repo_root}/patches/${patch_names[${index}]}"
+  printf '%s  %s\n' "${patch_hashes[${index}]}" "${patch_file}" | sha256sum --check --status
+  patch --batch --forward -p1 -d "${source}" < "${patch_file}"
+done
+
+export CARGO_TARGET_DIR="${work}/cargo-target"
+export TMPDIR="${scratch_root}"
+restore_manifest="${source}/crates/reims-restore/Cargo.toml"
+ctl_manifest="${source}/crates/reims-ctl/Cargo.toml"
+cargo +nightly-2026-11-03 fmt --manifest-path "${restore_manifest}" --all -- --check
+cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib -- --test-threads=1
+
+export MACEMU_QEMU_IMG MACEMU_QEMU_NBD
+cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qemu_compressed_nbd_export_round_trips_when_configured -- --nocapture
+cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib compressed_disk_file_round_trips_when_qemu_is_configured -- --nocapture
+cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured -- --nocapture
+cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
+cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
