@@ -6,6 +6,36 @@ artifact hashes before a profile is used or shared with another local step.
 `list` discovers profiles in a private directory and verifies each candidate.
 All operations emit one versioned JSON response.
 
+## Build a native Apple Silicon backend
+
+`scripts/build-vmapple-backend-macos.sh` fetches the pinned QEMU and Ambrosia
+source archives, checks their hashes, applies the pinned clean-shutdown patch,
+and builds TCG-only `aarch64-softmmu` QEMU plus the matching firmware. It then
+runs the QEMU guest-poweroff/flush probe with a pinned Alpine Linux test guest,
+runs the synthetic VMapple disk-graph test paused at QMP `prelaunch`, and
+creates and verifies a private backend profile. The prelaunch test does not
+execute guest instructions. The script does not restore or boot macOS.
+
+The local host needs Xcode Command Line Tools, Go 1.26.5, Rustup with Rust
+1.99.1, `llvm-tools`, `aarch64-unknown-none`, Python 3.12, Ninja,
+`pkg-config`, `jq`, and the Homebrew libraries `glib`, `gnutls`, `libslirp`,
+`pixman`, and `zstd`. The Rust compiler commit is checked against
+`sources.lock.json`; native QEMU and firmware digests are recorded in the
+bundle manifest.
+
+```sh
+brew install glib gnutls libslirp pixman zstd pkg-config ninja python@3.12 jq
+rustup toolchain install 1.99.1 --component llvm-tools --target aarch64-unknown-none
+mkdir -m 700 "$HOME/.macemu"
+MACEMU_VMAPLE_BACKEND_DIR="$HOME/.macemu/vmapple-backend" \
+  scripts/build-vmapple-backend-macos.sh
+```
+
+The output directory must be new and its parent must be a mode-0700 directory
+owned by the current user. It contains `backend.json`, `build-manifest.json`,
+QEMU binaries and data, Ambrosia firmware, and probe records. The Alpine probe
+downloads only its pinned kernel and initramfs; it does not download an IPSW.
+
 ## Create
 
 ```sh

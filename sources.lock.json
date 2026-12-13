@@ -12406,5 +12406,55 @@
       "cmd/macemu/backend_profile_test.go": "8bbe328ae2eca61cceabfbc3e30074ea6cf3418f46eb7a3fe676dc2b970681a6"
     },
     "qualification_boundary": "The list verifies present local file identity only and does not establish source provenance, QEMU runtime qualification, macOS guest boot, or Apple image-use status. No guest or Apple service was used."
+  },
+  "mv001_native_vmapple_backend_builder_d198": {
+    "run_id": "mv001-native-vmapple-backend-builder-2026-12-13-01",
+    "work_item": "MV-001/MV-002/MV-004",
+    "decision": "D-198",
+    "related_spec": "SPEC §§7, 8, 18, 19, 21, 22; T01, T17",
+    "evidence": "local_apple_silicon_backend_build_path_prepared",
+    "provider": "cloud",
+    "based_on_commit": "ecd0117",
+    "operation": {
+      "builder": "scripts/build-vmapple-backend-macos.sh",
+      "platform": "Darwin/arm64 only",
+      "qemu_source_commit": "b95dc452f7087ec21c9bb3787518a81aee53e62a",
+      "qemu_source_archive_sha256": "336fe6c4c1146574be87f7291be00d20ee7b6527fe13fb6fcd0184caff432b06",
+      "qemu_patch_sha256": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
+      "qemu_version": "11.1.50",
+      "qemu_target": "aarch64-softmmu",
+      "accelerator": "tcg",
+      "ambrosia_source_commit": "db6aa658fef8f20097d6a24fe85536bfecfc15d8",
+      "ambrosia_source_archive_sha256": "6d6a9ac732edb224451b195524f2551e1bad72d4495d6be601061767a53eb3c5",
+      "rustc_version": "1.99.1",
+      "rustc_commit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "profile_id": "ambrosia-vmapple-tcg-candidate"
+    },
+    "checks": {
+      "bash_syntax": "passed",
+      "embedded_python_blocks_compile": "passed",
+      "embedded_source_metadata_parser": "passed; pinned QEMU, Ambrosia, and toolchain values emitted",
+      "qemu_patch_digest": "passed",
+      "linux_platform_guard": "exited 2 before download and output creation",
+      "linux_focused_tests": "go test -race -count=1 ./internal/vmapple passed",
+      "darwin_arm64_test_binary_compile": "passed for ./internal/vmapple",
+      "cloud_full_suite": "exit 0: race suite, go vet, Linux build, Darwin/arm64 cross-build, Darwin supervisor test compilation",
+      "native_darwin_build": false,
+      "native_qemu_prelaunch": false,
+      "macos_guest_boot": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-native-vmapple-backend-builder-2026-12-13-01.md",
+    "private_evidence_sha256": "1c35fb1c66e417ab04f68afad6d0e14883bb45d6fad86b72f1f2d53ea02ba67f",
+    "private_log": "../macemu-private/evidence/mv001-native-vmapple-backend-builder-2026-12-13-01.log",
+    "private_log_sha256": "b590f470c1b00965ca155e142c95ba8d1d502960068e3344efe0681a0758b61f",
+    "source_sha256": {
+      "TODO.md": "22225c89aff3668cfff6bd444f3785c3941136d229c05075d87113a4c76c966f",
+      "docs/DECISIONS.md": "7e1e3d4103e5601b622166adea39a0495a4a03dbde6a5739f709da4c04b18663",
+      "docs/PROGRESS.md": "926a79bb665bd91e173870fe79dc0f82f260000f4cd0c60f9998f9fc17f790e6",
+      "docs/backend-profile.md": "a16e264e879948996cdb398b503ef13ec48c7d5fc5c286362eed4ecd84114c1b",
+      "internal/vmapple/qcow2_overlay_integration_test.go": "720bad358a0d390e16b0cd915896fa8d9c051747617b5aa7c80ec001b4fda13c",
+      "scripts/build-vmapple-backend-macos.sh": "ddbf80ffdf9a0ba437e48c207230aa07d74edb4f3c1ce967025ce907eb77232a"
+    },
+    "qualification_boundary": "The native build path has only passed static, Linux race, and cross-compilation checks. No Darwin binary, Alpine poweroff result, local QEMU VMapple prelaunch result, IPSW restore output, macOS guest boot, SSH bootstrap, or Apple image-use assessment was produced."
   }
 }

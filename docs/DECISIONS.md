@@ -2001,3 +2001,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§7, 8, 11, 16; MV-006.
 - **Verification:** focused `go test ./cmd/macemu -run BackendProfile -count=1` passed. Coverage includes sorted output, valid profile and artifact verification, malformed and symlink entries, private-directory and directory-symlink rejection, empty lists, argument validation, and omission of absolute paths. The complete `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5: repository race tests, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation all passed. Evidence and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-backend-profile-discovery-2026-12-13-01.md` and `.log`.
 - **Boundary:** listing verifies current files and referenced artifact digests only; it does not attest source provenance, qualify a guest backend, boot macOS, or decide Apple image-use status.
+
+
+## D-198 · Prepare the native Apple Silicon VMapple backend path
+
+- **Date:** 2026-12-13
+- **Status:** a repeatable Darwin/arm64 builder is prepared for the pinned QEMU/Ambrosia sources and native QEMU probes.
+- **Decision:** fetch and verify the locked QEMU and Ambrosia archives, apply the pinned QEMU clean-shutdown patch, require the locked Rust compiler commit and target, and build TCG-only `aarch64-softmmu` plus the matching firmware. Record native tool and artifact hashes in a private build manifest. Run the pinned Alpine guest poweroff/flush test, then run the VMapple QCOW2 overlay test on Darwin/arm64 using the just-built binary hashes before creating and verifying the backend profile.
+- **Reason:** the Linux backend build was reproduced, but the repository had no native Apple Silicon backend build path. That left local QEMU/disk compatibility unavailable even though the Cloud executor cannot run macOS binaries.
+- **Affected contracts:** SPEC §§7, 8, 18, 19, 21, 22; MV-001, MV-002, MV-004; T01, T17.
+- **Verification:** the new script passes `bash -n` and its Linux invocation exits 2 at the Darwin/arm64 guard before creating output or downloading sources. `go test -race -count=1 ./internal/vmapple` passes, and the package test binary cross-compiles for Darwin/arm64. Native source builds, Alpine guest poweroff, local QEMU VMapple prelaunch, and profile creation remain unexecuted in this Linux Cloud environment. Exact script/test hashes and logs are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-native-vmapple-backend-builder-2026-12-13-01.md` and `.log`.
+- **Boundary:** these checks prepare a local Apple Silicon backend and synthetic `-S` prelaunch path; they do not obtain an Apple restore ticket, create or qualify a macOS tuple, boot macOS, verify guest SSH, or assess image-use authorization. Apple image-use status remains undetermined and separate.

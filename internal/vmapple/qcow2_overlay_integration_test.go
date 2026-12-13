@@ -33,8 +33,8 @@ const (
 // immutable root base plus a compressed writable QCOW2 overlay. QEMU stays at
 // -S and executes no guest instructions.
 func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("pinned QEMU overlay integration is Linux-only")
+	if runtime.GOOS != "linux" && !(runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") {
+		t.Skip("pinned QEMU overlay integration runs on Linux or native Apple Silicon")
 	}
 	qemu := os.Getenv("MACEMU_QEMU_BINARY")
 	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
@@ -44,16 +44,42 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 	if qemu == "" || qemuImg == "" || qemuIO == "" || firmware == "" || dataDir == "" {
 		t.Skip("set pinned QEMU, qemu-img, qemu-io, Ambrosia firmware, and QEMU data directory variables")
 	}
+	expectedQEMUHash := qcow2ProbeQEMUHash
+	expectedQEMUImgHash := qcow2ProbeQEMUImgHash
+	expectedQEMUIOHash := qcow2ProbeQEMUIOHash
+	if runtime.GOOS == "darwin" {
+		expectedQEMUHash = os.Getenv("MACEMU_QEMU_EXPECTED_SHA256")
+		expectedQEMUImgHash = os.Getenv("MACEMU_QEMU_IMG_EXPECTED_SHA256")
+		expectedQEMUIOHash = os.Getenv("MACEMU_QEMU_IO_EXPECTED_SHA256")
+		if expectedQEMUHash == "" || expectedQEMUImgHash == "" || expectedQEMUIOHash == "" {
+			t.Skip("set the three QEMU build hashes from the local backend manifest")
+		}
+		for name, digest := range map[string]string{
+			"QEMU": expectedQEMUHash, "qemu-img": expectedQEMUImgHash, "qemu-io": expectedQEMUIOHash,
+		} {
+			if len(digest) != 64 {
+				t.Fatalf("%s expected SHA-256 has length %d, want 64", name, len(digest))
+			}
+			if _, err := hex.DecodeString(digest); err != nil {
+				t.Fatalf("%s expected SHA-256 is invalid: %v", name, err)
+			}
+		}
+	}
 	for _, path := range []string{qemu, qemuImg, qemuIO, firmware, dataDir} {
 		if !filepath.IsAbs(path) {
 			t.Fatalf("integration path must be absolute: %s", path)
 		}
 	}
-	if got := fileSHA256(t, qemu); got != qcow2ProbeQEMUHash && got != qemuFlushPatchHash {
-		t.Fatalf("QEMU SHA-256=%s, want stock %s or clean-shutdown-flush patch %s", got, qcow2ProbeQEMUHash, qemuFlushPatchHash)
+	gotQEMUHash := fileSHA256(t, qemu)
+	if runtime.GOOS == "linux" {
+		if gotQEMUHash != expectedQEMUHash && gotQEMUHash != qemuFlushPatchHash {
+			t.Fatalf("QEMU SHA-256=%s, want stock %s or clean-shutdown-flush patch %s", gotQEMUHash, expectedQEMUHash, qemuFlushPatchHash)
+		}
+	} else if gotQEMUHash != expectedQEMUHash {
+		t.Fatalf("QEMU SHA-256=%s, want local build %s", gotQEMUHash, expectedQEMUHash)
 	}
 	for _, item := range []struct{ path, want string }{
-		{qemuImg, qcow2ProbeQEMUImgHash}, {qemuIO, qcow2ProbeQEMUIOHash},
+		{qemuImg, expectedQEMUImgHash}, {qemuIO, expectedQEMUIOHash},
 		{firmware, qcow2ProbeFirmwareHash},
 	} {
 		if got := fileSHA256(t, item.path); got != item.want {
