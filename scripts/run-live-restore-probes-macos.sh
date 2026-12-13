@@ -29,6 +29,9 @@ expected_overflow_patch_sha256="2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3
 storage_patch_file="${repo_root}/patches/reims-restore-storage-progress.patch"
 storage_patch_sha256="$(shasum -a 256 "${storage_patch_file}" | awk '{print $1}')"
 expected_storage_patch_sha256="23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f"
+adaptive_space_patch_file="${repo_root}/patches/reims-restore-qcow2-adaptive-space-preflight.patch"
+adaptive_space_patch_sha256="$(shasum -a 256 "${adaptive_space_patch_file}" | awk '{print $1}')"
+expected_adaptive_space_patch_sha256="4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   echo "Run this diagnostic on an Apple Silicon Mac (Darwin arm64)." >&2
@@ -70,6 +73,11 @@ if [[ "${storage_patch_sha256}" != "${expected_storage_patch_sha256}" ]]; then
   exit 2
 fi
 
+if [[ "${adaptive_space_patch_sha256}" != "${expected_adaptive_space_patch_sha256}" ]]; then
+  echo "The tracked adaptive QCOW2 preflight patch does not match the tested digest." >&2
+  exit 2
+fi
+
 for command in cargo rustup curl shasum tar patch xcrun; do
   if ! command -v "${command}" >/dev/null 2>&1; then
     echo "Missing required command: ${command}" >&2
@@ -97,6 +105,7 @@ patch --batch --forward -p1 -d "${source_dir}" < "${nbd_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${output_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${overflow_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${storage_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${adaptive_space_patch_file}"
 export CARGO_TARGET_DIR="${tmp}/target"
 cargo +nightly-2026-11-03 test \
   --manifest-path "${source_dir}/crates/reims-restore/Cargo.toml" \

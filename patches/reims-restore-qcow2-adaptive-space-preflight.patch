@@ -1,0 +1,55 @@
+diff --git a/crates/reims-restore/src/pipeline.rs b/crates/reims-restore/src/pipeline.rs
+index a238bb2..05a0b73 100644
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -320,7 +320,12 @@ fn run_with_source(
+             checked_bytes_add(total, bytes, "copied restore image total")
+         })?;
+     let system_bytes = allocated_bytes(system.sb.alloc_count, container.block_size())?;
+-    let need = space_needed(system_bytes, images)?;
++    let need = preflight_output_bytes(r.disk_format, system_bytes, images)?;
++    if r.disk_format == DiskFormat::Qcow2 {
++        events(Event::Note(
++            "QCOW2 preflight uses a content-independent lower bound; live allocation monitoring may abort and remove outputs if free space drops below the retained floor".into(),
++        ));
++    }
+     let required = required_free_space(need)?;
+     check_space(&r.dir, free_space(&r.dir)?, required)?;
+     cancelled(cancel)?;
+@@ -583,6 +588,13 @@ fn required_free_space(output_bytes: u64) -> Result<u64> {
+     )
+ }
+ 
++fn preflight_output_bytes(format: DiskFormat, system: u64, images: u64) -> Result<u64> {
++    match format {
++        DiskFormat::Raw => space_needed(system, images),
++        DiskFormat::Qcow2 => space_needed(0, 0),
++    }
++}
++
+ fn allocated_bytes(blocks: u64, block_size: u32) -> Result<u64> {
+     blocks
+         .checked_mul(u64::from(block_size))
+@@ -1836,6 +1848,22 @@ mod tests {
+             output_need + RETAINED_FREE_SPACE_BYTES
+         );
+         assert!(required_free_space(u64::MAX).is_err());
++        let raw_required = required_free_space(
++            preflight_output_bytes(DiskFormat::Raw, 10 << 30, 8 << 30).unwrap(),
++        )
++        .unwrap();
++        let qcow2_required = required_free_space(
++            preflight_output_bytes(DiskFormat::Qcow2, 10 << 30, 8 << 30).unwrap(),
++        )
++        .unwrap();
++        assert_eq!(raw_required, required_free_space(output_need).unwrap());
++        assert_eq!(
++            qcow2_required,
++            required_free_space(space_needed(0, 0).unwrap()).unwrap()
++        );
++        assert!(qcow2_required < raw_required);
++        assert!(check_space(&d, qcow2_required, qcow2_required).is_ok());
++        assert!(check_space(&d, qcow2_required, raw_required).is_err());
+         std::fs::remove_dir_all(d).unwrap();
+     }
+ 

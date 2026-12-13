@@ -6,8 +6,8 @@
     "attempted": false,
     "technical_readiness": "not_ready",
     "technical_blockers": [
-      "Recorded restore storage is below the preflight minimum",
-      "Cloud TSS proxy returns HTTP 503 before an Apple response",
+      "No QCOW2 restore output has been produced; the 3,468,087,296-byte observation passes the 3,288,334,336-byte lower bound, but actual compressed output may hit the retained 1 GiB floor",
+      "Cloud TSS ticket acquisition failed: this run had TLS UnknownIssuer without a trusted proxy CA; a previous explicitly trusted proxy route returned HTTP 503 before an Apple response",
       "Headless account and SSH bootstrap is unqualified"
     ],
     "apple_image_use_status": "undetermined",
@@ -12094,5 +12094,79 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Linux race/vet/build checks and Darwin/arm64 cross-build/test compilation passed; an uncached Linux race run passed every package. Darwin native process behavior and guest execution remain unverified. A process that forks and exits between 100 ms samples can still evade capture. Apple image-use status remains undetermined and separate."
+  },
+  "mv001_qcow2_adaptive_space_preflight_d193": {
+    "run_id": "mv001-qcow2-adaptive-space-preflight-2026-12-13-01",
+    "work_item": "MV-001/MV-007",
+    "decision": "D-193",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001/MV-007; T02",
+    "evidence": "content_independent_qcow2_restore_preflight",
+    "provider": "cloud",
+    "based_on_commit": "e223efc",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "network_policy": "unrestricted_enforced",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "scratch": "/dev/shm",
+      "scratch_free_bytes_before_live_probe": 3468087296
+    },
+    "source_archive": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
+    },
+    "patch_sha256": {
+      "patches/reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "patches/reims-restore-extra-tss-ca.patch": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+      "patches/reims-restore-qcow2-nbd.patch": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b",
+      "patches/reims-restore-qcow2-output.patch": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa",
+      "patches/reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1",
+      "patches/reims-restore-storage-progress.patch": "23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f",
+      "patches/reims-restore-qcow2-adaptive-space-preflight.patch": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
+    },
+    "checks": {
+      "validation_script": "scripts/run-restore-validation-linux.sh exited 0; verified and applied all seven patch digests",
+      "restore_library_tests": "148 passed, 0 failed, 2 ignored live Apple-service tests; cargo fmt --check passed",
+      "qcow2_integrations": "three synthetic pinned-QEMU 11.1.50 QCOW2/EACS integrations passed",
+      "all_target_checks": "reims-restore and reims-ctl passed cargo check --locked --all-targets",
+      "script_syntax": "bash -n passed for scripts/run-restore-validation-linux.sh and scripts/run-live-restore-probes-macos.sh",
+      "release_cli": {
+        "command": "cargo +nightly-2026-11-03 build --manifest-path crates/reims-restore/Cargo.toml --locked --release",
+        "exit_code": 0,
+        "sha256": "dac64caad119c66651fbb63d77a9e07a7159c3ce08191f6d6cc3302fd1d9afec"
+      },
+      "live_qcow2_preflight": {
+        "ipsw_version": "macOS 14.6.1 (23G93)",
+        "ipsw_length_bytes": 14790601661,
+        "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+        "read_mode": "pinned conditional HTTP ranges; full IPSW body not saved",
+        "format": "qcow2",
+        "fixed_overhead_bytes": 2214592512,
+        "retained_floor_bytes": 1073741824,
+        "required_lower_bound_bytes": 3288334336,
+        "available_bytes": 3468087296,
+        "headroom_bytes": 179752960,
+        "result": "passed the lower-bound preflight, resolved the System-image path, then reached TSS",
+        "tss_result": "four attempts failed TLS with UnknownIssuer; /run/codex-proxy-ca.crt was absent; no ticket or Apple application response",
+        "exit_code": 1,
+        "output_directory": "empty then removed",
+        "restore_output_written": false
+      }
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-qcow2-adaptive-space-preflight-2026-12-13-01.md",
+    "private_evidence_sha256": "cdefd6fe70f64490a0ad991f2c4fa597c3f75fc9cef3398d4e3afb0ef621b4b8",
+    "private_log": "../macemu-private/evidence/mv001-qcow2-adaptive-space-preflight-2026-12-13-01.log",
+    "private_log_sha256": "09f846e2a8b6bd924e659c08e18b3964adb9196197c4e24e8c95e2fa7af911cd",
+    "source_sha256": {
+      "TODO.md": "6e054bb60d924bacd63b0e1569598093eee1910c5cde549264c72c76d76da698",
+      "docs/DECISIONS.md": "48e8131e2bb10152326283a65313a9fce171ae9f1ab0215b0da3d170b601011b",
+      "docs/PROGRESS.md": "8bb76e5876a950f6ff8130c2ef1f83feb893909ac01afafc6da7e1571e3f9ca4",
+      "docs/m0-inputs.md": "19831e63fdcca5618da7080b25cf10a5adac832317fd96f7462437f39e43edc4",
+      "patches/reims-restore-qcow2-adaptive-space-preflight.patch": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659",
+      "scripts/run-restore-validation-linux.sh": "b9b0bbf6c0e61747b649f23a6125640cf4c9fda1db61885b4b5f9ed7108c5d02",
+      "scripts/run-live-restore-probes-macos.sh": "40362d7cd58e207ce926f89d832c9a2ac25ea43600364dc58e1afce0507016e6"
+    },
+    "qualification_boundary": "The QCOW2 preflight lower bound passed but no output bytes were written, so compressed size and restore completion remain unknown. No full IPSW body, ticket, tuple, or guest was produced. Current Cloud proxy TLS fails UnknownIssuer without its CA file; the prior explicitly trusted proxy HTTP 503 remains a separate network observation. Apple image-use status remains undetermined and separate from technical implementation."
   }
 }

@@ -1200,3 +1200,12 @@ The Darwin recorder now samples the process tree every 100 ms while QEMU is acti
 **Verification:** `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5; the Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. A separate `go test -race -count=1 ./...` bypassed test caching and passed all packages, including `internal/supervisor` in 90.974 seconds. Exact output and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-descendant-cadence-2026-12-13-01.md` and `.log`.
 
 **Boundary:** process-table polling still cannot capture a process that forks and exits between samples. This change does not establish native Darwin process behavior or macOS guest execution; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-001/MV-007 · Adaptive QCOW2 restore space preflight (D-193)
+
+QCOW2 restore no longer reserves the full uncompressed System and copied-image sizes before it starts. It reserves the fixed restore overhead and the same 1 GiB retained-space floor used by RAW, then continues to monitor real output allocation and free bytes during writes. If the compressed files consume the reserve, the monitor aborts and removes the restore outputs. The actual compression ratio is unknown until a restore writes data.
+
+**Verification:** the Cloud Linux patch-chain script passed seven patch checks, 148 library tests (two live Apple-service tests ignored), three synthetic QEMU QCOW2/EACS integrations, and all-target checks for both Rust crates. A live bounded-range QCOW2 probe passed preflight at 3,468,087,296 free bytes versus a 3,288,334,336-byte lower bound, resolved macOS 14.6.1, and reached TSS. TSS stopped at proxy TLS `UnknownIssuer`; no restore output was written.
+
+**Boundary:** no full IPSW body, signed ticket, restore output, compressed-size measurement, or guest was produced. Storage may still stop the restore at the retained floor. The current Cloud executor lacked the proxy CA file; prior HTTP 503 observations after explicitly trusted proxy TLS remain separate. Apple image-use authorization remains undetermined. See [D-193](DECISIONS.md#d-193--use-a-content-independent-qcow2-restore-preflight).
