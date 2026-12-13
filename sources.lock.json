@@ -11677,5 +11677,48 @@
       "docs/PROGRESS.md": "614f25e21b185491d04ec800c337394e40ae118b2b4d5ba01317250afe9a5ef0"
     },
     "qualification_boundary": "The host job pipeline is implemented and synthetic/Linux tests pass. No real macOS/VMapple job, guest command, actual SSH/source/artifact transfer, clean macOS shutdown, or Cloud executor restart was observed. MV-007 and M4 remain open."
+  },
+  "mv001_retained_floor_range_preflight_d180": {
+    "run_id": "mv001-current-retained-floor-range-preflight-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-180",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "evidence": "current_range_backed_restore_retained_floor_preflight",
+    "provider": "cloud",
+    "based_on_commit": "6b76600748cd6434e340df15b8d53208cecb81c0",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "network_policy": "unrestricted",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "filesystem": "/dev/shm tmpfs"
+    },
+    "input": {
+      "url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "length_bytes": 14790601661,
+      "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "read_mode": "conditional bounded HTTP ranges; no full archive saved"
+    },
+    "checks": {
+      "restore_binary_sha256": "bc319f6c877adee4fd22368f760c28d1159c4135b1f96d820d9a50163c19fed9",
+      "restore_input_resolution": "identified macOS 14.6.1 (23G93) and resolved System-image path",
+      "required_bytes": 23038750538,
+      "free_bytes": 4704813056,
+      "shortfall_bytes": 18333937482,
+      "cli_exit": "1 at expected capacity preflight before TSS and output writes",
+      "output_directory": "empty after check and removed",
+      "no_full_ipsw_body_tss_ticket_restore_output_or_guest": true
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.md",
+    "private_evidence_sha256": "d779daea85d09fa8be35ba4d6901c1bcfbb3ce9ed010b0b7c440b31ca7156226",
+    "private_log": "../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.log",
+    "private_log_sha256": "e8e04479da9b50acbcb6c9e815c68a7f6a8bde986c931adaff3a30e41701a142",
+    "source_sha256": {
+      "TODO.md": "3d4787faeebcb943ba781ae60d9080e5ff9d8f9f3d212ed0fb5eee1993149b42",
+      "docs/DECISIONS.md": "6c4e5a74637e91a86385fc872e3e437c20808f202e0b2ef4ee8a82304c2d3821",
+      "docs/PROGRESS.md": "fbe1d3c437dee4d0d0ceca766d2b74e34e4400a58d2ca370097b8437ebe3ef15",
+      "docs/m0-inputs.md": "23aa0393c101358d215b65376625722e034ac530a24bdcdc6a04b6993ef2ebfd"
+    },
+    "qualification_boundary": "Live ranged metadata/input resolution only. The storage preflight stopped execution before TSS or output writes; no full IPSW body, ticket, restore output, tuple, or guest was produced. Prior Cloud TSS proxy HTTP 503 observations remain separate. Apple image-use authorization remains undetermined and is not a technical conclusion."
   }
 }

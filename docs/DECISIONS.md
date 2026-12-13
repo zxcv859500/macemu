@@ -1816,3 +1816,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§10–14, 15.2; MV-007; T01–T27.
 - **Verification:** focused race tests passed for `internal/job` and `internal/guestprobe`; supervisor job-service and T27 paths; and `cmd/macemu` job run/status/cancel CLI paths. Exact command output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.md` and `.log`.
 - **Boundary:** tests use host fixtures, Linux guests, or synthetic QEMU paths. No macOS/VMapple job, actual macOS SSH or artifact transfer, clean macOS shutdown, or Cloud executor restart was observed. This audit does not complete MV-007 or M4 and makes no Apple image-use determination.
+
+## D-180 · Recheck the retained-floor preflight through ranges
+
+- **Date:** 2026-12-13
+- **Status:** the current range-backed restore preflight enforces D-178's 1 GiB retained-free-space floor and rejects the current `/dev/shm` capacity before TSS or output writes.
+- **Decision:** repeat the pinned macOS 14.6.1 restore-input probe using the patched CLI, pinned IPSW length and ETag, QCOW2 output mode, and current output filesystem. Record byte-exact required capacity, free capacity, and shortfall.
+- **Reason:** D-178 raised the preflight requirement by 1 GiB and introduced active output-space monitoring. The D-166 measurement predates that floor and does not describe the current Cloud filesystem state.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
+- **Verification:** the CLI read bounded conditional IPSW ranges, identified macOS 14.6.1 (23G93), and exited at preflight with 23,038,750,538 bytes required, 4,704,813,056 available, and 18,333,937,482 short. The output directory was empty and removed. No TSS request or output write occurred. The exact command, binary hash, log, and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.md` and `.log`.
+- **Boundary:** this is a current capacity rejection, not a restore. No full IPSW body, ticket, output tuple, or guest was produced. TSS upstream behavior remains constrained by earlier proxy HTTP 503 observations; Apple image-use authorization remains undetermined and separate.

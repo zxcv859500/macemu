@@ -1097,3 +1097,12 @@ The host-side job path includes strict request validation, a durable one-job sto
 **Verification:** focused Go race tests passed for `internal/job`, `internal/guestprobe`, the supervisor's job-service and T27 paths, and the `cmd/macemu` job CLI. Commands and outputs are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this is host-side and synthetic/Linux guest verification. Actual macOS/VMapple command execution, SSH/source/artifact transfer, clean guest shutdown, and Cloud executor restart survival remain unverified. MV-007 and M4 remain open.
+
+
+### MV-001 · Recheck retained-floor range preflight (D-180)
+
+The current patched restore CLI reads the pinned IPSW by conditional ranges, resolves the macOS 14.6.1 (23G93) System-image path, and applies D-178's 1 GiB retained-space floor before TSS or output writes. It reported 23,038,750,538 bytes required, 4,704,813,056 bytes free on `/dev/shm`, and an 18,333,937,482-byte deficit. The output directory remained empty and was removed.
+
+**Verification:** the range-backed CLI exited at its expected capacity gate. The binary hash, exact invocation, output log, and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.md` and `.log`.
+
+**Boundary:** no ticket, full IPSW body, restore output, output tuple, or guest was produced. The storage prerequisite and earlier TSS proxy 503 remain technical blockers; Apple image-use authorization is undetermined and separate.
