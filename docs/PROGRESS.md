@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 signed package provisioning (D-155)
+**Active work item:** MV-005 pinned Swift toolchain input (D-156)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -52,6 +52,14 @@
 [`scripts/run-native-smoke-macos.sh`](../scripts/run-native-smoke-macos.sh) is a local Apple Silicon probe for digest, compile target, Mach-O architecture, execution output, and file cleanup. Pinned Linux Go race tests, vet, Linux and Darwin/arm64 cross-builds, and shell syntax validation passed. Evidence and source hashes are in `sources.lock.json` and private note `../macemu-private/evidence/mv005-native-smoke-2026-12-11-01.md`.
 
 **Boundary:** this Cloud executor is Linux and has no `swiftc`; the local Apple Silicon script was not run. The Swift source has not been compiled or executed here, and no guest exists to produce readiness results. Source, command, and evaluator checks do not qualify native readiness or M3. Actual guest bootstrap and toolchain availability remain blocked on MV-004/M0.
+
+### MV-005 · Pin a no-account Swift toolchain source (D-156)
+
+[`profiles/toolchains/swift-6.2.4.macos.json`](../profiles/toolchains/swift-6.2.4.macos.json) now pins the Swift.org Swift 6.2.4 macOS toolchain artifact by exact URL, byte length, SHA-256, receipt ID/version, and Developer ID Installer Team ID. The official release's direct HTTPS package URL returned without Apple Account authentication. Ranged XAR reads confirmed the package metadata, bundle identifier, macOS minimum, arm64 support, and embedded installer-certificate identity. [`scripts/verify-swift-toolchain-pin.py`](../scripts/verify-swift-toolchain-pin.py) streams the complete 1.73 GB package with `If-Match`, checks its ETag and length, and verifies SHA-256 without writing the package to disk.
+
+**Verification:** the full body streamed in 18.2 seconds and matched 1,727,023,063 bytes and SHA-256 `9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9`; the provisioning package test parses the checked-in manifest. Full Cloud race tests, vet, Linux build, Darwin/arm64 cross-build, and formatting/diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-swift-toolchain-source-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the package declares an installed footprint of 6,377,511,936 bytes and host architectures `x86_64,arm64`; the remote artifact body was verified but not saved or installed. Presence of a compatible macOS SDK and `xcrun` remains unknown, and the compiler/native-smoke path has not run. The Cloud workspace is short of the 21,965,008,714-byte full-restore preflight. This closes a public toolchain source/pin input only; it is not M3 evidence. Apple image-use status remains undetermined and separate.
 
 ### D-065 · Native-smoke `VALIDATION_READY` path — implementation complete, runtime verification pending
 

@@ -10550,5 +10550,61 @@
       "internal/vmstart/start.go": "f7745e76dfc17a90ef29b645077dd962620a93244c6c0b9f576dc8278541cba9",
       "internal/vmstart/start_test.go": "5ce3c4b86ec6c50dd84756f85f66146228aa41b3e299d04edefa52d561903c81"
     }
+  },
+  "mv005_swift_toolchain_source_d156": {
+    "run_id": "mv005-swift-toolchain-source-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-156",
+    "related_spec": "SPEC \u00a7\u00a75.3, 9.4, 12.2, 16.1; MV-001, MV-005; T11",
+    "evidence": "stream_verified_public_swift_macos_toolchain_source_and_receipt_pins",
+    "provider": "cloud",
+    "based_on_commit": "8b64748",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "python": "3.12",
+      "scratch": "/dev/shm"
+    },
+    "artifact": {
+      "source_page": "https://www.swift.org/install/macos/",
+      "url": "https://download.swift.org/swift-6.2.4-release/xcode/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-osx.pkg",
+      "etag": "\"762BFDD2230F6A9376DB8641CC7C84FE\"",
+      "last_modified": "2026-02-26T18:49:35Z",
+      "size_bytes": 1727023063,
+      "sha256": "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9",
+      "package_id": "org.swift.624202602241a",
+      "package_version": "6.2.4.20260224101",
+      "installer_team_id": "V9AUD2URP3",
+      "installer_certificate_sha256": "AC12310FADC4904F89203418BE5801B6EE79DE3A0DF223A1F1F4127BAB97B1A5",
+      "minimum_macos": "10.11",
+      "host_architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "declared_installed_bytes": 6377511936,
+      "requires_apple_account_for_http_fetch": false
+    },
+    "checks": {
+      "stream_verifier": "scripts/verify-swift-toolchain-pin.py exited 0 with If-Match; streamed and hashed all 1,727,023,063 bytes without saving package",
+      "focused_test": "go test -race -count=1 ./internal/provisioning passed",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build, supervisor Darwin/arm64 test-binary compile",
+      "format_and_diff": "gofmt, py_compile, JSON parse, and git diff --check passed",
+      "full_verification_log_sha256": "281babf9bde3176d8a935d7877480513b00fc645d47dda5d5820773fc2399172"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-swift-toolchain-source-2026-12-13-01.md",
+    "private_evidence_sha256": "ab91593ed01afd4757e130108b1efb8370ee9b2ecf0ba5caee57c65e11fc2cd7",
+    "private_log": "../macemu-private/evidence/mv005-swift-toolchain-source-2026-12-13-01.log",
+    "private_log_sha256": "281babf9bde3176d8a935d7877480513b00fc645d47dda5d5820773fc2399172",
+    "qualification_boundary": "Remote source identity and package metadata only. Package not saved or installed; no actual Gatekeeper acceptance, macOS SDK/xcrun availability, compiler, native smoke, guest, or baseline seal. Current workspace and /dev/shm are below the full restore requirement. Apple image-use status remains undetermined.",
+    "source_sha256": {
+      "TODO.md": "45d2868ff6b7a9d07b8e5671131f438eb10dcccdde5ef21f1ce4b5c5a62bf49c",
+      "docs/DECISIONS.md": "4b2fbb68a3387cdf75b4b69e9b3cc98eac27edad92deda4f494445faadb8167a",
+      "docs/PROGRESS.md": "861951dd39c0e07f56414031ec63293cd18414caf787a6a10607b65eec1d7abc",
+      "profiles/toolchains/swift-6.2.4.macos.json": "6b1e28990e23daa4f585234204f6732f964ef7e16f35e2cc3bb0bff7bfa2e2f7",
+      "profiles/toolchains/README.md": "09ae62f102620f6d909098792c47317b54aae3ae7c3c36a6ac42f81ad76c3c77",
+      "scripts/verify-swift-toolchain-pin.py": "10fbff970af9aa341ff83e12c4733c5b90c31ea958171bf2768ffa4343c37ec0",
+      "internal/provisioning/manifest_test.go": "ad214f98dbe3cab9a65befde0b42b281ba4dda92882e4e6372fa17a9bb998994"
+    }
   }
 }

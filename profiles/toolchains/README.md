@@ -1,0 +1,13 @@
+# Swift 6.2.4 macOS toolchain input
+
+[`swift-6.2.4.macos.json`](swift-6.2.4.macos.json) is a provisioning manifest for the Swift Open Source Xcode Toolchain release published by Swift.org. It pins the direct HTTPS artifact's byte length and SHA-256, the installer receipt identifier and version, and the Developer ID Installer Team ID. The URL is reachable without an Apple Account. The installed toolchain is placed at `/Library/Developer/Toolchains/swift-6.2.4-RELEASE.xctoolchain` and has identifier `org.swift.624202602241a`.
+
+The package's XAR metadata identifies `installKBytes="6228039"` (6,377,511,936 bytes installed), allows macOS 10.11 or later, and lists both `x86_64` and `arm64` host architectures. The embedded installer certificate subject is `Developer ID Installer: Swift Open Source (V9AUD2URP3)`, issued by Apple's Developer ID Certification Authority; its validity ended on 2027-02-01 UTC. The installer on the guest still checks Gatekeeper trust before installation.
+
+Verify the exact remote body without creating a package file:
+
+```sh
+python3 scripts/verify-swift-toolchain-pin.py
+```
+
+The Swift compiler package does not establish that a matching macOS SDK or Xcode Command Line Tools are present. Native smoke still records and checks the SDK through `xcrun`; no compiler, SDK, or package installation has been run in this Cloud Linux environment. The 6.38 GB installed footprint also needs to fit the guest's writable root and the host's full restore/storage budget. This input profile makes no claim about Apple image-use authorization.

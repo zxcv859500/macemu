@@ -4,9 +4,33 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestSwift624ToolchainProfileHasPublisherPinnedInputs(t *testing.T) {
+	path := filepath.Join("..", "..", "profiles", "toolchains", "swift-6.2.4.macos.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse Swift 6.2.4 profile: %v", err)
+	}
+	if manifest.PlanID != "swift-6.2.4-release-20260224" || len(manifest.Artifacts) != 1 || len(manifest.Packages) != 1 {
+		t.Fatalf("profile plan=%q artifacts=%d packages=%d", manifest.PlanID, len(manifest.Artifacts), len(manifest.Packages))
+	}
+	artifact, pkg := manifest.Artifacts[0], manifest.Packages[0]
+	if artifact.URL != "https://download.swift.org/swift-6.2.4-release/xcode/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-osx.pkg" ||
+		artifact.SizeBytes != 1727023063 || artifact.SHA256 != "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9" ||
+		pkg.ArtifactID != artifact.ID || pkg.PackageID != "org.swift.624202602241a" ||
+		pkg.Version != "6.2.4.20260224101" || pkg.TeamID != "V9AUD2URP3" {
+		t.Fatalf("Swift 6.2.4 package profile has unexpected pins: artifact=%+v package=%+v", artifact, pkg)
+	}
+}
 
 func TestManifestParseAndValidate(t *testing.T) {
 	body := []byte("pinned provisioning package")

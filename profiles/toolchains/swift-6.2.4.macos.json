@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "plan_id": "swift-6.2.4-release-20260224",
+  "source_hosts": [
+    "download.swift.org"
+  ],
+  "artifacts": [
+    {
+      "id": "swift-6.2.4-RELEASE-osx.pkg",
+      "url": "https://download.swift.org/swift-6.2.4-release/xcode/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-osx.pkg",
+      "size_bytes": 1727023063,
+      "sha256": "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9"
+    }
+  ],
+  "packages": [
+    {
+      "artifact_id": "swift-6.2.4-RELEASE-osx.pkg",
+      "package_id": "org.swift.624202602241a",
+      "version": "6.2.4.20260224101",
+      "team_id": "V9AUD2URP3"
+    }
+  ]
+}
