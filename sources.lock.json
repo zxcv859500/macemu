@@ -11994,5 +11994,40 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Linux host-side tests, Darwin/arm64 cross-build/test compilation, and FreeBSD/arm64 compile pass. Native Darwin tests were not executed. A durable capture-error marker intentionally blocks run finalization; the 250 ms pre-capture reparenting gap remains. No guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
+  },
+  "mv006_qemu_startup_cleanup_unverified_d190": {
+    "run_id": "mv006-startup-cleanup-unverified-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-190",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "Fail-closed QEMU startup cleanup with detached descendants",
+    "provider": "cloud",
+    "based_on_commit": "79523df",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "startup_cleanup": "Race-instrumented detached-child regressions passed; Start returns ErrQEMUStartupCleanupUnverified and RunDaemon leaves the PREPARING journal unfinished",
+      "darwin_runtime": "Darwin/arm64 test binary compiled; native execution unavailable on Linux"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-startup-cleanup-unverified-2026-12-13-01.md",
+    "private_evidence_sha256": "49579d9deceaf3293f4891c613f6a00c23e177e4059c12a33d845abfbdb1cc79",
+    "private_log": "../macemu-private/evidence/mv006-startup-cleanup-unverified-2026-12-13-01.log",
+    "private_log_sha256": "628993dd7108bc4f5b1b06ebc9b3c9ed3ea0ab648102a0cf3b118e4f4d638df2",
+    "source_sha256": {
+      "internal/supervisor/daemon.go": "75480f0d5e15a2da59ea3a1de187e9a33cc823540819b61aa6922a154116bd33",
+      "internal/supervisor/daemon_test.go": "fcb129cad755ca5ce030e37c7b24381e98735313112bcdd0cbb1cd7bab48f882",
+      "internal/supervisor/qemu.go": "937d6f5a559c57f51462d576124c478af8a510b1ead776a54181ee621dd9263c",
+      "internal/supervisor/qemu_test.go": "a8875d5463182eaabc1c85667c2c21c272bcffbc7f5eab143ee0f85aa7789396",
+      "TODO.md": "c28ac17e4131e56cad69a0867bb6cd9d5330008f846415b3709126eca7734cf5",
+      "docs/DECISIONS.md": "6e85bc7dd6dfabc817cf0ae05694ffb2a7a9dbff29a57bb6f1ab6267ecd51211",
+      "docs/PROGRESS.md": "8701ff628e6372d61052c86878a62998d09174b5b968f2d2497e4ddd3f2f61d1",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Linux host-side startup cleanup and journal regression tests pass. Darwin/arm64 tests compile but were not executed. The 250 ms pre-capture child-reparenting window and native Apple Silicon process/QMP behavior remain open. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
   }
 }

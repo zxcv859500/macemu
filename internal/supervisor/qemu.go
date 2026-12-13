@@ -18,6 +18,11 @@ import (
 	"github.com/zxcv859500/macemu/internal/qmp"
 )
 
+// ErrQEMUStartupCleanupUnverified means QEMU failed before startup completed,
+// and the supervisor could not prove that the run-owned process tree is gone.
+// Callers must leave the run journal unfinished so recovery can block admission.
+var ErrQEMUStartupCleanupUnverified = errors.New("supervisor: QEMU startup cleanup is unverified")
+
 // Config describes one owned QEMU process. QMPPath must be unique to this run.
 type Config struct {
 	Program string
@@ -237,7 +242,8 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 			_ = serial.close()
 		}
 		_ = qmpLog.Close()
-		return nil, errors.Join(fmt.Errorf("record QEMU process identity: %w", err), killErr, waitErr)
+		cleanupErr := fmt.Errorf("%w: QEMU identity could not be recorded: %v", ErrQEMUStartupCleanupUnverified, err)
+		return nil, errors.Join(fmt.Errorf("record QEMU process identity: %w", err), cleanupErr, killErr, waitErr)
 	}
 
 	var descendantRecorderDone chan struct{}
@@ -275,32 +281,43 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 	}
 	client, err := dialUntilReady(ctx, conf.QMPPath, conf.ConnectTimeout, p.done)
 	if err != nil {
-		p.terminateOwned()
-		if !p.exited() {
-			<-p.done
-		}
+		cleanupErr := p.cleanupFailedStartup()
 		_ = qmpLog.Close()
-		return nil, fmt.Errorf("connect to QEMU QMP: %w", err)
+		return nil, errors.Join(fmt.Errorf("connect to QEMU QMP: %w", err), cleanupErr)
 	}
 	p.qmp = client
 	p.writeQMPLog("session", map[string]any{"state": "connected", "greeting": client.Greeting()})
 	if logErr := p.controlLogError(); logErr != nil {
 		_ = client.Close()
-		p.terminateOwned()
-		if !p.exited() {
-			<-p.done
-		}
+		cleanupErr := p.cleanupFailedStartup()
 		p.closeQMPLog()
-		return nil, fmt.Errorf("establish QMP capture: %w", logErr)
+		return nil, errors.Join(fmt.Errorf("establish QMP capture: %w", logErr), cleanupErr)
 	}
 	go p.readEvents()
 	if p.exited() {
 		_ = client.Close()
 		<-p.eventDone
+		cleanupErr := p.cleanupFailedStartup()
 		p.closeQMPLog()
-		return nil, fmt.Errorf("QEMU exited during QMP startup: %w", p.waitError())
+		return nil, errors.Join(fmt.Errorf("QEMU exited during QMP startup: %w", p.waitError()), cleanupErr)
 	}
 	return p, nil
+}
+
+func (p *Process) cleanupFailedStartup() error {
+	p.terminateOwned()
+	if !p.exited() {
+		<-p.done
+	}
+	if p.descendantRecorderDone != nil {
+		<-p.descendantRecorderDone
+	}
+	if err := waitForQEMUProcessGroupAndDescendantsExit(
+		filepath.Dir(p.conf.QMPPath), p.conf.QMPPath, p.ProcessGroupID(), p.conf.QMPQuitTimeout,
+	); err != nil {
+		return fmt.Errorf("%w: %v", ErrQEMUStartupCleanupUnverified, err)
+	}
+	return nil
 }
 
 func requirePrivateDirectory(path string) error {

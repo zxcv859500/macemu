@@ -4,11 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +22,63 @@ import (
 type helperRequest struct {
 	Execute string `json:"execute"`
 	ID      uint64 `json:"id"`
+}
+
+func runQEMUProcessTestHelper(args []string) error {
+	if hasTestArgument(args, "macemu-detached-child=1") {
+		select {}
+	}
+	if !hasTestArgument(args, "macemu-qemu-helper=1") {
+		return nil
+	}
+	qmpPath := testArgumentValue(args, "macemu-qmp=")
+	if qmpPath == "" {
+		return fmt.Errorf("missing macemu-qmp test argument")
+	}
+	if pidPath := testArgumentValue(args, "macemu-child-pidfile="); pidPath != "" {
+		child := exec.Command(args[0], "macemu-detached-child=1")
+		child.Env = append([]string(nil), os.Environ()...)
+		child.Stdout, child.Stderr = io.Discard, io.Discard
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := child.Start(); err != nil {
+			return fmt.Errorf("start detached child: %w", err)
+		}
+		pid := child.Process.Pid
+		if err := child.Process.Release(); err != nil {
+			return fmt.Errorf("release detached child process handle: %w", err)
+		}
+		if err := os.WriteFile(pidPath, []byte(fmt.Sprintf("%d\n", pid)), 0o600); err != nil {
+			return fmt.Errorf("write detached child PID: %w", err)
+		}
+	}
+	listener, err := net.Listen("unix", qmpPath)
+	if err != nil {
+		return fmt.Errorf("listen on helper QMP socket: %w", err)
+	}
+	defer listener.Close()
+	_, err = listener.Accept()
+	if err != nil {
+		return fmt.Errorf("accept helper QMP connection: %w", err)
+	}
+	return nil
+}
+
+func hasTestArgument(args []string, wanted string) bool {
+	for _, arg := range args {
+		if arg == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func testArgumentValue(args []string, prefix string) string {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, prefix) {
+			return strings.TrimPrefix(arg, prefix)
+		}
+	}
+	return ""
 }
 
 // This protocol shim validates only the controller; it is not a guest emulator.
@@ -512,6 +573,51 @@ func TestStartTimeoutTerminatesOwnedHelper(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "connect to QEMU QMP") {
 		t.Fatalf("Start error=%v, want QMP startup failure", err)
+	}
+}
+
+func TestStartLeavesUnverifiedDetachedChildVisible(t *testing.T) {
+	dir := filepath.Join(shortTempDir(t), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qmpPath := filepath.Join(dir, "never.sock")
+	childPIDPath := filepath.Join(dir, "child.pid")
+	t.Cleanup(func() {
+		pidBytes, err := os.ReadFile(childPIDPath)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+		if err == nil && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = waitProcessGone(pid, 5*time.Second)
+		}
+	})
+	_, err := Start(context.Background(), Config{
+		Program: os.Args[0],
+		Args: []string{
+			"macemu-qemu-helper=1",
+			"macemu-qmp=" + filepath.Join(dir, "helper.sock"),
+			"macemu-child-pidfile=" + childPIDPath,
+		},
+		QMPPath: qmpPath, Stdout: filepath.Join(dir, "stdout.log"), Stderr: filepath.Join(dir, "stderr.log"), QMPLogPath: filepath.Join(dir, "qmp.jsonl"),
+		ConnectTimeout: 1200 * time.Millisecond, QMPQuitTimeout: 150 * time.Millisecond,
+		TERMTimeout: 100 * time.Millisecond, KILLTimeout: time.Second,
+	})
+	if !errors.Is(err, ErrQEMUStartupCleanupUnverified) {
+		t.Fatalf("Start error=%v, want unverified startup cleanup", err)
+	}
+	pidBytes, readErr := os.ReadFile(childPIDPath)
+	if readErr != nil {
+		t.Fatalf("read detached child PID: %v (Start error: %v)", readErr, err)
+	}
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if parseErr != nil || pid <= 0 {
+		t.Fatalf("detached child PID=%q parse error=%v", pidBytes, parseErr)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("detached child %d is no longer live after startup cleanup: %v", pid, err)
 	}
 }
 

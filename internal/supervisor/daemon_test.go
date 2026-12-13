@@ -34,6 +34,13 @@ import (
 // The test binary doubles as the detached supervisor for launcher integration
 // tests. QEMU remains a local QMP protocol shim, not a guest.
 func TestMain(m *testing.M) {
+	if hasTestArgument(os.Args, "macemu-qemu-helper=1") || hasTestArgument(os.Args, "macemu-detached-child=1") {
+		if err := runQEMUProcessTestHelper(os.Args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--launch-and-exit" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		result, err := Launch(ctx, LaunchConfig{
@@ -395,6 +402,55 @@ func TestRunDaemonPreservesStartupCancellationAndTimeout(t *testing.T) {
 				t.Fatalf("startup cancellation phase=%v, want qmp_connect", completed.Result.CancellationPhase)
 			}
 		})
+	}
+}
+
+func TestRunDaemonLeavesJournalUnfinishedWhenStartupCleanupIsUnverified(t *testing.T) {
+	config, configPath := launchTestDaemonConfig(t, "graceful")
+	runDir := filepath.Dir(configPath)
+	childPIDPath := filepath.Join(runDir, "child.pid")
+	config.QEMU.Program = os.Args[0]
+	config.QEMU.Args = []string{
+		"macemu-qemu-helper=1",
+		"macemu-qmp=" + filepath.Join(runDir, "helper.sock"),
+		"macemu-child-pidfile=" + childPIDPath,
+	}
+	config.QEMU.ConnectTimeout = 1200 * time.Millisecond
+	config.QEMU.QMPQuitTimeout = 150 * time.Millisecond
+	config.QEMU.TERMTimeout = 100 * time.Millisecond
+	config.QEMU.KILLTimeout = time.Second
+	t.Cleanup(func() {
+		pidBytes, err := os.ReadFile(childPIDPath)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+		if err == nil && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = waitProcessGone(pid, 5*time.Second)
+		}
+	})
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	err := runDaemonForTest(context.Background(), configPath)
+	if !errors.Is(err, ErrQEMUStartupCleanupUnverified) {
+		t.Fatalf("RunDaemon error=%v, want unverified startup cleanup", err)
+	}
+	pidBytes, readErr := os.ReadFile(childPIDPath)
+	if readErr != nil {
+		t.Fatalf("read detached child PID: %v", readErr)
+	}
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if parseErr != nil || pid <= 0 {
+		t.Fatalf("detached child PID=%q parse error=%v", pidBytes, parseErr)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("detached child %d is no longer live: %v", pid, err)
+	}
+	journal, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || journal.State != StatePreparing || journal.Finalization != "in_progress" || journal.Result != nil {
+		t.Fatalf("startup journal=%+v error=%v, want unfinished PREPARING state", journal, err)
 	}
 }
 

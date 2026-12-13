@@ -361,6 +361,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		if ctx.Err() != nil {
 			startErr = errors.Join(startErr, ctx.Err())
 		}
+		if errors.Is(err, ErrQEMUStartupCleanupUnverified) {
+			// Startup recovery treats this in-progress journal as an admission
+			// barrier until the run-owned process tree can be verified gone.
+			return startErr
+		}
 		outcome := OutcomeInfrastructureError
 		evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 		if ctx.Err() == context.Canceled {

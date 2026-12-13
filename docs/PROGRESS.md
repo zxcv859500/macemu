@@ -1173,3 +1173,12 @@ The Darwin descendant sampler now persists the initial snapshot synchronously be
 **Verification:** a Darwin-only regression checks that a capture-error marker survives a later successful empty record update and makes cleanup health fail. The test compiles for Darwin/arm64. `scripts/run-full-suite-cloud.sh` passed the complete Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. `GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build ./...` also passed for the non-Linux recorder stub. The full command output and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-descendant-recorder-failclosed-2026-12-14-02.md` and `.log`.
 
 **Boundary:** native execution remains pending on macOS; the 250 ms process-tree sampling gap still exists. A recorded capture error intentionally leaves the run unfinished and may require operator investigation. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-006 · Keep startup runs unfinished when cleanup is unverified (D-190)
+
+QEMU startup failures now terminate the owned process and wait for the descendant recorder's final capture, then verify the process group and recorded descendants are gone. Failure to persist the initial QEMU identity also fails closed because detached children cannot be attributed. If cleanup cannot be verified, `Start` returns `ErrQEMUStartupCleanupUnverified`; `RunDaemon` leaves the run journal in progress so startup recovery can block admission.
+
+**Verification:** race regressions launch a helper that creates a live detached child and never opens the configured QMP socket. They confirm the startup cleanup sentinel, a live child after leader termination, and an unfinished `PREPARING` journal. `scripts/run-full-suite-cloud.sh` passed the full Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. Source hashes and command output are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-startup-cleanup-unverified-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the detached-child tests ran on Linux. Darwin tests were compiled but not executed on an Apple Silicon Mac; its 250 ms sampling gap before durable capture remains. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined and separate.
