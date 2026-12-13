@@ -1,12 +1,17 @@
 package imagesnapshot
 
 import (
+	"context"
 	"encoding/json"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runconfig"
+	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
 func TestValidateSupplierAuthenticationAuditBindsQualifiedParent(t *testing.T) {
@@ -61,6 +66,41 @@ func TestValidateBackendFlushReportRequiresExactGuestTupleAndShutdown(t *testing
 	data, _ = json.Marshal(report)
 	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0); err == nil {
 		t.Fatal("backend flush report without guest shutdown accepted")
+	}
+}
+
+func TestValidateBootstrapIdentityAuditBindsRotatedSecretAndHostIdentity(t *testing.T) {
+	oldKey, newKey, hostKey := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)
+	oldCredential, hostEnrollment := "secret://bootstrap/old", "hostkey://bootstrap/known"
+	parent := imagemanifest.Manifest{
+		ImageID: "parent-image", Qualification: &imagemanifest.Qualification{BootstrapIdentitySHA256: oldKey},
+		Bootstrap: imagemanifest.Bootstrap{CredentialRef: &oldCredential, HostKeyEnrollment: &hostEnrollment},
+	}
+	ready := &supervisor.OSReadyEvidence{KnownHostsSHA256: hostKey}
+	auth := guestprobe.AuthRotationEvidence{
+		SchemaVersion: 1, RunID: "seal-run-001", GuestHostKeySHA256: hostKey,
+		BootstrapPublicKeySHA256: oldKey, PerRunPublicKeySHA256: newKey,
+		PerRunAuthorizationInstalled: true, PerRunAuthorizationVerified: true,
+		BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
+		KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
+	}
+	audit := BootstrapIdentityAudit{
+		SchemaVersion: sealEvidenceSchemaVersion, RunID: auth.RunID, ParentImageID: parent.ImageID,
+		PreviousBootstrapIdentitySHA256: oldKey, NewBootstrapIdentitySHA256: newKey,
+		CredentialRef: "secret://bootstrap/new", HostKeyEnrollment: hostEnrollment, HostKeySHA256: hostKey,
+		PublicKeyInstalled: true, NewIdentityAuthenticated: true, PreviousIdentityRejected: true, PrivateKeyOutsideImage: true,
+	}
+	data, err := json.Marshal(audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err != nil {
+		t.Fatalf("valid bootstrap-identity audit rejected: %v", err)
+	}
+	audit.CredentialRef = oldCredential
+	data, _ = json.Marshal(audit)
+	if _, err := validateBootstrapIdentityAudit(data, auth.RunID, parent, auth, ready); err == nil {
+		t.Fatal("bootstrap identity audit accepted the parent's old credential reference")
 	}
 }
 
@@ -120,5 +160,47 @@ func TestParseSealEvidenceRejectsDuplicateAndTrailingJSON(t *testing.T) {
 		if _, err := parseSealEvidence[BaselineChangesAudit]([]byte(raw), "baseline-changes"); err == nil {
 			t.Fatalf("ambiguous JSON accepted: %s", raw)
 		}
+	}
+}
+
+func TestRequireMacOSBaselineFlushProfileRejectsLinuxSyntheticContract(t *testing.T) {
+	backend := runconfig.Backend{QEMUFlushContract: runconfig.QEMUFlushContract{ReportJSON: `{"guest":"Alpine Linux ARM64 test initramfs","qualification_boundary":"Linux guest poweroff and QEMU flush-error status only; no macOS guest, root/aux, or T24/M2 acceptance"}`}}
+	if err := requireMacOSBaselineFlushProfile(backend); err == nil || !strings.Contains(err.Error(), "macOS root/AUX") {
+		t.Fatalf("Linux-only backend flush contract error=%v", err)
+	}
+}
+
+func TestPublicIdentityDigestUsesCanonicalOpenSSHKeyText(t *testing.T) {
+	if _, err := exec.LookPath("/usr/bin/ssh-keygen"); err != nil {
+		t.Skip("OpenSSH keygen is unavailable")
+	}
+	identityPath := filepath.Join(t.TempDir(), "id_ed25519")
+	command := exec.Command("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", identityPath)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("generate test identity: %v: %s", err, output)
+	}
+	digest, err := publicIdentityDigest(context.Background(), identityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derive := exec.Command("/usr/bin/ssh-keygen", "-y", "-P", "", "-f", identityPath)
+	public, err := derive.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(public))
+	if len(fields) < 2 || digest != digestBytes([]byte(fields[0]+" "+fields[1])) {
+		t.Fatalf("public key digest %q does not match canonical OpenSSH key text", digest)
+	}
+}
+
+func TestSealRequiresDistinctCandidateAndOutputImageIDs(t *testing.T) {
+	_, err := Seal(context.Background(), SealRequest{
+		RunRoot: "/private/runs", RunID: "seal-run-001", ImageStoreDir: "/private/images",
+		BackendProfile: "/private/backend.json", CandidateImageID: "snapshot-001", NewImageID: "snapshot-001",
+		SecretRoot: "/private/secrets", SecretIndex: "/private/secrets/index.json",
+	})
+	if err == nil || !strings.Contains(err.Error(), "distinct") {
+		t.Fatalf("seal accepted an in-place promotion: %v", err)
 	}
 }

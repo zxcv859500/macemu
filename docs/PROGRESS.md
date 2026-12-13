@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 snapshot authentication provenance (D-132; baseline sealing and macOS guest shutdown remain open)
+**Active work item:** MV-006 baseline-seal evidence validation (D-134; macOS root/AUX flush qualification remains open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -758,3 +758,19 @@ The supervisor now binds the D-116 per-run SSH key rotation to the run ID and wr
 **Verification:** manifest tests check the new strict lineage digest; snapshot unit tests reject wrong run, parent-key, host-key, and cleanup evidence. The pinned-QEMU integration publishes an unverified snapshot and verifies the recorded evidence digest.
 
 **Boundary:** the report proves per-run credential isolation only. It does not install a replacement bootstrap identity in the candidate image, remove supplier authentication, or establish macOS root/AUX flush qualification. The §16.1 seal command and actual macOS guest evidence remain open.
+
+### MV-006 · Validate baseline-seal evidence (D-133)
+
+Added bounded strict parsers for supplier-authentication removal, backend flush, replacement bootstrap identity, baseline change lists, and a generated guest-validation envelope. The validators bind evidence to the parent qualification, finalized run, OS_READY/native-smoke identity, selected backend, and root/AUX digests. Duplicate keys, unknown fields, trailing JSON, incomplete change categories, and mismatched identities fail closed.
+
+**Verification:** `go test -race ./internal/imagesnapshot` passes, including positive and mismatch cases for each evidence family and canonical OpenSSH key fingerprinting.
+
+**Boundary:** these tests use synthetic records. They do not establish that a supplier login was removed from an actual macOS image or that an actual backend flushed a macOS root/AUX pair.
+
+### MV-006 · Add evidence-verifying baseline seal (D-134)
+
+Added `imagesnapshot.Seal` and `macemu image seal`. It requires a retained unverified candidate, checks parent/run/backend lineage and all private reports, verifies the external bootstrap private key matches the installed public identity, and publishes a new qualified image identity with the evidence retained privately. It does not alter the candidate or parent.
+
+**Verification:** parser/CLI tests, evidence validators, OpenSSH Ed25519 identity derivation, race tests, and `go vet` pass for the affected packages.
+
+**Boundary:** the current Cloud backend profile's pinned QEMU flush contract only covers an Alpine Linux synthetic guest and explicitly excludes macOS root/AUX qualification. The seal operation rejects it. The full publication path is not exercised without a qualifying macOS backend profile and actual run evidence; no macOS guest ran. This technical gap is separate from Apple's undetermined software-license status.

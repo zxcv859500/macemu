@@ -9156,4 +9156,61 @@
       "macos-cloud-emulator-spec.en.md": "1eeaf9905b9f4de985bd2ad5f3a1ffa401f6d9f10442e5abf65a873c57c7419d"
     }
   }
+,
+  "mv006_baseline_seal_d133_d134": {
+    "run_id": "mv006-baseline-seal-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-133/D-134",
+    "related_spec": "SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "evidence": "seal_implemented_backend_profile_blocks_promotion",
+    "provider": "cloud",
+    "based_on_commit": "9ba0175cd7a10b524e0632f172268dd8dbbb1c4e",
+    "scope": "Add strict evidence validation and an evidence-verifying image seal API/CLI. Require exact lineage, private evidence, external bootstrap secret verification, and create-only publication; reject the current Linux synthetic-only QEMU flush profile.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "focused_tests": "go test -race ./internal/imagesnapshot ./cmd/macemu",
+      "focused_vet": "go vet ./internal/imagesnapshot ./cmd/macemu",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt over changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "focused_vet": "passed",
+      "cloud_validation_suite": "exit 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "pinned_qemu_snapshot_integration": "passed; snapshot remained unverified",
+      "seal_publication": "not run; current backend profile explicitly excludes macOS root/AUX flush qualification",
+      "qualification_boundary": "synthetic evidence tests and host-side verification only; no actual macOS guest or Apple Silicon execution"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-baseline-seal-2026-12-13-01.md",
+    "private_evidence_sha256": "fe0d91b42faee6c03a5ae60ff3290cce6d4ea117835e71a5a50348720f8c16cc",
+    "private_log": "../macemu-private/evidence/mv006-baseline-seal-2026-12-13-01.log",
+    "private_log_sha256": "c9ec131172902d83c948e8407bbe7324625dd95637d2e5e28196236b4046e25d",
+    "qualification_boundary": "The available D-127 profile tests Alpine Linux and a synthetic disk only; the seal command refuses to qualify macOS root/AUX with this profile. Apple image-use status remains undetermined and is not a conclusion about compliance or violation.",
+    "source_sha256": {
+      "cmd/macemu/images.go": "725d28ade2f14c1ecf5e93ad12e8957a5816eee31a8db4ac2260d9feed3fe344",
+      "cmd/macemu/images_test.go": "fac4de4bbd54806348f67a8a6d7ed8e9b9e6a5969619d9e0344032e10d398bb0",
+      "docs/DECISIONS.md": "a7fad072e92d7f322927b5a62074e8eb25b481832b38087befcd7b1bf9065f74",
+      "docs/PROGRESS.md": "b4ef0353d9855ad6f379576c4eda8ab8d4dc0a528972774dd47032f4c8f29bba",
+      "docs/image-snapshot.md": "012ae6ad3968f232c3c69892602e4dee8e3921f06f476271e262517638dde3f1",
+      "internal/imagesnapshot/seal.go": "ea1d4f391e11ecb4e8b1d6e1d4403a0c60ad2987557d075cb63a6f59bfb107b8",
+      "internal/imagesnapshot/seal_evidence.go": "48117d53f91dcbf32d401f4a1197a3442791c2ca0ddd8b30f4a066410d85f508",
+      "internal/imagesnapshot/seal_evidence_test.go": "a1f082d507d81669802a42deb07c035ff4da88d9c645bdffe0878cc1ac5c8455"
+    }
+  }
 }

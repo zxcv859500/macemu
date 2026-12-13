@@ -188,7 +188,7 @@ func validateBaselineChanges(data []byte, runID string) (BaselineChangesAudit, e
 }
 
 func buildGuestValidationEvidence(runID, runResultSHA256, backendFlushSHA256, supplierAuthSHA256, bootstrapAuditSHA256, authRotationSHA256, changesSHA256 string, ready *supervisor.OSReadyEvidence, result supervisor.FinalRunResult, changes BaselineChangesAudit) ([]byte, error) {
-	if ready == nil || result.RunID != runID || result.NativeReadiness == nil || result.NativeReadiness.ValidatePassed() != nil ||
+	if ready == nil || ready.Validate() != nil || result.RunID != runID || result.NativeReadiness == nil || result.NativeReadiness.ValidatePassed() != nil ||
 		result.Guest.OSVersion == nil || result.Guest.OSBuild == nil || result.Guest.Arch == nil ||
 		*result.Guest.OSVersion != ready.GuestOSVersion || *result.Guest.OSBuild != ready.GuestOSBuild ||
 		*result.Guest.Arch != ready.GuestArchitecture || result.NativeReadiness.Observation.GuestOSVersion != ready.GuestOSVersion ||

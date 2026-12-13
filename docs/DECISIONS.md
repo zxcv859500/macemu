@@ -1335,3 +1335,23 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24.
 - **Verification:** strict lineage parsing and invalid digest tests, auth-evidence identity/run/cleanup tests, and the pinned-QEMU retained-run snapshot integration all pass. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-snapshot-auth-provenance-2026-12-13-01.md` and `.log`.
 - **Boundary:** the snapshot remains unverified and cannot start as a baseline. The record covers per-run bootstrap-key revocation and temporary host-key cleanup; supplier-auth removal, replacement baseline credential installation, macOS disk flush, and the §16.1 seal operation remain open.
+
+## D-133 · Add strict baseline-seal evidence validation
+
+- **Date:** 2026-12-13
+- **Status:** implemented; focused race tests pass.
+- **Decision:** parse private supplier-authentication, backend-flush, bootstrap-identity, and baseline-change reports with size limits, duplicate-key rejection, unknown-field rejection, and exact run/parent/backend/guest/root/AUX binding. Build a canonical guest-validation envelope that binds OS_READY, native-smoke, final-result and the digest of every source report.
+- **Reason:** D-130 made qualified-manifest provenance structural, and D-132 retained authentication-rotation provenance. A seal operation also needs to inspect the bytes and contents referenced by these digests.
+- **Affected contracts:** SPEC §§6.3, 9.3, 16.1; MV-006; T23/T24.
+- **Verification:** focused race tests cover matching and mismatched parent/run/guest/disk identities, shutdown, evidence digests, required change lists, duplicate/trailing JSON, and SHA-256 over canonical OpenSSH Ed25519 key text.
+- **Boundary:** records are private local evidence, not cryptographic attestations. Tests use synthetic records; there is no macOS guest or root/AUX flush qualification in this work item.
+
+## D-134 · Implement evidence-verifying baseline sealing
+
+- **Date:** 2026-12-13
+- **Status:** API and CLI implemented; promotion remains fail-closed on the available backend profile.
+- **Decision:** add `macemu image seal` to validate parent/candidate/run/backend lineage, private evidence records, the external rotated bootstrap secret, root/AUX/machine metadata, and clean guest shutdown before publishing a new qualified image ID. Preserve the verified reports in a private `qualification/` directory and recheck the inputs before publication.
+- **Reason:** an unverified snapshot must not become a runnable baseline by filling in a structurally valid qualification object. Section 16.1 requires the seal operation to check the evidence bytes and their contents.
+- **Affected contracts:** SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24.
+- **Verification:** affected-package race tests, `go vet`, CLI parser/JSON regressions, evidence validators, and canonical OpenSSH key digest check pass.
+- **Boundary:** the current D-127 backend flush profile covers only an Alpine Linux synthetic guest and explicitly excludes macOS root/AUX qualification, so `image seal` rejects it. End-to-end publication is untested without a macOS-capable flush profile and actual run records; no macOS guest ran. This is a technical limitation and makes no Apple software-license determination.

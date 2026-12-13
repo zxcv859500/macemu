@@ -17,3 +17,24 @@ The pinned `qemu-img` flattens `root-overlay.qcow2` to a standalone sparse raw r
 The output manifest is always `unverified`, has no compatible backend IDs or bootstrap credentials, and cannot be used by `vm start`. This is an immutable audit snapshot only. In particular, the D-127 flush report covers an Alpine Linux guest and a synthetic test disk; it does not establish macOS root/AUX flush qualification. Section 16.1 sealing still requires the actual macOS guest's qualification, backend flush evidence for the selected path, supplier-auth removal, bootstrap identity rotation, and clean guest-initiated shutdown.
 
 Cloud tests use synthetic image files and a finalized journal fixture. The integration test can additionally run against a locally pinned backend profile by setting `MACEMU_TEST_BACKEND_PROFILE`; it invokes that profile's verified `qemu-img` on synthetic disks and does not boot a guest.
+
+## Qualify a retained snapshot
+
+`macemu image seal` verifies the private supplier-authentication audit retained by the qualified parent, the finalized run and its authentication-rotation record, backend root/AUX flush report, guest bootstrap-identity audit, and explicit account/key/package/setting change lists. It resolves the replacement credential reference through the private secret index, derives its Ed25519 public identity from the private key, and requires that digest to match the identity installed in the guest. The operation rechecks all inputs, copies the candidate root/AUX and machine identifier to a new image ID, and writes a qualified manifest only after the referenced evidence files have been validated.
+
+```sh
+macemu image seal \
+  --run-root /private/macemu/runs \
+  --run RUN_ID \
+  --image-store /private/macemu/images \
+  --backend-profile /private/macemu/backend.json \
+  --candidate-image-id macos-snapshot-RUN_ID \
+  --new-image-id macos-baseline-RUN_ID \
+  --secret-root /private/macemu/secrets \
+  --secret-index /private/macemu/secrets/index.json \
+  --json
+```
+
+The run must contain `qualification/backend-flush-report.json`, `qualification/bootstrap-identity.json`, and `qualification/baseline-changes.json`; its parent must retain `qualification/supplier-authentication-audit.json`. The output stores those records together with the run's `auth-rotation.json` and a generated `guest-validation.json` under the new image's private `qualification/` directory. The private key and host runtime secrets remain in the secret store and are never copied into the image.
+
+The current Cloud backend profile cannot pass this gate: its pinned flush contract covers an Alpine Linux synthetic guest and explicitly excludes macOS root/AUX qualification. The sealer returns an error for that profile. This is a technical evidence gap; it does not determine Apple's software-license status. A macOS-specific backend flush contract and run evidence from an actual supported guest remain necessary before a qualified baseline can be published.
