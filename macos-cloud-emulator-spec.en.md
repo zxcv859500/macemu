@@ -468,6 +468,8 @@ This lifecycle is mandatory so that clean-clone execution remains possible after
 7. On cleanup, delete the per-run private key. The host secret store retains the baseline bootstrap private key only while that baseline remains usable.
 8. Resealing a baseline MUST rotate its bootstrap client identity and secret reference. Old keys MUST remain only as long as explicitly retained older baselines require them.
 
+When a run explicitly requests promotion retention, the runtime MUST supply a distinct replacement baseline credential reference. After the guest job passes and before QEMU shutdown, the supervisor MUST verify that the old baseline key is rejected, the replacement key authenticates over the enrolled host-key pin, and the guest clone authorizes only that replacement key. It MUST keep the replacement private key outside the image and run directory. The run disks may be retained only after this handoff and clean guest-initiated QEMU exit; after QEMU exits, the supervisor MUST remove the per-run private key and persist the matching bootstrap-identity audit before the run is finalized.
+
 Guest SSH server keys are separate from client bootstrap keys. A per-baseline guest SSH server key pair MAY remain inside the **private qualified image**, because sshd needs its private server key; its public fingerprint MUST be pinned in the manifest. This permission does not allow embedding the host's bootstrap client private key, per-run client private keys, or job secrets. Server identity and any rotation MUST be recorded and verified. The qualified baseline is private and MUST NOT be included in the distributable product release.
 
 ### 9.4 Guest runner deployment
@@ -557,7 +559,9 @@ The guest's actual exit status MUST appear separately as `guest_exit_code`. SSH 
 
 `qualified-backend-default` MUST resolve to one copy strategy qualified for this backend/image pair: raw copy, reflink, or a specifically supported overlay. It does not permit arbitrary format selection. Unresolved strategy means execution is blocked.
 
-`retain_for_promotion` is optional and defaults to `false`. When `true`, readiness MUST use native-smoke v1 and storage preflight MUST reserve a full root/aux baseline copy in addition to the run disks. The supervisor MAY retain the writable pair only after a passing guest job and observed guest-initiated QEMU exit with status 0. Retention marks a private promotion candidate; it does not qualify or promote the pair. Promotion MUST still require a final run outcome of `PASSED` and satisfy all evidence in section 16.1.
+`retain_for_promotion` is optional and defaults to `false`. When `true`, `promotion_bootstrap_credential_ref` MUST name a distinct replacement client identity in the private external secret store. The supervisor uses that identity to replace the parent bootstrap authorization in the guest clone before QEMU shutdown, and verifies the old, per-run, and replacement identities against the enrolled host key. It keeps the replacement private key outside the image and run directory. Readiness MUST use native-smoke v1 and storage preflight MUST reserve a full root/aux baseline copy in addition to the run disks. The supervisor MAY retain the writable pair only after the key handoff succeeds, the guest job passes, and QEMU exits after guest-initiated shutdown with status 0. Retention marks a private promotion candidate; it does not qualify or promote the pair. Promotion MUST still require a final run outcome of `PASSED` and satisfy all evidence in section 16.1.
+
+The `storage` object accepts the optional `promotion_bootstrap_credential_ref` field only when `retain_for_promotion` is `true`. It MUST use the `secret://` scheme and MUST differ from the selected image's bootstrap credential reference. Its identity file and the corresponding pinned host-key enrollment are resolved from the same private secret index used for the parent image.
 
 ### 11.2 Job example
 

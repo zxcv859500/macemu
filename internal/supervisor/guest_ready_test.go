@@ -173,7 +173,7 @@ func validOSReadyManifest() imagemanifest.Manifest {
 	auxSourceDigest := strings.Repeat("f", 64)
 	ecID := "1"
 	credentialRef := "secret://fixture/bootstrap"
-	hostKeyRef := "secret://fixture/host-key"
+	hostKeyRef := "hostkey://fixture/host-key"
 	manifest := imagemanifest.Manifest{
 		SchemaVersion: imagemanifest.SchemaVersion, ImageID: "image-ready-001", Status: "qualified",
 		Source: imagemanifest.Source{Digest: &sourceDigest},

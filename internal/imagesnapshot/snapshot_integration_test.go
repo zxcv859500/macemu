@@ -177,8 +177,11 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	runtime := runtimeconfig.Runtime{
 		SchemaVersion: runtimeconfig.SchemaVersion, BackendID: backend.ID, ImageID: sourceImageID,
 		Resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 4096}, Graphics: "none",
-		Network:   runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
-		Storage:   runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default", RetainForPromotion: true},
+		Network: runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+		Storage: runtimeconfig.Storage{
+			ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default", RetainForPromotion: true,
+			PromotionBootstrapCredentialRef: "secret://bootstrap/resealed",
+		},
 		Readiness: runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version},
 		Timeouts:  runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
 	}

@@ -119,7 +119,7 @@ func TestValidateRunInputsBindsRunToRetentionRuntimeAndBackend(t *testing.T) {
 		Status: "resolved", RunID: "run-snapshot-001", RuntimeSHA256: strings.Repeat("b", 64),
 		BackendID: "backend-test", BackendProfileSHA256: backendDigest, ImageManifestSHA256: strings.Repeat("c", 64),
 		ReadinessProfile: readiness.NativeSmokeV1ID, ReadinessVersion: readiness.NativeSmokeV1Version,
-		Runtime: &runtimeconfig.Runtime{BackendID: "backend-test", Readiness: runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version}, Storage: runtimeconfig.Storage{RetainForPromotion: true}},
+		Runtime: &runtimeconfig.Runtime{BackendID: "backend-test", Readiness: runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version}, Storage: runtimeconfig.Storage{RetainForPromotion: true, PromotionBootstrapCredentialRef: "secret://test/new-bootstrap"}},
 	}
 	backend := runconfig.Backend{ID: "backend-test"}
 	if err := validateRunInputs(result, build, runtimeEvidence, backend, backendDigest); err != nil {

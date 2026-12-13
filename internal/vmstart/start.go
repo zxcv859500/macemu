@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
@@ -108,6 +109,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if err != nil {
 		return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
 	}
+	var promotionCredentials guestprobe.Credentials
+	if runtime.Storage.RetainForPromotion {
+		promotionCredentials, err = secretrefs.ResolveCredential(
+			manifest, runtime.Storage.PromotionBootstrapCredentialRef, inputs.SecretRoot, inputs.SecretIndexPath,
+		)
+		if err != nil {
+			return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
+		}
+	}
 	supervisorProgram, err := resolveSupervisorProgram(inputs.SupervisorProgram)
 	if err != nil {
 		return Result{}, startError("SUPERVISOR_UNAVAILABLE", 3, err)
@@ -128,8 +138,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, RunID: runID, RunRoot: inputs.RunRoot,
-		ImageStoreDir: inputs.ImageStoreDir, SSHHostPort: port,
-		GuestSSH: credentials, Backend: backend,
+		ImageStoreDir: inputs.ImageStoreDir, SecretRoot: filepath.Clean(inputs.SecretRoot),
+		SecretIndexPath: filepath.Clean(inputs.SecretIndexPath), SSHHostPort: port,
+		GuestSSH: credentials, PromotionBootstrap: promotionCredentials, Backend: backend,
 	})
 	if err != nil {
 		_ = portListener.Close()
@@ -137,9 +148,6 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{RunID: runID}, startError("RUN_EVIDENCE_WRITE_FAILED", 4, err)
 		}
 		return Result{RunID: runID}, startError("RUN_INPUT_UNAVAILABLE", 3, err)
-	}
-	resolution.DaemonConfig.JobSecretStore = &supervisor.JobSecretStoreConfig{
-		Root: filepath.Clean(inputs.SecretRoot), IndexPath: filepath.Clean(inputs.SecretIndexPath),
 	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {

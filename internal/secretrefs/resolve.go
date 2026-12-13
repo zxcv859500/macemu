@@ -113,6 +113,17 @@ func Resolve(manifest imagemanifest.Manifest, root, indexPath string) (guestprob
 	return credentials, nil
 }
 
+// ResolveCredential resolves an alternate bootstrap client identity from the
+// same private index and host-key enrollment as the qualified image. It is
+// used when a retained run is prepared to become the next baseline.
+func ResolveCredential(manifest imagemanifest.Manifest, reference, root, indexPath string) (guestprobe.Credentials, error) {
+	if manifest.Bootstrap.CredentialRef != nil && reference == *manifest.Bootstrap.CredentialRef {
+		return guestprobe.Credentials{}, errors.New("secret refs: replacement bootstrap identity must use a new credential reference")
+	}
+	manifest.Bootstrap.CredentialRef = &reference
+	return Resolve(manifest, root, indexPath)
+}
+
 // ResolveJobValues reads only the explicitly requested values from the shared
 // private secret index. Returned byte slices are transient and callers should
 // wipe them after dispatch.

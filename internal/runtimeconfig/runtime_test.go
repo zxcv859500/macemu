@@ -65,6 +65,17 @@ func TestValidateEnforcesV1HeadlessPolicyAndBounds(t *testing.T) {
 			c.Storage.RetainForPromotion = true
 			c.Readiness.Profile = "os-probe"
 		}},
+		{name: "retention requires a replacement bootstrap credential", mutate: func(c *Runtime) {
+			c.Storage.RetainForPromotion = true
+			c.Readiness.Profile = "native-smoke"
+		}},
+		{name: "replacement credential requires retention", mutate: func(c *Runtime) {
+			c.Storage.PromotionBootstrapCredentialRef = "secret://macemu/next-baseline"
+		}},
+		{name: "replacement credential scheme", mutate: func(c *Runtime) {
+			c.Storage.RetainForPromotion = true
+			c.Storage.PromotionBootstrapCredentialRef = "hostkey://macemu/next-baseline"
+		}},
 		{name: "unsupported readiness", mutate: func(c *Runtime) { c.Readiness.Profile = "gui-app" }},
 		{name: "readiness version", mutate: func(c *Runtime) { c.Readiness.Version++ }},
 		{name: "boot timeout", mutate: func(c *Runtime) { c.Timeouts.Boot = maxBootTimeout + 1 }},

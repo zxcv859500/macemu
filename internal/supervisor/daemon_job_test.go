@@ -301,6 +301,37 @@ func TestDaemonGuestJobServiceFinalizeWaitsForTerminalJobState(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServiceBaselineHandoffFailureKeepsCandidateIneligible(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	secretRoot := t.TempDir()
+	fixture.service.config.VMappleDisks = &VMappleDiskConfig{ImageStoreDir: filepath.Join(secretRoot, "images"), RetainForPromotion: true}
+	fixture.service.config.JobSecretStore = &JobSecretStoreConfig{Root: secretRoot, IndexPath: filepath.Join(secretRoot, "index.json")}
+	fixture.service.config.PromotionBootstrap = &PromotionBootstrapConfig{
+		CredentialRef: "secret://fixture/new-baseline", PreviousCredentialRef: "secret://fixture/old-baseline",
+		IdentityFile:                    filepath.Join(secretRoot, "new_id_ed25519"),
+		PreviousBootstrapIdentitySHA256: strings.Repeat("a", 64), HostKeyEnrollment: "hostkey://fixture/guest",
+	}
+	fixture.service.jobCredentials = guestprobe.Credentials{
+		Username: "builder", IdentityFile: filepath.Join(fixture.service.runDir, "per-run-id"),
+		KnownHostsFile: filepath.Join(fixture.service.runDir, "known_hosts"), HostKeyAlias: "guest-test",
+	}
+	fixture.service.authReady = true
+	fixture.service.ops.rotateBaseline = func(_ context.Context, request guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error) {
+		if request.RunID != fixture.service.config.RunID || request.PerRun.IdentityFile != fixture.service.jobCredentials.IdentityFile ||
+			request.NewBaseline.IdentityFile != fixture.service.config.PromotionBootstrap.IdentityFile {
+			t.Fatalf("baseline handoff request=%+v", request)
+		}
+		return guestprobe.BaselineAuthRotationEvidence{}, errors.New("fixture key handoff failed")
+	}
+	if evidence, err := fixture.service.rotateToBaselineBeforeShutdown(context.Background()); err == nil || evidence != nil {
+		t.Fatalf("baseline handoff evidence=%+v error=%v; want failure and no evidence", evidence, err)
+	}
+	fixture.service.markPromotionRetained(true)
+	if err := fixture.service.writePromotionBootstrapAudit(); err == nil {
+		t.Fatal("failed baseline handoff produced a promotable bootstrap audit")
+	}
+}
+
 func TestDaemonGuestJobServicePersistsGuestTreeCleanupFailure(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	cleanupCalled := false

@@ -182,8 +182,15 @@ func TestResolveCarriesNativeReadinessProfileAndDeadline(t *testing.T) {
 func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")
 	fixture.request.Runtime.Storage.RetainForPromotion = true
+	fixture.request.Runtime.Storage.PromotionBootstrapCredentialRef = "secret://fixture/replacement-bootstrap"
 	fixture.request.Runtime.Readiness.Profile = readiness.NativeSmokeV1ID
 	fixture.request.Runtime.Readiness.Version = readiness.NativeSmokeV1Version
+	fixture.request.PromotionBootstrap = guestprobe.Credentials{
+		Username:       fixture.request.GuestSSH.Username,
+		IdentityFile:   filepath.Join(fixture.request.SecretRoot, "replacement_id_ed25519"),
+		KnownHostsFile: fixture.request.GuestSSH.KnownHostsFile,
+		HostKeyAlias:   fixture.request.GuestSSH.HostKeyAlias,
+	}
 	resolved, err := Resolve(context.Background(), fixture.request)
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +199,8 @@ func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
 	wantCopyBytes := uint64(resolved.RootVirtualBytes) + minimumAuxCopyBytes
 	if config.VMappleDisks == nil || !config.VMappleDisks.RetainForPromotion || config.ValidationReadiness == nil ||
 		config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.PromotionBootstrap == nil || config.PromotionBootstrap.CredentialRef != fixture.request.Runtime.Storage.PromotionBootstrapCredentialRef ||
+		config.JobSecretStore == nil || config.JobSecretStore.Root != fixture.request.SecretRoot ||
 		!config.Storage.Budget.BaseImageDataBytes.Known || config.Storage.Budget.BaseImageDataBytes.Bytes != wantCopyBytes {
 		t.Fatalf("retention config=%+v budget=%+v; want native-smoke and %d-byte promotion copy reserve", config.VMappleDisks, config.Storage.Budget, wantCopyBytes)
 	}
@@ -434,7 +443,7 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 	build := "23G93FIXTURE"
 	sshEnabled := true
 	credentialRef := "secret://fixture/bootstrap"
-	hostKey := "hostkey://fixture/bootstrap"
+	hostKey := "hostkey://macemu/baseline"
 	zero := uint64(0)
 	normalizer := "auxnormalize-v1"
 	manifest := imagemanifest.Manifest{
@@ -485,6 +494,15 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 	if err := os.Mkdir(runRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	secretRoot := filepath.Join(base, "secrets")
+	if err := os.Mkdir(secretRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretIndex := filepath.Join(secretRoot, "index.json")
+	if err := os.WriteFile(secretIndex, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacementIdentity := writeBackendFile(t, filepath.Join(secretRoot, "replacement_id_ed25519"), []byte("synthetic replacement identity"), 0o600)
 	identity := writeBackendFile(t, filepath.Join(base, "bootstrap_id_ed25519"), []byte("synthetic private identity"), 0o600)
 	knownHostEntry := guestprobe.HostKeyAlias("hostkey://macemu/baseline") + " ssh-ed25519 c3ludGhldGlj\n"
 	knownHosts := writeBackendFile(t, filepath.Join(base, "bootstrap_known_hosts"), []byte(knownHostEntry), 0o600)
@@ -501,8 +519,10 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 				Readiness:     runtimeconfig.Readiness{Profile: "os-probe", Version: 1},
 				Timeouts:      runtimeconfig.Timeouts{Boot: 900, Readiness: 600, Idle: 300, Shutdown: 30},
 			},
-			RunID: "run-resolver-test-001", RunRoot: runRoot, ImageStoreDir: imageStore, SSHHostPort: 10022,
-			GuestSSH: guestprobe.Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline")},
+			RunID: "run-resolver-test-001", RunRoot: runRoot, ImageStoreDir: imageStore,
+			SecretRoot: secretRoot, SecretIndexPath: secretIndex, SSHHostPort: 10022,
+			GuestSSH:           guestprobe.Credentials{Username: "macemu", IdentityFile: identity, KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline")},
+			PromotionBootstrap: guestprobe.Credentials{Username: "macemu", IdentityFile: replacementIdentity, KnownHostsFile: knownHosts, HostKeyAlias: guestprobe.HostKeyAlias("hostkey://macemu/baseline")},
 			Backend: Backend{
 				ID:          testBackendID,
 				QEMUProgram: qemu, QEMUProgramSHA256: fileDigest(t, qemu),

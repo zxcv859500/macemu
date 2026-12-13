@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
@@ -20,10 +21,16 @@ const runBaseIntegrityTimeout = 10 * time.Minute
 // canRetainRunDisksForPromotion admits a run disk pair only after a passed
 // native-smoke job and an observed guest-initiated, successful QEMU exit.
 // Retention remains a candidate artifact; promotion performs its own checks.
-func canRetainRunDisksForPromotion(config DaemonConfig, stop StopResult, document *job.JobResultDocument, jobErr error, ready *OSReadyEvidence, native *NativeReadinessEvidence) bool {
+func canRetainRunDisksForPromotion(config DaemonConfig, stop StopResult, document *job.JobResultDocument, jobErr error, ready *OSReadyEvidence, native *NativeReadinessEvidence, handoff *guestprobe.BaselineAuthRotationEvidence) bool {
 	if config.VMappleDisks == nil || !config.VMappleDisks.RetainForPromotion ||
+		config.PromotionBootstrap == nil ||
 		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
 		config.ValidationReadiness.Version != readiness.NativeSmokeV1Version {
+		return false
+	}
+	if handoff == nil || handoff.Validate() != nil || handoff.RunID != config.RunID ||
+		handoff.PreviousBootstrapPublicKeySHA256 != config.PromotionBootstrap.PreviousBootstrapIdentitySHA256 ||
+		!handoff.NewBaselinePrivateKeyOutsideRun {
 		return false
 	}
 	if jobErr != nil || document == nil || document.Outcome != job.OutcomePassed || document.GuestJobOutcome != job.GuestJobPassed ||
@@ -34,6 +41,9 @@ func canRetainRunDisksForPromotion(config DaemonConfig, stop StopResult, documen
 		return false
 	}
 	if ready == nil || ready.Validate() != nil || native == nil || native.ValidatePassed() != nil {
+		return false
+	}
+	if handoff.GuestHostKeySHA256 != ready.KnownHostsSHA256 {
 		return false
 	}
 	return true

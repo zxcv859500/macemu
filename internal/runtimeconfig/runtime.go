@@ -50,9 +50,10 @@ type Network struct {
 }
 
 type Storage struct {
-	ResetPolicy        string `json:"reset_policy"`
-	CopyMode           string `json:"copy_mode"`
-	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
+	ResetPolicy                     string `json:"reset_policy"`
+	CopyMode                        string `json:"copy_mode"`
+	RetainForPromotion              bool   `json:"retain_for_promotion,omitempty"`
+	PromotionBootstrapCredentialRef string `json:"promotion_bootstrap_credential_ref,omitempty"`
 }
 
 type Readiness struct {
@@ -163,6 +164,16 @@ func (config Runtime) Validate() error {
 	}
 	if config.Storage.RetainForPromotion && config.Readiness.Profile != "native-smoke" {
 		return errors.New("runtime config: retain_for_promotion requires native-smoke readiness")
+	}
+	if config.Storage.RetainForPromotion && config.Storage.PromotionBootstrapCredentialRef == "" {
+		return errors.New("runtime config: retaining a promotion candidate requires a replacement bootstrap credential reference")
+	}
+	if !config.Storage.RetainForPromotion && config.Storage.PromotionBootstrapCredentialRef != "" {
+		return errors.New("runtime config: promotion bootstrap credential reference requires retain_for_promotion")
+	}
+	if reference := config.Storage.PromotionBootstrapCredentialRef; reference != "" &&
+		(len(reference) > 512 || strings.TrimSpace(reference) != reference || !strings.HasPrefix(reference, "secret://")) {
+		return errors.New("runtime config: promotion bootstrap credential must be a valid secret reference")
 	}
 	if config.Readiness.Version != 1 || (config.Readiness.Profile != "os-probe" && config.Readiness.Profile != "native-smoke") {
 		return errors.New("runtime config: readiness must select supported profile os-probe or native-smoke version 1")

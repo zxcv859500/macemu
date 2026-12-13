@@ -650,7 +650,7 @@ func startDaemonJobRunIntegrationWithPromotionBudget(t *testing.T, ops *daemonGu
 	if err := os.WriteFile(identityFile, []byte("synthetic private key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	alias := guestprobe.HostKeyAlias("hostkey://macemu/run-cleanup-failure")
+	alias := guestprobe.HostKeyAlias(*manifest.Bootstrap.HostKeyEnrollment)
 	if err := os.WriteFile(knownHostsFile, []byte(alias+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -671,6 +671,26 @@ func startDaemonJobRunIntegrationWithPromotionBudget(t *testing.T, ops *daemonGu
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "backend-ready-001", QEMUImg: qemuImg,
 		RetainForPromotion: retainForPromotion,
+	}
+	if retainForPromotion {
+		secretRoot := filepath.Join(t.TempDir(), "secrets")
+		if err := os.Mkdir(secretRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		secretIndex := filepath.Join(secretRoot, "index.json")
+		if err := os.WriteFile(secretIndex, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		replacementKey := filepath.Join(secretRoot, "replacement_id_ed25519")
+		if err := os.WriteFile(replacementKey, []byte("synthetic replacement private key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.JobSecretStore = &JobSecretStoreConfig{Root: secretRoot, IndexPath: secretIndex}
+		config.PromotionBootstrap = &PromotionBootstrapConfig{
+			CredentialRef: "secret://fixture/replacement-bootstrap", PreviousCredentialRef: *manifest.Bootstrap.CredentialRef,
+			IdentityFile: replacementKey, PreviousBootstrapIdentitySHA256: manifest.Qualification.BootstrapIdentitySHA256,
+			HostKeyEnrollment: *manifest.Bootstrap.HostKeyEnrollment,
+		}
 	}
 	config.Storage.Budget.JobSourceArchiveBytes = storage.Bound{Bytes: 1 << 20, Known: true}
 	if retainForPromotion && includePromotionBudget {
@@ -965,8 +985,64 @@ func TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence(t *testin
 	}
 }
 
+func fakePromotionAuthOperations() (
+	func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error),
+	func(context.Context, guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error),
+) {
+	previousDigest, perRunDigest := strings.Repeat("a", 64), strings.Repeat("c", 64)
+	newBaselineDigest, hostKeyDigest := strings.Repeat("d", 64), strings.Repeat("b", 64)
+	rotateAuth := func(_ context.Context, request guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error) {
+		identityDir := filepath.Join(request.RunDir, "test-per-run-identity")
+		if err := os.Mkdir(identityDir, 0o700); err != nil {
+			return guestprobe.Credentials{}, nil, err
+		}
+		identityPath := filepath.Join(identityDir, "id_ed25519")
+		if err := os.WriteFile(identityPath, []byte("synthetic per-run private key"), 0o600); err != nil {
+			return guestprobe.Credentials{}, nil, err
+		}
+		credentials := request.Bootstrap
+		credentials.IdentityFile = identityPath
+		cleanup := func() error {
+			if err := os.RemoveAll(identityDir); err != nil {
+				return err
+			}
+			evidence := guestprobe.AuthRotationEvidence{
+				SchemaVersion: 1, RunID: request.RunID, GuestHostKeySHA256: hostKeyDigest,
+				BootstrapPublicKeySHA256: previousDigest, PerRunPublicKeySHA256: perRunDigest,
+				PerRunAuthorizationInstalled: true, PerRunAuthorizationVerified: true,
+				BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
+				KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
+			}
+			data, err := json.Marshal(evidence)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(request.RunDir, "auth-rotation.json"), append(data, '\n'), 0o600)
+		}
+		return credentials, cleanup, nil
+	}
+	rotateBaseline := func(_ context.Context, request guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error) {
+		if request.RunID == "" || request.PreviousBootstrap.IdentityFile == "" || request.PerRun.IdentityFile == "" || request.NewBaseline.IdentityFile == "" {
+			return guestprobe.BaselineAuthRotationEvidence{}, errors.New("incomplete fixture baseline handoff request")
+		}
+		return guestprobe.BaselineAuthRotationEvidence{
+			SchemaVersion: 1, RunID: request.RunID,
+			PreviousBootstrapPublicKeySHA256: previousDigest, PerRunPublicKeySHA256: perRunDigest,
+			NewBaselinePublicKeySHA256: newBaselineDigest, GuestHostKeySHA256: hostKeyDigest,
+			PreviousBootstrapAuthorizationRemoved: true, PerRunAuthorizationRemoved: true,
+			NewBaselineAuthorizationInstalled: true, NewBaselineAuthenticationVerified: true,
+			PreviousBootstrapAuthenticationDenied: true, PerRunAuthenticationDenied: true,
+			KnownHostsUnchanged: true, NewBaselinePrivateKeyOutsideRun: true,
+		}, nil
+	}
+	return rotateAuth, rotateBaseline
+}
+
 func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *testing.T) {
+	rotateAuth, rotateBaseline := fakePromotionAuthOperations()
 	ops := daemonGuestJobOps{
+		rotateAuth:     rotateAuth,
+		rotateBaseline: rotateBaseline,
 		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.RunnerDeployment{
 				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
@@ -1025,6 +1101,18 @@ func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *t
 			t.Errorf("retained run disk %q info=%v error=%v", item.name, info, statErr)
 		}
 	}
+	auditPath := filepath.Join(fixture.runDir, "qualification", "bootstrap-identity.json")
+	auditBytes, auditErr := os.ReadFile(auditPath)
+	if auditErr != nil {
+		t.Fatalf("retained candidate bootstrap audit: %v", auditErr)
+	}
+	var audit promotionBootstrapAudit
+	if err := json.Unmarshal(auditBytes, &audit); err != nil || audit.SchemaVersion != 2 ||
+		audit.RunID != fixture.config.RunID || audit.ParentImageID != fixture.config.VMappleDisks.ImageID ||
+		!audit.PerRunIdentityRemoved || !audit.PublicKeyInstalled || !audit.NewIdentityAuthenticated ||
+		!audit.PreviousIdentityRejected || !audit.PrivateKeyOutsideImage {
+		t.Fatalf("retained candidate bootstrap audit=%+v error=%v", audit, err)
+	}
 }
 
 func TestRunDaemonBlocksRetentionWhenPromotionCopyWasNotBudgeted(t *testing.T) {
@@ -1052,7 +1140,10 @@ func TestRunDaemonBlocksRetentionWhenPromotionCopyWasNotBudgeted(t *testing.T) {
 }
 
 func TestRunDaemonDoesNotPassOrRetainAfterGuestShutdownWithNonzeroQEMUExit(t *testing.T) {
+	rotateAuth, rotateBaseline := fakePromotionAuthOperations()
 	ops := daemonGuestJobOps{
+		rotateAuth:     rotateAuth,
+		rotateBaseline: rotateBaseline,
 		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.RunnerDeployment{
 				ProtocolVersion: 1, Nonce: strings.Repeat("f", 64),

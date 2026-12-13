@@ -9431,5 +9431,67 @@
       "internal/guestprobe/auth_rotation_integration_test.go": "d7f25d6949a6f927344f0dffde1e80ed49c665401a84156d7fa7a5c65f278520",
       "internal/guestprobe/auth_rotation_test.go": "85c110cb172c5afa15b52e2ae6e55d48e7722e63739558c52c18e9d49d340b28"
     }
+  },
+  "mv006_retained_run_key_handoff_d139": {
+    "run_id": "mv006-retained-run-key-handoff-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-139",
+    "related_spec": "SPEC §§9.3, 11.1, 14.2, 16.1; MV-006; T23/T24",
+    "evidence": "retained_run_baseline_key_handoff_and_audit_production",
+    "provider": "cloud",
+    "based_on_commit": "ed8b578",
+    "scope": "Resolve a distinct replacement bootstrap credential from the external secret index; invoke the guest-side key handoff after a passing job and before QEMU shutdown; retain disks only after verified handoff and clean guest shutdown; remove the per-run private key and write the schema-2 bootstrap identity audit before finalizing the run.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "checks": {
+      "focused_tests": "go test -race -timeout=180s ./internal/imagesnapshot ./internal/supervisor ./internal/runconfig ./internal/vmstart ./internal/runtimeconfig ./internal/secretrefs",
+      "cloud_validation_suite": "scripts/run-full-suite-cloud.sh (exit 0)",
+      "cloud_validation_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt on changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed under the race detector",
+      "supervisor_integration": "passed; synthetic guest/QEMU retained disks and wrote the schema-2 audit after a successful handoff; missing handoff evidence and nonzero QEMU exit prevented retention",
+      "cloud_validation_suite": "exit 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "macos_guest_execution": "not performed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-retained-run-key-handoff-2026-12-13-01.md",
+    "private_evidence_sha256": "2dc7752ba66609364a8518718027fd197e19c5a4563c3578fff3db0eb1b2e056",
+    "private_log": "../macemu-private/evidence/mv006-retained-run-key-handoff-2026-12-13-01.log",
+    "private_log_sha256": "0ee696ee29c1ef71a2f7722a6a8225cdb987e52c908bd5066b452ff81ef401d7",
+    "qualification_boundary": "Supervisor integration uses synthetic guest keys, job output, QEMU, and run records. D-138's separate real-SSH integration used disposable Linux OpenSSH, not macOS. No QEMU macOS boot, macOS root/AUX flush, or qualified macOS image seal occurred. Apple software-license status remains undetermined.",
+    "source_sha256": {
+      "TODO.md": "53f47bbd659a53515d0817046af9e6ba3ff9da59e1dc6ccde504a016e21c7eb4",
+      "docs/DECISIONS.md": "714301a5366dc3b2413d8cd660b6590dd6addb3b68298f584df58551cd23e039",
+      "docs/PROGRESS.md": "6b9f676b13e7517e661ae48fa0f1cb2bdf2acdc3d716ca66d0e0944bf3698173",
+      "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5",
+      "internal/imagesnapshot/snapshot_integration_test.go": "417382b26fb686d4dd1cf976363ec139c8e878d5f834bff98cce9dff2ed4c925",
+      "internal/imagesnapshot/snapshot_test.go": "fd72d1ee6a58b544e6d4c0b11cf8f25568dceece51d091a3ca41b65bbb948dbf",
+      "internal/runconfig/resolve.go": "0f00f5e03c52528cd11d45e2d0356fa9ee9b52d078e062569e0ba74be48125ce",
+      "internal/runconfig/resolve_test.go": "e1da9d7aa8ab07610896baa50765d897ac218f1888da65a059e718a40e4e0455",
+      "internal/runtimeconfig/runtime.go": "1764a2c630f57b08953ebac6dd447bf8f9cae758c1c4f1532820bd1a789fb9fc",
+      "internal/runtimeconfig/runtime_test.go": "da9fc366ef2ca8b3753c53d6c43753e11e1d1328cd3bf9cda8b25075e2c4d51a",
+      "internal/secretrefs/resolve.go": "ae837113b79d0cdc78e58cb44f1283cb4078466063179c3cdb55ec94966bcc7d",
+      "internal/secretrefs/resolve_test.go": "bc4907de24564a50c046a62ea238a056918db5606528700a084c316bfb11b74a",
+      "internal/supervisor/daemon.go": "abe72920f73243f9cedfd2178986002675c0388aa96bba5f01a34df56e17b1be",
+      "internal/supervisor/daemon_config.go": "e0f151acad30023961b87a287eba293be5e24d23ab94f54decc6bfc4f7539dca",
+      "internal/supervisor/daemon_job.go": "e443fceae7e20e1557185888d6dad8322ccf65135ed8d83dc15c54b10b4ef6c9",
+      "internal/supervisor/daemon_job_test.go": "86f20ec79e78ac3e5ad8168d1b9736e6a6aecf5871613689206710c965a93f14",
+      "internal/supervisor/daemon_test.go": "5a991b110adb4272993eb427ae9c0504281b1968c94c871cbd7e7eb56241ffd4",
+      "internal/supervisor/guest_ready_test.go": "6d167c6f42e3fe1c6d7fedbfb70a16630982d2ea3068b35335fc2f56a68496f2",
+      "internal/supervisor/run_disk_cleanup.go": "62b3bc66f2039d67d9eef12d9acd5e51c47a5debfcd5484a8738ecfdffd0e230",
+      "internal/supervisor/run_disk_cleanup_test.go": "260a6cbded58ff5342e7f15a1e3fe0dbc26b76acd5375f72162c106bdc795982",
+      "internal/vmstart/start.go": "f366e452f7fc7884ca602d2730653557f7ea11d93212dfde1bea8ea6691b40f5"
+    }
   }
 }

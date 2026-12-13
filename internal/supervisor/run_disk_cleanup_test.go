@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
@@ -19,7 +20,9 @@ import (
 
 func TestCanRetainRunDisksForPromotionRequiresPassingEvidenceAndCleanExit(t *testing.T) {
 	baseConfig := DaemonConfig{
+		RunID:               "run-retention-test-001",
 		VMappleDisks:        &VMappleDiskConfig{RetainForPromotion: true},
+		PromotionBootstrap:  &PromotionBootstrapConfig{PreviousBootstrapIdentitySHA256: strings.Repeat("a", 64)},
 		ValidationReadiness: &ValidationReadinessConfig{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version},
 	}
 	baseStop := StopResult{ProcessExited: true, GuestShutdown: true, Method: "guest-powerdown", ExitCode: 0}
@@ -27,6 +30,16 @@ func TestCanRetainRunDisksForPromotionRequiresPassingEvidenceAndCleanExit(t *tes
 	baseJob := &job.JobResultDocument{Outcome: job.OutcomePassed, GuestJobOutcome: job.GuestJobPassed, GuestExitCode: &guestExit}
 	baseReady := validTestOSReadyEvidence()
 	baseNative := validTestNativeReadinessEvidence()
+	baseHandoff := &guestprobe.BaselineAuthRotationEvidence{
+		SchemaVersion: 1, RunID: baseConfig.RunID,
+		PreviousBootstrapPublicKeySHA256: strings.Repeat("a", 64),
+		PerRunPublicKeySHA256:            strings.Repeat("c", 64), NewBaselinePublicKeySHA256: strings.Repeat("d", 64),
+		GuestHostKeySHA256:                    strings.Repeat("b", 64),
+		PreviousBootstrapAuthorizationRemoved: true, PerRunAuthorizationRemoved: true,
+		NewBaselineAuthorizationInstalled: true, NewBaselineAuthenticationVerified: true,
+		PreviousBootstrapAuthenticationDenied: true, PerRunAuthenticationDenied: true,
+		KnownHostsUnchanged: true, NewBaselinePrivateKeyOutsideRun: true,
+	}
 	tests := []struct {
 		name   string
 		mutate func(*DaemonConfig, *StopResult, **job.JobResultDocument, *error, **OSReadyEvidence, **NativeReadinessEvidence)
@@ -64,11 +77,14 @@ func TestCanRetainRunDisksForPromotionRequiresPassingEvidenceAndCleanExit(t *tes
 			config, stop, document, jobErr := baseConfig, baseStop, baseJob, error(nil)
 			ready, native := &baseReady, &baseNative
 			test.mutate(&config, &stop, &document, &jobErr, &ready, &native)
-			got := canRetainRunDisksForPromotion(config, stop, document, jobErr, ready, native)
+			got := canRetainRunDisksForPromotion(config, stop, document, jobErr, ready, native, baseHandoff)
 			if want := test.name == "passing evidence"; got != want {
 				t.Fatalf("canRetainRunDisksForPromotion=%t, want %t", got, want)
 			}
 		})
+	}
+	if canRetainRunDisksForPromotion(baseConfig, baseStop, baseJob, nil, &baseReady, &baseNative, nil) {
+		t.Fatal("run disks were retained without a verified baseline credential handoff")
 	}
 }
 

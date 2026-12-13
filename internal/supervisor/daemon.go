@@ -513,6 +513,22 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		} else if journal.State() != StateStopping {
 			jobErr = errors.Join(jobErr, fmt.Errorf("cannot finalize guest job from lifecycle state %s", journal.State()))
 		}
+		var baselineHandoff *guestprobe.BaselineAuthRotationEvidence
+		if config.VMappleDisks != nil && config.VMappleDisks.RetainForPromotion && document != nil &&
+			document.Outcome == job.OutcomePassed && document.GuestJobOutcome == job.GuestJobPassed &&
+			document.GuestExitCode != nil && *document.GuestExitCode == 0 && jobErr == nil {
+			if jobService == nil {
+				jobErr = errors.Join(jobErr, errors.New("retained run baseline handoff service is unavailable"))
+			} else {
+				handoffCtx, handoffCancel := context.WithTimeout(context.Background(), 70*time.Second)
+				var handoffErr error
+				baselineHandoff, handoffErr = jobService.rotateToBaselineBeforeShutdown(handoffCtx)
+				handoffCancel()
+				if handoffErr != nil {
+					jobErr = errors.Join(jobErr, handoffErr)
+				}
+			}
+		}
 		if readinessCancel != nil {
 			readinessCancel()
 		}
@@ -532,7 +548,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
 			var verified bool
 			var diskCleanupErr error
-			if canRetainRunDisksForPromotion(config, shutdownErr, document, jobErr, readyEvidence, nativeReadiness) {
+			if canRetainRunDisksForPromotion(config, shutdownErr, document, jobErr, readyEvidence, nativeReadiness, baselineHandoff) {
 				verifyErr := verifyRunBaseIntegrity(baseContext, config, *overlay)
 				if verifyErr == nil {
 					verifyErr = verifyRetainedRunDisks(config, *overlay)
@@ -556,6 +572,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			baseCancel()
 			baseIntegrityVerified = &verified
 			jobErr = errors.Join(jobErr, diskCleanupErr)
+		}
+		if jobService != nil {
+			jobService.markPromotionRetained(runDisksRetained)
 		}
 		pending := daemonRunFinalization{
 			outcome: OutcomeInfrastructureError, reasonCode: "JOB_RESULT_UNAVAILABLE",
@@ -897,6 +916,13 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	if !result.ProcessExited {
 		<-process.done
 		result = process.Stop(context.Background())
+	}
+	if jobService != nil {
+		finalizeCtx, finalizeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := jobService.finalize(finalizeCtx); err != nil {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("finalize guest authentication evidence: %w", err))
+		}
+		finalizeCancel()
 	}
 	stopMu.Lock()
 	if pendingFinalization != nil && journal.State() != StateFinished {

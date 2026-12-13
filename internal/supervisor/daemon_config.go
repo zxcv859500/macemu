@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 10
+const daemonConfigVersion = 11
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -39,6 +39,7 @@ type DaemonConfig struct {
 	GuestReadiness      *GuestReadinessConfig      `json:"guest_readiness,omitempty"`
 	ValidationReadiness *ValidationReadinessConfig `json:"validation_readiness,omitempty"`
 	VMappleDisks        *VMappleDiskConfig         `json:"vmapple_disks,omitempty"`
+	PromotionBootstrap  *PromotionBootstrapConfig  `json:"promotion_bootstrap,omitempty"`
 	JobSecretStore      *JobSecretStoreConfig      `json:"job_secret_store,omitempty"`
 	Storage             StoragePreflightConfig     `json:"storage"`
 }
@@ -77,6 +78,17 @@ type VMappleDiskConfig struct {
 	BackendID          string `json:"backend_id"`
 	QEMUImg            string `json:"qemu_img"`
 	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
+}
+
+// PromotionBootstrapConfig names the replacement client identity used only
+// while sealing a retained candidate. Its private key remains in the secret
+// store and the run supervisor reads no key material into QEMU or the guest.
+type PromotionBootstrapConfig struct {
+	CredentialRef                   string `json:"credential_ref"`
+	PreviousCredentialRef           string `json:"previous_credential_ref"`
+	IdentityFile                    string `json:"identity_file"`
+	PreviousBootstrapIdentitySHA256 string `json:"previous_bootstrap_identity_sha256"`
+	HostKeyEnrollment               string `json:"host_key_enrollment"`
 }
 
 // StoragePreflightConfig names the private filesystem and complete known upper bounds checked
@@ -258,6 +270,36 @@ func validateDaemonConfig(config DaemonConfig) error {
 			(config.ValidationReadiness == nil || config.ValidationReadiness.Profile != "native-smoke" || config.ValidationReadiness.Version != 1) {
 			return errors.New("supervisor config: retaining VMapple disks requires native-smoke readiness version 1")
 		}
+		if config.VMappleDisks.RetainForPromotion {
+			if config.PromotionBootstrap == nil || config.JobSecretStore == nil {
+				return errors.New("supervisor config: retained candidates require an external replacement bootstrap identity")
+			}
+			promotion := config.PromotionBootstrap
+			if !strings.HasPrefix(promotion.CredentialRef, "secret://") || len(promotion.CredentialRef) > 512 ||
+				!strings.HasPrefix(promotion.PreviousCredentialRef, "secret://") || len(promotion.PreviousCredentialRef) > 512 ||
+				promotion.CredentialRef == promotion.PreviousCredentialRef ||
+				!validSHA256Hex(promotion.PreviousBootstrapIdentitySHA256) || !strings.HasPrefix(promotion.HostKeyEnrollment, "hostkey://") ||
+				promotion.HostKeyEnrollment == "hostkey://" || !filepath.IsAbs(promotion.IdentityFile) || filepath.Clean(promotion.IdentityFile) != promotion.IdentityFile {
+				return errors.New("supervisor config: replacement bootstrap identity reference or lineage is invalid")
+			}
+			if !pathIsWithin(config.JobSecretStore.Root, promotion.IdentityFile) ||
+				pathIsWithin(config.VMappleDisks.ImageStoreDir, promotion.IdentityFile) || pathIsWithin(runDir, promotion.IdentityFile) {
+				return errors.New("supervisor config: replacement bootstrap private key must remain in the external secret store")
+			}
+			if config.GuestReadiness == nil || promotion.HostKeyEnrollment == "" ||
+				guestprobe.HostKeyAlias(promotion.HostKeyEnrollment) != config.GuestReadiness.HostKeyAlias {
+				return errors.New("supervisor config: replacement bootstrap identity must use the enrolled guest host key")
+			}
+			promotionCredentials := guestprobe.Credentials{
+				Username: config.GuestReadiness.Username, IdentityFile: promotion.IdentityFile,
+				KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+			}
+			if err := guestprobe.ValidateInputs(config.GuestReadiness.SSHProgram, promotionCredentials); err != nil {
+				return fmt.Errorf("supervisor config: replacement bootstrap inputs: %w", err)
+			}
+		} else if config.PromotionBootstrap != nil {
+			return errors.New("supervisor config: replacement bootstrap identity requires retained promotion disks")
+		}
 		if filepath.Clean(config.Storage.Directory) != runDir {
 			return errors.New("supervisor config: vmapple storage preflight directory must be the private QEMU run directory")
 		}
@@ -339,6 +381,14 @@ func validateDaemonConfig(config DaemonConfig) error {
 		seen[clean] = struct{}{}
 	}
 	return nil
+}
+
+func pathIsWithin(directory, filename string) bool {
+	if !filepath.IsAbs(directory) || !filepath.IsAbs(filename) {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Clean(directory), filepath.Clean(filename))
+	return err == nil && relative != ".." && !filepath.IsAbs(relative) && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 // ValidateDaemonConfig exposes the strict daemon-config checks to the runtime

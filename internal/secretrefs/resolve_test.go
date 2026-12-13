@@ -28,6 +28,42 @@ func TestResolveQualifiedImageReferencesToPrivateSSHInputs(t *testing.T) {
 	}
 }
 
+func TestResolveCredentialResolvesDistinctReplacementWithSameHostPin(t *testing.T) {
+	fixture := newFixture(t)
+	newReference := "secret://macemu/rotated"
+	newIdentityPath := filepath.Join(fixture.root, "keys", "rotated")
+	if err := os.WriteFile(newIdentityPath, []byte("synthetic replacement private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(fixture.indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := ParseIndex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index.Credentials[newReference] = CredentialRecord{Username: "macemu", IdentityFile: "keys/rotated"}
+	data, err = json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.indexPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := ResolveCredential(fixture.manifest, newReference, fixture.root, fixture.indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials.Username != "macemu" || credentials.IdentityFile != newIdentityPath ||
+		credentials.KnownHostsFile != fixture.knownHostsPath || credentials.HostKeyAlias != guestprobe.HostKeyAlias(hostKeyReference) {
+		t.Fatalf("replacement credentials=%+v", credentials)
+	}
+	if _, err := ResolveCredential(fixture.manifest, credentialReference, fixture.root, fixture.indexPath); err == nil {
+		t.Fatal("ResolveCredential accepted the current baseline reference as its replacement")
+	}
+}
+
 func TestParseIndexRejectsDuplicateUnknownAndUnsafeEntries(t *testing.T) {
 	valid := `{"schema_version":1,"credentials":{"secret://macemu/bootstrap":{"username":"macemu","identity_file":"keys/bootstrap"}},"host_keys":{"hostkey://macemu/baseline":"hostkeys/baseline"}}`
 	cases := map[string]string{

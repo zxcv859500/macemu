@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,35 +21,40 @@ const guestJobDeploymentTimeout = 30 * time.Second
 const guestJobCancelMargin = 8 * time.Second
 
 type daemonGuestJobOps struct {
-	rotateAuth func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
-	deploy     func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
-	transfer   func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
-	execute    func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
-	secrets    func(DaemonConfig, []string) (map[string][]byte, error)
-	collect    func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
-	cleanup    func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
+	rotateAuth     func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
+	rotateBaseline func(context.Context, guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error)
+	deploy         func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
+	transfer       func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
+	execute        func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
+	secrets        func(DaemonConfig, []string) (map[string][]byte, error)
+	collect        func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
+	cleanup        func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
 }
 
 type daemonGuestJobService struct {
-	ctx              context.Context
-	config           DaemonConfig
-	runDir           string
-	storageMonitor   *storage.Monitor
-	admit            func() error
-	ready            func() error
-	start            func() error
-	finish           func(*job.JobResultDocument, error) error
-	deadlineObserver func(string, time.Time, time.Duration)
-	ops              daemonGuestJobOps
-	mu               sync.Mutex
-	store            *job.Store
-	jobCredentials   guestprobe.Credentials
-	authReady        bool
-	authAttempted    bool
-	authCleanup      func() error
-	activeID         string
-	cancel           context.CancelFunc
-	done             chan struct{}
+	ctx                context.Context
+	config             DaemonConfig
+	runDir             string
+	storageMonitor     *storage.Monitor
+	admit              func() error
+	ready              func() error
+	start              func() error
+	finish             func(*job.JobResultDocument, error) error
+	deadlineObserver   func(string, time.Time, time.Duration)
+	ops                daemonGuestJobOps
+	mu                 sync.Mutex
+	store              *job.Store
+	jobCredentials     guestprobe.Credentials
+	authReady          bool
+	authAttempted      bool
+	authCleanup        func() error
+	promotionEvidence  *guestprobe.BaselineAuthRotationEvidence
+	promotionRetained  bool
+	promotionAuditOnce sync.Once
+	promotionAuditErr  error
+	activeID           string
+	cancel             context.CancelFunc
+	done               chan struct{}
 }
 
 func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
@@ -60,6 +66,7 @@ func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start fu
 			}
 			return rotation.Credentials, rotation.Cleanup, nil
 		},
+		rotateBaseline: guestprobe.RotateRunCloneToBaselineCredentials,
 		deploy: func(ctx context.Context, request ControlJobRequest, runDir string, credentials guestprobe.Credentials, port int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.DeployGuestRunner(ctx, guestprobe.RunnerDeploymentRequest{
 				SSHProgram: guestprobe.DefaultSSHProgram, SFTPProgram: guestprobe.DefaultSFTPProgram,
@@ -151,6 +158,183 @@ func (service *daemonGuestJobService) finalize(ctx context.Context) error {
 	}
 	if err := service.cleanupRunAuth(); err != nil {
 		return fmt.Errorf("remove per-run SSH identity: %w", err)
+	}
+	service.promotionAuditOnce.Do(func() {
+		service.promotionAuditErr = service.writePromotionBootstrapAudit()
+	})
+	return service.promotionAuditErr
+}
+
+func (service *daemonGuestJobService) rotateToBaselineBeforeShutdown(ctx context.Context) (*guestprobe.BaselineAuthRotationEvidence, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errors.New("baseline credential handoff context is unavailable")
+	}
+	if service.config.VMappleDisks == nil || !service.config.VMappleDisks.RetainForPromotion ||
+		service.config.GuestReadiness == nil || service.config.PromotionBootstrap == nil {
+		return nil, errors.New("retained run is missing its replacement baseline identity")
+	}
+	service.mu.Lock()
+	perRun := service.jobCredentials
+	ready := service.authReady
+	service.mu.Unlock()
+	if !ready {
+		return nil, errors.New("per-run guest identity is unavailable for baseline handoff")
+	}
+	config := service.config.GuestReadiness
+	previous := guestprobe.Credentials{
+		Username: config.Username, IdentityFile: config.IdentityFile,
+		KnownHostsFile: config.KnownHostsFile, HostKeyAlias: config.HostKeyAlias,
+	}
+	replacement := guestprobe.Credentials{
+		Username: config.Username, IdentityFile: service.config.PromotionBootstrap.IdentityFile,
+		KnownHostsFile: config.KnownHostsFile, HostKeyAlias: config.HostKeyAlias,
+	}
+	if service.ops.rotateBaseline == nil {
+		return nil, errors.New("baseline credential handoff operation is unavailable")
+	}
+	request := guestprobe.BaselineAuthRotationRequest{
+		SSHProgram: config.SSHProgram, RunID: service.config.RunID,
+		Port: service.config.Network.SSHHostPort, PreviousBootstrap: previous,
+		PerRun: perRun, NewBaseline: replacement, RunDir: service.runDir,
+		Timeout: 60 * time.Second,
+	}
+	evidence, err := service.ops.rotateBaseline(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("rotate guest clone to replacement baseline identity: %w", err)
+	}
+	if err := evidence.Validate(); err != nil || evidence.RunID != service.config.RunID ||
+		evidence.PreviousBootstrapPublicKeySHA256 != service.config.PromotionBootstrap.PreviousBootstrapIdentitySHA256 ||
+		evidence.GuestHostKeySHA256 == "" {
+		return nil, errors.New("baseline credential handoff returned inconsistent evidence")
+	}
+	service.mu.Lock()
+	copy := evidence
+	service.promotionEvidence = &copy
+	service.mu.Unlock()
+	return &copy, nil
+}
+
+func (service *daemonGuestJobService) markPromotionRetained(retained bool) {
+	service.mu.Lock()
+	service.promotionRetained = retained
+	service.mu.Unlock()
+}
+
+type promotionBootstrapAudit struct {
+	SchemaVersion                   int    `json:"schema_version"`
+	RunID                           string `json:"run_id"`
+	ParentImageID                   string `json:"parent_image_id"`
+	PreviousBootstrapIdentitySHA256 string `json:"previous_bootstrap_identity_sha256"`
+	PerRunIdentitySHA256            string `json:"per_run_identity_sha256"`
+	PerRunIdentityRemoved           bool   `json:"per_run_identity_removed"`
+	NewBootstrapIdentitySHA256      string `json:"new_bootstrap_identity_sha256"`
+	CredentialRef                   string `json:"credential_ref"`
+	HostKeyEnrollment               string `json:"host_key_enrollment"`
+	HostKeySHA256                   string `json:"host_key_sha256"`
+	PublicKeyInstalled              bool   `json:"public_key_installed"`
+	NewIdentityAuthenticated        bool   `json:"new_identity_authenticated"`
+	PreviousIdentityRejected        bool   `json:"previous_identity_rejected"`
+	PrivateKeyOutsideImage          bool   `json:"private_key_outside_image"`
+}
+
+func (service *daemonGuestJobService) writePromotionBootstrapAudit() error {
+	service.mu.Lock()
+	retained := service.promotionRetained
+	evidence := service.promotionEvidence
+	service.mu.Unlock()
+	if !retained {
+		return nil
+	}
+	if evidence == nil || service.config.PromotionBootstrap == nil || service.config.VMappleDisks == nil {
+		return errors.New("retained candidate lacks baseline handoff evidence")
+	}
+	authPath := filepath.Join(service.runDir, "auth-rotation.json")
+	authInfo, err := os.Lstat(authPath)
+	if err != nil || authInfo.Mode()&os.ModeSymlink != 0 || !authInfo.Mode().IsRegular() || authInfo.Mode().Perm() != 0o600 || authInfo.Size() <= 0 || authInfo.Size() > 16<<10 {
+		return errors.New("retained candidate lacks private authentication cleanup evidence")
+	}
+	authFile, err := os.Open(authPath)
+	if err != nil {
+		return errors.New("retained candidate authentication cleanup evidence is unavailable")
+	}
+	openedInfo, statErr := authFile.Stat()
+	if statErr == nil && (!openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm() != 0o600 || !os.SameFile(authInfo, openedInfo)) {
+		statErr = errors.New("authentication cleanup evidence changed while opening")
+	}
+	var authData []byte
+	if statErr == nil {
+		authData, statErr = io.ReadAll(io.LimitReader(authFile, (16<<10)+1))
+	}
+	closeErr := authFile.Close()
+	if err := errors.Join(statErr, closeErr); err != nil || len(authData) > 16<<10 {
+		return errors.New("retained candidate authentication cleanup evidence could not be read safely")
+	}
+	auth, err := guestprobe.ParseAuthRotationEvidence(authData, service.config.RunID)
+	if err != nil || !auth.PrivateIdentityRemoved || !evidence.PerRunAuthorizationRemoved ||
+		auth.BootstrapPublicKeySHA256 != evidence.PreviousBootstrapPublicKeySHA256 ||
+		auth.PerRunPublicKeySHA256 != evidence.PerRunPublicKeySHA256 ||
+		auth.GuestHostKeySHA256 != evidence.GuestHostKeySHA256 ||
+		evidence.NewBaselinePublicKeySHA256 == auth.BootstrapPublicKeySHA256 ||
+		evidence.NewBaselinePublicKeySHA256 == auth.PerRunPublicKeySHA256 {
+		return errors.New("retained candidate key handoff does not match per-run cleanup evidence")
+	}
+	promotion := service.config.PromotionBootstrap
+	if service.config.JobSecretStore == nil || !pathIsWithin(service.config.JobSecretStore.Root, promotion.IdentityFile) ||
+		pathIsWithin(service.config.VMappleDisks.ImageStoreDir, promotion.IdentityFile) {
+		return errors.New("replacement baseline private identity is not confined to the external secret store")
+	}
+	audit := promotionBootstrapAudit{
+		SchemaVersion: 2, RunID: service.config.RunID, ParentImageID: service.config.VMappleDisks.ImageID,
+		PreviousBootstrapIdentitySHA256: evidence.PreviousBootstrapPublicKeySHA256,
+		PerRunIdentitySHA256:            evidence.PerRunPublicKeySHA256, PerRunIdentityRemoved: auth.PrivateIdentityRemoved && evidence.PerRunAuthorizationRemoved,
+		NewBootstrapIdentitySHA256: evidence.NewBaselinePublicKeySHA256, CredentialRef: promotion.CredentialRef,
+		HostKeyEnrollment: promotion.HostKeyEnrollment, HostKeySHA256: evidence.GuestHostKeySHA256,
+		PublicKeyInstalled:       evidence.NewBaselineAuthorizationInstalled,
+		NewIdentityAuthenticated: evidence.NewBaselineAuthenticationVerified,
+		PreviousIdentityRejected: evidence.PreviousBootstrapAuthenticationDenied,
+		PrivateKeyOutsideImage:   evidence.NewBaselinePrivateKeyOutsideRun,
+	}
+	data, err := json.Marshal(audit)
+	if err != nil {
+		return fmt.Errorf("encode retained candidate bootstrap audit: %w", err)
+	}
+	data = append(data, '\n')
+	qualificationDir := filepath.Join(service.runDir, "qualification")
+	if err := os.Mkdir(qualificationDir, 0o700); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create private candidate qualification directory: %w", err)
+		}
+		if err := requirePrivateDirectory(qualificationDir); err != nil {
+			return err
+		}
+	}
+	if err := requirePrivateDirectory(service.runDir); err != nil {
+		return err
+	}
+	filePath := filepath.Join(qualificationDir, "bootstrap-identity.json")
+	file, err := os.OpenFile(filePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("create retained candidate bootstrap audit exclusively: %w", err)
+	}
+	writeErr := file.Chmod(0o600)
+	if writeErr == nil {
+		_, writeErr = file.Write(data)
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr = file.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(filePath)
+		return fmt.Errorf("persist retained candidate bootstrap audit: %w", err)
+	}
+	if err := syncDirectory(qualificationDir); err != nil {
+		_ = os.Remove(filePath)
+		return fmt.Errorf("sync retained candidate bootstrap audit: %w", err)
+	}
+	if err := syncDirectory(service.runDir); err != nil {
+		_ = os.Remove(filePath)
+		return fmt.Errorf("sync retained candidate run directory: %w", err)
 	}
 	return nil
 }

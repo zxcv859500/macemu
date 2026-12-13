@@ -54,13 +54,16 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime       runtimeconfig.Runtime
-	RunID         string
-	RunRoot       string
-	ImageStoreDir string
-	SSHHostPort   int
-	GuestSSH      guestprobe.Credentials
-	Backend       Backend
+	Runtime            runtimeconfig.Runtime
+	RunID              string
+	RunRoot            string
+	ImageStoreDir      string
+	SecretRoot         string
+	SecretIndexPath    string
+	SSHHostPort        int
+	GuestSSH           guestprobe.Credentials
+	PromotionBootstrap guestprobe.Credentials
+	Backend            Backend
 }
 
 // Resolution is an execution configuration plus the evidence needed by the
@@ -227,6 +230,19 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
 		return Resolution{}, fmt.Errorf("run config: guest readiness credentials: %w", err)
 	}
+	if (request.SecretRoot == "") != (request.SecretIndexPath == "") {
+		return Resolution{}, errors.New("run config: private secret root and index must be configured together")
+	}
+	if request.SecretRoot != "" {
+		if !filepath.IsAbs(request.SecretRoot) || filepath.Clean(request.SecretRoot) != request.SecretRoot ||
+			!filepath.IsAbs(request.SecretIndexPath) || filepath.Clean(request.SecretIndexPath) != request.SecretIndexPath {
+			return Resolution{}, errors.New("run config: private secret root and index paths must be absolute and clean")
+		}
+		relative, err := filepath.Rel(request.SecretRoot, request.SecretIndexPath)
+		if err != nil || relative == "." || relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return Resolution{}, errors.New("run config: private secret index must be beneath its root")
+		}
+	}
 	if err := verifyBackend(request.Backend); err != nil {
 		return Resolution{}, err
 	}
@@ -237,6 +253,34 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	if err := imagemanifest.CheckUsable(manifest, request.Backend.ID); err != nil {
 		return Resolution{}, fmt.Errorf("run config: image is not usable: %w", err)
+	}
+	var promotionBootstrap *supervisor.PromotionBootstrapConfig
+	if request.Runtime.Storage.RetainForPromotion {
+		if request.SecretRoot == "" {
+			return Resolution{}, errors.New("run config: retained candidate requires a private external secret store")
+		}
+		if manifest.Qualification == nil || manifest.Bootstrap.CredentialRef == nil || manifest.Bootstrap.HostKeyEnrollment == nil ||
+			request.Runtime.Storage.PromotionBootstrapCredentialRef == *manifest.Bootstrap.CredentialRef {
+			return Resolution{}, errors.New("run config: retained candidate requires a new baseline credential reference and qualified parent identity")
+		}
+		if !filepath.IsAbs(request.PromotionBootstrap.IdentityFile) || filepath.Clean(request.PromotionBootstrap.IdentityFile) != request.PromotionBootstrap.IdentityFile ||
+			!runPathIsWithin(request.SecretRoot, request.PromotionBootstrap.IdentityFile) ||
+			runPathIsWithin(request.ImageStoreDir, request.PromotionBootstrap.IdentityFile) || runPathIsWithin(request.RunRoot, request.PromotionBootstrap.IdentityFile) ||
+			request.PromotionBootstrap.Username != request.GuestSSH.Username ||
+			filepath.Clean(request.PromotionBootstrap.KnownHostsFile) != filepath.Clean(request.GuestSSH.KnownHostsFile) ||
+			request.PromotionBootstrap.HostKeyAlias != request.GuestSSH.HostKeyAlias {
+			return Resolution{}, errors.New("run config: replacement bootstrap identity must use the baseline guest account and host-key pin")
+		}
+		if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.PromotionBootstrap); err != nil {
+			return Resolution{}, fmt.Errorf("run config: replacement bootstrap credentials: %w", err)
+		}
+		promotionBootstrap = &supervisor.PromotionBootstrapConfig{
+			CredentialRef:                   request.Runtime.Storage.PromotionBootstrapCredentialRef,
+			PreviousCredentialRef:           *manifest.Bootstrap.CredentialRef,
+			IdentityFile:                    request.PromotionBootstrap.IdentityFile,
+			PreviousBootstrapIdentitySHA256: manifest.Qualification.BootstrapIdentitySHA256,
+			HostKeyEnrollment:               *manifest.Bootstrap.HostKeyEnrollment,
+		}
 	}
 	imageDir := filepath.Join(request.ImageStoreDir, request.Runtime.ImageID)
 	verified, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
@@ -319,7 +363,8 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			QEMUImg:            request.Backend.QEMUImg,
 			RetainForPromotion: request.Runtime.Storage.RetainForPromotion,
 		},
-		Storage: supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},
+		PromotionBootstrap: promotionBootstrap,
+		Storage:            supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},
 		QEMU: supervisor.Config{
 			Program:             request.Backend.QEMUProgram,
 			Args:                qemuArgs,
@@ -336,6 +381,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			TERMTimeout:         10 * time.Second,
 			KILLTimeout:         3 * time.Second,
 		},
+	}
+	if request.SecretRoot != "" {
+		config.JobSecretStore = &supervisor.JobSecretStoreConfig{
+			Root: request.SecretRoot, IndexPath: request.SecretIndexPath,
+		}
 	}
 	if request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
@@ -389,6 +439,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	keepRunDir = true
 	return resolution, nil
+}
+
+func runPathIsWithin(directory, filename string) bool {
+	relative, err := filepath.Rel(filepath.Clean(directory), filepath.Clean(filename))
+	return err == nil && relative != ".." && !filepath.IsAbs(relative) && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
 func verifyBackend(backend Backend) error {
