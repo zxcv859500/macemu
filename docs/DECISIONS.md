@@ -1806,3 +1806,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14; MV-001/MV-007; T02.
 - **Verification:** the pinned Linux patch-chain script verified six patch digests, passed `cargo fmt --check`, all 148 restore library tests (two live Apple-service tests ignored), the three pinned-QEMU synthetic QCOW2 integrations, and all-target checks for `reims-restore` and `reims-ctl`. Both validation scripts pass `bash -n`. Exact output, patch and tool hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-restore-storage-progress-2026-12-13-01.md` and `.log`.
 - **Boundary:** no IPSW body, Apple ticket, restore output, EACS run, or macOS guest was used. The existing Cloud capacity and TSS proxy constraints still prevent live restore qualification; Apple image-use applicability remains undetermined and separate. The local Apple Silicon diagnostic is prepared but was not run on this Linux host.
+
+## D-179 · Record the implemented host-side job pipeline
+
+- **Date:** 2026-12-13
+- **Status:** the host-side MV-007 job lifecycle is implemented through the CLI and `RunDaemon`; real macOS/VMapple job execution remains unverified.
+- **Decision:** update the current work plan to reflect existing request validation, durable dispatch/result storage, authenticated guest runner/source transfer, artifact inspection/collection, CLI job control, cancellation, cleanup, and run-result integration. Keep actual guest and Cloud executor-lifetime qualification open.
+- **Reason:** the work plan still listed supervisor/CLI job wiring, source transfer, artifact transport, and job cleanup as missing even though the later implementation and integration tests were present. Keeping those entries stale obscured the real remaining blockers.
+- **Affected contracts:** SPEC §§10–14, 15.2; MV-007; T01–T27.
+- **Verification:** focused race tests passed for `internal/job` and `internal/guestprobe`; supervisor job-service and T27 paths; and `cmd/macemu` job run/status/cancel CLI paths. Exact command output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.md` and `.log`.
+- **Boundary:** tests use host fixtures, Linux guests, or synthetic QEMU paths. No macOS/VMapple job, actual macOS SSH or artifact transfer, clean macOS shutdown, or Cloud executor restart was observed. This audit does not complete MV-007 or M4 and makes no Apple image-use determination.

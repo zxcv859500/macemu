@@ -1088,3 +1088,12 @@ The pinned range-backed restore now adds a 1 GiB retained-free-space floor to it
 **Verification:** the six-patch Linux validation script passed Rust formatting, 148 restore library tests (two live Apple-service tests ignored), all three pinned-QEMU synthetic QCOW2 integrations, and all-target checks for both Rust crates. The restore and local Mac diagnostic scripts pass shell syntax validation. The exact patch/source hashes and log are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-restore-storage-progress-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this monitors restore output after the restore has obtained its tickets and started writing; it does not establish an actual restore. Cloud free space remains below the preflight requirement, and the TSS proxy has returned HTTP 503 before Apple responds. No IPSW body, ticket, output tuple, or guest was produced. The Mac diagnostic is prepared but not run here; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-007 · Host-side job pipeline audit (D-179)
+
+The host-side job path includes strict request validation, a durable one-job store and idempotency key, ticket-bound dispatch acknowledgments, authenticated SSH/SFTP runner deployment and source transfer, sequential command execution with separate secret delivery and redaction, declared-artifact inspection and bounded digest-checked collection, job-result persistence, `cmd/macemu job run/status/cancel`, and `RunDaemon` collection, cleanup, cancellation, and run-result finalization.
+
+**Verification:** focused Go race tests passed for `internal/job`, `internal/guestprobe`, the supervisor's job-service and T27 paths, and the `cmd/macemu` job CLI. Commands and outputs are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this is host-side and synthetic/Linux guest verification. Actual macOS/VMapple command execution, SSH/source/artifact transfer, clean guest shutdown, and Cloud executor restart survival remain unverified. MV-007 and M4 remain open.

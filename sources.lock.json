@@ -11646,5 +11646,36 @@
       "scripts/run-restore-validation-linux.sh": "162b8dce4645ec0bd7735c2c5b13e953b97b08f7ef6070610bf7b58696831b53"
     },
     "qualification_boundary": "Storage monitoring is implemented and synthetically verified, but no live IPSW body or Apple ticket was fetched, no restore or guest boot was attempted, and Cloud capacity/TSS proxy constraints remain. The local Apple Silicon diagnostic is prepared but not run. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv007_host_job_pipeline_audit_d179": {
+    "run_id": "mv007-host-job-pipeline-audit-2026-12-13-01",
+    "work_item": "MV-007",
+    "decision": "D-179",
+    "related_spec": "SPEC §§10–14, 15.2; MV-007; T01–T27",
+    "evidence": "host_side_job_lifecycle_and_transport_audit",
+    "provider": "cloud",
+    "based_on_commit": "6c03ff6a24c1540d6d392208bd4c1109bae0e1dc",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "job_and_guestprobe_race": "go test -race -count=1 ./internal/job ./internal/guestprobe passed; 4.604s and 13.768s",
+      "supervisor_job_race": "focused TestDaemonGuestJob service and RunDaemon T27 regressions passed; 7.231s",
+      "cli_job_race": "focused macemu job parser/run/cancel/final-response tests passed; 1.095s",
+      "overall": "all focused race test commands exited 0"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.md",
+    "private_evidence_sha256": "3bef468140a13fcc6b4ef1d7982dbdfa500cdb3c29900af713fdda8d6e2e20be",
+    "private_log": "../macemu-private/evidence/mv007-host-job-pipeline-audit-2026-12-13-01.log",
+    "private_log_sha256": "bd8de5d675887d9c45217ac342971a33612deadfb41b32a33e41e62811d26ae0",
+    "source_sha256": {
+      "TODO.md": "cf70e7544a2501725161eb2bfc0499c73ff5396b7858136fd2a9af4a42bd3a70",
+      "docs/DECISIONS.md": "85feacae204c9d02f1ecd1b2a38c765b59608facde36cc78f71467e82e84c9f4",
+      "docs/PROGRESS.md": "614f25e21b185491d04ec800c337394e40ae118b2b4d5ba01317250afe9a5ef0"
+    },
+    "qualification_boundary": "The host job pipeline is implemented and synthetic/Linux tests pass. No real macOS/VMapple job, guest command, actual SSH/source/artifact transfer, clean macOS shutdown, or Cloud executor restart was observed. MV-007 and M4 remain open."
   }
 }
