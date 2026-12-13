@@ -62,6 +62,145 @@ func TestAuthRotationScriptsInstallAndRevokeOnlyBootstrapKey(t *testing.T) {
 	}
 }
 
+func TestBaselineRotationScriptsLeaveOnlyReplacementKey(t *testing.T) {
+	previous := "ssh-ed25519 AQIDBA== previous"
+	perRun := "ssh-ed25519 BQYHCA== macemu-per-run"
+	baseline := "ssh-ed25519 CQoLDA== macemu-next-baseline"
+	tempToken := strings.Repeat("a", 32)
+	home := t.TempDir()
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authorized := filepath.Join(sshDir, "authorized_keys")
+	if err := os.WriteFile(authorized, []byte("# old client key was revoked\n"+perRun+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAuthRotationScript(t, home, installReplacementBaselineKeyCommand(previous, perRun, baseline, tempToken)); err != nil {
+		t.Fatalf("stage replacement baseline key: %v", err)
+	}
+	staged, err := os.ReadFile(authorized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(staged), baseline) != 1 || strings.Count(string(staged), perRun) != 1 || strings.Contains(string(staged), previous) {
+		t.Fatalf("staged authorized_keys=%q, want only per-run and new baseline keys", staged)
+	}
+	if err := runAuthRotationScript(t, home, replaceRunAuthorizationWithBaselineCommand(previous, perRun, baseline, tempToken)); err != nil {
+		t.Fatalf("replace run authorization with baseline key: %v", err)
+	}
+	final, err := os.ReadFile(authorized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(final) != baseline+"\n" {
+		t.Fatalf("final authorized_keys=%q, want only replacement key", final)
+	}
+	info, err := os.Stat(authorized)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("replacement authorized_keys mode=%v err=%v, want 0600", info, err)
+	}
+}
+
+func TestBaselineRotationScriptsRejectUnexpectedAuthorizationsWithoutChanges(t *testing.T) {
+	previous := "ssh-ed25519 AQIDBA== previous"
+	perRun := "ssh-ed25519 BQYHCA== macemu-per-run"
+	baseline := "ssh-ed25519 CQoLDA== macemu-next-baseline"
+	other := "ssh-ed25519 DQ4PEA== unrelated"
+	tempToken := strings.Repeat("b", 32)
+	for name, fixture := range map[string]struct {
+		content string
+		script  string
+	}{
+		"extra authorization while staging": {
+			content: perRun + "\n" + other + "\n",
+			script:  installReplacementBaselineKeyCommand(previous, perRun, baseline, tempToken),
+		},
+		"extra authorization while replacing": {
+			content: perRun + "\n" + baseline + "\n" + other + "\n",
+			script:  replaceRunAuthorizationWithBaselineCommand(previous, perRun, baseline, tempToken),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			sshDir := filepath.Join(home, ".ssh")
+			if err := os.Mkdir(sshDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			authorized := filepath.Join(sshDir, "authorized_keys")
+			if err := os.WriteFile(authorized, []byte(fixture.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := runAuthRotationScript(t, home, fixture.script); err == nil {
+				t.Fatal("script accepted an unrecognized active authorization")
+			}
+			after, err := os.ReadFile(authorized)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != fixture.content {
+				t.Fatalf("failed rotation modified authorized_keys: before=%q after=%q", fixture.content, after)
+			}
+		})
+	}
+}
+
+func TestBaselineRotationScriptsDoNotRemovePreexistingTemporaryPath(t *testing.T) {
+	previous := "ssh-ed25519 AQIDBA== previous"
+	perRun := "ssh-ed25519 BQYHCA== macemu-per-run"
+	baseline := "ssh-ed25519 CQoLDA== macemu-next-baseline"
+	tempToken := strings.Repeat("c", 32)
+	home := t.TempDir()
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authorized := filepath.Join(sshDir, "authorized_keys")
+	if err := os.WriteFile(authorized, []byte(perRun+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	temporary := filepath.Join(sshDir, ".authorized_keys.macemu-"+tempToken)
+	const sentinel = "preserve-existing-file"
+	if err := os.WriteFile(temporary, []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAuthRotationScript(t, home, installReplacementBaselineKeyCommand(previous, perRun, baseline, tempToken)); err == nil {
+		t.Fatal("staging accepted a preexisting temporary path")
+	}
+	if content, err := os.ReadFile(temporary); err != nil || string(content) != sentinel {
+		t.Fatalf("preexisting temporary file changed: content=%q err=%v", content, err)
+	}
+	if content, err := os.ReadFile(authorized); err != nil || string(content) != perRun+"\n" {
+		t.Fatalf("authorized_keys changed after temporary-path collision: content=%q err=%v", content, err)
+	}
+}
+
+func TestBaselineAuthRotationEvidenceRequiresDistinctVerifiedKeys(t *testing.T) {
+	evidence := BaselineAuthRotationEvidence{
+		SchemaVersion: 1, RunID: "baseline-rotation-001",
+		PreviousBootstrapPublicKeySHA256:      strings.Repeat("a", 64),
+		PerRunPublicKeySHA256:                 strings.Repeat("b", 64),
+		NewBaselinePublicKeySHA256:            strings.Repeat("c", 64),
+		GuestHostKeySHA256:                    strings.Repeat("d", 64),
+		PreviousBootstrapAuthorizationRemoved: true, PerRunAuthorizationRemoved: true,
+		NewBaselineAuthorizationInstalled: true, NewBaselineAuthenticationVerified: true,
+		PreviousBootstrapAuthenticationDenied: true, PerRunAuthenticationDenied: true,
+		KnownHostsUnchanged: true, NewBaselinePrivateKeyOutsideRun: true,
+	}
+	if err := evidence.Validate(); err != nil {
+		t.Fatalf("complete evidence rejected: %v", err)
+	}
+	evidence.PerRunAuthorizationRemoved = false
+	if err := evidence.Validate(); err == nil {
+		t.Fatal("evidence without per-run authorization removal was accepted")
+	}
+	evidence.PerRunAuthorizationRemoved = true
+	evidence.NewBaselinePublicKeySHA256 = evidence.PerRunPublicKeySHA256
+	if err := evidence.Validate(); err == nil {
+		t.Fatal("evidence reusing the per-run identity as a baseline was accepted")
+	}
+}
+
 func TestAuthRotationScriptsFailClosedOnMissingBootstrapAndSymlinks(t *testing.T) {
 	bootstrap := "ssh-ed25519 AQIDBA== bootstrap"
 	perRun := "ssh-ed25519 BQYHCA== macemu-per-run"

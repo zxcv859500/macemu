@@ -3,16 +3,17 @@ package guestprobe
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 )
 
-// TestRotateToPerRunCredentialsRealSSH is an opt-in check against a disposable
-// SSH guest. It requires a bootstrap key already authorized in that guest and
-// a known_hosts file containing the HostKeyAlias entry.
-func TestRotateToPerRunCredentialsRealSSH(t *testing.T) {
+// TestRotateToPerRunAndBaselineCredentialsRealSSH is an opt-in check against a
+// disposable SSH guest. It requires a bootstrap key already authorized in that
+// guest and a known_hosts file containing the HostKeyAlias entry.
+func TestRotateToPerRunAndBaselineCredentialsRealSSH(t *testing.T) {
 	portText := os.Getenv("MACEMU_T23_SSH_PORT")
 	bootstrapIdentity := os.Getenv("MACEMU_T23_BOOTSTRAP_IDENTITY")
 	knownHosts := os.Getenv("MACEMU_T23_KNOWN_HOSTS")
@@ -24,12 +25,16 @@ func TestRotateToPerRunCredentialsRealSSH(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid MACEMU_T23_SSH_PORT: %v", err)
 	}
+	username := os.Getenv("MACEMU_T23_USERNAME")
+	if username == "" {
+		username = "root"
+	}
 	runDir := t.TempDir()
 	if err := os.Chmod(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	credentials := Credentials{
-		Username: "root", IdentityFile: bootstrapIdentity, KnownHostsFile: knownHosts, HostKeyAlias: hostKeyAlias,
+		Username: username, IdentityFile: bootstrapIdentity, KnownHostsFile: knownHosts, HostKeyAlias: hostKeyAlias,
 	}
 	knownHostsBefore, err := secureFileSHA256(knownHosts)
 	if err != nil {
@@ -65,5 +70,33 @@ func TestRotateToPerRunCredentialsRealSSH(t *testing.T) {
 	}
 	if _, err := ParseAuthRotationEvidence(auditBytes, "auth-rotation-integration"); err != nil {
 		t.Fatalf("parse auth rotation audit: %v", err)
+	}
+	newBaselineDir := t.TempDir()
+	newBaselineIdentity := filepath.Join(newBaselineDir, "id_ed25519")
+	keygen := exec.Command(DefaultSSHKeygenProgram, "-q", "-t", "ed25519", "-N", "", "-C", "macemu-next-baseline", "-f", newBaselineIdentity)
+	keygen.Dir = newBaselineDir
+	keygen.Env = []string{"HOME=" + newBaselineDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+	if output, err := keygen.CombinedOutput(); err != nil {
+		t.Fatalf("generate replacement baseline identity: %v: %s", err, output)
+	}
+	newBaseline := Credentials{
+		Username: credentials.Username, IdentityFile: newBaselineIdentity,
+		KnownHostsFile: credentials.KnownHostsFile, HostKeyAlias: credentials.HostKeyAlias,
+	}
+	baselineEvidence, err := RotateRunCloneToBaselineCredentials(context.Background(), BaselineAuthRotationRequest{
+		RunID: "auth-rotation-integration", Port: port,
+		PreviousBootstrap: credentials, PerRun: rotation.Credentials, NewBaseline: newBaseline,
+		RunDir: runDir, Timeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("RotateRunCloneToBaselineCredentials: %v", err)
+	}
+	if err := baselineEvidence.Validate(); err != nil {
+		t.Fatalf("validate replacement baseline evidence: %v", err)
+	}
+	if baselineEvidence.PerRunPublicKeySHA256 != rotation.PerRunPublicKeySHA256 ||
+		baselineEvidence.PreviousBootstrapPublicKeySHA256 != rotation.BootstrapPublicKeySHA256 ||
+		baselineEvidence.GuestHostKeySHA256 != knownHostsBefore {
+		t.Fatalf("baseline evidence does not bind the initial run rotation: %+v", baselineEvidence)
 	}
 }

@@ -35,6 +35,65 @@ type AuthRotationRequest struct {
 	Timeout          time.Duration
 }
 
+// BaselineAuthRotationRequest replaces the temporary per-run authorization in
+// one writable guest clone with an external client identity for its next
+// baseline. All three client identities must share the same pinned guest.
+type BaselineAuthRotationRequest struct {
+	SSHProgram        string
+	SSHKeygenProgram  string
+	RunID             string
+	Port              int
+	PreviousBootstrap Credentials
+	PerRun            Credentials
+	NewBaseline       Credentials
+	RunDir            string
+	Timeout           time.Duration
+}
+
+// BaselineAuthRotationEvidence records successful guest-side key replacement.
+// It contains public-key fingerprints and observed authentication results.
+type BaselineAuthRotationEvidence struct {
+	SchemaVersion                         int    `json:"schema_version"`
+	RunID                                 string `json:"run_id"`
+	PreviousBootstrapPublicKeySHA256      string `json:"previous_bootstrap_public_key_sha256"`
+	PerRunPublicKeySHA256                 string `json:"per_run_public_key_sha256"`
+	NewBaselinePublicKeySHA256            string `json:"new_baseline_public_key_sha256"`
+	GuestHostKeySHA256                    string `json:"guest_host_key_sha256"`
+	PreviousBootstrapAuthorizationRemoved bool   `json:"previous_bootstrap_authorization_removed"`
+	PerRunAuthorizationRemoved            bool   `json:"per_run_authorization_removed"`
+	NewBaselineAuthorizationInstalled     bool   `json:"new_baseline_authorization_installed"`
+	NewBaselineAuthenticationVerified     bool   `json:"new_baseline_authentication_verified"`
+	PreviousBootstrapAuthenticationDenied bool   `json:"previous_bootstrap_authentication_denied"`
+	PerRunAuthenticationDenied            bool   `json:"per_run_authentication_denied"`
+	KnownHostsUnchanged                   bool   `json:"known_hosts_unchanged"`
+	NewBaselinePrivateKeyOutsideRun       bool   `json:"new_baseline_private_key_outside_run"`
+}
+
+// Validate rejects incomplete or internally inconsistent key-handoff records.
+func (e BaselineAuthRotationEvidence) Validate() error {
+	if e.SchemaVersion != 1 || !validAuthRotationRunID(e.RunID) {
+		return errors.New("baseline authentication evidence has an unsupported schema or run ID")
+	}
+	for _, digest := range []string{
+		e.PreviousBootstrapPublicKeySHA256, e.PerRunPublicKeySHA256,
+		e.NewBaselinePublicKeySHA256, e.GuestHostKeySHA256,
+	} {
+		if !validAuthRotationDigest(digest) {
+			return errors.New("baseline authentication evidence contains an invalid SHA-256 digest")
+		}
+	}
+	if e.PreviousBootstrapPublicKeySHA256 == e.PerRunPublicKeySHA256 ||
+		e.PreviousBootstrapPublicKeySHA256 == e.NewBaselinePublicKeySHA256 ||
+		e.PerRunPublicKeySHA256 == e.NewBaselinePublicKeySHA256 ||
+		!e.PreviousBootstrapAuthorizationRemoved || !e.PerRunAuthorizationRemoved ||
+		!e.NewBaselineAuthorizationInstalled || !e.NewBaselineAuthenticationVerified ||
+		!e.PreviousBootstrapAuthenticationDenied || !e.PerRunAuthenticationDenied ||
+		!e.KnownHostsUnchanged || !e.NewBaselinePrivateKeyOutsideRun {
+		return errors.New("baseline authentication evidence does not prove a complete key handoff")
+	}
+	return nil
+}
+
 // PerRunAuthRotation contains the credentials to use after the bootstrap key
 // has been removed from this guest clone. Cleanup removes the host-side private
 // key and its temporary directory; callers must defer Cleanup after success.
@@ -160,6 +219,141 @@ func RotateToPerRunCredentials(ctx context.Context, request AuthRotationRequest)
 	return rotation, nil
 }
 
+// RotateRunCloneToBaselineCredentials replaces the per-run authorization in
+// the writable clone with the supplied external baseline key. It first proves
+// that the previous baseline key is already revoked, stages and authenticates
+// the new key while the per-run session still works, then atomically leaves
+// only the new key authorized and verifies the per-run key is rejected.
+func RotateRunCloneToBaselineCredentials(ctx context.Context, request BaselineAuthRotationRequest) (BaselineAuthRotationEvidence, error) {
+	if ctx == nil || ctx.Err() != nil {
+		if ctx == nil {
+			return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_INVALID", errors.New("nil context"))
+		}
+		return BaselineAuthRotationEvidence{}, ctx.Err()
+	}
+	if request.SSHProgram == "" {
+		request.SSHProgram = DefaultSSHProgram
+	}
+	if request.SSHKeygenProgram == "" {
+		request.SSHKeygenProgram = DefaultSSHKeygenProgram
+	}
+	if err := validateBaselineAuthRotationRequest(request); err != nil {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_INVALID", err)
+	}
+	rotationCtx, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+	base := AuthRotationRequest{
+		SSHProgram: request.SSHProgram, SSHKeygenProgram: request.SSHKeygenProgram,
+		RunID: request.RunID, Port: request.Port, Bootstrap: request.PerRun,
+		RunDir: request.RunDir, Timeout: request.Timeout,
+	}
+	knownHostsSHA, err := secureFileSHA256(request.PerRun.KnownHostsFile)
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, probeError("SSH_HOST_KEY_UNAVAILABLE", errors.New("could not verify pinned guest host key"))
+	}
+	previousPublic, err := readSSHIdentityPublicKeyFor(rotationCtx, base, request.PreviousBootstrap)
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	perRunPublic, err := readSSHIdentityPublicKeyFor(rotationCtx, base, request.PerRun)
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	newBaselinePublic, err := readSSHIdentityPublicKeyFor(rotationCtx, base, request.NewBaseline)
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	previousSHA, perRunSHA, newBaselineSHA := publicKeySHA256(previousPublic), publicKeySHA256(perRunPublic), publicKeySHA256(newBaselinePublic)
+	if previousSHA == perRunSHA || previousSHA == newBaselineSHA || perRunSHA == newBaselineSHA {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_INVALID", errors.New("previous, per-run, and replacement baseline SSH keys must all be distinct"))
+	}
+	if !identityOutsideDirectory(request.NewBaseline.IdentityFile, request.RunDir) {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_INVALID", errors.New("replacement baseline private key must remain outside the run directory"))
+	}
+	if err := verifyIdentitySSH(rotationCtx, base, request.PerRun, "MACEMU_PER_RUN_AUTH"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	if err := requireIdentitySSHRejected(rotationCtx, base, request.PreviousBootstrap, "previous baseline identity"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	if err := requireIdentitySSHRejected(rotationCtx, base, request.NewBaseline, "replacement baseline identity before installation"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	stageTempToken, err := probeNonce()
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not create a private authorization staging name"))
+	}
+	replaceTempToken, err := probeNonce()
+	if err != nil {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not create a private authorization replacement name"))
+	}
+	install := installReplacementBaselineKeyCommand(previousPublic, perRunPublic, newBaselinePublic, stageTempToken)
+	if _, err := runAuthRotationSSH(rotationCtx, base, request.PerRun, install); err != nil {
+		return BaselineAuthRotationEvidence{}, wrapAuthRotationSSHError("could not stage the replacement baseline authorization", err)
+	}
+	if err := verifyIdentitySSH(rotationCtx, base, request.NewBaseline, "MACEMU_BASELINE_AUTH"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	replace := replaceRunAuthorizationWithBaselineCommand(previousPublic, perRunPublic, newBaselinePublic, replaceTempToken)
+	if _, err := runAuthRotationSSH(rotationCtx, base, request.NewBaseline, replace); err != nil {
+		return BaselineAuthRotationEvidence{}, wrapAuthRotationSSHError("could not remove temporary and previous baseline authorizations", err)
+	}
+	if err := verifyIdentitySSH(rotationCtx, base, request.NewBaseline, "MACEMU_BASELINE_AUTH"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	if err := requireIdentitySSHRejected(rotationCtx, base, request.PerRun, "per-run identity after baseline rotation"); err != nil {
+		return BaselineAuthRotationEvidence{}, err
+	}
+	finalKnownHostsSHA, err := secureFileSHA256(request.PerRun.KnownHostsFile)
+	if err != nil || finalKnownHostsSHA != knownHostsSHA {
+		return BaselineAuthRotationEvidence{}, probeError("SSH_HOST_KEY_REJECTED", errors.New("guest host-key enrollment changed during baseline key rotation"))
+	}
+	evidence := BaselineAuthRotationEvidence{
+		SchemaVersion: 1, RunID: request.RunID,
+		PreviousBootstrapPublicKeySHA256: previousSHA, PerRunPublicKeySHA256: perRunSHA,
+		NewBaselinePublicKeySHA256: newBaselineSHA, GuestHostKeySHA256: knownHostsSHA,
+		PreviousBootstrapAuthorizationRemoved: true, PerRunAuthorizationRemoved: true,
+		NewBaselineAuthorizationInstalled: true, NewBaselineAuthenticationVerified: true,
+		PreviousBootstrapAuthenticationDenied: true, PerRunAuthenticationDenied: true,
+		KnownHostsUnchanged: true, NewBaselinePrivateKeyOutsideRun: true,
+	}
+	if err := evidence.Validate(); err != nil {
+		return BaselineAuthRotationEvidence{}, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("completed baseline authentication evidence is inconsistent"))
+	}
+	return evidence, nil
+}
+
+func validateBaselineAuthRotationRequest(request BaselineAuthRotationRequest) error {
+	if !filepath.IsAbs(request.SSHProgram) || !filepath.IsAbs(request.SSHKeygenProgram) || !filepath.IsAbs(request.RunDir) {
+		return errors.New("SSH, ssh-keygen, and run paths must be absolute")
+	}
+	if request.Port < 1024 || request.Port > 65535 || !validAuthRotationRunID(request.RunID) {
+		return errors.New("baseline authentication rotation requires a valid loopback port and path-safe run ID")
+	}
+	if request.Timeout <= 0 || request.Timeout > maximumAuthRotationTimeout {
+		return fmt.Errorf("baseline authentication rotation timeout must be between 1ns and %s", maximumAuthRotationTimeout)
+	}
+	if err := requireRegularExecutable(request.SSHKeygenProgram); err != nil {
+		return fmt.Errorf("ssh-keygen program: %w", err)
+	}
+	if err := requirePrivateDirectory(request.RunDir); err != nil {
+		return err
+	}
+	credentials := []Credentials{request.PreviousBootstrap, request.PerRun, request.NewBaseline}
+	for _, item := range credentials {
+		if err := ValidateInputs(request.SSHProgram, item); err != nil {
+			return err
+		}
+	}
+	first := request.PerRun
+	for _, item := range []Credentials{request.PreviousBootstrap, request.NewBaseline} {
+		if item.Username != first.Username || filepath.Clean(item.KnownHostsFile) != filepath.Clean(first.KnownHostsFile) || item.HostKeyAlias != first.HostKeyAlias {
+			return errors.New("all SSH identities must use the same username and pinned guest host key")
+		}
+	}
+	return nil
+}
+
 // Cleanup removes the run-only private client identity. It is safe to call
 // more than once and refuses to remove anything outside the original run dir.
 func (rotation *PerRunAuthRotation) Cleanup() error {
@@ -221,18 +415,22 @@ func validateAuthRotationRequest(request AuthRotationRequest) error {
 }
 
 func readSSHIdentityPublicKey(ctx context.Context, request AuthRotationRequest) (string, error) {
-	cmd := exec.CommandContext(ctx, request.SSHKeygenProgram, "-y", "-P", "", "-f", request.Bootstrap.IdentityFile)
+	return readSSHIdentityPublicKeyFor(ctx, request, request.Bootstrap)
+}
+
+func readSSHIdentityPublicKeyFor(ctx context.Context, request AuthRotationRequest, credentials Credentials) (string, error) {
+	cmd := exec.CommandContext(ctx, request.SSHKeygenProgram, "-y", "-P", "", "-f", credentials.IdentityFile)
 	cmd.Dir = request.RunDir
 	cmd.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
 	stdout := &boundedBuffer{limit: maximumPublicKeyBytes}
 	stderr := &boundedBuffer{limit: maximumOutputSize}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil || stdout.Overflow {
-		return "", probeError("SSH_CREDENTIAL_UNAVAILABLE", errors.New("could not derive the enrolled bootstrap public key"))
+		return "", probeError("SSH_CREDENTIAL_UNAVAILABLE", errors.New("could not derive the public key for a private SSH identity"))
 	}
 	key, err := parsePublicKey(stdout.String())
 	if err != nil {
-		return "", probeError("SSH_CREDENTIAL_UNAVAILABLE", errors.New("bootstrap identity did not produce a valid public key"))
+		return "", probeError("SSH_CREDENTIAL_UNAVAILABLE", errors.New("private SSH identity did not produce a valid public key"))
 	}
 	return key, nil
 }
@@ -362,6 +560,82 @@ mv -f "$tmp" "$auth"
 	return "exec /bin/sh -c " + shellQuote(script)
 }
 
+func installReplacementBaselineKeyCommand(previousPublic, perRunPublic, newBaselinePublic, tempToken string) string {
+	previousFields := strings.Fields(previousPublic)
+	perRunFields := strings.Fields(perRunPublic)
+	newFields := strings.Fields(newBaselinePublic)
+	script := `set -eu
+umask 077
+home=${HOME:?}
+ssh_dir="$home/.ssh"
+[ -d "$home" ] && [ ! -L "$home" ] || exit 73
+[ -d "$ssh_dir" ] && [ ! -L "$ssh_dir" ] || exit 73
+auth="$ssh_dir/authorized_keys"
+[ -f "$auth" ] && [ ! -L "$auth" ] || exit 73
+previous_count=$(` + authorizedKeyCountCommand(previousFields[0], previousFields[1]) + ` "$auth")
+per_run_count=$(` + authorizedKeyCountCommand(perRunFields[0], perRunFields[1]) + ` "$auth")
+baseline_count=$(` + authorizedKeyCountCommand(newFields[0], newFields[1]) + ` "$auth")
+active_count=$(awk '!/^[[:space:]]*#/ && NF { count++ } END { print count + 0 }' "$auth")
+[ "$previous_count" -eq 0 ] && [ "$per_run_count" -eq 1 ] && [ "$baseline_count" -eq 0 ] && [ "$active_count" -eq 1 ] || exit 74
+tmp="$ssh_dir/.authorized_keys.macemu-"` + shellQuote(tempToken) + `
+tmp_created=0
+trap '[ "$tmp_created" -eq 0 ] || rm -f "$tmp"' 0 HUP INT TERM
+set -C
+exec 3>"$tmp" 2>/dev/null || exit 73
+set +C
+tmp_created=1
+cat "$auth" >&3
+if [ -s "$auth" ]; then
+  last_byte=$(tail -c 1 "$auth")
+  [ -z "$last_byte" ] || printf '\n' >&3
+fi
+printf '%s\n' ` + shellQuote(newBaselinePublic) + ` >&3
+exec 3>&-
+chmod 600 "$tmp"
+mv -f "$tmp" "$auth"
+tmp_created=0
+`
+	return "exec /bin/sh -c " + shellQuote(script)
+}
+
+func replaceRunAuthorizationWithBaselineCommand(previousPublic, perRunPublic, newBaselinePublic, tempToken string) string {
+	previousFields := strings.Fields(previousPublic)
+	perRunFields := strings.Fields(perRunPublic)
+	newFields := strings.Fields(newBaselinePublic)
+	script := `set -eu
+umask 077
+home=${HOME:?}
+ssh_dir="$home/.ssh"
+[ -d "$home" ] && [ ! -L "$home" ] || exit 73
+[ -d "$ssh_dir" ] && [ ! -L "$ssh_dir" ] || exit 73
+auth="$ssh_dir/authorized_keys"
+[ -f "$auth" ] && [ ! -L "$auth" ] || exit 73
+previous_count=$(` + authorizedKeyCountCommand(previousFields[0], previousFields[1]) + ` "$auth")
+per_run_count=$(` + authorizedKeyCountCommand(perRunFields[0], perRunFields[1]) + ` "$auth")
+baseline_count=$(` + authorizedKeyCountCommand(newFields[0], newFields[1]) + ` "$auth")
+active_count=$(awk '!/^[[:space:]]*#/ && NF { count++ } END { print count + 0 }' "$auth")
+[ "$previous_count" -eq 0 ] && [ "$per_run_count" -eq 1 ] && [ "$baseline_count" -eq 1 ] && [ "$active_count" -eq 2 ] || exit 74
+tmp="$ssh_dir/.authorized_keys.macemu-"` + shellQuote(tempToken) + `
+tmp_created=0
+trap '[ "$tmp_created" -eq 0 ] || rm -f "$tmp"' 0 HUP INT TERM
+set -C
+exec 3>"$tmp" 2>/dev/null || exit 73
+set +C
+tmp_created=1
+printf '%s\n' ` + shellQuote(newBaselinePublic) + ` >&3
+exec 3>&-
+chmod 600 "$tmp"
+mv -f "$tmp" "$auth"
+tmp_created=0
+chmod 700 "$ssh_dir"
+previous_count=$(` + authorizedKeyCountCommand(previousFields[0], previousFields[1]) + ` "$auth")
+per_run_count=$(` + authorizedKeyCountCommand(perRunFields[0], perRunFields[1]) + ` "$auth")
+baseline_count=$(` + authorizedKeyCountCommand(newFields[0], newFields[1]) + ` "$auth")
+[ "$previous_count" -eq 0 ] && [ "$per_run_count" -eq 0 ] && [ "$baseline_count" -eq 1 ] || exit 73
+`
+	return "exec /bin/sh -c " + shellQuote(script)
+}
+
 func authorizedKeyCountCommand(keyType, keyData string) string {
 	return "awk -v keytype=" + shellQuote(keyType) + " -v keydata=" + shellQuote(keyData) + ` '
 BEGIN { found = 0 }
@@ -376,19 +650,42 @@ END { print found + 0 }
 }
 
 func verifyPerRunSSH(ctx context.Context, request AuthRotationRequest, credentials Credentials) error {
+	return verifyIdentitySSH(ctx, request, credentials, "MACEMU_PER_RUN_AUTH")
+}
+
+func verifyIdentitySSH(ctx context.Context, request AuthRotationRequest, credentials Credentials, marker string) error {
 	nonce, err := probeNonce()
 	if err != nil {
-		return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not create a per-run authentication challenge"))
+		return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not create an SSH authentication challenge"))
 	}
-	want := "MACEMU_PER_RUN_AUTH_" + nonce
+	want := marker + "_" + nonce
 	output, err := runAuthRotationSSH(ctx, request, credentials, "printf '%s\\n' "+shellQuote(want))
 	if err != nil {
-		return wrapAuthRotationSSHError("per-run identity failed its authenticated reconnect", err)
+		return wrapAuthRotationSSHError("SSH identity failed its authenticated reconnect", err)
 	}
 	if strings.TrimSpace(output) != want {
-		return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("per-run authenticated reconnect returned an invalid challenge"))
+		return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("authenticated reconnect returned an invalid challenge"))
 	}
 	return nil
+}
+
+func requireIdentitySSHRejected(ctx context.Context, request AuthRotationRequest, credentials Credentials, identityName string) error {
+	_, err := runAuthRotationSSH(ctx, request, credentials, "printf '%s\\n' MACEMU_UNEXPECTED_AUTH_SUCCESS")
+	if err == nil {
+		return probeError("GUEST_AUTH_ROTATION_FAILED", fmt.Errorf("%s remains authorized", identityName))
+	}
+	if !hasProbeErrorCode(err, "SSH_AUTHENTICATION_FAILED") {
+		return wrapAuthRotationSSHError("could not verify that "+identityName+" is rejected", err)
+	}
+	return nil
+}
+
+func identityOutsideDirectory(filename, directory string) bool {
+	if !filepath.IsAbs(filename) || !filepath.IsAbs(directory) {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Clean(directory), filepath.Clean(filename))
+	return err == nil && (relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }
 
 func runAuthRotationSSH(ctx context.Context, request AuthRotationRequest, credentials Credentials, remoteCommand string) (string, error) {

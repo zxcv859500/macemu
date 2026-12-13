@@ -9374,5 +9374,62 @@
       "internal/imagesnapshot/seal_evidence_test.go": "9bd7ddc5fbc12a819e06910600add672a433743f124ff63ae62a0c163eb7ab50",
       "internal/imagesnapshot/snapshot_integration_test.go": "aec58406b22c6972cd71047fa3eafd5172baf297703caf938ad9c3c2564eaac0"
     }
+  },
+  "mv006_baseline_key_handoff_d138": {
+    "run_id": "mv006-baseline-key-handoff-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-138",
+    "related_spec": "SPEC \u00a7\u00a79.3, 16.1; MV-006; T23/T24",
+    "evidence": "guest_side_baseline_ssh_key_handoff_protocol",
+    "provider": "cloud",
+    "based_on_commit": "d70de00",
+    "scope": "Implement a guest-side SSH protocol operation that verifies the previous bootstrap key is revoked, promotes a distinct external baseline key, removes per-run authorization, and verifies both positive and negative authentication outcomes.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm",
+      "integration_ssh_server": "OpenSSH_10.0p2 Debian-7+deb13u4"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f",
+      "integration_guest": "temporary local Linux SSH endpoint, isolated guest home, forced command, pinned host key"
+    },
+    "checks": {
+      "focused_tests": "go test -race -count=1 ./internal/guestprobe",
+      "real_ssh_integration": "MACEMU_T23_* environment inputs; go test -race -count=1 ./internal/guestprobe -run '^TestRotateToPerRunAndBaselineCredentialsRealSSH$' -v",
+      "full_suite": "scripts/run-full-suite-cloud.sh (set -euo pipefail; pinned backend profile configured)",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt on changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed under the race detector",
+      "real_ssh_integration": "passed; both bootstrap-to-per-run and per-run-to-baseline transitions succeeded; the new baseline identity authenticated, while the old and per-run identities were rejected at their respective transitions",
+      "negative_cases": "unexpected active authorized keys were rejected without modifying the file; evidence missing per-run removal or reusing the per-run key was rejected",
+      "cloud_validation_suite": "exit 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "macos_guest_execution": "not performed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-baseline-key-handoff-2026-12-13-01.md",
+    "private_evidence_sha256": "cc286bf4a2064652c2480523ea0c9f48c9876e575bbc6f75a8edd5bca4cc7763",
+    "private_log": "../macemu-private/evidence/mv006-baseline-key-handoff-2026-12-13-01.log",
+    "private_log_sha256": "381bb4ba1dba9b034984c2b1b565e506cc66b2af5823905a50bb1f7fa710ed58",
+    "real_ssh_log": "../macemu-private/evidence/mv006-baseline-key-handoff-2026-12-13-01-ssh.log",
+    "real_ssh_log_sha256": "97690a178ac92f425cf664793cfdbd63202291494c1e1c28c6eb2f0f95654ecd",
+    "qualification_boundary": "This verifies a Linux OpenSSH and shell protocol using a disposable forced-command endpoint, not a QEMU or macOS guest. The operation is not yet wired into supervisor run finalization or the bootstrap-identity evidence producer. No macOS root/AUX flush or Apple software-license status was established.",
+    "source_sha256": {
+      "TODO.md": "9c3bb800968d1efc512bd94452949c04efc0770fc2f6e78e55298eaf552f586a",
+      "docs/DECISIONS.md": "201223043b7fa3fef8568decc2aa05507254e0cc493570055c59cc1d0a44b86a",
+      "docs/PROGRESS.md": "e08a5a8abf8c53ecc48b38ac64695ae9bbeaf7e36dbd214107a0187850047b40",
+      "internal/guestprobe/auth_rotation.go": "cd429dcdbe0c7bd4f14dd7222322cbe7113d2f3b0e55c4df4aa01e265c776a8b",
+      "internal/guestprobe/auth_rotation_integration_test.go": "d7f25d6949a6f927344f0dffde1e80ed49c665401a84156d7fa7a5c65f278520",
+      "internal/guestprobe/auth_rotation_test.go": "85c110cb172c5afa15b52e2ae6e55d48e7722e63739558c52c18e9d49d340b28"
+    }
   }
 }
