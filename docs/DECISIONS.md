@@ -1655,3 +1655,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§9.4, 12.1–12.2, 13.2, 18; MV-005; T11.
 - **Verification:** focused guest-probe tests feed missing-compiler and missing-SDK observations through the actual response parser and evaluator; both retain their explicit failed capability assertion without an executable. The generated shell passes syntax validation. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build and supervisor test-binary compilation passed; logs and source hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md and .log.
 - **Boundary:** tests use synthetic guest responses. No macOS command, SDK, compiler, guest installation, compile, native smoke, or M3 was run. Apple image-use authorization remains undetermined and separate.
+
+## D-164 · Record the Linux recovery discovery boundary
+
+- **Date:** 2026-12-13
+- **Status:** reparented descendants remain undiscoverable. The environment-marker prototype was removed because this Cloud executor cannot read the environment of an already reparented same-user process, and its cgroup v2 mount is not delegated for writes.
+- **Decision:** retain D-104's process-tree snapshot behavior and do not add a `/proc/*/environ` scan that either fails every recovery on inaccessible unrelated processes or silently misses the target child. Revisit run-owned cgroups only on an executor that grants a private writable cgroup subtree; do not infer cgroup support from the mounted filesystem alone.
+- **Reason:** D-104 could only snapshot children still reachable from the live QEMU process tree. The proposed per-run environment marker was not readable after the fixture child was reparented: `/proc/PID/environ` returned `permission denied`, and the executor lacks `CAP_SYS_PTRACE`. `/sys/fs/cgroup` is cgroup v2 but not writable to the executor user.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** the reparented-child fixture reproduced the `/proc/PID/environ: permission denied` failure. The marker-scanning prototype and its tests were removed. A subsequent full race-suite run also exposed a separate existing `/proc/PID/stat` parser rejection for process-group ID zero; that host-scan defect is tracked independently. No recovery behavior change is claimed by this record.
+- **Boundary:** T19 remains incomplete: reparented descendants cannot be enumerated with current Cloud privileges, cgroup containment is unavailable, and no Cloud machine restart or Darwin runtime recovery test ran. Apple image-use authorization remains undetermined and separate.

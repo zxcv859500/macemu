@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 structured native-smoke capability failures (D-163)
+**Active work item:** MV-006 Linux recovery process discovery (D-164)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -18,6 +18,7 @@
 **D-102 uncommitted result recovery:** startup validates an uncommitted `result.json` against its schema and run identity, preserves the exact bytes under a content-addressed private filename, then finalizes the run as `HOST_INTERRUPTED` or `RESULT_UNKNOWN`. The preserved result is not used to infer success. Invalid or mismatched files remain untouched and block admission.
 **D-103 process identity start-up retry:** QEMU process identity capture waits briefly for `/proc/PID/cmdline` to settle across exec and exit transitions, avoiding an intermittent false startup failure while retaining fail-closed behavior on persistent mismatch.
 **D-104 detached descendant detection:** before stopping a live verified Linux QEMU orphan, recovery snapshots and refreshes live descendants by PID/start time even when they use a different session or process group. The bounded exit check blocks while a captured instance remains live and never signals it. A descendant already reparented before recovery, or between the final scan and QEMU exit, remains undiscoverable.
+**D-164 recovery discovery boundary:** a Linux fixture confirmed this Cloud executor cannot read `/proc/PID/environ` after a same-user child is reparented; `CAP_SYS_PTRACE` is absent and cgroup v2 is not writable by the executor user. The marker-scan prototype was removed because it cannot reliably enumerate reparented descendants here. D-104 still covers descendants visible in the live process tree; T19 remains open.
 **D-105 pre-job idle timeout:** the runtime's bounded idle value now reaches daemon config v9. The supervisor starts its host-monotonic timer at the selected durable readiness gate, atomically rejects a racing late job when the deadline expires, stops QEMU, and records `TIMED_OUT`/`VM_IDLE_TIMEOUT` with the deadline and timeout. Restart recovery still interrupts the prior run rather than resuming it.
 **D-106 job readiness admission:** a new guest job is rejected before durable acceptance unless the run is `VALIDATION_READY`. Readiness is rechecked before dispatch; retries for existing active/completed jobs still return their durable response.
 **D-107 idle timeout integration:** a run-owned daemon regression with a synthetic image tuple and QMP helper proves timer arming, durable `VM_IDLE_TIMEOUT` finalization, and owned-QEMU cleanup; it passed three repeated race-instrumented runs and the full suite. The readiness evidence is injected and no guest ran.
