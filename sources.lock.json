@@ -6,8 +6,8 @@
     "attempted": false,
     "technical_readiness": "not_ready",
     "technical_blockers": [
-      "No QCOW2 restore output has been produced; the 3,468,087,296-byte observation passes the 3,288,334,336-byte lower bound, but actual compressed output may hit the retained 1 GiB floor",
-      "Cloud TSS ticket acquisition failed: this run had TLS UnknownIssuer without a trusted proxy CA; a previous explicitly trusted proxy route returned HTTP 503 before an Apple response",
+      "No QCOW2 restore output exists; the available 3,468,087,296 bytes passed the 3,288,334,336-byte lower bound by only 179,752,960 bytes, and actual compressed allocation may hit the retained 1 GiB floor",
+      "Cloud TSS is unresolved: default Apple-root-only trust returns UnknownIssuer; explicitly adding the installed proxy CA verifies TLS but the proxy returns HTTP 503 upstream failures, while direct DNS times out",
       "Headless account and SSH bootstrap is unqualified"
     ],
     "apple_image_use_status": "undetermined",
@@ -12168,5 +12168,63 @@
       "scripts/run-live-restore-probes-macos.sh": "40362d7cd58e207ce926f89d832c9a2ac25ea43600364dc58e1afce0507016e6"
     },
     "qualification_boundary": "The QCOW2 preflight lower bound passed but no output bytes were written, so compressed size and restore completion remain unknown. No full IPSW body, ticket, tuple, or guest was produced. Current Cloud proxy TLS fails UnknownIssuer without its CA file; the prior explicitly trusted proxy HTTP 503 remains a separate network observation. Apple image-use status remains undetermined and separate from technical implementation."
+  },
+  "m0_tss_proxy_ca_recheck_d194": {
+    "run_id": "m0-tss-proxy-ca-recheck-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-194",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "evidence": "cloud_tss_proxy_ca_and_direct_route_recheck",
+    "provider": "cloud",
+    "based_on_commit": "9549145",
+    "cloud_environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "network_policy": "unrestricted_enforced"
+    },
+    "input": {
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "read_mode": "pinned conditional HTTP ranges; full IPSW body not saved"
+    },
+    "proxy_ca": {
+      "path": "/usr/local/share/ca-certificates/environment-proxy-ca.crt",
+      "sha256": "7fa2d7d439db8bfa7c191457e61af5e3f4eb412314eb148766ac09e93786e4c3",
+      "client_setting": "MACEMU_TSS_EXTRA_CA_FILE",
+      "tls_verification": "certificate and hostname verification enabled"
+    },
+    "checks": {
+      "default_proxy_curl": "HTTP 503, TLS verify result 0; proxy path works with system trust",
+      "explicit_ca_curl": "HTTP 503, TLS verify result 0 with the selected environment proxy CA",
+      "default_restore_tss": "D-193 without MACEMU_TSS_EXTRA_CA_FILE failed TLS with UnknownIssuer",
+      "explicit_ca_restore_cli": {
+        "disk_format": "qcow2",
+        "available_bytes": 3468087296,
+        "required_lower_bound_bytes": 3288334336,
+        "preflight": "passed; resolved macOS 14.6.1 (23G93) and reached TSS",
+        "tss_attempts": 4,
+        "tss_result": "HTTP 503 Service Unavailable: upstream connect error or disconnect/reset before headers; reset reason: remote connection failure",
+        "exit_code": 1,
+        "signed_ticket_received": false,
+        "restore_output_written": false,
+        "output_directory": "empty then removed"
+      },
+      "direct_no_proxy": "DNS resolution timed out after 5 seconds; HTTP 000; curl exit 28",
+      "qemu_started": false,
+      "full_ipsw_body_saved": false
+    },
+    "private_evidence": "../macemu-private/evidence/m0-tss-proxy-ca-recheck-2026-12-13-01.md",
+    "private_evidence_sha256": "81eed0124e6f10ade875a73811458964466e92f9f061f1b88c5f95be6265fc81",
+    "private_log": "../macemu-private/evidence/m0-tss-proxy-ca-recheck-2026-12-13-01.log",
+    "private_log_sha256": "bdea1b50eac733a6d177db4b837140995310cbf476190dcd2dd8ae4231e63b38",
+    "source_sha256": {
+      "TODO.md": "4e996740462840629ba6456f3cb355b47c1aab34db2a52bc2878a1e2175a8652",
+      "docs/DECISIONS.md": "c29828c13816096d57adf774d0671182a662e001d3995ad7c2b8cdf78ffbba97",
+      "docs/PROGRESS.md": "20aad490cff588ab81fdcd87f4a813a03f6e51fc9b59f425a9575cb3670352ea",
+      "docs/m0-inputs.md": "6dc340cfb7d435e47839a8f1f93af5ff9e4a310bc87699ecfa11f1f4b3035e31"
+    },
+    "qualification_boundary": "A proxy TLS success followed by HTTP 503 is not an Apple TSS application response. Direct DNS failed. No ticket, IPSW body, restore output, tuple, or guest was produced. Apple image-use status remains undetermined and separate from the technical network result."
   }
 }
