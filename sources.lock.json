@@ -11878,5 +11878,48 @@
       "docs/PROGRESS.md": "d50cd08eced4abcd1495fa697b932367e436f1b4410f8d6c1bcf9d83ceb96a09"
     },
     "qualification_boundary": "Darwin process identity implementation and Linux validation only. Native macOS process inspection and Darwin restart/descendant recovery remain open; no guest boot was attempted. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv006_darwin_recovery_d187": {
+    "run_id": "mv006-darwin-recovery-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-187",
+    "related_spec": "SPEC \u00a7\u00a714.1\u201314.2; MV-006; T19/T24",
+    "evidence": "Darwin interrupted-run recovery and process-group verification",
+    "provider": "cloud",
+    "based_on_commit": "e84039d",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "supervisor_race": "passed in 86.292s on the uncached run after source changes",
+      "focused_recovery": "shared uncommitted-result success, conflict, corruption, and identity-mismatch tests passed; Linux process-group regression passed",
+      "darwin_native_tests": "recovery, QMP, group-survivor, and process-list tests compiled but were not run on Linux",
+      "implementation": "Darwin recovery rechecks run-bound QEMU identity, sends QMP quit only to the verified orphan, and blocks finalization until its process group is empty"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-recovery-2026-12-13-01.md",
+    "private_evidence_sha256": "dcf6e5f345ae5511aac2beeeb9683ace6924c2d99c8b21e03dfd698660f55def",
+    "private_log": "../macemu-private/evidence/mv006-darwin-recovery-2026-12-13-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "internal/supervisor/daemon.go": "47bcce6969ea69e13fba0405ff33fbaa0430029634d96c8a1f1611725708f65d",
+      "internal/supervisor/descendant_recorder_darwin.go": "141d778fcf49ea684907c84362623ad136773a51e6ba0e06b4ed37dfd08c5af0",
+      "internal/supervisor/descendant_recorder_linux.go": "6ce00ff18ae5d430a635597fcb061ab376329318daf72abf217508bc439129a7",
+      "internal/supervisor/descendant_recorder_other.go": "1456b94209c559c2dccb74a0f458e0b12369ec3e65233cc12022fc0b0cdc2fda",
+      "internal/supervisor/process_identity_darwin_test.go": "02099d06005a8ce90de6b1ecb8c3d88cfa1c7266eb23c83691e17b5e230d7d0c",
+      "internal/supervisor/recovery_common.go": "d8413f60c6518f54dc96f6cc4a98289bff35b833e8fb792ae95c4a94ef7236b4",
+      "internal/supervisor/recovery_darwin.go": "3175613c78fd708ad3194931af4a562b8358b0935b218ab505ea26eb0be82364",
+      "internal/supervisor/recovery_linux.go": "4be56b971ef308ddc1b1512cce5df38d4351ad52d6cca98d630b906879d0a22b",
+      "internal/supervisor/recovery_linux_test.go": "4f080ba44b529b5a5a401176838f5a5ce72ff442b4933829738466dac39841c9",
+      "internal/supervisor/recovery_other.go": "fcd16fa7e567c34641375708ab8f30c24a6631f016e5ff6923d882c4a913487b",
+      "TODO.md": "4940214f51735e76e7fa5168f63a392d28d36538abae78a1c311d4dd2e712162",
+      "docs/DECISIONS.md": "479c9811a60d917481ef5d78e72acea1b3d6880eff13a6f0cf46ce2c8e3a2bc2",
+      "docs/PROGRESS.md": "974d2becb7fb65de34f421e118fc0c4af7f6ccc4ac256ca8abf665af95c51a25",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Darwin process-group-based recovery implementation and Linux validation only. Darwin detached descendants, native Apple Silicon execution, and macOS guest boot remain unverified. Apple image-use authorization remains undetermined and separate."
   }
 }

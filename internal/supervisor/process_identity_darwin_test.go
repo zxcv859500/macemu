@@ -3,9 +3,17 @@
 package supervisor
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -14,6 +22,10 @@ const darwinIdentityHelperEnv = "MACEMU_DARWIN_IDENTITY_HELPER"
 
 func TestDarwinProcessIdentityHelper(t *testing.T) {
 	if os.Getenv(darwinIdentityHelperEnv) != "1" {
+		return
+	}
+	if qmpPath := os.Getenv("MACEMU_DARWIN_IDENTITY_QMP"); qmpPath != "" {
+		serveDarwinIdentityQMP(t, qmpPath)
 		return
 	}
 	for {
@@ -69,5 +81,179 @@ func TestDarwinProcessIdentityLifecycle(t *testing.T) {
 			t.Fatalf("inspect exited process = %q, %v; want gone", status, err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if err := waitForQEMUProcessGroupAndDescendantsExit(runDir, qmpPath, command.Process.Pid, time.Second); err != nil {
+		t.Fatalf("wait for exited Darwin process group: %v", err)
+	}
+}
+
+func TestDarwinProcessGroupWaitLeavesSurvivorUntouched(t *testing.T) {
+	leader := startDarwinIdentityHelper(t, "")
+	groupID := leader.Process.Pid
+	child := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")
+	child.Env = append(os.Environ(), darwinIdentityHelperEnv+"=1", "LC_ALL=C")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: groupID}
+	if err := child.Start(); err != nil {
+		_ = leader.Process.Kill()
+		_ = leader.Wait()
+		t.Fatal(err)
+	}
+	defer reapDarwinIdentityHelper(leader)
+	defer reapDarwinIdentityHelper(child)
+
+	if err := leader.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Wait(); err == nil {
+		t.Fatal("Darwin process-group leader unexpectedly exited successfully")
+	}
+	if err := waitForDarwinProcessGroupExit(context.Background(), groupID, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live members") {
+		t.Fatalf("wait error=%v; want live process-group member", err)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err == nil {
+		t.Fatal("Darwin process-group child unexpectedly exited successfully")
+	}
+	if err := waitForDarwinProcessGroupExit(context.Background(), groupID, time.Second); err != nil {
+		t.Fatalf("process group remained live after child exit: %v", err)
+	}
+}
+
+func TestDarwinProcessGroupParser(t *testing.T) {
+	got, err := parseDarwinProcessGroupMembers([]byte(" 41 41 Ss\n 42 41 Z\n 43 99 S\n 44 0 I\n"), 41)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != 41 {
+		t.Fatalf("live group members=%v; want [41] (exclude zombie and other group)", got)
+	}
+	if _, err := parseDarwinProcessGroupMembers([]byte("bad record\n"), 41); err == nil {
+		t.Fatal("malformed process group listing was accepted")
+	}
+}
+
+func TestDarwinRecoveryStopsVerifiedOrphan(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runID := "run-darwin-recovery-001"
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	journal, err := NewJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+		if err := journal.Transition(state, "darwin recovery test fixture"); err != nil {
+			_ = journal.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	command := startDarwinIdentityHelper(t, qmpPath)
+	defer reapDarwinIdentityHelper(command)
+	if _, err := persistQEMUProcessIdentity(runDir, command, qmpPath); err != nil {
+		t.Fatalf("persist QEMU identity: %v", err)
+	}
+	waitForDarwinQMPPath(t, qmpPath)
+
+	config := DaemonConfig{
+		RunID: runID, ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: qmpPath, ConnectTimeout: time.Second, CommandTimeout: time.Second, QMPQuitTimeout: 2 * time.Second},
+	}
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover Darwin orphan: %v", err)
+	}
+	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
+		t.Fatalf("recovered run=%+v; want finalized HOST_INTERRUPTED", recovered)
+	}
+	if stop := recovered.Result.Cleanup.StopResult; stop == nil || stop.Method != "qmp-quit" || !stop.ProcessExited || !stop.Forced {
+		t.Fatalf("recovery stop result=%+v; want verified QMP quit", stop)
+	}
+	if recovered.Result.Cleanup.GuestShutdown == nil || *recovered.Result.Cleanup.GuestShutdown {
+		t.Fatalf("recovery inferred guest shutdown: %+v", recovered.Result.Cleanup)
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatalf("wait for QMP-quit helper: %v", err)
+	}
+	if _, err := os.Lstat(qmpPath); !os.IsNotExist(err) {
+		t.Fatalf("QMP path remains after helper exit: %v", err)
+	}
+}
+
+func startDarwinIdentityHelper(t *testing.T, qmpPath string) *exec.Cmd {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")
+	command.Env = append(os.Environ(), darwinIdentityHelperEnv+"=1", "LC_ALL=C")
+	if qmpPath != "" {
+		command.Env = append(command.Env, "MACEMU_DARWIN_IDENTITY_QMP="+qmpPath)
+	}
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	command.SysProcAttr = qemuProcessSysProcAttr()
+	if err := command.Start(); err != nil {
+		t.Fatalf("start Darwin identity helper: %v", err)
+	}
+	return command
+}
+
+func reapDarwinIdentityHelper(command *exec.Cmd) {
+	if command == nil || command.Process == nil || command.ProcessState != nil {
+		return
+	}
+	_ = command.Process.Kill()
+	_ = command.Wait()
+}
+
+func waitForDarwinQMPPath(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("Darwin QMP helper did not create socket %q", path)
+}
+
+func serveDarwinIdentityQMP(t *testing.T, qmpPath string) {
+	t.Helper()
+	listener, err := net.Listen("unix", qmpPath)
+	if err != nil {
+		t.Fatalf("listen helper QMP socket: %v", err)
+	}
+	defer func() {
+		_ = listener.Close()
+		_ = os.Remove(qmpPath)
+	}()
+	connection, err := listener.Accept()
+	if err != nil {
+		t.Fatalf("accept helper QMP client: %v", err)
+	}
+	defer connection.Close()
+	if _, err := fmt.Fprintln(connection, `{"QMP":{"version":{"qemu":{"major":11,"minor":1,"micro":50},"package":"test"},"capabilities":[]}}`); err != nil {
+		t.Fatalf("write helper QMP greeting: %v", err)
+	}
+	decoder := json.NewDecoder(bufio.NewReader(connection))
+	encoder := json.NewEncoder(connection)
+	for {
+		var request struct {
+			Execute string          `json:"execute"`
+			ID      json.RawMessage `json:"id"`
+		}
+		if err := decoder.Decode(&request); err != nil {
+			t.Fatalf("read helper QMP request: %v", err)
+		}
+		if err := encoder.Encode(map[string]any{"return": map[string]any{}, "id": request.ID}); err != nil {
+			t.Fatalf("write helper QMP response: %v", err)
+		}
+		if request.Execute == "quit" {
+			return
+		}
 	}
 }

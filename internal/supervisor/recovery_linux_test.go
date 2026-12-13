@@ -910,7 +910,7 @@ func TestQEMUDescendantRecorderAdoptedSubreaperHelper(t *testing.T) {
 	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
 		t.Fatalf("recovery error=%v; want fail-closed live adopted descendant", err)
 	}
-	if err := waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, qmpPath, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
+	if err := waitForQEMUProcessGroupAndDescendantsExit(runDir, qmpPath, identity.ProcessGroup, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
 		t.Fatalf("normal shutdown cleanup error=%v; want live adopted descendant to keep the run unfinished", err)
 	}
 	if err := syscall.Kill(child.pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -923,7 +923,7 @@ func TestQEMUDescendantRecorderAdoptedSubreaperHelper(t *testing.T) {
 	childReaped = true
 	close(done)
 	doneClosed = true
-	if err := waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, qmpPath, 2*time.Second); err != nil {
+	if err := waitForQEMUProcessGroupAndDescendantsExit(runDir, qmpPath, identity.ProcessGroup, 2*time.Second); err != nil {
 		t.Fatalf("normal shutdown cleanup after adopted descendant exit: %v", err)
 	}
 	recovered, err := recoverExistingRun(context.Background(), config)

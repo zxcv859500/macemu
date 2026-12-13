@@ -125,14 +125,14 @@ func snapshotLinuxAdoptedQEMUDescendants(identity qemuProcessIdentity) ([]linuxP
 	return descendants, nil
 }
 
-func waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, qmpPath string, timeout time.Duration) error {
+func waitForQEMUProcessGroupAndDescendantsExit(runDir, qmpPath string, processGroupID int, timeout time.Duration) error {
 	if timeout <= 0 {
 		return errors.New("supervisor: invalid QEMU descendant cleanup timeout")
 	}
 	if _, err := os.Lstat(filepath.Join(runDir, qemuProcessIdentityFilename)); errors.Is(err, os.ErrNotExist) {
 		// Shell test shims are intentionally unsupported for durable process
-		// identity. The daemon still verifies their process group separately.
-		return nil
+		// identity, so verify the process group passed by the live owner instead.
+		return waitForLinuxProcessGroupExit(processGroupID, timeout)
 	} else if err != nil {
 		return fmt.Errorf("supervisor: inspect QEMU identity path before descendant cleanup: %w", err)
 	}
@@ -142,6 +142,9 @@ func waitForLinuxQEMUProcessGroupAndDescendantsExit(runDir, qmpPath string, time
 	}
 	if status != qemuProcessGone {
 		return fmt.Errorf("supervisor: QEMU identity status is %q during descendant cleanup; leaving the run unfinished", status)
+	}
+	if identity.ProcessGroup != processGroupID {
+		return errors.New("supervisor: QEMU process group changed before descendant cleanup")
 	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(20 * time.Millisecond)

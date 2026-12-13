@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package supervisor
 
@@ -8,4 +8,4 @@ func startQEMUDescendantRecorder(string, string, <-chan struct{}) <-chan struct{
 
 func recordLinuxDescendantSnapshot(string, string) {}
 
-func waitForLinuxQEMUProcessGroupAndDescendantsExit(string, string, time.Duration) error { return nil }
+func waitForQEMUProcessGroupAndDescendantsExit(string, string, int, time.Duration) error { return nil }
