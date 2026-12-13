@@ -124,7 +124,7 @@ The 32 GiB disk is logically sparse on this overlay. The live APFS metadata prob
 
 ## Required next evidence
 
-1. Continue technical work independently. Use [`scripts/run-live-restore-probes-macos.sh`](../scripts/run-live-restore-probes-macos.sh) on Apple Silicon with direct Apple-trusted networking to retry live TSS and confirm the range-backed APFS probe.
+1. On Apple Silicon, run [`scripts/run-live-restore-probes-macos.sh`](../scripts/run-live-restore-probes-macos.sh) with direct Apple-trusted networking for the TSS and range probes, then use [`scripts/run-live-restore-macos.sh`](../scripts/run-live-restore-macos.sh) with an absolute empty output path and local QEMU 11.1.50 tools to attempt the real range-backed QCOW2 restore.
 2. Qualify whether the QCOW2 restore completes within the available 3,468,087,296-byte `/dev/shm` capacity while retaining the 1 GiB floor. If its measured compressed output cannot fit, find a single output filesystem with enough free space for the observed peak. Range-read the IPSW rather than saving its full archive.
 3. After the TSS upstream and storage constraints are resolved, generate the exact 14.6.1 output tuple, hash every file, and verify its provenance against the pinned source metadata.
 4. Demonstrate a no-host-GPU route through EACS/Setup Assistant, create a known account with Remote Login, and enroll a trustworthy server key. Qualify either automation or a CPU-only display/input path compatible with the target backend; the lavapipe probes do not satisfy this requirement.
@@ -154,3 +154,8 @@ The QCOW2 path now starts from a content-independent lower bound instead of requ
 ## D-194 Cloud TSS proxy recheck
 
 The restore client's default Apple-root-only trust reports `UnknownIssuer` for the Cloud proxy. Supplying the installed `/usr/local/share/ca-certificates/environment-proxy-ca.crt` through `MACEMU_TSS_EXTRA_CA_FILE` verifies proxy TLS while keeping certificate checks enabled. Four live TSS attempts then returned HTTP 503 with an upstream connection failure before an Apple application response. A direct no-proxy attempt timed out during DNS resolution. No ticket, IPSW body, output image, or guest was produced. See D-194 and private evidence `../macemu-private/evidence/m0-tss-proxy-ca-recheck-2026-12-13-01.md` and `.log`.
+
+
+## D-195 local live restore preparation
+
+`scripts/run-live-restore-macos.sh` is the executable Apple Silicon path for the real range-backed restore. It pins the restore source archive, seven patch digests, 14.6.1 IPSW URL/length/ETag, requires an empty absolute output path and local QEMU 11.1.50 utilities for QCOW2, and checks free space before running. The script defaults to QCOW2's 3,288,334,336-byte lower bound and preserves the 1 GiB live retained-space monitor. It does not save the IPSW body. Shell syntax and the Linux guard passed; native execution remains pending on Apple Silicon. See D-195 and private evidence `../macemu-private/evidence/mv001-apple-silicon-live-restore-runner-2026-12-13-01.md` and `.log`.

@@ -1216,3 +1216,12 @@ QCOW2 restore no longer reserves the full uncompressed System and copied-image s
 The system `environment-proxy-ca.crt` verifies the Cloud proxy when added explicitly to the restore client's TSS roots. The pinned range-backed QCOW2 command then reaches TSS, but the proxy returns HTTP 503 upstream errors in all four retries. A direct no-proxy attempt times out during DNS resolution. The default Apple-root-only trust still returns `UnknownIssuer`; no signed ticket or restore output exists.
 
 **Boundary:** the 503 is the Cloud proxy's upstream connection failure, not an Apple application response. This does not resolve TSS, produce a restore tuple, boot a guest, or make an Apple license determination. See [D-194](DECISIONS.md#d-194--recheck-cloud-tss-through-the-explicit-proxy-ca) and private evidence `../macemu-private/evidence/m0-tss-proxy-ca-recheck-2026-12-13-01.md` and `.log`.
+
+
+### MV-001 · Local Apple Silicon live restore runner (D-195)
+
+`scripts/run-live-restore-macos.sh` builds `reims-restore` from the pinned source archive and seven digest-checked patches, then runs the pinned 14.6.1 restore against an absolute empty output directory. It uses conditional IPSW ranges and defaults to compressed QCOW2. It checks the output filesystem's lower bound after deleting the temporary source/build tree, requires QEMU 11.1.50 tools for QCOW2, logs their binary hashes, and retains runtime free-space monitoring.
+
+**Verification:** Bash syntax passed. The Cloud Linux invocation exited 2 at the Darwin/arm64 guard before toolchain setup, source download, or output creation. The existing pinned Linux restore tests and CLI build passed under D-193.
+
+**Boundary:** the new live runner has not run on Apple Silicon. It does not complete EACS, configure Setup Assistant, boot a guest, or qualify the output tuple. Local QEMU version is checked, while its platform-specific source provenance remains to be confirmed. See [D-195](DECISIONS.md#d-195--prepare-a-local-apple-silicon-live-restore-runner) and private evidence `../macemu-private/evidence/mv001-apple-silicon-live-restore-runner-2026-12-13-01.md` and `.log`.

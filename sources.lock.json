@@ -12226,5 +12226,75 @@
       "docs/m0-inputs.md": "6dc340cfb7d435e47839a8f1f93af5ff9e4a310bc87699ecfa11f1f4b3035e31"
     },
     "qualification_boundary": "A proxy TLS success followed by HTTP 503 is not an Apple TSS application response. Direct DNS failed. No ticket, IPSW body, restore output, tuple, or guest was produced. Apple image-use status remains undetermined and separate from the technical network result."
+  },
+  "mv001_apple_silicon_live_restore_runner_d195": {
+    "run_id": "mv001-apple-silicon-live-restore-runner-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-195",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "evidence": "local_apple_silicon_pinned_range_restore_runner",
+    "provider": "cloud",
+    "based_on_commit": "a4e8bb0",
+    "required_host": {
+      "os": "Darwin",
+      "architecture": "arm64"
+    },
+    "script": {
+      "path": "scripts/run-live-restore-macos.sh",
+      "sha256": "ddbe1434207576ab599822f6f6aa14d2eaaeb8b12587f7057093e0ce4d15077b",
+      "source_archive": {
+        "repository": "https://github.com/steelbrain/reims-vgpu",
+        "commit": "a096219de829868f33d649270a6c69d62907efa1",
+        "sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
+      },
+      "patch_sha256": {
+        "reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+        "reims-restore-extra-tss-ca.patch": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+        "reims-restore-qcow2-nbd.patch": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b",
+        "reims-restore-qcow2-output.patch": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa",
+        "reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1",
+        "reims-restore-storage-progress.patch": "23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f",
+        "reims-restore-qcow2-adaptive-space-preflight.patch": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
+      },
+      "ipsw": {
+        "url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+        "length_bytes": 14790601661,
+        "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+        "full_body_saved": false,
+        "read_mode": "conditional bounded HTTP ranges"
+      },
+      "default_disk_format": "qcow2",
+      "minimum_free_bytes": {
+        "qcow2": 3288334336,
+        "raw": 23038750538
+      },
+      "retained_free_space_floor_bytes": 1073741824,
+      "required_environment": [
+        "MACEMU_RESTORE_OUTPUT_DIR: absolute empty non-symlink path",
+        "MACEMU_QEMU_IMG and MACEMU_QEMU_NBD: executable QEMU 11.1.50 tools when QCOW2 is selected",
+        "MACEMU_TSS_EXTRA_CA_FILE: optional PEM path; default Apple-root-only trust is retained otherwise"
+      ]
+    },
+    "checks": {
+      "bash_syntax": "passed",
+      "cloud_linux_safety_guard": "exited 2 with the Darwin/arm64 requirement before toolchain setup, source download, TSS, or output creation",
+      "source_archive_fetched_by_guard": false,
+      "restore_binary_built_by_guard": false,
+      "tss_requested": false,
+      "restore_output_written": false,
+      "actual_apple_silicon_execution": "not run on Cloud Linux"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-apple-silicon-live-restore-runner-2026-12-13-01.md",
+    "private_evidence_sha256": "090141f2838ef4a4fa0909fd03fa7cf414ca6d49346c8e9132aede5975908f9e",
+    "private_log": "../macemu-private/evidence/mv001-apple-silicon-live-restore-runner-2026-12-13-01.log",
+    "private_log_sha256": "62cefc447b9f1788726ca678d059f06c76946660271d716f6fbf23894685fce4",
+    "source_sha256": {
+      "TODO.md": "a7f793eb562eb0011034de11b1a64a7c95171077d92b94b3097110db2462d6e2",
+      "docs/DECISIONS.md": "2b831d6055d69eaca1dd2ba514f0324eae575404569ca8af9840e6cddc1378cf",
+      "docs/PROGRESS.md": "fe9b98e2749a57e9636dc9b58b8788af06d07e481600e4de4819925823f48a65",
+      "docs/m0-inputs.md": "6c10e30b6534f778d0b6cbf0531a296f82b41bf02d67e44f49c97f3674eab06f",
+      "scripts/run-live-restore-macos.sh": "ddbe1434207576ab599822f6f6aa14d2eaaeb8b12587f7057093e0ce4d15077b"
+    },
+    "qualification_boundary": "The runner is prepared and shell-checked but has not executed on Darwin/arm64. Cloud Linux exited at its platform guard. It does not perform EACS, Setup Assistant, boot, or tuple qualification. Local platform-specific QEMU binary provenance must still be checked against the pinned source build; Apple image-use status remains undetermined and separate."
   }
 }
