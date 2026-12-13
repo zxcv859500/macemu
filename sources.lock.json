@@ -11752,5 +11752,46 @@
       "docs/PROGRESS.md": "772ee4c47f4198b1004406946041faa2bce55344b60bc38faf27931d12d5ac17"
     },
     "qualification_boundary": "Host-side seal implementation and synthetic Linux tests pass. No macOS guest-initiated shutdown, macOS-qualified root/AUX flush result, actual tuple, or guest boot was observed. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv001_writable_storage_capacity_recheck_d182": {
+    "run_id": "mv001-writable-storage-capacity-recheck-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-182",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "evidence": "current_writable_capacity_inventory_and_cleanup_assessment",
+    "provider": "cloud",
+    "based_on_commit": "2c7e278",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "restore_required_bytes": 23038750538,
+      "workspace_overlay_free_bytes": 5007446016,
+      "workspace_overlay_shortfall_bytes": 18031304522,
+      "dev_shm_free_bytes": 4764663808,
+      "dev_shm_shortfall_bytes": 18274086730,
+      "combined_primary_filesystem_free_bytes": 9772109824,
+      "combined_primary_filesystem_shortfall_bytes": 13266640714,
+      "run_free_bytes": 536797184,
+      "dev_free_bytes": 67108864,
+      "private_tree_bytes": 3608010752,
+      "private_build_tree_bytes": 2660573184,
+      "hypothetical_combined_shortfall_after_removing_private_build": 10606067530,
+      "cleanup_performed": false,
+      "restore_attempted": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md",
+    "private_evidence_sha256": "af2090342387e64f9a7e808f0c1f50d2dfa16e6a0878b7f2f1846898ed4c9ebb",
+    "private_log": "../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.log",
+    "private_log_sha256": "d399eace2c5af3d84454c420d2fcf8492d31c4d3e5248a905c830b4b9bc10460",
+    "source_sha256": {
+      "TODO.md": "bf109ca96738b7241fc16ab4d235ecc7979562a63e374ca38f0f0beae3f3d6dd",
+      "docs/DECISIONS.md": "dfe604e17fdf7cfb836e1e9f1c1183170797ca5a43b761eb002672cb5af46e68",
+      "docs/PROGRESS.md": "75b5a9d493125d873184fc78066b621b4b70677f976299adcbba50ec5258fb18",
+      "docs/m0-inputs.md": "1f2cc66e9dddc93cea4b644f8b79f907addfbbc5366a710582f3a6e24868e10a"
+    },
+    "qualification_boundary": "Cloud filesystem-capacity observation only; no restore, TSS request, image write, IPSW archive download, or guest boot. Image-use authorization remains undetermined and separate."
   }
 }

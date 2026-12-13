@@ -1836,3 +1836,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§9.3, 14.1, 16.1; MV-006; T24.
 - **Verification:** the official Go 1.26.5 toolchain archive was SHA-256 verified (`5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053`). `scripts/run-full-suite-cloud.sh` exited 0: the full race suite (including image snapshot/seal and CLI tests), `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. Exact environment and results are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.md` and `.log`.
 - **Boundary:** fixtures use a synthetic Linux guest and test images. They do not qualify macOS guest shutdown or the QEMU root/AUX flush path for a real macOS tuple. No actual tuple was sealed; Apple image-use authorization remains undetermined and separate.
+
+## D-182 · Remeasure writable storage capacity
+
+- **Date:** 2026-12-13
+- **Status:** no current writable filesystem has enough free space for the D-178 restore preflight; overlay and `/dev/shm` together remain more than 13 GB short.
+- **Decision:** record exact free bytes across writable mounts and compare the two useful filesystems with the 23,038,750,538-byte restore minimum. Preserve reproducible private build artifacts because removing the entire 2,660,573,184-byte build tree would not close the capacity gap.
+- **Reason:** D-180 exercised the restore CLI using `/dev/shm`, while the last workspace-overlay value was historical. A fresh filesystem inventory tests whether another existing mount or safe cleanup can avoid a disk resize.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
+- **Verification:** `df -P --block-size=1` found 5,007,446,016 bytes available on the workspace overlay and 4,764,663,808 on `/dev/shm`. Neither mount satisfies the 23,038,750,538-byte minimum; together they are 13,266,640,714 bytes short. `/run` has 536,797,184 bytes available and `/dev` 67,108,864; all remaining writable mounts are smaller. The private build tree uses 2,660,573,184 bytes; no files were removed. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md` and `.log`.
+- **Boundary:** no restore was attempted in this check. This is a Cloud filesystem-capacity result, independent of the separate TSS HTTP 503 observations and undetermined Apple image-use status.

@@ -1115,3 +1115,12 @@ The baseline-seal implementation is present: `macemu image seal` invokes `intern
 **Verification:** the pinned Go 1.26.5 full Cloud suite passed, including the synthetic seal integration, full race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation. The Go archive checksum, source hashes, and private evidence are in `sources.lock.json` and `../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the integrated path uses synthetic evidence. Real macOS guest shutdown, macOS-qualified backend flush behavior, a sealed actual tuple, and guest boot remain unverified.
+
+
+### MV-001 · Current writable-capacity recheck (D-182)
+
+The current Cloud workspace overlay has 5,007,446,016 bytes free and `/dev/shm` has 4,764,663,808 bytes free. The 23,038,750,538-byte D-178 restore minimum exceeds each filesystem individually; even their combined free capacity is 13,266,640,714 bytes short. Other writable mounts are small. The private build tree cannot safely be removed, and deleting all 2,660,573,184 bytes from it would still leave a large shortfall.
+
+**Verification:** mount inventory used `df -P --block-size=1`; private-tree sizes were measured with `du -x -B1 -d1`. No cleanup or restore was performed. Exact output and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this recheck proves current Cloud free-space limits and does not determine Apple-service availability or Apple image-use authorization.
