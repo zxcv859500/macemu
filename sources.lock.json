@@ -11793,5 +11793,56 @@
       "docs/m0-inputs.md": "1f2cc66e9dddc93cea4b644f8b79f907addfbbc5366a710582f3a6e24868e10a"
     },
     "qualification_boundary": "Cloud filesystem-capacity observation only; no restore, TSS request, image write, IPSW archive download, or guest boot. Image-use authorization remains undetermined and separate."
+  },
+  "mv001_restore_chain_linux_revalidation_d183": {
+    "run_id": "mv001-restore-chain-linux-revalidation-2026-12-13-01",
+    "work_item": "MV-001/MV-007",
+    "decision": "D-183",
+    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001/MV-007; T02",
+    "evidence": "pinned_linux_restore_chain_revalidation",
+    "provider": "cloud",
+    "based_on_commit": "4de02b5e5c71e44b4da72ff19b163af48a3c1f9e",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "network_policy": "unrestricted",
+      "scratch": "/dev/shm"
+    },
+    "source_archive": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
+    },
+    "checks": {
+      "validation_script": "scripts/run-restore-validation-linux.sh exited 0; verified/applied six patch digests",
+      "restore_library_tests": "148 passed, 0 failed, 2 ignored live Apple-service tests",
+      "qemu_integrations": "three pinned-QEMU synthetic QCOW2/EACS integrations passed",
+      "all_target_checks": "reims-restore and reims-ctl passed",
+      "qemu_img_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_version": "11.1.50",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+    },
+    "patch_sha256": {
+      "patches/reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "patches/reims-restore-extra-tss-ca.patch": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+      "patches/reims-restore-qcow2-nbd.patch": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b",
+      "patches/reims-restore-qcow2-output.patch": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa",
+      "patches/reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1",
+      "patches/reims-restore-storage-progress.patch": "23cba81dcaa49e598f3ab5318baa0305e2a8e846a64a3a37eb3d9bbffeadf69f"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-restore-chain-linux-revalidation-2026-12-13-01.md",
+    "private_evidence_sha256": "24dab05f70c9f32d99a848ca136a1364e8fa4d1ec0d118451d729bc90ddcfff4",
+    "private_log": "../macemu-private/evidence/mv007-restore-validation-current-cloud-2026-12-13-01.log",
+    "private_log_sha256": "7209b95eef5c0701936e16d962bcda33f61bf2cc02e2630c2da1e7c2dcf6ecd2",
+    "source_sha256": {
+      "TODO.md": "186d90944a2b8e12cb7ae6a9ac1e21aa23e6a8b59a31d48482cc9cc8e5d9e350",
+      "docs/DECISIONS.md": "835059998f5f5e8b5ef57241f2b8dfb4a8884fa501b6b13afc293eb60ef6c208",
+      "docs/PROGRESS.md": "12a3ca547555e69a3ee5dd61eeba69784e6cb898c8311195cfd9b5e6899effbb",
+      "docs/m0-inputs.md": "61c93b1857a37ea8401c107a1a2759d5932972036b570398b7050eb7a09874b2",
+      "scripts/run-restore-validation-linux.sh": "162b8dce4645ec0bd7735c2c5b13e953b97b08f7ef6070610bf7b58696831b53"
+    },
+    "qualification_boundary": "Pinned restore code and synthetic QCOW2/EACS paths only. No full IPSW archive/body, TSS request/ticket, Apple restore output, output tuple, or guest. Cloud storage and TSS remain blockers; Apple image-use authorization is undetermined."
   }
 }

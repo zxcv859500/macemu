@@ -140,3 +140,7 @@ The pinned `reims-restore` CLI read conditional IPSW ranges and identified macOS
 ## D-182 current writable-capacity recheck
 
 The post-validation Cloud recheck found 5,007,446,016 bytes free on the workspace overlay and 4,764,663,808 bytes free on `/dev/shm`. Neither filesystem can hold the 23,038,750,538-byte D-178 minimum by itself, and their combined free capacity is 13,266,640,714 bytes short. `/run` has 536,797,184 bytes free, `/dev` has 67,108,864, and remaining writable mounts are smaller. The private build tree occupies 2,660,573,184 bytes; removing it would still leave the two main filesystems far below the target and would delete pinned QEMU/restore build inputs needed for further validation. No cleanup was performed. Full mount and usage records are in private evidence `../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md` and `.log`.
+
+## D-183 Linux restore-chain revalidation
+
+The current executor reran the pinned six-patch restore validation chain successfully: 148 library tests passed, 2 live Apple-service tests were ignored, three synthetic QEMU QCOW2/EACS integrations passed, and both Rust crates passed all-target checks. This verifies the tool path independently of the blocked live restore; it does not establish available restore storage, TSS access, an output tuple, or guest boot. See D-183 and private evidence `../macemu-private/evidence/mv001-restore-chain-linux-revalidation-2026-12-13-01.md` and `.log`.

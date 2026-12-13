@@ -1846,3 +1846,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
 - **Verification:** `df -P --block-size=1` found 5,007,446,016 bytes available on the workspace overlay and 4,764,663,808 on `/dev/shm`. Neither mount satisfies the 23,038,750,538-byte minimum; together they are 13,266,640,714 bytes short. `/run` has 536,797,184 bytes available and `/dev` 67,108,864; all remaining writable mounts are smaller. The private build tree uses 2,660,573,184 bytes; no files were removed. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md` and `.log`.
 - **Boundary:** no restore was attempted in this check. This is a Cloud filesystem-capacity result, independent of the separate TSS HTTP 503 observations and undetermined Apple image-use status.
+
+## D-183 · Revalidate the pinned Linux restore chain
+
+- **Date:** 2026-12-13
+- **Status:** the current six-patch ranged restore chain, storage preflight/monitoring, and synthetic QCOW2/EACS integrations pass on the selected Cloud executor.
+- **Decision:** rerun the checked-in Linux validation script after the environment was reselected. Use the pinned source archive, all six patch digests, Rust nightly, and QEMU 11.1.50 tool hashes; keep all scratch output in `/dev/shm`.
+- **Reason:** D-178's restore/storage work must remain reproducible in a fresh Cloud execution environment even when no restore-sized output filesystem is available.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001/MV-007; T02.
+- **Verification:** the script exited 0. It verified and applied all six patches, passed Rust formatting and the restore library tests (148 passed, 0 failed, 2 ignored live Apple-service tests), ran three pinned-QEMU synthetic QCOW2/EACS integrations, and passed all-target checks for both crates. QEMU tool/source/patch hashes and the complete log are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-restore-chain-linux-revalidation-2026-12-13-01.md` and `../macemu-private/evidence/mv007-restore-validation-current-cloud-2026-12-13-01.log`. Non-fatal warnings concern restore-only dead code and the optional Ambrosia module omitted from the source archive.
+- **Boundary:** no full IPSW archive or body, TSS request/ticket, Apple restore output, or guest was produced. This does not resolve current storage or TSS access. Apple image-use authorization remains undetermined and separate.

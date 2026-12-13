@@ -1124,3 +1124,12 @@ The current Cloud workspace overlay has 5,007,446,016 bytes free and `/dev/shm` 
 **Verification:** mount inventory used `df -P --block-size=1`; private-tree sizes were measured with `du -x -B1 -d1`. No cleanup or restore was performed. Exact output and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-writable-storage-capacity-recheck-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this recheck proves current Cloud free-space limits and does not determine Apple-service availability or Apple image-use authorization.
+
+
+### MV-001/MV-007 · Revalidate Linux restore chain (D-183)
+
+The pinned restore validation script reapplied the six tracked patches to `reims-vgpu` commit `a096219de829868f33d649270a6c69d62907efa1`. Rust formatting passed; 148 restore library tests passed, with two live Apple-service tests ignored; all three pinned-QEMU synthetic QCOW2/EACS integrations passed; and all-target checks passed for both restore crates.
+
+**Verification:** `scripts/run-restore-validation-linux.sh` exited 0 using Rust nightly 2026-11-03 and pinned QEMU 11.1.50 tools. Full log and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-restore-chain-linux-revalidation-2026-12-13-01.md` and `../macemu-private/evidence/mv007-restore-validation-current-cloud-2026-12-13-01.log`. Two non-fatal warnings are recorded there.
+
+**Boundary:** this validates code and synthetic integrations only. No full IPSW archive/body, TSS request, restore output, tuple, or guest was involved.
