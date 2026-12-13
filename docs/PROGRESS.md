@@ -1021,7 +1021,7 @@ Provisioning downloads now report a conservative allocation high-water through t
 
 **Verification:** race tests cover monotonic progress, storage-limit rejection during copying, cleanup of the partial AUX file, and supervisor phase accounting. The pinned QEMU disk-preparation integration also passed with its runtime library directory; the VM remained paused before guest instructions. The first full race-suite run exposed the unrelated QEMU-exit process-identity race recorded in D-175 and stopped before vet/build; outputs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-vmapple-aux-copy-progress-2026-12-13-01.md` and `.log`.
 
-**Boundary:** this covers run-private AUX staging only. Initial IPSW restore, guest toolchain installation, and a separate baseline root clone remain unmonitored. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
+**Boundary:** this covers run-private AUX staging only. D-176 now monitors the candidate-to-qualified root/AUX copy in `image seal`; `image snapshot`'s qemu-img root flatten, initial IPSW restore, and guest toolchain installation still lack live phase progress. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
 
 
 ### MV-006 · Recheck process state after cmdline read races (D-175)
@@ -1031,6 +1031,15 @@ Linux run recovery now rereads `/proc/PID/stat` after a verified process's comma
 **Verification:** the recovery regression passed 20 race-instrumented repetitions after the change; deterministic cases exercise absent/zombie/dead exit, PID reuse, changed process group, active process, and failed recheck. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation are recorded in D-175, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-process-identity-exit-race-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this closes the observed current-boot Linux `/proc` race only. Cloud restart and Darwin recovery remain unverified; no guest instructions ran.
+
+
+### MV-003/MV-006 · Monitor baseline image-seal copy allocation (D-176)
+
+`image seal` now initializes `storage.Monitor` with the candidate root/AUX logical sizes, two 512-byte allocation units of copy slack, and a 1 GiB retained-free-space margin. It samples actual allocation after each 1 MiB of copied data while conservatively reporting at least bytes written, then completes the storage phase after both disks are synced. If the bound or remaining free-space check fails, the seal stops and removes its staging directory.
+
+**Verification:** race tests cover root/AUX high-water progress, release of the phase reservation while preserving the 1 GiB margin, aborting an over-bound copy and deleting its partial file, and invalid copy order/bounds. The pinned QEMU `qemu-img` snapshot/seal integration passed using synthetic evidence; no guest instructions ran. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation passed. Results and source hashes are in D-176, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-baseline-seal-copy-progress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this monitors the root/AUX copies in `image seal`. `image snapshot`'s qemu-img root flatten, initial IPSW restore, and guest toolchain installation still need phase progress monitoring; no actual macOS guest ran.
 
 
 ### MV-006 · Install pinned signed packages in provisioning runs (D-155)

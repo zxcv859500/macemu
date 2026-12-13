@@ -733,6 +733,10 @@ func hashFile(ctx context.Context, path string) (string, error) {
 }
 
 func copyPrivateFile(ctx context.Context, source, destination string, expectedBytes int64) error {
+	return copyPrivateFileWithProgress(ctx, source, destination, expectedBytes, nil)
+}
+
+func copyPrivateFileWithProgress(ctx context.Context, source, destination string, expectedBytes int64, progress func(uint64) error) error {
 	before, err := privateRegularFile(source)
 	if err != nil || before.Size() != expectedBytes {
 		return errors.New("source must be private and have the expected size")
@@ -750,7 +754,7 @@ func copyPrivateFile(ctx context.Context, source, destination string, expectedBy
 	if err != nil {
 		return err
 	}
-	written, copyErr := copyContext(ctx, output, input, expectedBytes)
+	written, copyErr := copyContext(ctx, output, input, expectedBytes, progress)
 	if copyErr == nil && written != expectedBytes {
 		copyErr = fmt.Errorf("copied %d bytes, want %d", written, expectedBytes)
 	}
@@ -765,7 +769,7 @@ func copyPrivateFile(ctx context.Context, source, destination string, expectedBy
 	return os.Chmod(destination, 0o400)
 }
 
-func copyContext(ctx context.Context, destination io.Writer, source io.Reader, expected int64) (int64, error) {
+func copyContext(ctx context.Context, destination io.Writer, source io.Reader, expected int64, progress func(uint64) error) (int64, error) {
 	buffer := make([]byte, 1<<20)
 	var total int64
 	for total < expected {
@@ -785,6 +789,11 @@ func copyContext(ctx context.Context, destination io.Writer, source io.Reader, e
 			}
 			if written != n {
 				return total, io.ErrShortWrite
+			}
+			if progress != nil {
+				if err := progress(uint64(total)); err != nil {
+					return total, err
+				}
 			}
 		}
 		if err != nil {

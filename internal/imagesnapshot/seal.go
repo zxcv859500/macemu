@@ -378,8 +378,9 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 
 	operationCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := requireSpace(request.ImageStoreDir, candidateFiles.RootBytes, candidateFiles.AuxBytes); err != nil {
-		return SealResult{}, fmt.Errorf("image seal: %w", err)
+	sealProgress, err := newSealStorageProgress(request.ImageStoreDir, candidateFiles.RootBytes, candidateFiles.AuxBytes)
+	if err != nil {
+		return SealResult{}, err
 	}
 	stageDir, err := os.MkdirTemp(request.ImageStoreDir, "."+request.NewImageID+"-seal-")
 	if err != nil {
@@ -397,13 +398,19 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 			}
 		}
 	}()
-	if err := copyPrivateFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Root.Path)),
-		filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Root.Path)), candidateFiles.RootBytes); err != nil {
+	rootTarget := filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Root.Path))
+	auxTarget := filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Aux.Path))
+	sealProgress.setTargets(rootTarget, auxTarget)
+	if err := sealProgress.copyFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Root.Path)),
+		rootTarget, candidateFiles.RootBytes, true); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: copy candidate root disk: %w", err)
 	}
-	if err := copyPrivateFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Aux.Path)),
-		filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Aux.Path)), candidateFiles.AuxBytes); err != nil {
+	if err := sealProgress.copyFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Aux.Path)),
+		auxTarget, candidateFiles.AuxBytes, false); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: copy candidate AUX disk: %w", err)
+	}
+	if err := sealProgress.complete(); err != nil {
+		return SealResult{}, err
 	}
 	if err := writePrivateFile(stageDir, "machine-identifier.bin", identifierBytes, 0o400); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: preserve candidate machine metadata: %w", err)

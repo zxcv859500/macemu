@@ -11518,5 +11518,49 @@
       "internal/supervisor/process_identity_linux_test.go": "7829b832b207e7bd89e8b4a3b8bff16d8ca59f289cf3faab4127a7a5c97304cf"
     },
     "qualification_boundary": "Current-boot Linux identity classification and recovery only. Cloud restart survival, Darwin runtime recovery, detached descendants missed before observation, and macOS guest execution remain unverified. Apple image-use applicability remains separate and undetermined."
+  },
+  "mv007_baseline_seal_copy_progress_d176": {
+    "run_id": "mv007-baseline-seal-copy-progress-2026-12-13-01",
+    "work_item": "MV-003/MV-006",
+    "decision": "D-176",
+    "related_spec": "SPEC §§5.3, 16.1; MV-003/MV-006; T20",
+    "evidence": "monitored_baseline_root_aux_image_seal_copy_allocation",
+    "provider": "cloud",
+    "based_on_commit": "79e0185bcc900198e918f38f734fa0623c7de013",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "storage_progress_race": "go test -race -count=1 ./internal/imagesnapshot -run '^TestSealStorageProgress' passed",
+      "storage_progress_log_sha256": "96b93905de738efc425835996ad47fd24920f87a5b729f6f5ad30b0d68850911",
+      "pinned_image_tool_package": "MACEMU_TEST_BACKEND_PROFILE=/dev/shm/macemu-d176-test-backend.json go test -race -count=1 ./internal/imagesnapshot passed; 4.431s",
+      "named_snapshot_seal_integration": "TestCreateFlattensRetainedRunIntoUnverifiedTuple passed; 3.69s; synthetic evidence and no guest instructions",
+      "pinned_qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "profile_qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "flush_report_sha256": "adf75e94162f5ddc26b5d063f6d80870c6d6c80564de1170b5752aa2501cba0e",
+      "retained_free_space_floor_bytes": 1073741824,
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, go vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "full_cloud_suite_log_sha256": "f3e7dd2f7fc3697897f49d3bcae195b35fc159c2a419e228b55e05f193eaea8d",
+      "pinned_integration_log_sha256": "e22b116831af4ea8c8d30c8fcd2ef5b1a3186d4db66fe3a17f0922df288d36e5",
+      "gofmt": "gofmt -d reported no changes",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-baseline-seal-copy-progress-2026-12-13-01.md",
+    "private_evidence_sha256": "96d467919e09e62b3998be9ca8245c4f64413dc615de0e3aa96634f41d15aeb3",
+    "private_log": "../macemu-private/evidence/mv007-baseline-seal-copy-progress-2026-12-13-01.log",
+    "private_log_sha256": "aa71ba4b329db0db66bc6ba0ddfa686daa3abd39b92539bdee8d679271a22287",
+    "source_sha256": {
+      "TODO.md": "4de506a2d852d263e27907af66c46b4783e25c53215db40906181a47b3c21a91",
+      "docs/DECISIONS.md": "1644caeb1f76c8770790e2b7809bdc55513ac9207742a63cec1e17dd0b71cace",
+      "docs/PROGRESS.md": "458d2ed57830e9afac8ee11fc14c5ea234a4c477ab606268bf4e1dab1529ab7f",
+      "internal/imagesnapshot/seal.go": "677471f3da46f05e0724deb77572b18a19caf970697033be53c6c09bdc26497b",
+      "internal/imagesnapshot/snapshot.go": "c95478cec4135b3e60462aa1008ce4fe6bced3b4c8cc9e99b178628624e16ce0",
+      "internal/imagesnapshot/seal_storage.go": "95e6dec35d41fd0fd3c061fb26b0cd0fc2dc37938d751a119a2de5080d6cc455",
+      "internal/imagesnapshot/seal_storage_test.go": "05dca204eba9457ea71c00947f4838231c6ce48bc69fa4e488bb093a17dde361"
+    },
+    "qualification_boundary": "Monitors only candidate root/AUX copies during image seal. image snapshot qemu-img flatten, initial IPSW restore, guest toolchain installation, macOS guest execution, and Apple image-use applicability remain unverified or separate."
   }
 }
