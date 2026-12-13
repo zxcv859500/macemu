@@ -1936,3 +1936,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006; T19.
 - **Verification:** a Darwin integration fixture now makes the detached child create a separate-process-group grandchild after its QEMU parent exits; recovery must record the grandchild and keep the journal unfinished while either process remains. `scripts/run-full-suite-cloud.sh` exited 0: Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. The Darwin integration compiled but was not executed on this Linux host. Exact output and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-post-exit-descendant-capture-2026-12-13-01.md` and `.log`.
 - **Boundary:** the 100 ms post-exit scan still has a race if a recorded process forks and exits between samples. The 250 ms sampling gap before a descendant is first durably captured while QEMU is active also remains. Native Darwin process-table behavior and the new integration need Apple Silicon execution. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined and separate.
+
+## D-192 · Sample Darwin QEMU descendants every 100 ms
+
+- **Date:** 2026-12-13
+- **Status:** the Darwin descendant recorder now samples the process tree every 100 ms both while QEMU is active and during post-exit cleanup.
+- **Decision:** use one 100 ms capture interval for the active recorder and the bounded post-exit rescan. Persist the same monotonic PID/start-time identities and retain the existing fail-closed behavior on scan or record errors.
+- **Reason:** the prior 250 ms active interval left a wider period in which a detached child could be reparented before its first durable capture. The post-exit pass already used 100 ms; matching the active pass narrows this observation window without changing cleanup ownership or signalling policy.
+- **Affected contracts:** SPEC §14.2; MV-006; T19.
+- **Verification:** `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5. Its Linux race suite, `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation all passed. A second `go test -race -count=1 ./...` run bypassed test caching and passed every package; the supervisor package completed in 90.974 seconds.
+- **Boundary:** sampling still cannot guarantee capture of a short-lived process that forks and exits entirely between samples. Darwin runtime behavior remains unverified until the local Apple Silicon probe runs. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined and separate.

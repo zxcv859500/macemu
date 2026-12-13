@@ -12062,5 +12062,37 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Linux Cloud race/vet/build checks and Darwin/arm64 cross-build/test compilation passed. Darwin runtime tests were not executed. The 100 ms post-exit sampling gap and 250 ms pre-recording gap while QEMU is active remain. No macOS guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
+  },
+  "mv006_darwin_descendant_capture_cadence_d192": {
+    "run_id": "mv006-darwin-descendant-cadence-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-192",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "Reduce Darwin active descendant polling interval to 100 ms",
+    "provider": "cloud",
+    "based_on_commit": "8388276",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation",
+      "uncached_race_suite": "go test -race -count=1 ./... exited 0; every package passed; internal/supervisor completed in 90.974 seconds",
+      "darwin_descendant_capture": "The active recorder and bounded post-exit scan share a 100 ms interval; Darwin runtime tests were cross-compiled but not run on Linux"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-descendant-cadence-2026-12-13-01.md",
+    "private_evidence_sha256": "6a415e10c3c81e0fec4eb924dc113d3130772cc72a31a3bf9351dd44b43d6fa3",
+    "private_log": "../macemu-private/evidence/mv006-darwin-descendant-cadence-2026-12-13-01.log",
+    "private_log_sha256": "3aad97f6a6d236820652ec6d485520c07d4a9150d0efe1fce66be0138b53bdda",
+    "source_sha256": {
+      "internal/supervisor/descendant_recorder_darwin.go": "0791e9ec2c89b4103ba30117cca4ec1738a22359dba1457e82b09b8debdea898",
+      "TODO.md": "eb7a87834ab8e1ad3faf77874939690984ff9c4264f7098a7f270778647eb0a7",
+      "docs/DECISIONS.md": "2708c9d1acb515acfa80a59acf38f5ace43fc86a8c18ec758821bb9a5be52129",
+      "docs/PROGRESS.md": "19a95ea5a885e9ad5bf176277f20565683a100d7eb811cfbaa51de15076464cf",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Linux race/vet/build checks and Darwin/arm64 cross-build/test compilation passed; an uncached Linux race run passed every package. Darwin native process behavior and guest execution remain unverified. A process that forks and exits between 100 ms samples can still evade capture. Apple image-use status remains undetermined and separate."
   }
 }

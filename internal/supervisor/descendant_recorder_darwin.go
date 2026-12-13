@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	darwinDescendantRecordVersion           = 1
-	darwinDescendantRecordFilename          = "qemu-descendants.json"
-	maxRecordedDarwinDescendants            = 16384
-	maxDarwinDescendantRecordSize           = 1 << 20
-	maxDarwinDescendantCaptureError         = 4096
-	darwinPostExitDescendantCaptureInterval = 100 * time.Millisecond
+	darwinDescendantRecordVersion   = 1
+	darwinDescendantRecordFilename  = "qemu-descendants.json"
+	maxRecordedDarwinDescendants    = 16384
+	maxDarwinDescendantRecordSize   = 1 << 20
+	maxDarwinDescendantCaptureError = 4096
+	darwinDescendantCaptureInterval = 100 * time.Millisecond
 )
 
 type darwinDescendantRecord struct {
@@ -105,7 +105,7 @@ func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}, r
 			_, _ = captureDarwinDescendantsOfRecordedProcesses(runDir, identity, recorded)
 		}
 		close(ready)
-		ticker := time.NewTicker(250 * time.Millisecond)
+		ticker := time.NewTicker(darwinDescendantCaptureInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -716,7 +716,7 @@ func waitForDarwinProcessGroupAndDescendantsExit(ctx context.Context, identity q
 			if err != nil {
 				return err
 			}
-			nextDescendantCapture = time.Now().Add(darwinPostExitDescendantCaptureInterval)
+			nextDescendantCapture = time.Now().Add(darwinDescendantCaptureInterval)
 		}
 		members, err := readDarwinProcessGroupMembers(identity.ProcessGroup)
 		if err != nil {

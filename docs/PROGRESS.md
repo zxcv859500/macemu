@@ -1190,4 +1190,13 @@ After QEMU exits, the Darwin recorder and bounded cleanup wait now traverse the 
 
 **Verification:** a Darwin integration fixture now has a detached child create a separate-group grandchild after its QEMU parent exits; recovery must capture the grandchild and block journal finalization. The full Cloud suite passed on Linux, including the race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. The new Darwin integration compiled but did not execute on this Linux host. Source hashes and command output are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-post-exit-descendant-capture-2026-12-13-01.md` and `.log`.
 
-**Boundary:** the post-exit scan runs every 100 ms, so a descendant that forks and exits between scans can still escape capture. The 250 ms sampling gap before a child is first recorded while QEMU is alive remains. Native Darwin execution and macOS guest boot remain unverified; Apple image-use authorization remains undetermined and separate.
+**Boundary:** the post-exit scan runs every 100 ms, so a descendant that forks and exits between scans can still escape capture. The active recorder previously sampled every 250 ms; D-192 narrows that interval to 100 ms. Native Darwin execution and macOS guest boot remain unverified; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-006 · Narrow Darwin descendant capture window (D-192)
+
+The Darwin recorder now samples the process tree every 100 ms while QEMU is active, matching the post-exit cleanup interval. This reduces the time before a detached descendant is durably recorded and checked by recovery.
+
+**Verification:** `scripts/run-full-suite-cloud.sh` exited 0 with Go 1.26.5; the Linux race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. A separate `go test -race -count=1 ./...` bypassed test caching and passed all packages, including `internal/supervisor` in 90.974 seconds. Exact output and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-darwin-descendant-cadence-2026-12-13-01.md` and `.log`.
+
+**Boundary:** process-table polling still cannot capture a process that forks and exits between samples. This change does not establish native Darwin process behavior or macOS guest execution; Apple image-use authorization remains undetermined and separate.
