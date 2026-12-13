@@ -1726,6 +1726,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** the race-instrumented regression passed 10 consecutive runs. The uncached full race suite passed (`internal/supervisor`, 80.817s). Pinned QEMU orphan-recovery, parent-death-recovery, and prelaunch-resume probes, vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, formatting, and evidence hashes pass. The QEMU helper and detached child are synthetic; no guest instructions ran. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-parent-death-descendant-recovery-2026-12-13-01.md` and `.log`.
 - **Boundary:** this verifies sampled Linux descendants on one current boot. Children that escape before a sample, Cloud machine restart survival, Darwin runtime recovery, and actual macOS behavior remain unverified; T19 is still open. Apple image-use authorization remains undetermined and separate.
 
+## D-172 · Verify SSH forwarding with restricted QEMU egress
+
+- **Date:** 2026-12-13
+- **Status:** ephemeral public-key SSH forwarding and guest-side remote commands work while QEMU blocks outbound access to host-local TCP and UDP services in `restrict=on` mode.
+- **Decision:** extend `scripts/probe-qemu-offline-network-egress.py` with `--ssh-forward-probe`. Run pinned Alpine ARM64 guests with loopback-only SSH forwarding in both restricted and unrestricted modes, authenticate using a generated Ed25519 key, pin the ephemeral guest host key, and execute TCP/UDP probes against temporary host-local services from the SSH command.
+- **Reason:** D-114 verified SSH forwarding while D-145 verified restricted host-local egress separately. Running both checks through an authenticated SSH command in the same guest makes the offline-validation network contract easier to reproduce and inspect.
+- **Affected contracts:** SPEC §§7.4, 8, 15.2; MV-006; T20.
+- **Verification:** pinned Alpine 3.22 ARM64 kernel/initramfs and QEMU 11.1.50 booted two restricted and two unrestricted guests. Under `restrict=on`, both ephemeral-key SSH sessions executed their remote commands while TCP and UDP to the temporary host services were blocked. Under `restrict=off`, both protocols were reachable. All four QEMU guests exited 0. The Dropbear and dependency APK SHA-256 values, generated test initramfs hash, JSON output, and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-ssh-restricted-egress-2026-12-13-01.md` and `.log`. Public DNS/TCP controls failed from the unrestricted guest and host, so public egress remains inconclusive.
+- **Boundary:** Linux ARM64 QEMU `virt` only; this is not macOS/VMapple T20 evidence. Actual macOS guest networking, provisioning mode, and public internet egress remain unverified. Apple image-use authorization remains undetermined and separate.
+
 ## D-166 · Recheck ranged restore in the current Cloud environment
 
 - **Date:** 2026-12-13

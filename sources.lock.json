@@ -11347,5 +11347,51 @@
       "docs/PROGRESS.md": "0730a628db76411e831e38668ff7630f6bd04c99810aff2cf3970516e5ddd575"
     },
     "qualification_boundary": "Synthetic QEMU/helper descendant on Linux, current boot only. The 250 ms record has a sampling gap; Cloud machine restart, Darwin runtime, and macOS guest behavior remain unverified. Apple image-use authorization is undetermined and separate."
+  },
+  "mv006_ssh_restricted_egress_d172": {
+    "run_id": "mv006-ssh-restricted-egress-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-172",
+    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "evidence": "ephemeral_key_authenticated_ssh_and_host_local_egress_restriction",
+    "provider": "cloud",
+    "based_on_commit": "143f118",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "restricted_ssh": "Pinned Alpine ARM64 guest accepted the generated Ed25519 key through the loopback-only host forward and executed the remote command with QEMU restrict=on.",
+      "restricted_guest_egress": "The authenticated remote command could not reach either temporary host-local TCP or UDP service.",
+      "unrestricted_control": "A second Alpine guest accepted its generated Ed25519 key and executed the same probes with restrict=off; both host-local services were reachable.",
+      "existing_network_policy_pair": "The existing serial-based guest probe also blocked both host-local protocols with restrict=on and reached both with restrict=off.",
+      "qemu_exit": "All four QEMU guests exited 0 after their init scripts powered off.",
+      "public_egress": "Public DNS/TCP failed in unrestricted guest and direct-host controls; public internet egress is inconclusive.",
+      "guest_kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "guest_initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "generated_serial_probe_initramfs_sha256": "fdfaad5a82be7b6a8db2c15ee795eb0ff76311a8256b013fa43829e883985de3",
+      "pinned_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ssh_apk_sha256": {
+        "dropbear-2025.88-r1.apk": "1f0be7952d825fc368ca2efc37d63ef104775e87c1a2c3f436afd1aebd285ace",
+        "skalibs-libs-2.14.4.0-r0.apk": "cf56900eea79347e8ccdaccb2917a19dae138d1eb083b4b80f85ea1bd73998be",
+        "utmps-libs-0.1.3.1-r0.apk": "dbc6a9bd1d1899074b60ada4ad7e8d3ce6eaabb5d9e3ff532c27d78c82d38a40",
+        "zlib-1.4-r0.apk": "279972bab4f817182d9617984880bc29471f1d3016f92265be10d71e6f95ca74"
+      },
+      "json_stdout_sha256": "579965a826250dd5e4c6660740da3ba13fd7d0c646b62db34e5eb5d1c8443f0b",
+      "command": "python3 scripts/probe-qemu-offline-network-egress.py /workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64 --scratch /dev/shm/macemu-t20-current --ssh-forward-probe --timeout 60",
+      "apk_archive_path_traversal": "A crafted tar member containing ../ was rejected before extraction."
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-ssh-restricted-egress-2026-12-13-01.md",
+    "private_evidence_sha256": "6027f0356ae8001c8d638e56f762201a4b9175ae165e642e04d4e1ee679a6494",
+    "private_log": "../macemu-private/evidence/mv006-ssh-restricted-egress-2026-12-13-01.log",
+    "private_log_sha256": "579965a826250dd5e4c6660740da3ba13fd7d0c646b62db34e5eb5d1c8443f0b",
+    "source_sha256": {
+      "scripts/probe-qemu-offline-network-egress.py": "93b9462887e0ca0b1857c22b172a5b658c11bad1aea7a454c9ec6bb2b2cac36c",
+      "docs/DECISIONS.md": "5aa297d45ea9d38a3548431827893b1f6ab83c72b8367da35dcc7efaf646506c",
+      "docs/PROGRESS.md": "7139b953ffb26f4c0fea0dbcd2727bc5bcbe9b73e43e77eedf14b5d62013b8ef",
+      "TODO.md": "ae2ad0aea9389f33ef0fbaf16d449be587ce88c25bfd3fa05c103a7775271e6c"
+    },
+    "qualification_boundary": "Linux ARM64 QEMU virt only. This proves the SSH host forward remained usable while restrict=on blocked access to host-local TCP/UDP services. It does not prove public internet denial/availability, VMapple/macOS T20, or provisioning mode. Apple image-use authorization remains undetermined and separate."
   }
 }

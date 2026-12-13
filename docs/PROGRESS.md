@@ -684,6 +684,14 @@ The pinned Alpine ARM64 probe now establishes a temporary guest TCP listener and
 
 **Boundary:** this establishes a generic TCP host-forward and local egress restriction in the same Linux ARM64 `virt` run. SSH authentication remains separately verified by D-114; actual macOS/VMapple T20/M2 and provisioning mode remain open.
 
+### MV-006 · Verify SSH forwarding alongside restricted egress (D-172)
+
+[`scripts/probe-qemu-offline-network-egress.py --ssh-forward-probe`](../scripts/probe-qemu-offline-network-egress.py) now boots pinned Alpine ARM64 guests with temporary Dropbear and a host-key-verified, ephemeral Ed25519 SSH client. The authenticated remote command probes temporary host-local TCP and UDP services while QEMU user networking uses `restrict=on`; an otherwise identical `restrict=off` guest is the control.
+
+**Verification:** both SSH sessions authenticated and ran the remote command. The restricted guest could reach the loopback-forwarded SSH endpoint but neither host-local service; the unrestricted control reached both. All four QEMU guests (including the existing network-policy probes) exited 0. The pinned QEMU, Alpine inputs, APK hashes, and output are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-ssh-restricted-egress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this is Linux ARM64 on QEMU `virt`, not VMapple or macOS. Public DNS/TCP remained inconclusive because direct-host and unrestricted-guest controls also failed. macOS/VMapple T20 and provisioning mode remain open.
+
 ### MV-006 · Audit pinned QEMU NIC models (D-147)
 
 The supervisor rejects caller-supplied NIC devices so offline validation cannot add an unmanaged network interface. An audit against the pinned QEMU 11.1.50 aarch64 `-device help` output found two missing models (`rocker`, `tulip`) and an overbroad `i82801` prefix that also matched the non-network `i82801b11-bridge`. The guard now rejects every advertised NIC model and alias while allowing that bridge.

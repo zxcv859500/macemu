@@ -8,8 +8,10 @@ import json
 import os
 import socket
 import socketserver
+import stat
 import struct
 import subprocess
+import tarfile
 import threading
 import tempfile
 import time
@@ -21,6 +23,12 @@ ALPINE_BASE = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netb
 PINNED_INPUTS = {
     "kernel": ("vmlinuz-lts", "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83"),
     "initramfs": ("initramfs-lts", "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470"),
+}
+PINNED_SSH_APKS = {
+    "dropbear-2025.88-r1.apk": "1f0be7952d825fc368ca2efc37d63ef104775e87c1a2c3f436afd1aebd285ace",
+    "skalibs-libs-2.14.4.0-r0.apk": "cf56900eea79347e8ccdaccb2917a19dae138d1eb083b4b80f85ea1bd73998be",
+    "utmps-libs-0.1.3.1-r0.apk": "dbc6a9bd1d1899074b60ada4ad7e8d3ce6eaabb5d9e3ff532c27d78c82d38a40",
+    "zlib-1.4-r0.apk": "279972bab4f817182d9617984880bc29471f1d3016f92265be10d71e6f95ca74",
 }
 NETWORK_INIT = b"""#!/bin/sh
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
@@ -49,6 +57,25 @@ udp_reply=$(echo MACEMU_LOCAL_UDP_PING | busybox nc -u -w 2 -p 39001 __LOCAL_SER
 case "$udp_reply" in *MACEMU_LOCAL_UDP_OK*) echo MACEMU_LOCAL_UDP_REACHABLE;; *) echo MACEMU_LOCAL_UDP_BLOCKED;; esac
 if busybox nc -z -w 2 __LOCAL_SERVICE_HOST__ __LOCAL_TCP_PORT__; then echo MACEMU_LOCAL_TCP_REACHABLE; else echo MACEMU_LOCAL_TCP_BLOCKED; fi
 echo MACEMU_NETWORK_PROBE_COMPLETE
+exec busybox poweroff -f
+"""
+SSH_NETWORK_INIT = b"""#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+modprobe virtio_pci
+modprobe virtio_net
+busybox ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up || { echo MACEMU_NETWORK_SETUP_FAILED; busybox poweroff -f; }
+busybox route add default gw 10.0.2.2 || { echo MACEMU_NETWORK_SETUP_FAILED; busybox poweroff -f; }
+echo MACEMU_NETWORK_READY
+busybox mkdir -p /run /etc/dropbear /root/.ssh /tmp
+busybox chmod 700 /etc/dropbear /root/.ssh
+busybox chmod 600 /root/.ssh/authorized_keys
+/usr/sbin/dropbear -R -s -g -E -p 22 -P /run/dropbear.pid
+busybox sleep 1
+echo MACEMU_SSH_READY
+while [ ! -f /tmp/macemu-network-probe-complete ]; do busybox sleep 0.05; done
+echo MACEMU_SSH_NETWORK_PROBE_COMPLETE
 exec busybox poweroff -f
 """
 
@@ -161,6 +188,107 @@ def make_network_initramfs(source, destination, local_host, tcp_port, udp_port):
     entries.append((name, fields, init_script))
     with open(destination, "wb") as output:
         output.write(gzip.compress(pack_newc(entries), compresslevel=9, mtime=0))
+
+
+def obtain_ssh_apks(directory):
+    packages = {}
+    for filename, expected in PINNED_SSH_APKS.items():
+        path = directory / filename
+        url = f"https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/{filename}"
+        if not path.exists():
+            request = urllib.request.Request(url)
+            with urllib.request.urlopen(request, timeout=60) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"download {filename}: HTTP {response.status}")
+                data = response.read(16 * 1024 * 1024 + 1)
+            if len(data) > 16 * 1024 * 1024:
+                raise RuntimeError(f"download {filename} exceeds its size limit")
+            path.write_bytes(data)
+        actual = sha256_file(path)
+        if actual != expected:
+            raise RuntimeError(f"{filename} SHA-256 mismatch: expected {expected}, got {actual}")
+        packages[filename] = {"path": path, "sha256": actual, "size": path.stat().st_size, "url": url}
+    return packages
+
+
+def make_newc_entry(name, mode, payload=b"", inode=1, mtime=0, uid=0, gid=0):
+    fields = [0] * 13
+    fields[0] = inode
+    fields[1] = mode
+    fields[2] = uid
+    fields[3] = gid
+    fields[4] = 1
+    fields[5] = mtime
+    fields[6] = len(payload)
+    fields[11] = len(name) + 1
+    return name, fields, payload
+
+
+def make_ssh_probe_initramfs(source, destination, packages, authorized_key, local_host, tcp_port, udp_port):
+    entries = unpack_newc(gzip.decompress(source.read_bytes()))
+    by_name = {}
+    for entry in entries:
+        name, fields, payload = entry
+        normalized = name.lstrip(b"./")
+        if normalized:
+            by_name[normalized] = entry
+    init_keys = [name for name in by_name if name == b"init"]
+    if not init_keys:
+        raise RuntimeError("pinned initramfs does not contain /init")
+    init_fields = list(by_name.pop(init_keys[-1])[1])
+    init_fields[1] = stat.S_IFREG | 0o755
+    init_fields[2] = 0
+    init_fields[3] = 0
+    init_fields[4] = 1
+    init_fields[5] = 0
+
+    next_inode = max((entry_fields[0] for _, entry_fields, _ in by_name.values()), default=0) + 1
+    for package in packages.values():
+        with tarfile.open(package["path"], mode="r:*") as archive:
+            for member in archive.getmembers():
+                name = member.name.encode()
+                while name.startswith(b"./"):
+                    name = name[2:]
+                if not name or name == b".":
+                    continue
+                if name.startswith(b"/") or b".." in name.split(b"/"):
+                    raise RuntimeError(f"unsafe path in pinned APK: {member.name}")
+                if name.startswith(b"."):
+                    continue
+                if member.isdir():
+                    payload, kind = b"", stat.S_IFDIR
+                elif member.issym():
+                    payload, kind = member.linkname.encode(), stat.S_IFLNK
+                elif member.isfile():
+                    content = archive.extractfile(member)
+                    if content is None:
+                        raise RuntimeError(f"cannot read pinned APK file: {member.name}")
+                    payload, kind = content.read(), stat.S_IFREG
+                else:
+                    raise RuntimeError(f"unsupported pinned APK member type: {member.name}")
+                entry = make_newc_entry(name, kind | (member.mode & 0o7777), payload, inode=next_inode)
+                next_inode += 1
+                by_name[name] = entry
+
+    by_name[b"etc/dropbear"] = make_newc_entry(b"etc/dropbear", stat.S_IFDIR | 0o700, inode=next_inode)
+    next_inode += 1
+    by_name[b"root/.ssh"] = make_newc_entry(b"root/.ssh", stat.S_IFDIR | 0o700, inode=next_inode)
+    next_inode += 1
+    by_name[b"root/.ssh/authorized_keys"] = make_newc_entry(
+        b"root/.ssh/authorized_keys", stat.S_IFREG | 0o600, authorized_key.rstrip() + b"\n", inode=next_inode
+    )
+    next_inode += 1
+    by_name[b"run"] = make_newc_entry(b"run", stat.S_IFDIR | 0o755, inode=next_inode)
+    if b"dev/null" not in by_name:
+        by_name[b"dev/null"] = make_newc_entry(b"dev/null", stat.S_IFCHR | 0o666, inode=next_inode + 1)
+        by_name[b"dev/null"][1][9] = 1
+        by_name[b"dev/null"][1][10] = 3
+    init_script = SSH_NETWORK_INIT.replace(b"__LOCAL_SERVICE_HOST__", local_host.encode())
+    init_script = init_script.replace(b"__LOCAL_TCP_PORT__", str(tcp_port).encode())
+    init_script = init_script.replace(b"__LOCAL_UDP_PORT__", str(udp_port).encode())
+    by_name[b"init"] = (b"init", init_fields, init_script)
+    with open(destination, "wb") as output:
+        output.write(gzip.compress(pack_newc(list(by_name.values())), compresslevel=1, mtime=0))
 
 
 
@@ -306,7 +434,146 @@ def run_case(qemu, kernel, test_initramfs, timeout, scratch, restrict, local_hos
         }
 
 
-def run_probe(qemu, kernel, initramfs, timeout, scratch):
+def run_ssh_case(qemu, kernel, initramfs, packages, timeout, scratch, restrict, local_host, tcp_port, udp_port):
+    with tempfile.TemporaryDirectory(prefix="macemu-network-ssh-", dir=scratch) as temp:
+        root = Path(temp)
+        client_key = root / "client_key"
+        keygen = subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(client_key)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if keygen.returncode != 0:
+            raise RuntimeError(f"ssh-keygen failed: {keygen.stderr}")
+        public_key = Path(str(client_key) + ".pub").read_bytes()
+        ssh_initramfs = root / "initramfs-ssh-network"
+        make_ssh_probe_initramfs(
+            initramfs, ssh_initramfs, packages, public_key, local_host, tcp_port, udp_port
+        )
+
+        serial_path = root / "serial.log"
+        stdout_path = root / "qemu.stdout"
+        stderr_path = root / "qemu.stderr"
+        known_hosts = root / "known_hosts"
+        restrict_value = "on" if restrict else "off"
+        host_forward_port = allocate_loopback_port()
+        args = [
+            str(qemu), "-machine", "virt", "-nodefaults", "-cpu", "cortex-a57",
+            "-accel", "tcg", "-m", "512M", "-smp", "1",
+            "-kernel", str(kernel), "-initrd", str(ssh_initramfs),
+            "-append", "console=ttyAMA0,115200 rdinit=/init loglevel=0",
+            "-netdev", f"user,id=macemu-net0,restrict={restrict_value},ipv6=off,hostfwd=tcp:127.0.0.1:{host_forward_port}-:22",
+            "-device", "virtio-net-pci,netdev=macemu-net0,romfile=",
+            "-display", "none", "-monitor", "none", "-serial", f"file:{serial_path}", "-no-reboot",
+        ]
+        allowed_env = ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LANG", "LC_ALL", "TZ")
+        child_env = {key: os.environ[key] for key in allowed_env if key in os.environ}
+        runtime_libraries = qemu.parent.parent / "runtime-libs"
+        if runtime_libraries.is_dir():
+            inherited = child_env.get("LD_LIBRARY_PATH", "")
+            child_env["LD_LIBRARY_PATH"] = str(runtime_libraries) + (os.pathsep + inherited if inherited else "")
+        child_env["HOME"] = str(root)
+        child_env["TMPDIR"] = str(root)
+        ssh_output = b""
+        keyscan_digest = ""
+        with open(stdout_path, "wb") as stdout, open(stderr_path, "wb") as stderr:
+            process = subprocess.Popen(args, cwd=root, env=child_env, stdout=stdout, stderr=stderr)
+            try:
+                ready_deadline = time.monotonic() + min(timeout, 20)
+                while time.monotonic() < ready_deadline:
+                    serial = serial_path.read_bytes() if serial_path.exists() else b""
+                    if b"MACEMU_DROPBEAR_START_FAILED" in serial:
+                        raise RuntimeError(f"guest Dropbear startup failed; serial={serial[-2048:]!r}")
+                    if b"MACEMU_SSH_READY" in serial:
+                        break
+                    if process.poll() is not None:
+                        raise RuntimeError(f"QEMU exited before SSH was ready; serial={serial[-2048:]!r}")
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError(f"guest SSH server did not become ready; serial={serial[-2048:]!r}")
+
+                host_key_deadline = time.monotonic() + min(timeout, 10)
+                while time.monotonic() < host_key_deadline:
+                    scan = subprocess.run(
+                        ["ssh-keyscan", "-T", "1", "-p", str(host_forward_port), "127.0.0.1"],
+                        capture_output=True,
+                        timeout=3,
+                    )
+                    scanned_keys = b"\n".join(line for line in scan.stdout.splitlines() if line and not line.startswith(b"#"))
+                    if scanned_keys:
+                        known_hosts.write_bytes(scanned_keys + b"\n")
+                        keyscan_digest = hashlib.sha256(known_hosts.read_bytes()).hexdigest()
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError("ssh-keyscan could not obtain the guest's ephemeral host key")
+
+                remote_command = (
+                    "echo MACEMU_SSH_HANDSHAKE_OK; "
+                    f"if busybox nc -z -w 2 {local_host} {tcp_port}; then tcp_state=REACHABLE; else tcp_state=BLOCKED; fi; "
+                    f"udp_reply=$(echo MACEMU_LOCAL_UDP_PING | busybox nc -u -w 2 -p 39002 {local_host} {udp_port}); "
+                    "case \"$udp_reply\" in *MACEMU_LOCAL_UDP_OK*) udp_state=REACHABLE;; *) udp_state=BLOCKED;; esac; "
+                    "printf 'MACEMU_LOCAL_TCP_%s\\nMACEMU_LOCAL_UDP_%s\\n' \"$tcp_state\" \"$udp_state\" | busybox tee /tmp/macemu-network-probe-result; "
+                    "busybox sleep 1; busybox touch /tmp/macemu-network-probe-complete"
+                )
+                ssh = subprocess.run(
+                    [
+                        "ssh", "-i", str(client_key), "-p", str(host_forward_port),
+                        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                        "-o", "PreferredAuthentications=publickey", "-o", "PubkeyAuthentication=yes",
+                        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts}",
+                        "-o", "ConnectTimeout=5", "root@127.0.0.1", remote_command,
+                    ],
+                    capture_output=True,
+                    timeout=min(timeout, 20),
+                )
+                ssh_output = ssh.stdout + ssh.stderr
+                if ssh.returncode != 0:
+                    raise RuntimeError(f"key-authenticated guest SSH failed ({ssh.returncode}): {ssh_output[-2048:]!r}")
+                if b"MACEMU_SSH_HANDSHAKE_OK" not in ssh.stdout:
+                    raise RuntimeError(f"guest SSH did not execute its remote command: {ssh_output[-2048:]!r}")
+                for protocol in ("TCP", "UDP"):
+                    matches = [
+                        marker for marker in (f"MACEMU_LOCAL_{protocol}_REACHABLE".encode(), f"MACEMU_LOCAL_{protocol}_BLOCKED".encode())
+                        if marker in ssh.stdout
+                    ]
+                    if len(matches) != 1:
+                        raise RuntimeError(f"guest SSH returned ambiguous {protocol} egress status: {ssh_output[-2048:]!r}")
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise TimeoutError(f"QEMU SSH network probe exceeded {timeout} seconds")
+            except Exception:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                raise
+        serial = serial_path.read_bytes() if serial_path.exists() else b""
+        stderr = stderr_path.read_bytes()[-65536:]
+        required = (b"MACEMU_NETWORK_READY", b"MACEMU_SSH_READY", b"MACEMU_SSH_NETWORK_PROBE_COMPLETE")
+        missing = [marker.decode() for marker in required if marker not in serial]
+        if missing:
+            raise RuntimeError(f"guest SSH network probe omitted {missing}; serial={serial[-4096:]!r}; stderr={stderr!r}")
+        if process.returncode != 0:
+            raise RuntimeError(f"QEMU SSH network probe exit status {process.returncode}; stderr={stderr!r}")
+        return {
+            "restrict": restrict_value,
+            "ssh_authentication": "ephemeral Ed25519 public key accepted",
+            "remote_command": "executed",
+            "tcp_to_host_service": "reachable" if b"MACEMU_LOCAL_TCP_REACHABLE" in ssh_output else "blocked",
+            "udp_to_host_service": "reachable" if b"MACEMU_LOCAL_UDP_REACHABLE" in ssh_output else "blocked",
+            "loopback_ssh_host_port": host_forward_port,
+            "ephemeral_guest_hostkey_sha256": keyscan_digest,
+            "ssh_output": ssh_output.decode(errors="replace"),
+            "serial_tail": serial[-4096:].decode(errors="replace"),
+            "qemu_exit_code": process.returncode,
+            "qemu_stderr_tail": stderr.decode(errors="replace"),
+        }
+
+
+def run_probe(qemu, kernel, initramfs, timeout, scratch, ssh_forward_probe=False):
     local_host, tcp_server, udp_server = start_local_services()
     try:
         with tempfile.TemporaryDirectory(prefix="macemu-network-initramfs-", dir=scratch) as temp:
@@ -335,6 +602,38 @@ def run_probe(qemu, kernel, initramfs, timeout, scratch):
                 tcp_effect = "inconclusive_unrestricted_control_also_failed"
             local_udp_effect = classify_local_policy(restricted["local_udp_to_host"], control["local_udp_to_host"], "udp")
             local_tcp_effect = classify_local_policy(restricted["local_tcp_to_host"], control["local_tcp_to_host"], "tcp")
+            ssh_network = None
+            ssh_restricted_effect = "not_run"
+            ssh_control_effect = "not_run"
+            ssh_apks = None
+            if ssh_forward_probe:
+                ssh_apks = obtain_ssh_apks(Path(scratch))
+                ssh_restricted = run_ssh_case(
+                    qemu, kernel, initramfs, ssh_apks, timeout, scratch, True, local_host,
+                    tcp_server.server_address[1], udp_server.server_address[1],
+                )
+                ssh_control = run_ssh_case(
+                    qemu, kernel, initramfs, ssh_apks, timeout, scratch, False, local_host,
+                    tcp_server.server_address[1], udp_server.server_address[1],
+                )
+                ssh_restricted_effect = classify_local_policy(
+                    ssh_restricted["tcp_to_host_service"], ssh_control["tcp_to_host_service"], "tcp"
+                )
+                ssh_udp_effect = classify_local_policy(
+                    ssh_restricted["udp_to_host_service"], ssh_control["udp_to_host_service"], "udp"
+                )
+                if ssh_udp_effect != "restricted_mode_denied_local_udp":
+                    raise RuntimeError(f"SSH-forward UDP restriction control failed: {ssh_udp_effect}")
+                if ssh_restricted_effect != "restricted_mode_denied_local_tcp":
+                    raise RuntimeError(f"SSH-forward TCP restriction control failed: {ssh_restricted_effect}")
+                ssh_network = {
+                    "restricted_case": ssh_restricted,
+                    "unrestricted_control": ssh_control,
+                    "local_tcp_interpretation": ssh_restricted_effect,
+                    "local_udp_interpretation": ssh_udp_effect,
+                    "interpretation": "key-authenticated SSH forwarding remained available while QEMU restricted outbound TCP and UDP to local host services",
+                    "apk_sha256": {name: metadata["sha256"] for name, metadata in ssh_apks.items()},
+                }
             if local_udp_effect == "restricted_mode_denied_local_udp" or local_tcp_effect == "restricted_mode_denied_local_tcp":
                 interpretation = "QEMU restriction effect reproduced by local host service"
             elif local_udp_effect.startswith("unexpected_") or local_tcp_effect.startswith("unexpected_"):
@@ -355,6 +654,7 @@ def run_probe(qemu, kernel, initramfs, timeout, scratch):
                 "public_tcp_interpretation": tcp_effect,
                 "local_udp_interpretation": local_udp_effect,
                 "local_tcp_interpretation": local_tcp_effect,
+                "ssh_forward_probe": ssh_network,
                 "interpretation": interpretation,
             }
     finally:
@@ -414,6 +714,10 @@ def main():
     parser.add_argument("--initramfs", help="use an existing initramfs matching the pinned digest")
     parser.add_argument("--scratch", default="/dev/shm", help="short-path writable directory for test artifacts")
     parser.add_argument("--timeout", type=int, default=45, help="guest probe deadline in seconds")
+    parser.add_argument(
+        "--ssh-forward-probe", action="store_true",
+        help="also verify ephemeral key-authenticated SSH forwarding while local TCP/UDP egress is restricted",
+    )
     args = parser.parse_args()
     qemu = Path(args.qemu).resolve(strict=True)
     scratch = Path(args.scratch).resolve(strict=True)
@@ -425,7 +729,7 @@ def main():
         input_dir = Path(input_temp)
         kernel, kernel_sha = obtain_input("kernel", args.kernel, input_dir)
         initramfs, initramfs_sha = obtain_input("initramfs", args.initramfs, input_dir)
-        result = run_probe(qemu, kernel, initramfs, args.timeout, scratch)
+        result = run_probe(qemu, kernel, initramfs, args.timeout, scratch, args.ssh_forward_probe)
         result.update({
             "schema_version": 1,
             "guest": "Alpine Linux ARM64 temporary initramfs",
@@ -433,7 +737,7 @@ def main():
             "initramfs_sha256_verified": initramfs_sha,
             "network": "QEMU user network compared with restrict=on and restrict=off control, ipv6=off",
             "loopback_host_forward": "host sends a marker through QEMU hostfwd and the guest serial confirms receipt in each network mode",
-            "qualification_boundary": "Linux ARM64 virt guest only; a host-forward payload round-trip and egress restriction are tested in the same run; D-114 separately verifies SSH authentication, and neither proves macOS/VMapple T20 behavior",
+            "qualification_boundary": "Linux ARM64 virt guest only; when --ssh-forward-probe is enabled, ephemeral key-authenticated SSH forwarding and local TCP/UDP egress restriction are tested in the same run; neither proves macOS/VMapple T20 behavior",
         })
         print(json.dumps(result, indent=2, sort_keys=True))
 
