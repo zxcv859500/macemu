@@ -12819,5 +12819,40 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Linux host-side tests plus Darwin/arm64 cross-builds only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or macOS guest boot. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_cloud_go_toolchain_selection_d207": {
+    "run_id": "mv006-go-toolchain-selection-2026-12-13-01",
+    "work_item": "MV-006/MV-008",
+    "decision": "D-207",
+    "related_spec": "SPEC §§14, 18; MV-006/MV-008; T19",
+    "evidence": "cloud_validation_automatically_selects_pinned_go_toolchain",
+    "provider": "cloud",
+    "based_on_commit": "fa6a2622d441",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain_selection": {
+      "override": "MACEMU_GO_BIN",
+      "required_version": "go1.26.5",
+      "fallback": "${MACEMU_CLOUD_TMP:-/dev/shm}/macemu-go1.26.5/bin/go",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go"
+    },
+    "checks": {
+      "shell_syntax": "bash -n scripts/run-full-suite-cloud.sh passed",
+      "default_environment_full_suite": "scripts/run-full-suite-cloud.sh selected Go 1.26.5 without changing PATH and exited 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "test_cache": "package tests used Go's test cache; D-206 records a separate full uncached race run"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-go-toolchain-selection-2026-12-13-01.md",
+    "private_evidence_sha256": "ed85d96d6186c67375f134114fbc5744e3e0147a153bdedc779538ed5804bf28",
+    "private_log": "../macemu-private/evidence/mv006-go-toolchain-selection-2026-12-13-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "scripts/run-full-suite-cloud.sh": "bf7c4e30faa650e81e538b080b47abaa7af09f4aa4028dc79a9b06e482a6c5b3",
+      "TODO.md": "a0de545763c9b11eb1cd43dee4876c0a40862434209bbde44f17a69c48d66298",
+      "docs/DECISIONS.md": "dcff78f2ac518fffb2cde3aa8f09b242e066ac38dcc2a8e8b244bec8777a9a91",
+      "docs/PROGRESS.md": "d6297eb1c735548f631b0e484b806bb51fc91ae0bf60925099e58772356838c6"
+    },
+    "qualification_boundary": "Validation tool selection only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or guest boot. Apple image-use status remains undetermined and separate."
   }
 }
