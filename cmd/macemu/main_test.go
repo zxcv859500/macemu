@@ -523,6 +523,74 @@ func TestArtifactsExportSucceedsForFailedFinalRun(t *testing.T) {
 	}
 }
 
+func TestArtifactsExportUsesFinalJournalWithoutDaemonConfig(t *testing.T) {
+	config, root, journal := testCLIValidationReadyRun(t)
+	if err := journal.Transition(supervisor.StateStopping, "journal-only artifact export fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Finish(supervisor.OutcomeCancelled, "journal-only artifact export fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	if err := os.Remove(filepath.Join(runDir, "daemon.json")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_RUN_ROOT", root)
+	outputPath := filepath.Join(t.TempDir(), "journal-only.tar")
+	var stdout strings.Builder
+	if code := run(context.Background(), []string{"artifacts", "export", "--run", config.RunID, "--output", outputPath, "--json"}, &stdout); code != 0 {
+		t.Fatalf("journal-only export exit=%d response=%s", code, stdout.String())
+	}
+	var response cliResponse
+	if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OperationStatus != "succeeded" || response.ErrorCode != "" || response.RunOutcome == nil ||
+		*response.RunOutcome != supervisor.OutcomeCancelled || response.ProcessRunning == nil || *response.ProcessRunning ||
+		response.ArtifactExport == nil || response.ArtifactExport.Path != outputPath {
+		t.Fatalf("journal-only artifact export response=%+v", response)
+	}
+	if info, err := os.Stat(outputPath); err != nil || info.Size() == 0 {
+		t.Fatalf("journal-only archive info=%v err=%v", info, err)
+	}
+}
+
+func TestArtifactAndGarbageCollectionReportUnavailableRunRoot(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		root string
+		code string
+	}{
+		{name: "unconfigured", code: "RUN_ROOT_UNCONFIGURED"},
+		{name: "absent", root: filepath.Join(t.TempDir(), "run-root"), code: "RUN_ROOT_UNAVAILABLE"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("MACEMU_RUN_ROOT", test.root)
+			for _, args := range [][]string{
+				{"artifacts", "export", "--run", "run-missing-001", "--output", filepath.Join(t.TempDir(), "result.tar"), "--json"},
+				{"gc", "--json"},
+			} {
+				var stdout strings.Builder
+				if code := run(context.Background(), args, &stdout); code != 3 {
+					t.Errorf("run %v exit=%d, want prerequisite code 3: %s", args, code, stdout.String())
+					continue
+				}
+				var response cliResponse
+				if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+					t.Errorf("decode %v: %v", args, err)
+					continue
+				}
+				if response.ErrorCode != test.code || response.OperationStatus != "failed" {
+					t.Errorf("response for %v=%+v, want error_code %s", args, response, test.code)
+				}
+			}
+		})
+	}
+}
+
 func TestParseArtifactsCLIArgs(t *testing.T) {
 	parsed, err := parseArtifactsCLIArgs([]string{"artifacts", "export", "--run", "run-001", "--output", "result.tar", "--json"})
 	if err != nil || parsed.runID != "run-001" || parsed.output != "result.tar" {

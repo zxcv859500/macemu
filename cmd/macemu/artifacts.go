@@ -27,10 +27,25 @@ func runArtifactsCLI(args []string, stdout io.Writer) int {
 	configPath, err := configPathForRun(parsed.runID, os.Getenv("MACEMU_RUN_ROOT"))
 	if err != nil {
 		response.Error = err.Error()
+		response.ErrorCode = runLookupErrorCode(err)
 		return encodeResponse(stdout, response, 3)
 	}
+	runDir := filepath.Dir(configPath)
 	config, err := supervisor.ReadDaemonConfig(configPath)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			response.ErrorCode = "RUN_CONFIG_MISSING"
+			recovered, journalErr := supervisor.ReadJournal(filepath.Join(runDir, "journal"), parsed.runID)
+			if journalErr == nil {
+				applyRecoveredRun(&response, recovered)
+				if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" && recovered.Result != nil {
+					response.ProcessRunning = boolPointer(false)
+					return writeArtifactExport(&response, runDir, parsed, stdout)
+				}
+			}
+			response.Error = "RUN_CONFIG_MISSING: daemon config is absent; a finalized journal may still support artifact export"
+			return encodeResponse(stdout, response, 3)
+		}
 		response.Error = fmt.Sprintf("read run configuration: %v", err)
 		return encodeResponse(stdout, response, 3)
 	}
@@ -48,14 +63,21 @@ func runArtifactsCLI(args []string, stdout io.Writer) int {
 		response.Error = "artifact export requires a finalized run result"
 		return encodeResponse(stdout, response, 3)
 	}
-	result, err := artifactsexport.Write(filepath.Dir(config.QEMU.QMPPath), parsed.runID, parsed.output)
+	return writeArtifactExport(&response, filepath.Dir(config.QEMU.QMPPath), parsed, stdout)
+}
+
+func writeArtifactExport(response *cliResponse, runDir string, parsed artifactsCLIArgs, stdout io.Writer) int {
+	result, err := artifactsexport.Write(runDir, parsed.runID, parsed.output)
 	if err != nil {
+		response.ErrorCode = "ARTIFACT_EXPORT_FAILED"
 		response.Error = err.Error()
-		return encodeResponse(stdout, response, 4)
+		return encodeResponse(stdout, *response, 4)
 	}
 	response.OperationStatus = "succeeded"
+	response.Error = ""
+	response.ErrorCode = ""
 	response.ArtifactExport = &result
-	return encodeResponse(stdout, response, 0)
+	return encodeResponse(stdout, *response, 0)
 }
 
 func parseArtifactsCLIArgs(args []string) (artifactsCLIArgs, error) {

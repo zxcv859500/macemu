@@ -351,21 +351,8 @@ func configPathForRun(runID, runRoot string) (string, error) {
 	if !validRunID(runID) {
 		return "", errors.New("run ID is not path-safe")
 	}
-	if runRoot == "" {
-		return "", errors.New("RUN_ROOT_UNCONFIGURED: MACEMU_RUN_ROOT must name the private run directory root")
-	}
-	if !filepath.IsAbs(runRoot) {
-		return "", errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be an absolute path")
-	}
-	info, err := os.Lstat(runRoot)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("RUN_ROOT_UNAVAILABLE: the configured run root is absent; this does not establish whether the workspace was lost")
-		}
-		return "", fmt.Errorf("RUN_ROOT_UNAVAILABLE: the configured run root cannot be accessed: %w", err)
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return "", errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be a non-symlink private directory")
+	if err := validateRunRoot(runRoot); err != nil {
+		return "", err
 	}
 	runDir := filepath.Join(runRoot, runID)
 	runInfo, err := os.Lstat(runDir)
@@ -379,6 +366,26 @@ func configPathForRun(runID, runRoot string) (string, error) {
 		return "", errors.New("RUN_DIRECTORY_INVALID: run directory must be a non-symlink private directory")
 	}
 	return filepath.Join(runDir, "daemon.json"), nil
+}
+
+func validateRunRoot(runRoot string) error {
+	if runRoot == "" {
+		return errors.New("RUN_ROOT_UNCONFIGURED: MACEMU_RUN_ROOT must name the private run directory root")
+	}
+	if !filepath.IsAbs(runRoot) {
+		return errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be an absolute path")
+	}
+	info, err := os.Lstat(runRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("RUN_ROOT_UNAVAILABLE: the configured run root is absent; this does not establish whether the workspace was lost")
+		}
+		return fmt.Errorf("RUN_ROOT_UNAVAILABLE: the configured run root cannot be accessed: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be a non-symlink private directory")
+	}
+	return nil
 }
 
 func runLookupErrorCode(err error) string {

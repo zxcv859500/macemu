@@ -12936,5 +12936,47 @@
       "docs/PROGRESS.md": "8b6928b8c184faaf4e472d9cc399e85ef778f8e22bc42f12f770002c3663cc0a"
     },
     "qualification_boundary": "Filesystem observations from the current executor only. This does not identify Cloud workspace continuity across reconnects, prove that missing paths mean data loss, or establish process survival across executor restart. No macOS guest or Apple service was used. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_mv007_artifact_recovery_d210": {
+    "run_id": "mv006-artifact-recovery-without-config-2026-12-13-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-210",
+    "related_spec": "SPEC §§13.4, 14.2–14.3; T19",
+    "provider": "cloud",
+    "based_on_commit": "e153001a6e1217499142fb522841425de498e183",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm"
+    },
+    "checks": {
+      "focused_cli_race": "go test -race -count=1 ./cmd/macemu passed",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; changed CLI package ran uncached; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "artifact export from a finalized journal after daemon.json removal",
+        "unconfigured run root for artifact export and GC",
+        "absent configured run root for artifact export and GC",
+        "dry-run-first selected-run GC regression"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-artifact-recovery-without-config-2026-12-13-01.md",
+    "private_evidence_sha256": "84a78ffe69ca1d7aa9e2940da4e5b7128a1a390e32a2b1334b066873a9dbfbfc",
+    "private_log": "../macemu-private/evidence/mv006-artifact-recovery-without-config-2026-12-13-01.log",
+    "private_log_sha256": "8cfc95bca9ddb95838f0e4b5d258b441cdb8398c0a32125a632b0e92df293b54",
+    "source_sha256": {
+      "cmd/macemu/main.go": "23d1c84bffaca7d83fa5a9cc0bfe3945d57f1c4f08d7901b1ad2816eb78610b4",
+      "cmd/macemu/main_test.go": "c25a5eb09ad2fe3478dd11a7848220e82678eb3ebb8fc04da09bf09223a66c7a",
+      "cmd/macemu/artifacts.go": "d1433209e1a8042da5c5f99ca0e5c7b1f31f081d3e6b9beb214a1a5242d18be4",
+      "cmd/macemu/gc.go": "f334f757f2b224c17b0f7adbfdeed479da096ba8e4f1e7f5a20239a975178470",
+      "TODO.md": "ae3464ba8b53730162893bb600f5055d13768cba0ec7a40bd5d88e2d5991f8a3",
+      "docs/DECISIONS.md": "3a8a3d7041743531511290dcb087332b0afbc9f8b8b773dc385a39bfdd214a26",
+      "docs/PROGRESS.md": "c76f75b63673b56604f1731b08e5c717db0e9e226fda41fe477e48346bdc2162"
+    },
+    "qualification_boundary": "Synthetic private run evidence only. Does not establish Cloud workspace persistence, QEMU survival across executor restart, native Darwin behavior, or macOS guest execution. Apple image-use status remains undetermined and separate."
   }
 }

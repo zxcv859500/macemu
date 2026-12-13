@@ -24,8 +24,9 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 	}
 	response.RunID = parsed.runID
 	root := os.Getenv("MACEMU_RUN_ROOT")
-	if root == "" {
-		response.Error = "MACEMU_RUN_ROOT must name the private run root"
+	if err := validateRunRoot(root); err != nil {
+		response.Error = err.Error()
+		response.ErrorCode = runLookupErrorCode(err)
 		return encodeResponse(stdout, response, 3)
 	}
 	deleteID := ""
@@ -35,6 +36,11 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 	result, err := supervisor.GarbageCollect(root, deleteID)
 	response.GarbageCollection = &result
 	if err != nil {
+		if rootErr := validateRunRoot(root); rootErr != nil {
+			response.ErrorCode = runLookupErrorCode(rootErr)
+		} else {
+			response.ErrorCode = "GARBAGE_COLLECTION_FAILED"
+		}
 		response.Error = err.Error()
 		return encodeResponse(stdout, response, 4)
 	}
@@ -46,6 +52,7 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 			}
 		}
 		if len(filtered) == 0 {
+			response.ErrorCode = "RUN_NOT_MANAGED"
 			response.Error = "requested run is not a managed run under MACEMU_RUN_ROOT"
 			return encodeResponse(stdout, response, 3)
 		}
