@@ -105,12 +105,19 @@ func nativeSmokeScript(nonce string) string {
 		"trap '/bin/rm -rf \"$run_dir\"' 0\n" +
 		"/bin/cat > \"$source\"\n" +
 		"source_sha256=$(/usr/bin/shasum -a 256 \"$source\" | /usr/bin/awk '{print $1}')\n" +
-		"compiler_version=$(/usr/bin/xcrun swiftc --version 2>&1)\n" +
-		"sdk_identity=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)\n" +
-		"sdk_path=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)\n" +
+		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc >/dev/null 2>&1; then\n" +
+		"  selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'\n" +
+		"  xcrun_toolchain() { /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' \"$@\"; }\n" +
+		"else\n" +
+		"  selected_toolchain='default'\n" +
+		"  xcrun_toolchain() { /usr/bin/xcrun \"$@\"; }\n" +
+		"fi\n" +
+		"compiler_version=$(xcrun_toolchain swiftc --version 2>&1)\n" +
+		"sdk_identity=$(xcrun_toolchain --sdk macosx --show-sdk-version)\n" +
+		"sdk_path=$(xcrun_toolchain --sdk macosx --show-sdk-path)\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
 		"compile_status=0\n" +
-		"if /usr/bin/xcrun --sdk macosx swiftc -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"if xcrun_toolchain --sdk macosx swiftc -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
 		"/bin/cat \"$run_dir/compile.stdout\" \"$run_dir/compile.stderr\" > \"$run_dir/compile.output\"\n" +
 		"executable_architecture=''\n" +
 		"executable_sha256=''\n" +
@@ -127,6 +134,7 @@ func nativeSmokeScript(nonce string) string {
 		"emit_file_b64() { /usr/bin/base64 < \"$1\" | /usr/bin/tr -d '\\r\\n'; }\n" +
 		"/usr/bin/printf '%s\\n' 'MACEMU_NATIVE_SMOKE_V1_RESULT'\n" +
 		"/usr/bin/printf 'source_sha256=%s\\n' \"$source_sha256\"\n" +
+		"/usr/bin/printf 'toolchain_id=%s\\n' \"$selected_toolchain\"\n" +
 		"/usr/bin/printf 'compiler_version_b64='; emit_b64 \"$compiler_version\"; /usr/bin/printf '\\n'\n" +
 		"/usr/bin/printf 'sdk_identity_b64='; emit_b64 \"$sdk_identity\"; /usr/bin/printf '\\n'\n" +
 		"/usr/bin/printf 'sdk_path_b64='; emit_b64 \"$sdk_path\"; /usr/bin/printf '\\n'\n" +
@@ -143,11 +151,11 @@ func nativeSmokeScript(nonce string) string {
 
 func parseNativeSmokeResponse(output string) (map[string]string, error) {
 	lines := strings.Split(output, "\n")
-	if len(lines) != 15 || lines[0] != "MACEMU_NATIVE_SMOKE_V1_RESULT" || lines[len(lines)-1] != "" {
+	if len(lines) != 16 || lines[0] != "MACEMU_NATIVE_SMOKE_V1_RESULT" || lines[len(lines)-1] != "" {
 		return nil, errors.New("guest native-smoke response has an invalid envelope")
 	}
 	allowed := map[string]bool{
-		"source_sha256": true, "compiler_version_b64": true, "sdk_identity_b64": true, "sdk_path_b64": true,
+		"source_sha256": true, "toolchain_id": true, "compiler_version_b64": true, "sdk_identity_b64": true, "sdk_path_b64": true,
 		"compile_target": true, "compiler_output_b64": true, "compile_exit_code": true,
 		"executable_architecture": true, "executable_sha256": true, "executable_base64": true,
 		"execution_exit_code": true, "execution_stdout_b64": true, "execution_stderr_b64": true,
@@ -165,6 +173,9 @@ func parseNativeSmokeResponse(output string) (map[string]string, error) {
 	}
 	if len(fields) != len(allowed) {
 		return nil, errors.New("guest native-smoke response omits a required field")
+	}
+	if fields["toolchain_id"] != "default" && fields["toolchain_id"] != readiness.NativeSmokeV1ToolchainID {
+		return nil, errors.New("guest native-smoke response names an unrecognized compiler toolchain")
 	}
 	return fields, nil
 }
@@ -240,7 +251,8 @@ func decodeNativeSmokeObservation(fields map[string]string, request Request) (re
 	}
 	return readiness.Observation{
 		SourceSHA256: fields["source_sha256"], CompilerVersion: compilerVersion,
-		SDKIdentity: sdkIdentity, SDKPath: sdkPath,
+		CompilerToolchainID: fields["toolchain_id"],
+		SDKIdentity:         sdkIdentity, SDKPath: sdkPath,
 		GuestOSVersion: request.ExpectedOSVersion, GuestOSBuild: request.ExpectedOSBuild,
 		GuestArchitecture: request.ExpectedArchitecture, CompileTarget: fields["compile_target"],
 		CompilerOutput: compilerOutput, Compile: readiness.CommandOutcome{ExitCode: compileCode},

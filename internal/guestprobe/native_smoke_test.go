@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ import (
 func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T) {
 	request := newProbeFixture(t, "")
 	binary := fixtureARM64MachO()
-	response := nativeSmokeTestResponse(binary, readiness.NativeSmokeV1().SourceSHA256)
+	response := nativeSmokeTestResponseWithToolchain(binary, readiness.NativeSmokeV1().SourceSHA256, readiness.NativeSmokeV1ToolchainID)
 	shim := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" > \"$PWD/native-smoke-ssh-args\"\ncat > \"$PWD/native-smoke-source\"\nprintf '%s' '" + response + "'\n"
 	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
@@ -29,7 +30,8 @@ func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Evaluation.Passed || got.Observation.ExecutionStdout != readiness.NativeSmokeV1SuccessText ||
+	if !got.Evaluation.Passed || got.Observation.CompilerToolchainID != readiness.NativeSmokeV1ToolchainID ||
+		got.Observation.ExecutionStdout != readiness.NativeSmokeV1SuccessText ||
 		got.Observation.ExecutionStderr != "" || got.Observation.Compile.ExitCode == nil || *got.Observation.Compile.ExitCode != 0 {
 		t.Fatalf("native smoke result=%+v", got)
 	}
@@ -52,7 +54,9 @@ func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T)
 	for _, required := range []string{
 		"BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes",
 		"HostKeyAlias=" + request.Credentials.HostKeyAlias, "-i\n" + request.Credentials.IdentityFile,
-		"-p\n10022", "macemu@127.0.0.1", "xcrun --sdk macosx swiftc", readiness.NativeSmokeV1Target,
+		"-p\n10022", "macemu@127.0.0.1",
+		"xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
+		"xcrun_toolchain --sdk macosx swiftc", readiness.NativeSmokeV1Target,
 		"lipo -archs", "MACEMU_NATIVE_SMOKE_V1_RESULT",
 	} {
 		if !strings.Contains(joined, required) {
@@ -69,6 +73,7 @@ func TestProbeNativeSmokeFailsClosedOnSourceAndExecutableMismatch(t *testing.T) 
 		{name: "source digest mismatch", response: nativeSmokeTestResponse(fixtureARM64MachO(), strings.Repeat("0", 64))},
 		{name: "wrong executable digest", response: nativeSmokeTestResponseWithDigest(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256, strings.Repeat("0", 64))},
 		{name: "non mach-o executable", response: nativeSmokeTestResponse([]byte("synthetic executable"), readiness.NativeSmokeV1().SourceSHA256)},
+		{name: "unknown toolchain id", response: nativeSmokeTestResponseWithToolchain(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256, "org.attacker.swift")},
 		{name: "duplicate field", response: nativeSmokeTestResponse(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256) + "\nsource_sha256=duplicate"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -91,6 +96,39 @@ func TestProbeNativeSmokeFailsClosedOnSourceAndExecutableMismatch(t *testing.T) 
 				t.Fatalf("ProbeNativeSmoke error=%v, want protocol failure", err)
 			}
 		})
+	}
+}
+
+func TestProbeNativeSmokeRecordsDefaultToolchainFallback(t *testing.T) {
+	request := newProbeFixture(t, "")
+	response := nativeSmokeTestResponse(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256)
+	shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + response + "'\n"
+	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ProbeNativeSmoke(context.Background(), request)
+	if err != nil || result.Observation.CompilerToolchainID != "default" {
+		t.Fatalf("ProbeNativeSmoke() selected %q, error=%v", result.Observation.CompilerToolchainID, err)
+	}
+}
+
+func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testing.T) {
+	script := nativeSmokeScript(strings.Repeat("a", 24))
+	for _, required := range []string{
+		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
+		"selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'",
+		"selected_toolchain='default'",
+		"xcrun_toolchain --sdk macosx swiftc",
+		"toolchain_id=%s",
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("native smoke script is missing %q", required)
+		}
+	}
+	command := exec.Command("/bin/sh", "-n")
+	command.Stdin = strings.NewReader(script)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("native smoke guest shell script is invalid: %v: %s", err, output)
 	}
 }
 
@@ -121,10 +159,20 @@ func nativeSmokeTestResponse(executable []byte, sourceDigest string) string {
 }
 
 func nativeSmokeTestResponseWithDigest(executable []byte, sourceDigest, executableDigest string) string {
+	return nativeSmokeTestResponseWithToolchainAndDigest(executable, sourceDigest, executableDigest, "default")
+}
+
+func nativeSmokeTestResponseWithToolchain(executable []byte, sourceDigest, toolchainID string) string {
+	digest := sha256.Sum256(executable)
+	return nativeSmokeTestResponseWithToolchainAndDigest(executable, sourceDigest, hex.EncodeToString(digest[:]), toolchainID)
+}
+
+func nativeSmokeTestResponseWithToolchainAndDigest(executable []byte, sourceDigest, executableDigest, toolchainID string) string {
 	encode := func(value []byte) string { return base64.StdEncoding.EncodeToString(value) }
 	return strings.Join([]string{
 		"MACEMU_NATIVE_SMOKE_V1_RESULT",
 		"source_sha256=" + sourceDigest,
+		"toolchain_id=" + toolchainID,
 		"compiler_version_b64=" + encode([]byte("Apple Swift version 5.9.2")),
 		"sdk_identity_b64=" + encode([]byte("14.6")),
 		"sdk_path_b64=" + encode([]byte("/Applications/Xcode.app/SDKs/MacOSX14.6.sdk")),

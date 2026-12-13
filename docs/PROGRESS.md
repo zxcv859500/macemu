@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 pinned Swift toolchain input (D-156)
+**Active work item:** MV-005 native-smoke toolchain selection (D-157)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -60,6 +60,14 @@
 **Verification:** the full body streamed in 18.2 seconds and matched 1,727,023,063 bytes and SHA-256 `9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9`; the provisioning package test parses the checked-in manifest. Full Cloud race tests, vet, Linux build, Darwin/arm64 cross-build, and formatting/diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-swift-toolchain-source-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the package declares an installed footprint of 6,377,511,936 bytes and host architectures `x86_64,arm64`; the remote artifact body was verified but not saved or installed. Presence of a compatible macOS SDK and `xcrun` remains unknown, and the compiler/native-smoke path has not run. The Cloud workspace is short of the 21,965,008,714-byte full-restore preflight. This closes a public toolchain source/pin input only; it is not M3 evidence. Apple image-use status remains undetermined and separate.
+
+### MV-005 · Select and record the pinned Swift toolchain in native smoke (D-157)
+
+The fixed native-smoke SSH probe now checks whether `xcrun` can find Swift.org's exact toolchain identifier `org.swift.624202602241a`. When present, compiler version, SDK discovery, and compilation all use that toolchain. When absent, the probe keeps the existing default `xcrun` behavior. The strict response includes the selected identifier (`org.swift.624202602241a` or `default`); unknown identifiers fail protocol validation, and the selected value is retained in `readiness.Observation`.
+
+**Verification:** race tests cover pinned selection evidence, the default fallback, rejection of an unrecognized toolchain ID, fixed command construction, shell syntax, and the supervisor's native-readiness evidence path. Full Cloud race tests, vet, Linux build, Darwin/arm64 cross-build, and formatting/diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-native-smoke-toolchain-selection-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the probe uses a fake SSH response; no installed toolchain, macOS `xcrun`, SDK, or native executable was exercised. This records selection intent and output only, not M3 evidence. Apple image-use status remains undetermined.
 
 ### D-065 · Native-smoke `VALIDATION_READY` path — implementation complete, runtime verification pending
 

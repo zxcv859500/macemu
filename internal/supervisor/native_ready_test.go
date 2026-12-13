@@ -245,6 +245,7 @@ func nativeSmokeSSHResponse(compileCode int, executable []byte) string {
 	return strings.Join([]string{
 		"MACEMU_NATIVE_SMOKE_V1_RESULT",
 		"source_sha256=" + profile.SourceSHA256,
+		"toolchain_id=default",
 		"compiler_version_b64=" + encode([]byte("Apple Swift version fixture")),
 		"sdk_identity_b64=" + encode([]byte("14.6")),
 		"sdk_path_b64=" + encode([]byte("/Applications/Xcode.app/SDKs/MacOSX14.6.sdk")),

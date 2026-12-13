@@ -2,7 +2,7 @@
 
 [`swift-6.2.4.macos.json`](swift-6.2.4.macos.json) is a provisioning manifest for the Swift Open Source Xcode Toolchain release published by Swift.org. It pins the direct HTTPS artifact's byte length and SHA-256, the installer receipt identifier and version, and the Developer ID Installer Team ID. The URL is reachable without an Apple Account. The installed toolchain is placed at `/Library/Developer/Toolchains/swift-6.2.4-RELEASE.xctoolchain` and has identifier `org.swift.624202602241a`.
 
-The package's XAR metadata identifies `installKBytes="6228039"` (6,377,511,936 bytes installed), allows macOS 10.11 or later, and lists both `x86_64` and `arm64` host architectures. The embedded installer certificate subject is `Developer ID Installer: Swift Open Source (V9AUD2URP3)`, issued by Apple's Developer ID Certification Authority; its validity ended on 2027-02-01 UTC. The installer on the guest still checks Gatekeeper trust before installation.
+The package's XAR metadata identifies `installKBytes="6228039"` (6,377,511,936 bytes installed), allows macOS 10.11 or later, and lists both `x86_64` and `arm64` host architectures. The embedded installer certificate subject is `Developer ID Installer: Swift Open Source (V9AUD2URP3)`, issued by Apple's Developer ID Certification Authority; its validity ended on 2027-02-01 UTC. The installer on the guest still checks Gatekeeper trust before installation. The native-smoke probe prefers toolchain identifier `org.swift.624202602241a` when `xcrun` can find it, records which toolchain it selected, and falls back to the default `xcrun` toolchain when the package is absent.
 
 Verify the exact remote body without creating a package file:
 

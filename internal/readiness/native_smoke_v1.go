@@ -16,6 +16,7 @@ const (
 	NativeSmokeV1Version      = 1
 	NativeSmokeV1Target       = "arm64-apple-macosx14.0"
 	NativeSmokeV1SuccessText  = "MACEMU_NATIVE_SMOKE_V1_OK\n"
+	NativeSmokeV1ToolchainID  = "org.swift.624202602241a"
 	nativeSmokeV1SourceSHA256 = "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3"
 )
 
@@ -107,6 +108,7 @@ type CommandOutcome struct {
 type Observation struct {
 	SourceSHA256           string         `json:"source_sha256"`
 	CompilerVersion        string         `json:"compiler_version"`
+	CompilerToolchainID    string         `json:"compiler_toolchain_id,omitempty"`
 	SDKIdentity            string         `json:"sdk_identity"`
 	SDKPath                string         `json:"sdk_path"`
 	GuestOSVersion         string         `json:"guest_os_version"`

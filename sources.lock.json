@@ -10606,5 +10606,47 @@
       "scripts/verify-swift-toolchain-pin.py": "10fbff970af9aa341ff83e12c4733c5b90c31ea958171bf2768ffa4343c37ec0",
       "internal/provisioning/manifest_test.go": "ad214f98dbe3cab9a65befde0b42b281ba4dda92882e4e6372fa17a9bb998994"
     }
+  },
+  "mv005_native_smoke_toolchain_selection_d157": {
+    "run_id": "mv005-native-smoke-toolchain-selection-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-157",
+    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2; MV-005; T11",
+    "evidence": "fixed_native_smoke_prefers_pinned_swift_toolchain_and_records_selection",
+    "provider": "cloud",
+    "based_on_commit": "59beaba",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "workflow": {
+      "preferred_toolchain_id": "org.swift.624202602241a",
+      "selection": "use only when xcrun --toolchain ID --find swiftc succeeds",
+      "fallback": "default xcrun toolchain when pinned ID is absent",
+      "record": "strict response and readiness observation carry selected ID; unknown IDs fail closed"
+    },
+    "checks": {
+      "focused_tests": "go test -race -count=1 ./internal/guestprobe -run TestProbeNativeSmoke|TestNativeSmokeScript; go test -race -count=1 ./internal/supervisor -run TestWaitForNativeReadinessRunsFixedGuestProbeAndCollectsFailures; passed",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "full_suite_log_sha256": "0f8d440882d3690cf2b41a73c67dfc8bbdb131b9704cd0ab66f2a375e0565d62",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-native-smoke-toolchain-selection-2026-12-13-01.md",
+    "private_evidence_sha256": "2a3309ae0007c4984cf2a52c3d275d89b4d782399f3d5920e2a47737dd719558",
+    "private_log": "../macemu-private/evidence/mv005-native-smoke-toolchain-selection-2026-12-13-01.log",
+    "private_log_sha256": "0f8d440882d3690cf2b41a73c67dfc8bbdb131b9704cd0ab66f2a375e0565d62",
+    "qualification_boundary": "Synthetic SSH response and protocol tests only. No installed Swift toolchain, actual macOS xcrun/SDK/compiler, guest, or native smoke. M3 remains open; Apple image-use status undetermined.",
+    "source_sha256": {
+      "TODO.md": "786c1f48e3d7e56b1ed821c6c069ce4fe432c9e365121b069a4a45661bb77b65",
+      "docs/DECISIONS.md": "e37904ae4f4794e795d263886bd73bd2b2dea63224faf16c2d49aef16b7ec06e",
+      "docs/PROGRESS.md": "29cfe9f721c1543d52d495871d98bda945aee54e8dc10fc5984aba1c7a3e908b",
+      "profiles/toolchains/README.md": "b2df140a5dc981577a5a428d124c85ef1bd534b44b0a10e824dfcc49e20ad1bd",
+      "internal/readiness/native_smoke_v1.go": "ed21ebf1e936e0a72de7e46329c78bf11c97ec95c6d0d07a6dfa30b88f001933",
+      "internal/guestprobe/native_smoke.go": "4f43c26672b6da42d66f037dc0443085949256824c6766533493f99eb545c74d",
+      "internal/guestprobe/native_smoke_test.go": "fd77848c073c5dcbfb818bdd2dabb1af26c7f14a582df00d9ecc706f698dd86c",
+      "internal/supervisor/native_ready_test.go": "3df48ee3cebcdb5331ecf6956ba08f2b503142458b0e51f4b7872215604e9081"
+    }
   }
 }
