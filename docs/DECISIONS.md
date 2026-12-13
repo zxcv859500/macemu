@@ -1634,3 +1634,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11.
 - **Verification:** readiness tests assert the fixed compiler argv, SDK version/path, and rejection of alternate SDKs. Guest-probe tests check the exact path, PlistBuddy version probe, and explicit Swift compiler `-sdk` argument; generated shell syntax is checked. Synthetic evidence fixtures in guestprobe, supervisor, VM-start, snapshot, and CLI tests now use the pinned SDK constants. The full Cloud suite passed; logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.md` and `.log`.
 - **Boundary:** Cloud Linux cannot execute `/usr/bin/xcrun`, `PlistBuddy`, or Apple Swift; local Apple Silicon script and macOS guest remain unrun. Tests establish command construction and fail-closed identity checks, not an actual SDK install, compile, smoke, or M3. Apple image-use authorization remains undetermined and separate.
+
+## D-162 · Recheck live range access and restore capacity
+
+- **Date:** 2026-12-13
+- **Status:** range metadata and restore-input resolution work in the current Cloud executor; the existing storage preflight still blocks restore.
+- **Decision:** retain the pinned IPSW URL, length, ETag, and CDN-published digest metadata after a fresh conditional range probe. Record current free capacity and the corresponding restore shortfall before attempting TSS or writing images.
+- **Reason:** Cloud executor state and available temporary storage can change between runs. The old D-142 capacity measurement is historical, so the M0 record needs a fresh observation.
+- **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
+- **Verification:** the metadata script returned HTTP 200 for HEAD and HTTP 206 for each of three one-byte ranges. The range-backed CLI identified macOS 14.6.1 (23G93), opened the System-image path, then exited at preflight before TSS or writes. A contemporaneous filesystem snapshot recorded 8,272,969,728 free bytes; subtracting this from the pinned 21,965,008,714-byte minimum gives a 13,692,038,986-byte shortfall. Full command output and hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md and .log.
+- **Boundary:** the live CLI binary printed rounded GiB values; the exact shortfall is calculated from the pinned D-142 minimum and filesystem snapshot. No full IPSW digest, Apple ticket, restore output, tuple, or guest boot was produced. Apple image-use authorization remains undetermined and separate.

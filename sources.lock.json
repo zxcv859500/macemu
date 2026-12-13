@@ -10931,5 +10931,59 @@
         "scripts/run-native-smoke-macos.sh": "c391636f4912382398bb200af3099991e368a4d512cf7f9aa9514c5e9c3b911d"
       },
       "qualification_boundary": "Cloud Linux verified code and command construction only; no macOS guest, PlistBuddy, xcrun, Apple SDK installation, Swift compile, native smoke, or M3. Apple image-use authorization remains undetermined and separate."
+    },
+    "mv001_current_range_capacity_recheck_d162": {
+      "run_id": "mv001-current-range-capacity-recheck-2026-12-13-01",
+      "work_item": "MV-001",
+      "decision": "D-162",
+      "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
+      "evidence": "current_pinned_range_access_and_restore_space_gate",
+      "provider": "cloud",
+      "based_on_commit": "13f8f67",
+      "host": {
+        "os": "Linux",
+        "architecture": "amd64",
+        "network_policy": "unrestricted_enforced",
+        "scratch": "/dev/shm",
+        "scratch_free_bytes": 8272969728,
+        "workspace_overlay_free_bytes": 5849088
+      },
+      "input": {
+        "ipsw_length_bytes": 14790601661,
+        "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+        "cdn_published_sha256": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
+        "body_sha256_recomputed": false,
+        "metadata_probe_body_bytes": 3
+      },
+      "restore_preflight": {
+        "minimum_bytes": 21965008714,
+        "available_bytes": 8272969728,
+        "shortfall_bytes": 13692038986,
+        "ipsw_resolved_os": "macOS 14.6.1 (23G93)",
+        "binary_sha256": "11757808da0b3ee85607a811e0539f51b146c38591dab17850c17b362a65b41c",
+        "exit_status": 1,
+        "output_directory": "empty_then_removed",
+        "ipsw_archive_saved": false,
+        "tss_requested": false,
+        "qemu_started": false
+      },
+      "checks": {
+        "metadata_probe": "scripts/probe-ipsw-object-metadata.sh passed: HTTP 200 HEAD, three HTTP 206 one-byte ranges, pinned metadata matched",
+        "restore_input_probe": "range-backed CLI opened the System-image path then stopped before TSS and output writes",
+        "capacity_report": "CLI output rounded GiB; exact byte shortfall calculated from pinned minimum and contemporaneous df snapshot",
+        "log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md",
+      "private_evidence_sha256": "1e85a47d9d8f7a40eedea3cd869c77193a00d5e19cd5587fc32b27f7eedd83cb",
+      "private_log": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.log",
+      "private_log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8",
+      "source_sha256": {
+        "TODO.md": "f23dd89d855923fe5019e684a9cd0367c12abc7f195090a07185b0551b0eb792",
+        "docs/DECISIONS.md": "99c293e70d23c40cde420b9bf649f840785bd8c125e80c9322b824c4616154f8",
+        "docs/PROGRESS.md": "b3837d9ba59a21b2503921e5343ea50e9adb65e3909815ca82b993a824822787",
+        "docs/m0-inputs.md": "481f36361a4ae76145707d1e635b0953ce4d3f93269c9e918e50d548084e30e2",
+        "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
+      },
+      "qualification_boundary": "This is a live metadata/range and capacity-gate recheck only. It did not recompute the full IPSW digest, fetch Apple TSS tickets, produce restore output, qualify an image tuple, or boot macOS. Apple image-use authorization remains undetermined and separate."
     }
 }

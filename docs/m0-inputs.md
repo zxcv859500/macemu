@@ -85,6 +85,10 @@ The D-140 patched CLI ran `restore` on the exact 14.6.1 URL with its pinned cont
 
 The pinned restore patch now prints exact bytes for the required capacity, the free capacity on the selected filesystem, and the shortfall, alongside rounded GiB values. The live 14.6.1 range-backed CLI reported 21,965,008,714 required, 4,350,193,664 available, and 17,614,815,050 short. It stopped before TSS and disk writes; its output directory was empty and removed. The added unit assertion and full pinned restore-chain/QEMU synthetic validation passed. This satisfies the SPEC's explicit missing-capacity report for T02, but the storage shortage still prevents an actual restore. No IPSW archive or ticket was saved. See [D-142](DECISIONS.md#d-142--report-exact-restore-space-shortfall) and private evidence `../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md` and `.log`.
 
+## Current range and restore-capacity recheck (D-162)
+
+The current Cloud executor still receives HTTP 200 for the pinned Apple CDN metadata and HTTP 206 for the three conditional one-byte range requests. The CDN-published digest metadata remains unchanged; the IPSW body digest was not recomputed. The range-backed restore CLI identified macOS 14.6.1 (23G93), opened the System-image path, and stopped at the capacity preflight before TSS or output writes. The /dev/shm snapshot had 8,272,969,728 bytes free against the 21,965,008,714-byte minimum, leaving 13,692,038,986 bytes short. The output directory was empty and removed. No IPSW archive, ticket, image, or VM was produced. See [D-162](DECISIONS.md#d-162--recheck-live-range-access-and-restore-capacity) and private evidence ../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md and .log.
+
 ## Candidate source pins
 
 | Component | Candidate | Resolution | Remaining evidence |
@@ -113,7 +117,7 @@ The 32 GiB disk is logically sparse on this overlay. The live APFS metadata prob
 ## Required next evidence
 
 1. Continue technical work independently. Use [`scripts/run-live-restore-probes-macos.sh`](../scripts/run-live-restore-probes-macos.sh) on Apple Silicon with direct Apple-trusted networking to retry live TSS and confirm the range-backed APFS probe.
-2. Find or qualify enough storage for the 21,965,008,714-byte minimum plus growth and retained margin. The latest D-142 restore preflight found 4,350,193,664 bytes on `/dev/shm`, leaving an exact 17,614,815,050-byte deficit; the workspace overlay had 23,613,440 bytes free. Neither filesystem can hold the restore minimum. The earlier D-092 full mount inventory found no other usable restore-sized mount and no accessible `pmem0` device node. The IPSW itself remains range-read rather than saved.
+2. Find or qualify enough storage for the 21,965,008,714-byte minimum plus growth and retained margin. The latest D-162 observation found 8,272,969,728 bytes on `/dev/shm`, leaving a calculated 13,692,038,986-byte deficit; the workspace overlay had 5,849,088 bytes free. Neither filesystem can hold the restore minimum. The earlier D-092 full mount inventory found no other usable restore-sized mount and no accessible `pmem0` device node. The IPSW itself remains range-read rather than saved.
 3. After the TSS upstream and storage constraints are resolved, generate the exact 14.6.1 output tuple, hash every file, and verify its provenance against the pinned source metadata.
 4. Demonstrate a no-host-GPU route through EACS/Setup Assistant, create a known account with Remote Login, and enroll a trustworthy server key. Qualify either automation or a CPU-only display/input path compatible with the target backend; the lavapipe probes do not satisfy this requirement.
 5. Perform the narrow M2 TCG boot experiment after its technical image, storage, and bootstrap prerequisites are resolved.

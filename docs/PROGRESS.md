@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 bind native smoke to the pinned macOS 15.5 SDK (D-161)
+**Active work item:** MV-001 current Apple range and restore-capacity recheck (D-162)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -997,3 +997,9 @@ Provisioning manifests can now bind staged artifacts to exact macOS package rece
 **Verification:** race tests use a fake macOS tool runner and cover fixed argv order, signature preflight before any installation, hash and symlink rejection, receipt mismatch, partial installation, and mutation of a later package by an earlier root installer. A host integration shim covers transfer-to-install request correlation and partial outcomes. Full Cloud tests, vet, Linux build, Darwin/arm64 cross-build, formatting, and diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-signed-package-install-2026-12-13-01.md` and `.log`.
 
 **Boundary:** no production package manifest, package artifact, macOS guest, or actual `pkgutil`/`installer` invocation was available. This implements a bounded installer engine, not the SPEC toolchain package set, bootstrap, native smoke, image sealing, or baseline promotion. Interrupted SSH after an install request may leave the guest outcome unknown; no success is inferred without a correlated receipt result. Cloud storage remains too small for the full raw restore preflight. Apple image-use status remains undetermined and is separate from these technical results.
+
+### MV-001 · Recheck live IPSW ranges and restore capacity (D-162)
+
+The current Cloud executor still reaches the pinned Apple CDN. The metadata probe matched the 14,790,601,661-byte length, ETag, and CDN-published digest metadata; it read only three one-byte ranges. The range-backed restore CLI identified macOS 14.6.1 (23G93), opened the System-image path, and stopped before TSS or output writes. At the contemporaneous filesystem snapshot, /dev/shm had 8,272,969,728 bytes free against the 21,965,008,714-byte preflight minimum, leaving 13,692,038,986 bytes missing. The IPSW was not saved.
+
+**Boundary:** this recheck does not independently hash the full IPSW, retrieve TSS tickets, measure QCOW2 compression on Apple data, restore an image, create a tuple, or boot a guest. The measured capacity remains a technical blocker; Apple image-use authorization remains undetermined and separate.
