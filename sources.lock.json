@@ -12599,5 +12599,51 @@
       "scripts/run-and-import-live-restore-macos.sh": "a96b83a584e9d2c3e4b6775fb65a36b64f74ae41fd745e4152d7c134df7a4305"
     },
     "qualification_boundary": "Linux static validation and platform guard only; no Darwin run, QEMU tools, Apple range reads, TSS ticket, restore output, tuple, or macOS boot. Apple image-use status remains undetermined and separate."
+  },
+  "mv001_tss_direct_egress_dns_bypass_d202": {
+    "run_id": "mv001-tss-direct-egress-dns-bypass-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-202",
+    "related_spec": "SPEC §§5.3, 6; MV-001; T02",
+    "evidence": "https_dns_succeeded_direct_apple_tss_tcp_failed",
+    "provider": "cloud",
+    "based_on_commit": "281b4fd",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "dns_over_https": {
+      "resolver": "cloudflare-dns.com",
+      "http_status": 200,
+      "hostname": "gs.apple.com",
+      "a_record": "17.137.162.1"
+    },
+    "direct_probe": {
+      "destination": "gs.apple.com:443",
+      "pinned_ip": "17.137.162.1",
+      "proxy_bypassed": true,
+      "method": "HEAD",
+      "curl_exit_status": 7,
+      "http_status": "000",
+      "tss_request_body_sent": false
+    },
+    "proxy_observation": "D-194: explicit proxy CA validated TLS to the Cloud proxy; TSS attempts received HTTP 503 before an Apple response.",
+    "checks": {
+      "direct_dns_over_https": "passed",
+      "direct_tcp_tls": "failed before TLS/HTTP",
+      "ipsw_requested": false,
+      "tss_application_request": false,
+      "restore_output_created": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-tss-direct-egress-dns-bypass-2026-12-13-01.md",
+    "private_evidence_sha256": "80daa9d5b58dd0a824fb4e9050c64b3c42392978bd17f534186602faecb01dc6",
+    "private_log": "../macemu-private/evidence/mv001-tss-direct-egress-dns-bypass-2026-12-13-01.log",
+    "private_log_sha256": "63592c537db7701b49f8f15b44f00a579b863a92542cb8d3318711e77036badc",
+    "qualification_boundary": "Cloud networking only; no Apple TSS response or ticket, restore, guest boot, or Apple image-use determination. Direct egress failure cause is unknown.",
+    "source_sha256": {
+      "TODO.md": "e144b688a638028320804e68d6e7f07a7c1a887e162d0146adc34be59faba23a",
+      "docs/DECISIONS.md": "b0557d80c5f18c1d9dc1f9cdf236f4e067a9721dace2cb8f47e266c87604327f",
+      "docs/PROGRESS.md": "27b99ba3364007a6d7dee2aec9e36cb8cdf9d6cee1a0bb092597714686b5eed4"
+    }
   }
 }

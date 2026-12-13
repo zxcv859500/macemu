@@ -2045,3 +2045,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001, MV-003; T02.
 - **Verification:** `bash -n` passed; all embedded Python blocks compile; Cloud Linux invocation exits 2 at the Darwin/arm64 guard before changing directories, building tools, or network access. Full Cloud Go race/vet/build validation and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-local-restore-import-workflow-2026-12-13-01.md` and `.log`.
 - **Boundary:** this Linux Cloud run did not execute the Darwin script, build QEMU tools, download IPSW ranges, request TSS, restore an image, or boot a guest. The script prepares automation only. The resulting image remains unverified until qualification succeeds; Apple image-use status remains undetermined and separate.
+
+
+## D-202 · Separate Cloud DNS and direct TSS egress checks
+
+- **Date:** 2026-12-13
+- **Status:** bypassing Cloud DNS does not establish direct TCP connectivity to Apple TSS from this executor.
+- **Decision:** distinguish direct DNS resolution, direct TCP/TLS, and the proxy-mediated TSS application route. HTTPS DNS returned `17.137.162.1` for `gs.apple.com`; a proxy-bypassed HEAD with `curl --resolve` failed immediately with exit 7 and HTTP status 000. D-194's explicitly trusted proxy route still returned HTTP 503 before Apple. Do not repeat these paths without a changed network route or provider condition.
+- **Reason:** D-194's direct attempt stopped during DNS resolution. Resolving the Apple endpoint through HTTPS DNS and pinning the address tested whether DNS alone caused that result; direct TCP remained unavailable.
+- **Affected contracts:** SPEC §§5.3, 6, 14; MV-001; T02.
+- **Verification:** one HTTPS DNS query returned HTTP 200 and A record `17.137.162.1`. The direct TLS HEAD probe used a 10-second connect and 15-second total timeout, returned curl exit 7, and sent no TSS request body. Exact output and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-tss-direct-egress-dns-bypass-2026-12-13-01.md` and `.log`.
+- **Boundary:** no direct TLS session, Apple HTTP response, TSS application response, ticket, IPSW body, restore output, tuple, or guest was produced. This does not establish the cause or duration of direct egress failure. Apple image-use authorization remains undetermined and separate.
