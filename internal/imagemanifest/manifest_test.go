@@ -229,6 +229,47 @@ func TestQualifiedManifestMustContainTheCompleteTupleAndBootstrap(t *testing.T) 
 	}
 }
 
+func TestQualifiedManifestRequiresEvidenceBoundBaselineSeal(t *testing.T) {
+	manifest := qualifiedManifest()
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("complete baseline seal rejected: %v", err)
+	}
+	without := manifest
+	without.Qualification = nil
+	if err := without.Validate(); err == nil || !strings.Contains(err.Error(), "baseline-seal provenance") {
+		t.Fatalf("qualified manifest without seal provenance error=%v", err)
+	}
+	for name, mutate := range map[string]func(*Manifest){
+		"root digest mismatch":         func(m *Manifest) { m.Qualification.RootSHA256 = strings.Repeat("f", 64) },
+		"missing supplier auth audit":  func(m *Manifest) { m.Qualification.SupplierAuthenticationRemoved = false },
+		"missing bootstrap rotation":   func(m *Manifest) { m.Qualification.BootstrapIdentityRotated = false },
+		"missing root aux flush":       func(m *Manifest) { m.Qualification.RootAuxFlushConfirmed = false },
+		"forced or failed shutdown":    func(m *Manifest) { m.Qualification.QEMUExitCode = 1 },
+		"backend not listed as usable": func(m *Manifest) { m.Qualification.BackendID = "other-backend" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := qualifiedManifest()
+			mutate(&candidate)
+			if err := candidate.Validate(); err == nil {
+				t.Fatal("invalid qualification evidence was accepted")
+			}
+		})
+	}
+	data, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := strings.Replace(string(data), `"kind": "baseline-seal-v1"`, `"kind": "baseline-seal-v1", "unexpected": true`, 1)
+	if _, err := Decode([]byte(unknown)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("unknown qualification field error=%v", err)
+	}
+	unverified := manifest
+	unverified.Status = "unverified"
+	if err := unverified.Validate(); err == nil || !strings.Contains(err.Error(), "only on a qualified baseline") {
+		t.Fatalf("unverified manifest with qualification error=%v", err)
+	}
+}
+
 func TestPrivateManifestStoreIsPrivateAndImmutable(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "images")
 	manifest := example()
@@ -326,6 +367,8 @@ func TestVerifyFilesHonorsCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := qualifiedManifest()
+	manifest.Status = "unverified"
+	manifest.Qualification = nil
 	rootHash := sha256Hex(rootData)
 	auxHash := sha256Hex(auxData)
 	manifest.Root.SHA256 = &rootHash
@@ -371,7 +414,22 @@ func qualifiedManifest() Manifest {
 	manifest.Bootstrap.SSHEnabled = &sshEnabled
 	manifest.Bootstrap.CredentialRef = &credentialRef
 	manifest.Bootstrap.HostKeyEnrollment = &hostKey
+	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
 	return manifest
+}
+
+func fixtureQualification(manifest *Manifest, backendID string) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "source-qualified-image", ParentManifestSHA256: digest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: digest, BackendID: backendID,
+		BackendProfileSHA256: digest, BackendFlushReportSHA256: digest, GuestValidationSHA256: digest,
+		SupplierAuthenticationAuditSHA256: digest, BootstrapIdentitySHA256: digest,
+		RootSHA256: stringValue(manifest.Root.SHA256), AuxSHA256: stringValue(manifest.Aux.SHA256),
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: stringValue(manifest.Guest.Build),
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
+	}
 }
 
 func sha256Hex(data []byte) string {

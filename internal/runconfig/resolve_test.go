@@ -450,6 +450,9 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credentialRef, HostKeyEnrollment: &hostKey},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
 	}
+	if manifest.Status == "qualified" {
+		fixtureQualification(&manifest, testBackendID)
+	}
 	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -512,6 +515,20 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 		},
 		rootHash: rootHash,
 		auxHash:  auxHash,
+	}
+}
+
+func fixtureQualification(manifest *imagemanifest.Manifest, backendID string) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &imagemanifest.Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "fixture-parent-image", ParentManifestSHA256: digest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: digest, BackendID: backendID,
+		BackendProfileSHA256: digest, BackendFlushReportSHA256: digest, GuestValidationSHA256: digest,
+		SupplierAuthenticationAuditSHA256: digest, BootstrapIdentitySHA256: digest,
+		RootSHA256: *manifest.Root.SHA256, AuxSHA256: *manifest.Aux.SHA256,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build,
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
 	}
 }
 

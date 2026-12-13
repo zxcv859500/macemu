@@ -1302,6 +1302,12 @@ func describeStop(reason string, result StopResult) string {
 }
 
 func stopResultError(result StopResult) error {
+	if result.Forced {
+		return errors.New("supervisor daemon: QEMU shutdown required forced termination")
+	}
+	if !result.GuestShutdown {
+		return errors.New("supervisor daemon: guest-initiated QEMU shutdown was not observed")
+	}
 	if result.ProcessExited {
 		if result.ExitCode != 0 {
 			return fmt.Errorf("supervisor daemon: QEMU process exited with status %d", result.ExitCode)

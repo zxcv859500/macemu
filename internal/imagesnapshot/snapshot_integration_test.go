@@ -74,6 +74,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credentialRef, HostKeyEnrollment: &hostKeyRef},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "available", GUISession: "unknown"},
 	}
+	fixtureQualification(&manifest, backend.ID)
 	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +234,20 @@ func validSnapshotOSReady() supervisor.OSReadyEvidence {
 		Authenticated: true, Host: "127.0.0.1", Port: 2222, GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
 		GuestArchitecture: "arm64", BootIdentity: "boot-identity-fixture", FileIOVerified: true,
 		IdentityFileSHA256: strings.Repeat("1", 64), KnownHostsSHA256: strings.Repeat("2", 64),
+	}
+}
+
+func fixtureQualification(manifest *imagemanifest.Manifest, backendID string) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &imagemanifest.Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "fixture-parent-image", ParentManifestSHA256: digest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: digest, BackendID: backendID,
+		BackendProfileSHA256: digest, BackendFlushReportSHA256: digest, GuestValidationSHA256: digest,
+		SupplierAuthenticationAuditSHA256: digest, BootstrapIdentitySHA256: digest,
+		RootSHA256: *manifest.Root.SHA256, AuxSHA256: *manifest.Aux.SHA256,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build,
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
 	}
 }
 

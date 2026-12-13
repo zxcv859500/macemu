@@ -125,6 +125,7 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 		},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
 	}
+	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
 	manifestBytes, err := manifest.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -344,6 +345,7 @@ func TestQEMUImgOverlayOverRawBase(t *testing.T) {
 		},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
 	}
+	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
 	manifestBytes, err := manifest.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -423,6 +425,20 @@ func fileSHA256(t *testing.T, path string) string {
 }
 
 type boundedBuffer struct{ strings.Builder }
+
+func fixtureQualification(manifest *imagemanifest.Manifest, backendID string) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &imagemanifest.Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "fixture-parent-image", ParentManifestSHA256: digest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: digest, BackendID: backendID,
+		BackendProfileSHA256: digest, BackendFlushReportSHA256: digest, GuestValidationSHA256: digest,
+		SupplierAuthenticationAuditSHA256: digest, BootstrapIdentitySHA256: digest,
+		RootSHA256: *manifest.Root.SHA256, AuxSHA256: *manifest.Aux.SHA256,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build,
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
+	}
+}
 
 func (b *boundedBuffer) Write(value []byte) (int, error) {
 	const limit = 1 << 20

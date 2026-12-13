@@ -124,6 +124,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 			NativeToolchain: "unknown", GUISession: "unknown",
 		},
 	}
+	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
 	manifestBytes, err := manifest.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -311,6 +312,7 @@ func TestRunDaemonStopsWhenWritableOverlayExceedsComponentBound(t *testing.T) {
 		Bootstrap:    imagemanifest.Bootstrap{SSHEnabled: &sshEnabled, CredentialRef: &credential, HostKeyEnrollment: &hostKey},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
 	}
+	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
 	manifestBytes, err := manifest.Encode()
 	if err != nil {
 		t.Fatal(err)

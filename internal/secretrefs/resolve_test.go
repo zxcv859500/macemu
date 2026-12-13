@@ -264,7 +264,7 @@ func newFixture(t *testing.T) resolveFixture {
 
 func qualifiedManifest() imagemanifest.Manifest {
 	sshEnabled := true
-	return imagemanifest.Manifest{
+	manifest := imagemanifest.Manifest{
 		SchemaVersion: imagemanifest.SchemaVersion, ImageID: "qualified-image-001", Status: "qualified",
 		Source: imagemanifest.Source{Digest: stringPointer("sha256:" + strings.Repeat("a", 64))},
 		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: stringPointer("23G93"), Arch: "arm64"},
@@ -278,6 +278,22 @@ func qualifiedManifest() imagemanifest.Manifest {
 			SSHEnabled: &sshEnabled, CredentialRef: stringPointer(credentialReference), HostKeyEnrollment: stringPointer(hostKeyReference),
 		},
 		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	fixtureQualification(&manifest, "backend-ready-001")
+	return manifest
+}
+
+func fixtureQualification(manifest *imagemanifest.Manifest, backendID string) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &imagemanifest.Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "fixture-parent-image", ParentManifestSHA256: digest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: digest, BackendID: backendID,
+		BackendProfileSHA256: digest, BackendFlushReportSHA256: digest, GuestValidationSHA256: digest,
+		SupplierAuthenticationAuditSHA256: digest, BootstrapIdentitySHA256: digest,
+		RootSHA256: *manifest.Root.SHA256, AuxSHA256: *manifest.Aux.SHA256,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build,
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
 	}
 }
 

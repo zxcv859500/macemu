@@ -216,6 +216,7 @@ func runDiskCleanupFixture(t *testing.T) (DaemonConfig, qcow2overlay.Overlay) {
 		SourceSHA256: manifest.Aux.SourceSHA256, HeaderRemovedBytes: manifest.Aux.HeaderRemovedBytes,
 		NormalizerVersion: manifest.Aux.NormalizerVersion,
 	}
+	fixtureQualification(&manifest, "backend-ready-001")
 	storeDir := filepath.Join(t.TempDir(), "images")
 	if _, err := imagemanifest.SavePrivate(storeDir, manifest); err != nil {
 		t.Fatal(err)

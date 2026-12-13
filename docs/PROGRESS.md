@@ -1,7 +1,7 @@
 # Implementation progress
 
-**Updated:** 2026-12-12 (UTC)
-**Active work item:** MV-006 retained-disk lineage snapshot (D-129; baseline sealing and macOS guest shutdown remain open)
+**Updated:** 2026-12-13 (UTC)
+**Active work item:** MV-006 qualified-manifest provenance (D-130; evidence verification and macOS guest shutdown remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -734,3 +734,11 @@ Runtime storage accepts optional `retain_for_promotion`, default false and gated
 **Verification:** supervisor-style journal fixtures cover the passing gate and rejection of non-passing, unretained, forced, nonzero-exit, or mismatched-readiness runs. Manifest tests cover optional strict lineage and its unverified-only rule; CLI tests cover argument validation and the versioned JSON response. The integration test used the verified patched QEMU/qemu-img profile on synthetic disks, flattened and compared the root, published the tuple, and confirmed startup eligibility is rejected. The Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Commands and hashes are in D-129, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-image-snapshot-2026-12-12-01.md` and `.log`.
 
 **Boundary:** the test inputs and guest journal are synthetic; no macOS guest or actual root/AUX baseline was booted. D-127 evidence covers Alpine Linux and a synthetic disk and is not macOS root/AUX flush qualification. Supplier-auth removal, bootstrap key rotation, and complete SPEC §16.1 baseline sealing remain open. T24/M2/M4 are not accepted.
+
+### MV-006 · Bind qualified manifests to baseline-seal provenance (D-130)
+
+Qualified manifests now require a strict `baseline-seal-v1` qualification object that binds parent image/manifest, final run/result, backend profile and flush report, guest validation, supplier-authentication audit, public bootstrap identity, root/AUX hashes, guest identity and required shutdown/authentication outcomes. It cannot be attached to an unverified snapshot or used to seal one in place. The supervisor now treats forced QEMU termination or a shutdown without an observed guest-initiated event as a run infrastructure error, while preserving the durable guest-job outcome.
+
+**Verification:** manifest regressions cover missing provenance, malformed digests, tuple/backend/guest mismatches, absent auth/rotation/flush/shutdown outcomes, qualification on unverified data, and unknown fields. T27 supervisor regressions cover successful, early-failing and signal-terminated command sequences under forced QMP shutdown; focused supervisor/runconfig/manifest tests pass.
+
+**Boundary:** qualification values are digest references and assertions; they are not signed and this change does not verify referenced evidence files. The D-130 work does not implement the evidence-verifying seal command or establish actual macOS root/AUX flush completion, supplier-auth removal, bootstrap rotation, T24, M2 or M4. Apple image-use status remains undetermined and separate.

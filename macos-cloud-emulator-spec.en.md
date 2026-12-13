@@ -308,13 +308,16 @@ This illustrates the contract. Mandatory unresolved `null` values make it non-ex
     "credential_ref": null,
     "host_key_enrollment": null
   },
-  "capabilities": {"native_toolchain": "unknown", "gui_session": "unknown"}
+  "capabilities": {"native_toolchain": "unknown", "gui_session": "unknown"},
+  "qualification": null
 }
 ```
 
 ECID, credential references, and full acquisition metadata belong in the private manifest. Public reports MUST remove unnecessary identifying data.
 
 An optional `lineage` object on an unverified derived snapshot records its parent image ID and manifest digest, the finalized run ID and result digest, the backend-profile digest, and the retained root/AUX disk digests. A snapshot with this lineage remains `unverified`, MUST have no compatible-backend entries or bootstrap credential references, and MUST NOT be used as a run base until section 16.1 qualification succeeds.
+
+The optional `qualification` object is required when `status` is `qualified` and is forbidden on an `unverified` tuple. It records `kind: baseline-seal-v1`; parent image ID and manifest digest; run ID and final-result digest; backend ID, backend-profile and backend flush-report digests; guest-validation, supplier-authentication-audit and public bootstrap-identity digests; sealed root/AUX digests; guest OS version/build/architecture; and the supplier-authentication-removed, bootstrap-identity-rotated, root/AUX-flush-confirmed, guest-initiated-shutdown and QEMU-exit-code outcomes. The object MUST match the manifest's guest identity, root/AUX hashes and compatible backend list. These digests are private evidence references, not signatures. A seal operation MUST verify the referenced evidence bytes and their contents before writing a `qualified` manifest; structural manifest validation alone MUST NOT be treated as that verification.
 
 ## 7. Building and probing the backend
 
@@ -854,6 +857,8 @@ Import original image
 The qualified baseline receives a new identity, digest set, and provenance distinct from the supplier image. Record account, key, package, and setting changes. Client private keys and host runtime secrets MUST remain outside the baseline. The baseline retains the public bootstrap authorization needed for future isolated clones, as specified in section 9.3.
 
 Baseline promotion MUST require positive evidence of orderly guest shutdown, completion of the backend's qualified disk-flush path, and guest-initiated QEMU exit. A clean-shutdown flag MUST NOT be set merely because a process exited with status 0. If the guest or backend cannot expose sufficient evidence, baseline promotion is blocked until that contract is implemented and verified.
+
+Every qualified manifest MUST bind the qualification run, source tuple, backend profile/flush report, guest validation, authentication audit, public bootstrap identity, and final root/AUX digests in its `qualification` object. The seal implementation MUST validate each referenced private evidence file against its recorded digest and validate its contents against the final run, selected backend, guest identity, and published tuple. Missing or mismatched evidence MUST fail closed. Creating or validating the object's shape alone does not prove these events occurred.
 
 QMP quit, TERM, KILL, timeout, host interruption, or a crash during shutdown disqualifies the writable root/aux pair from promotion. Successful job output does not override that rule. A later filesystem check alone does not retroactively prove the interrupted run was a clean baseline source.
 

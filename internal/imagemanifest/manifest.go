@@ -28,17 +28,18 @@ const (
 // Manifest binds one root disk, normalized aux image, ECID, and their provenance.
 // It records metadata only; validating it does not qualify the image for boot.
 type Manifest struct {
-	SchemaVersion int          `json:"schema_version"`
-	ImageID       string       `json:"image_id"`
-	Status        string       `json:"status"`
-	Source        Source       `json:"source"`
-	Guest         Guest        `json:"guest"`
-	Root          Root         `json:"root"`
-	Aux           Aux          `json:"aux"`
-	Machine       Machine      `json:"machine"`
-	Bootstrap     Bootstrap    `json:"bootstrap"`
-	Capabilities  Capabilities `json:"capabilities"`
-	Lineage       *Lineage     `json:"lineage,omitempty"`
+	SchemaVersion int            `json:"schema_version"`
+	ImageID       string         `json:"image_id"`
+	Status        string         `json:"status"`
+	Source        Source         `json:"source"`
+	Guest         Guest          `json:"guest"`
+	Root          Root           `json:"root"`
+	Aux           Aux            `json:"aux"`
+	Machine       Machine        `json:"machine"`
+	Bootstrap     Bootstrap      `json:"bootstrap"`
+	Capabilities  Capabilities   `json:"capabilities"`
+	Lineage       *Lineage       `json:"lineage,omitempty"`
+	Qualification *Qualification `json:"qualification,omitempty"`
 }
 
 // Lineage binds a derived, still-unverified disk snapshot to the immutable
@@ -52,6 +53,33 @@ type Lineage struct {
 	BackendProfileSHA256 string `json:"backend_profile_sha256"`
 	RunRootDiskSHA256    string `json:"run_root_disk_sha256"`
 	RunAuxDiskSHA256     string `json:"run_aux_disk_sha256"`
+}
+
+// Qualification records the inputs and outcomes asserted by a baseline-seal
+// operation. The digests provide traceable references; they are not signatures
+// and must be checked against the referenced evidence before sealing.
+type Qualification struct {
+	Kind                              string `json:"kind"`
+	ParentImageID                     string `json:"parent_image_id"`
+	ParentManifestSHA256              string `json:"parent_manifest_sha256"`
+	RunID                             string `json:"run_id"`
+	RunResultSHA256                   string `json:"run_result_sha256"`
+	BackendID                         string `json:"backend_id"`
+	BackendProfileSHA256              string `json:"backend_profile_sha256"`
+	BackendFlushReportSHA256          string `json:"backend_flush_report_sha256"`
+	GuestValidationSHA256             string `json:"guest_validation_sha256"`
+	SupplierAuthenticationAuditSHA256 string `json:"supplier_authentication_audit_sha256"`
+	BootstrapIdentitySHA256           string `json:"bootstrap_identity_sha256"`
+	RootSHA256                        string `json:"root_sha256"`
+	AuxSHA256                         string `json:"aux_sha256"`
+	GuestOSVersion                    string `json:"guest_os_version"`
+	GuestOSBuild                      string `json:"guest_os_build"`
+	GuestArchitecture                 string `json:"guest_architecture"`
+	SupplierAuthenticationRemoved     bool   `json:"supplier_authentication_removed"`
+	BootstrapIdentityRotated          bool   `json:"bootstrap_identity_rotated"`
+	RootAuxFlushConfirmed             bool   `json:"root_aux_flush_confirmed"`
+	GuestInitiatedShutdown            bool   `json:"guest_initiated_shutdown"`
+	QEMUExitCode                      int    `json:"qemu_exit_code"`
 }
 
 // Source describes the acquired image source. Digest uses the form sha256:<hex>.
@@ -269,12 +297,56 @@ func (m Manifest) Validate() error {
 			return errors.New("image manifest: retained-run snapshots must remain unverified")
 		}
 	}
+	if m.Qualification != nil {
+		qualification := m.Qualification
+		if m.Status != "qualified" {
+			return errors.New("image manifest: qualification provenance is allowed only on a qualified baseline")
+		}
+		if m.Lineage != nil {
+			return errors.New("image manifest: an unverified retained-run lineage cannot be sealed in place")
+		}
+		if qualification.Kind != "baseline-seal-v1" || !validIdentifier(qualification.ParentImageID, maxImageIDBytes) ||
+			qualification.ParentImageID == m.ImageID || !validRunIdentifier(qualification.RunID) ||
+			!validIdentifier(qualification.BackendID, maxImageIDBytes) {
+			return errors.New("image manifest: qualification kind, parent, run, or backend identity is invalid")
+		}
+		for _, digest := range []string{
+			qualification.ParentManifestSHA256, qualification.RunResultSHA256, qualification.BackendProfileSHA256,
+			qualification.BackendFlushReportSHA256, qualification.GuestValidationSHA256,
+			qualification.SupplierAuthenticationAuditSHA256, qualification.BootstrapIdentitySHA256,
+			qualification.RootSHA256, qualification.AuxSHA256,
+		} {
+			if !validSHA256(digest) {
+				return errors.New("image manifest: qualification contains an invalid SHA-256 digest")
+			}
+		}
+		if qualification.RootSHA256 != stringValue(m.Root.SHA256) || qualification.AuxSHA256 != stringValue(m.Aux.SHA256) ||
+			qualification.GuestOSVersion != m.Guest.Version || m.Guest.Build == nil || qualification.GuestOSBuild != *m.Guest.Build ||
+			qualification.GuestArchitecture != m.Guest.Arch {
+			return errors.New("image manifest: qualification guest identity or root/AUX digests do not match the sealed tuple")
+		}
+		backendFound := false
+		for _, backendID := range m.Machine.CompatibleBackendIDs {
+			if backendID == qualification.BackendID {
+				backendFound = true
+				break
+			}
+		}
+		if !backendFound || !qualification.SupplierAuthenticationRemoved || !qualification.BootstrapIdentityRotated ||
+			!qualification.RootAuxFlushConfirmed || !qualification.GuestInitiatedShutdown || qualification.QEMUExitCode != 0 {
+			return errors.New("image manifest: qualification does not record all required baseline-seal outcomes")
+		}
+	}
 	if m.Status == "qualified" {
 		if m.Source.Digest == nil || m.Guest.Build == nil || m.Root.SHA256 == nil || m.Aux.SHA256 == nil ||
 			m.Machine.ECIDDecimal == nil || len(m.Machine.CompatibleBackendIDs) == 0 ||
-			m.Bootstrap.SSHEnabled == nil || !*m.Bootstrap.SSHEnabled {
-			return errors.New("image manifest: qualified status requires pinned source, complete tuple, backend, and SSH bootstrap metadata")
+			m.Bootstrap.SSHEnabled == nil || !*m.Bootstrap.SSHEnabled || m.Bootstrap.CredentialRef == nil ||
+			m.Bootstrap.HostKeyEnrollment == nil || m.Qualification == nil {
+			return errors.New("image manifest: qualified status requires pinned source, complete tuple, bootstrap metadata, and baseline-seal provenance")
 		}
+	}
+	if m.Status == "unverified" && m.Qualification != nil {
+		return errors.New("image manifest: unverified images cannot carry baseline-seal qualification")
 	}
 	return nil
 }
@@ -291,6 +363,13 @@ func validRunIdentifier(value string) bool {
 		return false
 	}
 	return true
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 // ValidateECID accepts a lossless unsigned 64-bit decimal string.
@@ -517,7 +596,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if err := decodeStrictObjectOptional(data, &value,
-		[]string{"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"}, []string{"lineage"}); err != nil {
+		[]string{"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"}, []string{"lineage", "qualification"}); err != nil {
 		return err
 	}
 	*m = Manifest(value)
@@ -533,6 +612,21 @@ func (l *Lineage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*l = Lineage(value)
+	return nil
+}
+
+func (q *Qualification) UnmarshalJSON(data []byte) error {
+	type wire Qualification
+	var value wire
+	if err := decodeStrictObject(data, &value,
+		"kind", "parent_image_id", "parent_manifest_sha256", "run_id", "run_result_sha256", "backend_id",
+		"backend_profile_sha256", "backend_flush_report_sha256", "guest_validation_sha256",
+		"supplier_authentication_audit_sha256", "bootstrap_identity_sha256", "root_sha256", "aux_sha256",
+		"guest_os_version", "guest_os_build", "guest_architecture", "supplier_authentication_removed",
+		"bootstrap_identity_rotated", "root_aux_flush_confirmed", "guest_initiated_shutdown", "qemu_exit_code"); err != nil {
+		return err
+	}
+	*q = Qualification(value)
 	return nil
 }
 

@@ -501,6 +501,7 @@ func TestRunDaemonStopsReadyQEMUAtPreJobIdleDeadline(t *testing.T) {
 	manifest.Aux.Path = "aux.img"
 	manifest.Aux.SHA256 = &auxHash
 	manifest.Aux.SourceSHA256 = &auxHash
+	fixtureQualification(&manifest, "backend-ready-001")
 	_, err := imagemanifest.SavePrivate(storeDir, manifest)
 	if err != nil {
 		t.Fatalf("SavePrivate image manifest: %v", err)
@@ -617,6 +618,7 @@ func startDaemonJobRunIntegrationWithPromotionBudget(t *testing.T, ops *daemonGu
 	manifest.Aux.Path = "aux.img"
 	manifest.Aux.SHA256 = &auxHash
 	manifest.Aux.SourceSHA256 = &auxHash
+	fixtureQualification(&manifest, "backend-ready-001")
 	if _, err := imagemanifest.SavePrivate(storeDir, manifest); err != nil {
 		t.Fatalf("SavePrivate image manifest: %v", err)
 	}
@@ -658,8 +660,13 @@ func startDaemonJobRunIntegrationWithPromotionBudget(t *testing.T, ops *daemonGu
 		KnownHostsFile: knownHostsFile, HostKeyAlias: alias, TimeoutSeconds: 5,
 	}
 	config.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 10}
-	if qemuMode == "graceful-delay" {
+	if qemuMode == "graceful-delay" || qemuMode == "graceful" {
 		config.QEMU.GracefulStopTimeout = 3 * time.Second
+	}
+	if qemuMode == "qmp-quit" {
+		config.QEMU.CommandTimeout = 2 * time.Second
+		config.QEMU.GracefulStopTimeout = 200 * time.Millisecond
+		config.QEMU.QMPQuitTimeout = 3 * time.Second
 	}
 	config.VMappleDisks = &VMappleDiskConfig{
 		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "backend-ready-001", QEMUImg: qemuImg,

@@ -8980,4 +8980,65 @@
       "internal/imagesnapshot/snapshot_integration_test.go": "96ada72e7c2565ce2dae53fbf53b9af48c34de2e528df2390879bdd3a9c13be6"
     }
   }
+,
+  "mv006_qualified_manifest_provenance_d130": {
+    "run_id": "mv006-qualified-manifest-provenance-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-130",
+    "related_spec": "SPEC \u00a7\u00a76.3, 6.5, 16.1; MV-006; T24",
+    "evidence": "implemented_and_host_validated",
+    "provider": "cloud",
+    "based_on_commit": "c9a160a",
+    "scope": "Require strict baseline-seal provenance on qualified image manifests and classify forced or unconfirmed guest shutdown as an infrastructure failure.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "checks": {
+      "focused_race_tests": "go test -race -count=1 -run TestStopResultErrorRequiresCleanGuestInitiatedShutdown|TestRunDaemonT27PersistsMultiCommandSequenceResults|TestRunDaemonFinalizesGuestCleanupFailureWithPreservedJobEvidence -v ./internal/supervisor",
+      "format_and_diff": "gofmt -d over changed Go files; git diff --check",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ]
+    },
+    "result": {
+      "focused_race_tests": "passed",
+      "format_and_diff": "passed",
+      "cloud_validation_suite": "rerun exit 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "initial_full_suite_attempt": "failed on timing-sensitive synthetic supervisor shutdown tests; test bounds corrected before passing focused and full reruns",
+      "qualification_boundary": "host-side schema and supervisor verification only; unsigned evidence refs are not independently validated; no macOS guest/image test"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qualified-manifest-provenance-2026-12-13-01.md",
+    "private_evidence_sha256": "9b1ba9f4f9eaa25a6f8042109942f787f0de9dfdee077fd5fc19afb592ede7ad",
+    "private_log": "../macemu-private/evidence/mv006-qualified-manifest-provenance-2026-12-13-01.log",
+    "private_log_sha256": "05723ef91fa977c6922957ae6fc48b3003a3f284ca66a177efdca21a755707b2",
+    "qualification_boundary": "The image manifest carries unsigned provenance references only; evidence-file verification and the SPEC \u00a716.1 sealing operation remain open. No macOS guest or real macOS root/AUX pair was booted. T24/M2/M4 and Apple image-use status are not established; Apple image-use status remains undetermined, separate from technical implementation.",
+    "source_sha256": {
+      "TODO.md": "a00f7c7a98b36868c6bbc11d8bd3e1dacc1168474a55c2653ff1723ad587fd8c",
+      "docs/DECISIONS.md": "e350cf96a3c148f33e80e8b1aa706ef2da28c8e635330ca9fd5d0edc8733903a",
+      "docs/PROGRESS.md": "8041c9744624c3c4c1942b9fcc116a4e3cb331c60585ec25cdaaf660f27f8bb0",
+      "internal/imagemanifest/manifest.go": "f777db1b1723639672986b18b040533024dd5bb3d892ec7314c8515c0f0723f8",
+      "internal/imagemanifest/manifest_test.go": "c7da4df5b182f7262ef8a4f525d7b1a3d694d19f835453a0ca60143d584d6f3d",
+      "internal/imagesnapshot/snapshot_integration_test.go": "876f5a5e5796ab5099d160ff22cd540dcbf3551c9e7634f1d3d6a8cc31e08a85",
+      "internal/qcow2overlay/overlay_test.go": "b04e1452be685fe2bef53ee051fd77cb28cfbd7c0b937c60f2032382f72afab6",
+      "internal/runconfig/resolve_test.go": "c95de0817940f7556e30911bbad2add58df12df076de330cfa521d276cea5cf4",
+      "internal/secretrefs/resolve_test.go": "5a44641d1f239bf6c3e040fb7ccb0f6ee9911de9d80a65d77dbe58b23c1f6f74",
+      "internal/supervisor/daemon.go": "e7ea437f77fc03dea2a11dc946477ef6a3a7fd7f140aff4b9f093f7faa295c88",
+      "internal/supervisor/daemon_stop_result_test.go": "3687828fe384d78681d50ff3a887c12dceddfe472a977b3de0050c3d414a0313",
+      "internal/supervisor/daemon_t27_test.go": "e50c1d1f2d2aac71703a09608962d55c3b3b0c890a7df36bc45e34fbaed83e47",
+      "internal/supervisor/daemon_test.go": "12f9ff33253870ce92b8a3d06e5d51c1e6ef4f3f0a3736862e31a76c1ed68a97",
+      "internal/supervisor/guest_ready_test.go": "4e914063ac6ba8e4fee5d17da9567bab84489a295de41706ad55e0fd4243f80d",
+      "internal/supervisor/run_disk_cleanup_test.go": "97553ee08ea6a5eb038acada86d41a003d7799d116cbbb05ea1786d9effc26fa",
+      "internal/supervisor/vmapple_disks_integration_test.go": "f4ba3731c490750a3139ed397206723004f6469041427f75e8da1f035d5f4939",
+      "internal/vmapple/qcow2_overlay_integration_test.go": "7c52ebff674ea96e3ec792c75f40c821eb7c2f1d6cd6252ec7e60d52a71fb399",
+      "macos-cloud-emulator-spec.en.md": "510477631a6b3530e6062bb332a327477655f4a0e30da387693e751588b780b6"
+    }
+  }
 }

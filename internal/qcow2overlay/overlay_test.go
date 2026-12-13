@@ -242,6 +242,7 @@ func overlayFixture(t *testing.T, rootFormat string, qualified bool) (Request, s
 		manifest.Status = "unverified"
 	} else {
 		manifest.Status = "qualified"
+		fixtureQualification(&manifest, backend)
 	}
 	encoded, err := manifest.Encode()
 	if err != nil {
@@ -316,3 +317,17 @@ func stringPtr(value string) *string { return &value }
 func uint64Ptr(value uint64) *uint64 { return &value }
 
 func boolPtr(value bool) *bool { return &value }
+
+func fixtureQualification(manifest *imagemanifest.Manifest, backendID string) {
+	const evidenceDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest.Qualification = &imagemanifest.Qualification{
+		Kind: "baseline-seal-v1", ParentImageID: "fixture-parent-image", ParentManifestSHA256: evidenceDigest,
+		RunID: "fixture-seal-run-001", RunResultSHA256: evidenceDigest, BackendID: backendID,
+		BackendProfileSHA256: evidenceDigest, BackendFlushReportSHA256: evidenceDigest, GuestValidationSHA256: evidenceDigest,
+		SupplierAuthenticationAuditSHA256: evidenceDigest, BootstrapIdentitySHA256: evidenceDigest,
+		RootSHA256: *manifest.Root.SHA256, AuxSHA256: *manifest.Aux.SHA256,
+		GuestOSVersion: manifest.Guest.Version, GuestOSBuild: *manifest.Guest.Build,
+		GuestArchitecture: manifest.Guest.Arch, SupplierAuthenticationRemoved: true,
+		BootstrapIdentityRotated: true, RootAuxFlushConfirmed: true, GuestInitiatedShutdown: true, QEMUExitCode: 0,
+	}
+}

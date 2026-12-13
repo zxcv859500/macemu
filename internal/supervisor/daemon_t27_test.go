@@ -91,7 +91,12 @@ func TestRunDaemonT27PersistsMultiCommandSequenceResults(t *testing.T) {
 				},
 				cleanup: func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error { return nil },
 			}
-			fixture := startDaemonJobRunIntegration(t, &ops)
+			nativeEvidence := validTestNativeReadinessEvidence()
+			fixture := startDaemonJobRunIntegrationWithNativeResultAndQEMU(t, &ops, guestprobe.NativeSmokeResult{
+				Observation: nativeEvidence.Observation,
+				Evaluation:  nativeEvidence.Evaluation,
+				Executable:  []byte("native-smoke-v1 fixture executable"),
+			}, StateValidationReady, "qmp-quit")
 			jobRequest := daemonJobRequestForIntegration(t, fixture)
 			spec := daemonGuestJobTestSpec()
 			spec.Commands = []job.Command{
