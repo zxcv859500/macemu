@@ -11305,5 +11305,47 @@
       "docs/PROGRESS.md": "33c59a793e80ec66e94226ca8258c7aa955914d4a69f35e1779a51c9f2cbcc2a"
     },
     "qualification_boundary": "One Linux forced supervisor exit and subsequent current-boot recovery only. Cloud machine restart, descendants missed by sampling, Darwin runtime, and macOS guest execution remain unverified. Apple image-use authorization is undetermined and separate."
+  },
+  "mv006_parent_death_descendant_recovery_d171": {
+    "run_id": "mv006-parent-death-descendant-recovery-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-171",
+    "related_spec": "SPEC \u00a7\u00a714.2, 18; MV-006; T19",
+    "evidence": "parent_death_with_recorded_descendant_blocks_then_recovers",
+    "provider": "cloud",
+    "based_on_commit": "3b34ac4",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5"
+    },
+    "checks": {
+      "parent_death_descendant_test": "The race regression launched a QEMU-process fixture through production Start, waited for its durable detached-child PID/start-time record, then SIGKILLed the supervisor.",
+      "blocked_recovery": "After QEMU exited, recovery left the journal unfinished and the still-live detached child untouched.",
+      "eventual_recovery": "After the child exited, recovery finalized HOST_INTERRUPTED, recorded guest shutdown false, verified process/socket cleanup, and removed stale sockets.",
+      "focused_repetitions": "go test -race ./internal/supervisor -run '^TestRecoveryAfterSupervisorDeathBlocksOnRecordedDescendant$' -count=10 passed.",
+      "full_race_suite": "go test -race -count=1 ./... passed; internal/supervisor 80.817s",
+      "full_race_log_sha256": "815511b587a3c90f12f28930936cb6db7d64ac1a1c20a8ddcff67c0f78343967",
+      "pinned_qemu_tests": "TestPinnedQEMUOrphanRecovery, TestPinnedQEMUParentDeathSignal, and TestPinnedQEMUControlResumeFromPrelaunch passed.",
+      "pinned_qemu_log_sha256": "bbe4853572691d2f37f1289b9820f608845e77f5b46afe459312fb84d7a4ecd9",
+      "pinned_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "vet": "go vet ./... passed",
+      "linux_build": "go build ./... passed",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./... passed; compile-only",
+      "darwin_supervisor_test_compile": "Darwin/arm64 supervisor test binary compiled; compile-only",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-parent-death-descendant-recovery-2026-12-13-01.md",
+    "private_evidence_sha256": "4c7e8417eb73a11e7941e7a8b476156738b5cda0fb4c07015bd225f5d5bd2be4",
+    "private_log": "../macemu-private/evidence/mv006-parent-death-descendant-recovery-2026-12-13-01.log",
+    "private_log_sha256": "75735df063d6a19e9c7e81b72cc2460deb9a2b5d86f90574ea2b56de81d66a39",
+    "source_sha256": {
+      "internal/supervisor/parent_death_descendant_linux_test.go": "81df1f08b54a8bcbcaa16912492148163e84e60e0179c03f08d49e94829f803b",
+      "TODO.md": "aa70203022f0e511c90eb61a0018ee985e76c041b5ab48bcb18b1d2f111a5504",
+      "docs/DECISIONS.md": "72b2d36ff6059efdc0068ef2d7e8331745798f9894753ddc277b5295a7ccfe56",
+      "docs/PROGRESS.md": "0730a628db76411e831e38668ff7630f6bd04c99810aff2cf3970516e5ddd575"
+    },
+    "qualification_boundary": "Synthetic QEMU/helper descendant on Linux, current boot only. The 250 ms record has a sampling gap; Cloud machine restart, Darwin runtime, and macOS guest behavior remain unverified. Apple image-use authorization is undetermined and separate."
   }
 }

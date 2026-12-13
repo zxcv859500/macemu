@@ -1716,6 +1716,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** the optional Linux integration uses the pinned QEMU and Ambrosia SHA-256 values, blank pflash, and `-S`; after supervisor `SIGKILL`, QEMU exits, recovery finalizes the journal as `HOST_INTERRUPTED`, the guest-shutdown field is not true, and stale QMP/control paths are absent. The full Go race suite, pinned QEMU orphan-recovery/parent-death/prelaunch-resume probes, vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, formatting, and source/evidence hash checks pass. No macOS guest instructions ran. Exact logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pinned-qemu-crash-recovery-2026-12-13-01.md` and `.log`.
 - **Boundary:** this Linux process probe verifies one current-boot forced supervisor exit and its durable recovery result. It does not establish Cloud-wide machine restart survival, cover descendants missed by sampling, qualify Darwin runtime recovery, or complete T19. Apple image-use authorization remains undetermined and separate.
 
+## D-171 · Block recovery on a recorded descendant after supervisor death
+
+- **Date:** 2026-12-13
+- **Status:** the Linux T19 regression now covers parent-death signaling, durable descendant capture, fail-closed admission, and eventual interrupted-run finalization in one sequence.
+- **Decision:** start a QEMU-process fixture through production `Start`, let it spawn a child in a separate session, and kill its supervisor. Require the next recovery to preserve the unfinished journal and leave the captured child alive until it exits; only then may recovery finalize `HOST_INTERRUPTED`.
+- **Reason:** D-167 tested durable descendant records across recovery, and D-169/D-170 tested QEMU parent death and journal recovery separately. This regression exercises their interaction and confirms the reparented child is neither missed nor signaled by recovery.
+- **Affected contracts:** SPEC §§14.2, 18; MV-006, T19.
+- **Verification:** the race-instrumented regression passed 10 consecutive runs. The uncached full race suite passed (`internal/supervisor`, 80.817s). Pinned QEMU orphan-recovery, parent-death-recovery, and prelaunch-resume probes, vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, formatting, and evidence hashes pass. The QEMU helper and detached child are synthetic; no guest instructions ran. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-parent-death-descendant-recovery-2026-12-13-01.md` and `.log`.
+- **Boundary:** this verifies sampled Linux descendants on one current boot. Children that escape before a sample, Cloud machine restart survival, Darwin runtime recovery, and actual macOS behavior remain unverified; T19 is still open. Apple image-use authorization remains undetermined and separate.
+
 ## D-166 · Recheck ranged restore in the current Cloud environment
 
 - **Date:** 2026-12-13
