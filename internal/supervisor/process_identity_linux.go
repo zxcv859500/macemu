@@ -287,16 +287,34 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 		return identity, qemuProcessMismatch, nil
 	}
 	args, err := readLinuxProcessCommandLine(identity.PID)
-	if errors.Is(err, os.ErrNotExist) {
-		return identity, qemuProcessGone, nil
-	}
 	if err != nil {
-		return identity, "", fmt.Errorf("read process arguments: %w", err)
+		status, recheckErr := classifyProcessAfterCommandLineError(identity, err, readLinuxProcessStat)
+		return identity, status, recheckErr
 	}
 	if argumentsDigest(args) != identity.ArgumentsSHA256 {
 		return identity, qemuProcessMismatch, nil
 	}
 	return identity, qemuProcessActive, nil
+}
+
+func classifyProcessAfterCommandLineError(identity qemuProcessIdentity, commandLineErr error, readStat func(int) (linuxProcessStat, error)) (qemuProcessIdentityStatus, error) {
+	stat, err := readStat(identity.PID)
+	if errors.Is(err, os.ErrNotExist) {
+		return qemuProcessGone, nil
+	}
+	if err != nil {
+		return "", errors.Join(
+			fmt.Errorf("read process arguments: %w", commandLineErr),
+			fmt.Errorf("recheck process after argument read: %w", err),
+		)
+	}
+	if stat.state == "Z" || stat.state == "X" {
+		return qemuProcessGone, nil
+	}
+	if stat.processGroup != identity.ProcessGroup || stat.startTimeTicks != identity.StartTimeTicks {
+		return qemuProcessMismatch, nil
+	}
+	return "", fmt.Errorf("read process arguments: %w", commandLineErr)
 }
 
 type linuxProcessStat struct {

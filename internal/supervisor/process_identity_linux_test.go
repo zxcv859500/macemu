@@ -5,6 +5,7 @@ package supervisor
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -28,6 +29,50 @@ func TestReadLinuxProcessCommandLineRetriesIncompleteExecState(t *testing.T) {
 	})
 	if err != nil || fmt.Sprint(args) != "[qemu -S]" || attempts < 2 {
 		t.Fatalf("command-line args=%v error=%v attempts=%d; want bounded retry through exec transition", args, err, attempts)
+	}
+}
+
+func TestQEMUProcessIdentityRechecksAfterCommandLineReadFailure(t *testing.T) {
+	identity := qemuProcessIdentity{PID: 42, ProcessGroup: 42, StartTimeTicks: 500}
+	commandLineErr := errors.New("empty command line during exit")
+	for _, test := range []struct {
+		name    string
+		stat    linuxProcessStat
+		err     error
+		status  qemuProcessIdentityStatus
+		wantErr bool
+	}{
+		{name: "disappeared", err: os.ErrNotExist, status: qemuProcessGone},
+		{name: "zombie", stat: linuxProcessStat{state: "Z", processGroup: 42, startTimeTicks: 500}, status: qemuProcessGone},
+		{name: "dead", stat: linuxProcessStat{state: "X", processGroup: 42, startTimeTicks: 500}, status: qemuProcessGone},
+		{name: "pid reused", stat: linuxProcessStat{state: "S", processGroup: 42, startTimeTicks: 501}, status: qemuProcessMismatch},
+		{name: "process group changed", stat: linuxProcessStat{state: "S", processGroup: 43, startTimeTicks: 500}, status: qemuProcessMismatch},
+		{name: "still active", stat: linuxProcessStat{state: "S", processGroup: 42, startTimeTicks: 500}, wantErr: true},
+		{name: "stat recheck failed", err: errors.New("stat unreadable"), wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			status, err := classifyProcessAfterCommandLineError(identity, commandLineErr, func(pid int) (linuxProcessStat, error) {
+				if pid != identity.PID {
+					t.Fatalf("rechecked PID=%d, want %d", pid, identity.PID)
+				}
+				return test.stat, test.err
+			})
+			if status != test.status {
+				t.Fatalf("status=%q, want %q", status, test.status)
+			}
+			if test.wantErr {
+				if err == nil || !errors.Is(err, commandLineErr) {
+					t.Fatalf("error=%v, want command-line error %v", err, commandLineErr)
+				}
+				if test.name == "stat recheck failed" && !errors.Is(err, test.err) {
+					t.Fatalf("error=%v, want stat recheck error %v", err, test.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 

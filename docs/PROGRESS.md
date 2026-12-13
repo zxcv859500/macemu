@@ -1024,6 +1024,15 @@ Provisioning downloads now report a conservative allocation high-water through t
 **Boundary:** this covers run-private AUX staging only. Initial IPSW restore, guest toolchain installation, and a separate baseline root clone remain unmonitored. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
 
 
+### MV-006 · Recheck process state after cmdline read races (D-175)
+
+Linux run recovery now rereads `/proc/PID/stat` after a verified process's command-line read fails. It treats a process confirmed absent/zombie/dead as gone, a changed process group or start time as a mismatch, and keeps an error when the same process is still active or the recheck itself fails.
+
+**Verification:** the recovery regression passed 20 race-instrumented repetitions after the change; deterministic cases exercise absent/zombie/dead exit, PID reuse, changed process group, active process, and failed recheck. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation are recorded in D-175, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-process-identity-exit-race-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this closes the observed current-boot Linux `/proc` race only. Cloud restart and Darwin recovery remain unverified; no guest instructions ran.
+
+
 ### MV-006 · Install pinned signed packages in provisioning runs (D-155)
 
 Provisioning manifests can now bind staged artifacts to exact macOS package receipt IDs, versions, and Developer ID Installer Team IDs. The host sends a bounded structured request through the pinned guest runner. The guest checks each staged file's private regular-file status, exact byte count, and SHA-256; requires Gatekeeper-trusted package signatures from the pinned Team ID; invokes only `/usr/sbin/installer -pkg … -target /`; and verifies each installed receipt's package ID and version. No arbitrary command or target is accepted. Results preserve package-by-package partial failure and are written to a private mode-0600 run record. Since an earlier root package script can alter later staged files, every package's bytes and signature are checked again immediately before its installation.

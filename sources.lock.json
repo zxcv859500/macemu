@@ -11479,6 +11479,44 @@
       "internal/supervisor/vmapple_disks_integration_test.go": "6e766f588e82c0436a711491a17d5a44a2a27d18612ad382b1e6e93721dfb07c"
     },
     "qualification_boundary": "Only the 32 MiB run-private AUX copy is monitored. Initial IPSW restore, guest toolchain installation, separate baseline root cloning, and macOS guest execution remain unverified. Apple image-use authorization is undetermined."
+  },
+  "mv006_process_identity_exit_race_d175": {
+    "run_id": "mv006-process-identity-exit-race-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-175",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "rechecked_linux_qemu_process_identity_after_cmdline_read_failure",
+    "provider": "cloud",
+    "based_on_commit": "f1d022af4f46829fe93510f2bbf4445017d3a574",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "focused_race": "go test -race -count=20 ./internal/supervisor -run '^TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption$' passed; 23.256s",
+      "focused_race_log_sha256": "a340c8ba4e845c2ce34d53034ce8e8eb6ce74f6a2ecacdeb175a40dfbd290a31",
+      "identity_classification_cases": "go test -race -count=1 ./internal/supervisor -run '^TestQEMUProcessIdentityRechecksAfterCommandLineReadFailure$' passed; absent, zombie/dead, changed start time, changed process group, active process, failed recheck",
+      "identity_cases_log_sha256": "e7bc046c22ae05b24612c5b3f90369e6dd810a1a1a370e10c81acd4b8d81ecb0",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, go vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation",
+      "full_cloud_suite_log_sha256": "e039ece343e7294aed585645d096eca8e8cf974d205121b905ae88818837b1ee",
+      "go_toolchain_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "go_toolchain_official_digest_match": true,
+      "gofmt": "gofmt -d reported no changes",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-process-identity-exit-race-2026-12-13-01.md",
+    "private_evidence_sha256": "591366b7575e5029715b25257682e82986594fd3b8186a8bc00b248763607ef7",
+    "private_log": "../macemu-private/evidence/mv006-process-identity-exit-race-2026-12-13-01.log",
+    "private_log_sha256": "3627d8df31cb8df3555068efac28b854253a06ac2cff95ce10ec3f03e4398919",
+    "source_sha256": {
+      "TODO.md": "651be2073db479a0d5c9844e8c91ff8c30a7dc0b4fae5e0fe540e60f61fc54a6",
+      "docs/DECISIONS.md": "812032b1fc99af0bb1dce252efdd46f921f8d91cc69d0c3fddc2a834fc991f4b",
+      "docs/PROGRESS.md": "0e12ad3f556a4a816cf3c066a2b3fc84b42bfe6554063cb5d1defe5086aa9f10",
+      "internal/supervisor/process_identity_linux.go": "a2a1815888bea21d0097a3615a5f1256135459582aaa996791f8d72170b4c56a",
+      "internal/supervisor/process_identity_linux_test.go": "7829b832b207e7bd89e8b4a3b8bff16d8ca59f289cf3faab4127a7a5c97304cf"
+    },
+    "qualification_boundary": "Current-boot Linux identity classification and recovery only. Cloud restart survival, Darwin runtime recovery, detached descendants missed before observation, and macOS guest execution remain unverified. Apple image-use applicability remains separate and undetermined."
   }
-
 }
