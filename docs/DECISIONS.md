@@ -1425,3 +1425,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14; MV-001; T02.
 - **Verification:** the CLI identified macOS 14.6.1 (23G93), opened the System-image path, then reported that the target filesystem needed about 20.5 GiB free and had 4.4 GiB. `/dev/shm` measured 4,753,154,048 bytes free against the 21,965,008,714-byte conservative minimum, a 17,211,854,666-byte shortfall. The process exited at preflight before TSS and disk writes. Its output directory contained no files and was removed. Exact command, binary digest, result, and log are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-range-restore-space-preflight-2026-12-13-01.md` and `.log`.
 - **Boundary:** this verifies range-backed input parsing and capacity rejection only. No IPSW file, ticket, restore output, qualified tuple, or macOS guest was produced. Storage remains a technical constraint; Apple software-license status is undetermined.
+
+## D-142 · Report exact restore-space shortfall
+
+- **Date:** 2026-12-13
+- **Status:** the range-backed restore preflight now reports exact required, available, and missing bytes.
+- **Decision:** extend the pinned restore patch's `check_space` error with decimal byte counts for the required space, free space, and shortfall, while keeping the rounded GiB values for readability. Add a regression assertion for the exact delta and keep overflow checks ahead of any disk write or TSS request.
+- **Reason:** SPEC T02 asks the host to report required and missing capacity before restore or boot. D-141 showed only rounded required/free values, forcing the user to calculate the gap.
+- **Affected contracts:** SPEC §§5.3, 6, 14; MV-001; T02.
+- **Verification:** the repeatable Linux patch-chain script passed rustfmt, 146 library tests (2 live Apple-service tests ignored), all 3 pinned-QEMU synthetic QCOW2 integrations, and all-target checks for both restore crates. The live pinned-range invocation identified macOS 14.6.1 (23G93) and refused before TSS or writes, reporting 21,965,008,714 bytes required, 4,350,193,664 available, and an exact 17,614,815,050-byte shortfall. Its destination was empty and removed. The complete command, hashes, and result are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md` and `.log`.
+- **Boundary:** this improves the capacity diagnosis and T02 evidence only. It does not provide the missing 16.4 GiB, establish the QCOW2 compression ratio, proceed to TSS, produce an IPSW restore tuple, or boot macOS. Apple software-license status remains undetermined.

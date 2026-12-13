@@ -50,7 +50,27 @@
  }
  
  /// The space free to this user on the file system `path` is on, or would be made on: that of
-@@ -1536,7 +1552,7 @@
+@@ -452,11 +468,16 @@
+ pub fn check_space(dir: &Path, free: u64, need: u64) -> Result<()> {
+     ensure!(
+         free >= need,
+-        "the restore needs about {} free in {}, and there are {}: free some space, or restore \
+-         onto another disk",
++        "the restore needs {} bytes (about {}) free in {}; there are {} bytes (about {}) \
++         available, leaving a shortfall of {} bytes (about {}): free some space, or restore \
++         onto another disk",
++        need,
+         gib(need),
+         dir.display(),
+-        gib(free)
++        free,
++        gib(free),
++        need - free,
++        gib(need - free)
+     );
+     Ok(())
+ }
+@@ -1557,16 +1557,31 @@
      #[test]
      fn a_restore_needs_the_space_it_writes() {
          let d = temp_dir();
@@ -58,8 +78,15 @@
 +        let need = space_needed(10 << 30, 8 << 30).unwrap();
          assert_eq!(need, (20 << 30) + (64 << 20));
          assert!(check_space(&d, need, need).is_ok());
-         let e = check_space(&d, need - 1, need).unwrap_err().to_string();
-@@ -1546,6 +1562,17 @@
+-        let e = check_space(&d, need - 1, need).unwrap_err().to_string();
++        let e = check_space(&d, need - (1 << 30), need)
++            .unwrap_err()
++            .to_string();
++        assert!(e.contains(&format!("{} bytes", need)));
++        assert!(e.contains("shortfall of 1073741824 bytes"));
+         assert!(e.contains("20.1 GiB"), "{e}");
+         assert!(free_space(&d.join("not/made/yet")).unwrap() > 0);
+         std::fs::remove_dir_all(&d).unwrap();
      }
  
      #[test]

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-001 range-backed restore space preflight (D-141; restore capacity remains insufficient)
+**Active work item:** MV-001 range-backed restore preflight (D-142; exact capacity shortfall reported, storage remains insufficient)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -830,3 +830,11 @@ The current five-patch CLI was invoked against the exact 14.6.1 CDN URL with its
 **Verification:** process exited 1 with the expected `free some space, or restore onto another disk` preflight error. No IPSW archive was saved, no TSS request was sent, and no QEMU process was started. The actual command, CLI binary hash, output, storage snapshot, and private log are recorded in D-141, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv001-range-restore-space-preflight-2026-12-13-01.md` and `.log`.
 
 **Boundary:** the preflight confirms range-backed target resolution and the environmental capacity gate only. It is not a restore or guest result, does not establish that compressed output fits, and does not determine Apple software-license status.
+
+### MV-001 · Report exact range-backed restore capacity (D-142)
+
+The restore CLI now includes exact decimal byte totals for required capacity, current free capacity, and the remaining shortfall, alongside rounded GiB values. The preflight's existing overflow-safe estimate and same-filesystem gate remain intact. A unit regression verifies the exact missing-byte value.
+
+**Verification:** the pinned Linux restore-chain script passed formatting, 146 library tests (2 live Apple-service tests ignored), all three synthetic pinned-QEMU QCOW2 integrations, and all-target checks for both crates. A live pinned CDN range invocation resolved macOS 14.6.1 (23G93), then stopped before TSS and disk writes: 21,965,008,714 bytes required, 4,350,193,664 bytes free, and 17,614,815,050 bytes short. The output directory was empty and removed. The exact log and source hashes are recorded in D-142 and private evidence `../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md` and `.log`.
+
+**Boundary:** T02 now reports the required and missing capacity explicitly. This does not resolve the storage shortage, measure compressed target output, obtain an Apple ticket, create a restored tuple, or establish guest boot. Apple software-license status remains undetermined.

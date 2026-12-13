@@ -9628,5 +9628,103 @@
       "docs/PROGRESS.md": "8d06c950cbc3eedb7333569bbb0dac8ae79bb2deadf2640e81225510c7da1a13",
       "docs/m0-inputs.md": "c52fe9ef9657b9ba200b657551440082e52ef2b19e071601b4b74e0edc50bb5e"
     }
+  },
+  "mv001_restore_preflight_exact_shortfall_d142": {
+    "run_id": "mv001-exact-restore-space-shortfall-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-142",
+    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
+    "evidence": "exact_capacity_shortfall_report_and_live_range_preflight",
+    "provider": "cloud",
+    "based_on_commit": "d89768d",
+    "source": {
+      "repository": "steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch_order": [
+        "patches/reims-restore-conditional-range.patch",
+        "patches/reims-restore-extra-tss-ca.patch",
+        "patches/reims-restore-qcow2-nbd.patch",
+        "patches/reims-restore-qcow2-output.patch",
+        "patches/reims-restore-preflight-overflow.patch"
+      ],
+      "patch_sha256": {
+        "patches/reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+        "patches/reims-restore-extra-tss-ca.patch": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87",
+        "patches/reims-restore-qcow2-nbd.patch": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b",
+        "patches/reims-restore-qcow2-output.patch": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa",
+        "patches/reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1"
+      }
+    },
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "rustc": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "toolchain": "nightly-2026-11-03",
+      "scratch": "/dev/shm",
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "tmpfs_free_bytes_at_live_gate": 4350193664,
+      "workspace_overlay_free_bytes_after_probe": 23613440
+    },
+    "script": {
+      "path": "scripts/run-restore-validation-linux.sh",
+      "sha256": "9ae489ed4fb20da6cb568f2ba8bd5f39973870c815e09eeb83dcea8b98d6b3fe"
+    },
+    "cli": {
+      "build_command": "cargo +nightly-2026-11-03 build --manifest-path crates/reims-restore/Cargo.toml --locked --bin reims-restore",
+      "binary_sha256": "362f0d23bff24e4c8af3fce0d919a52ea925c62f4e26adcb1084e791b1225d7b",
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "disk_format": "qcow2",
+      "output_path": "/dev/shm/macemu-m0-space-probe-d142",
+      "output_log_sha256": "d89568246a1087f57e6b4933a16d9bde7470e3fb9c3746a202366e03bb28b0bb"
+    },
+    "checks": {
+      "format": "cargo +nightly-2026-11-03 fmt --manifest-path crates/reims-restore/Cargo.toml --all -- --check",
+      "restore_library_tests": "cargo +nightly-2026-11-03 test --manifest-path crates/reims-restore/Cargo.toml --locked --lib -- --test-threads=1",
+      "qemu_integrations": [
+        "qcow2::tests::qemu_compressed_nbd_export_round_trips_when_configured",
+        "pipeline::tests::compressed_disk_file_round_trips_when_qemu_is_configured",
+        "pipeline::tests::qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured"
+      ],
+      "all_targets": [
+        "cargo +nightly-2026-11-03 check --manifest-path crates/reims-restore/Cargo.toml --locked --all-targets",
+        "cargo +nightly-2026-11-03 check --manifest-path crates/reims-ctl/Cargo.toml --locked --all-targets"
+      ],
+      "live_preflight_command": "reims-restore restore <pinned Apple CDN URL> <empty /dev/shm output> --ipsw-length 14790601661 --ipsw-etag <pinned strong ETag> --disk-format qcow2",
+      "storage_minimum_bytes": 21965008714
+    },
+    "result": {
+      "patch_application": "all five pinned patches applied; rustfmt check passed",
+      "restore_library_tests": "146 passed, 0 failed, 2 ignored; ignored tests contact live Apple services",
+      "qemu_integrations": "all 3 passed against synthetic data using the pinned QEMU 11.1.50 tools",
+      "all_targets": "restore and control crates passed; reims-ctl emitted its existing warning about the omitted optional Ambrosia graphics-driver module",
+      "live_restore_input_resolution": "identified macOS 14.6.1 (23G93) and opened the System-image path through pinned ranges",
+      "live_preflight_exit_status": 1,
+      "required_bytes": 21965008714,
+      "available_bytes": 4350193664,
+      "shortfall_bytes": 17614815050,
+      "preflight_output": "the restore needs 21965008714 bytes (about 20.5 GiB) free; 4350193664 bytes (about 4.1 GiB) available; shortfall 17614815050 bytes (about 16.4 GiB)",
+      "output_directory": "created empty, inspected, removed",
+      "ipsw_archive": "not saved",
+      "tss_request": "not sent",
+      "qemu_started": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md",
+    "private_evidence_sha256": "952635225bd6e85b008b27857d5250303137be8c0a3fc7b3678caee703fcfe3b",
+    "private_log": "../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.log",
+    "private_log_sha256": "ff69d3009e9363906488e193b3d89a9ba83f5dd2dd1b3a37894bac873fd7fb52",
+    "qualification_boundary": "The exact T02 capacity report and host-side restore patch tests are technical verification only. No IPSW archive, TSS ticket, restore output, qualified tuple, or macOS guest run was produced. The storage deficit remains; Apple image-use status is undetermined.",
+    "source_sha256": {
+      "TODO.md": "1409aeda12e60136338a66f436ba01e79b4808e7c20b8f0d8ddfc285260e7b20",
+      "docs/DECISIONS.md": "3ae4b577c7f58235a794077ad7ab1d563d6ffc5b4b77193085427cfdc1121313",
+      "docs/PROGRESS.md": "d5d6eab3be83c5ed1d78c091652d855000083bcd703e81b62f2e8be21d30fe0b",
+      "docs/m0-inputs.md": "e6127b44c9767e96af660602ca1828585c1605dcb7267e1df4a3fbab0c828615",
+      "patches/reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1",
+      "scripts/run-restore-validation-linux.sh": "9ae489ed4fb20da6cb568f2ba8bd5f39973870c815e09eeb83dcea8b98d6b3fe"
+    }
   }
 }
