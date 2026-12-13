@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 VM host-memory preflight (D-144; structured capacity evidence)
+**Active work item:** MV-006 offline-validation networking (D-145; local-service restriction comparison)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -606,11 +606,19 @@ The synthetic run-owned job fixture now sends `job_cancel` over the production U
 
 ### MV-006 · Offline-validation network guest probe (D-114)
 
-A temporary Alpine 3.22 aarch64 guest booted on QEMU 11.1.50 TCG `virt` using the exact offline-validation QEMU user-network/device options emitted by `internal/supervisor/network.go`: `restrict=on`, `ipv6=off`, and a loopback-only SSH forward. The guest used `10.0.2.15/24` with gateway `10.0.2.2`. OpenSSH public-key authentication through `127.0.0.1:24222` completed and executed a remote command. The guest TCP probe to `1.1.1.1:443` failed as expected; IPv6 had no usable default route.
+A temporary Alpine 3.22 aarch64 guest booted on QEMU 11.1.50 TCG `virt` using the exact offline-validation QEMU user-network/device options emitted by `internal/supervisor/network.go`: `restrict=on`, `ipv6=off`, and a loopback-only SSH forward. The guest used `10.0.2.15/24` with gateway `10.0.2.2`. OpenSSH public-key authentication through `127.0.0.1:24222` completed and executed a remote command. Its TCP probe to `1.1.1.1:443` failed; D-145 later found the same failure with `restrict=off` and from the host, so D-114 alone does not attribute the denial to QEMU. IPv6 had no usable default route.
 
 **Verification:** output, exact commands, QEMU/kernel/initramfs/package identities, and hashes are retained in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md` and `.log`.
 
-**Boundary:** this is reproduced Linux guest networking on QEMU `virt`, not a VMapple or macOS boot. T20 and M2 remain open for actual macOS guest evidence; provisioning mode is not implemented.
+**Boundary:** this is reproduced Linux guest networking on QEMU `virt`, not a VMapple or macOS boot. The SSH forward worked, but external TCP failure is confounded by Cloud/upstream egress. T20/M2 and provisioning mode remain open.
+
+### MV-006 · Offline-validation UDP/DNS egress probe (D-145)
+
+[`scripts/probe-qemu-offline-network-egress.py`](../scripts/probe-qemu-offline-network-egress.py) boots temporary Alpine 3.22 ARM64 guests with pinned netboot inputs and compares QEMU user networking with `restrict=on` and `restrict=off`. It probes public DNS/UDP and TCP endpoints, creates temporary host-local TCP and UDP echo services, tests both from each guest, and sends direct host probes to the public endpoints.
+
+**Verification:** both guests had a working IPv4 default route and shut down with QEMU exit 0. With `restrict=on`, local UDP and TCP echo were blocked; with `restrict=off`, both received replies. This reproduces QEMU's local-host network isolation. Public DNS/UDP and TCP failed in both modes, and direct host probes also timed out/refused, so public internet egress remains externally confounded. D-114 separately verifies public-key SSH through a loopback host forward. The probe's QEMU, kernel, initramfs, generated initramfs identities and output are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-offline-network-udp-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this reproduces QEMU `restrict=on` blocking guest access to the host-local services; it does not establish public internet egress behavior or VMapple/macOS T20. Provisioning mode remains open.
 
 
 ### MV-006 · SSH host-key change rejection (D-115)

@@ -8029,7 +8029,7 @@
     },
     "private_evidence": "../macemu-private/evidence/mv006-offline-network-2026-12-12-01.md",
     "private_log": "../macemu-private/evidence/mv006-offline-network-2026-12-12-01.log",
-    "qualification_boundary": "Synthetic Alpine Linux guest on QEMU virt, not VMapple or macOS. This reproduces QEMU user-network policy only; T20 and M2 remain open pending the applicable macOS guest behavior. Temporary APK signatures were not used as a product supply chain.",
+    "qualification_boundary": "Separate Alpine ARM64 guest on QEMU virt. D-114 verifies SSH host-forward success and observed public TCP failure under restrict=on; D-145 confirms local-host isolation with TCP/UDP services, while public endpoint failures with restrict=off and from the host remain confounded. No macOS guest/T20 evidence.",
     "source_sha256": {
       "TODO.md": "93d8055ff52de2f31413a736a0f7084cc80e965d93047be2dfbfef382db79edf",
       "docs/DECISIONS.md": "06862d799e8e188f439a263a3bb07cbf423d43823a4d7a6f364e37b99a8c51f3",
@@ -8037,7 +8037,8 @@
       "internal/supervisor/network.go": "6cc91be84a1bb7d062b0288aaa063f104d39e7e7154676d719911896b36d83d9",
       "internal/supervisor/network_test.go": "8860743940051e38085f871724d8340dbff530227105d0e7a5060d116ea91052",
       "macos-cloud-emulator-spec.en.md": "5d09471820cb5b4b623f0f26ec0c75bb934d80443be17560b5dd8d3ba797d880"
-    }
+    },
+    "later_control_d145": "Temporary host-local TCP/UDP services were reachable from the unrestricted guest and blocked in the restricted guest, reproducing QEMU local-host isolation. Public endpoint failures with restrict=off and from the host leave public egress attribution open."
   },
   "mv006_ssh_hostkey_change_d115": {
     "run_id": "mv006-ssh-hostkey-change-2026-12-12-01",
@@ -9846,6 +9847,95 @@
       "internal/supervisor/daemon.go": "dddb89fb97c2fed56b0a4d6b7df541eaae6c6a18004619d84fd3723591a53e37",
       "internal/supervisor/daemon_test.go": "a0ad19d5a0f801079987aab5472144136647d56bac10e4514a82faec9c1fc4aa",
       "internal/artifactsexport/export_test.go": "d3a36a84ea9e28ac26425e0e40148896694b558a755d9aa8453601461e4a9b65"
+    }
+  },
+  "mv006_offline_network_egress_control_d145": {
+    "run_id": "mv006-offline-network-control-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-145",
+    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "evidence": "restricted_and_unrestricted_qemu_egress_compared_with_host_control",
+    "provider": "cloud",
+    "based_on_commit": "844a8c4",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "python": "3.12.14",
+      "scratch": "/dev/shm"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "acceleration": "TCG",
+      "machine": "virt",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+    },
+    "guest": {
+      "distribution": "Alpine Linux 3.22 temporary ARM64 initramfs",
+      "architecture": "aarch64",
+      "network_address": "10.0.2.15/24",
+      "default_gateway": "10.0.2.2",
+      "kernel_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/vmlinuz-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/initramfs-lts",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "generated_initramfs_sha256": "37956b3ebecd0c2cd8d515f3e72a4392cf87848212896f10689b9f7940e8df9d"
+    },
+    "network": {
+      "restricted_user_network": "user,id=macemu-net0,restrict=on,ipv6=off",
+      "unrestricted_control": "user,id=macemu-net0,restrict=off,ipv6=off",
+      "dns_udp_probe": "example.com via 1.1.1.1:53",
+      "tcp_probe": "1.1.1.1:443"
+    },
+    "script": {
+      "path": "scripts/probe-qemu-offline-network-egress.py",
+      "sha256": "86ac3ecadd1548b32048b74172584b4d1f934273361f7bdffe701b5bf1d961f6"
+    },
+    "checks": {
+      "python_syntax": "python3 -m py_compile scripts/probe-qemu-offline-network-egress.py",
+      "restricted_and_unrestricted_guest_probe": "python3 scripts/probe-qemu-offline-network-egress.py <pinned QEMU> --kernel <pinned kernel> --initramfs <pinned initramfs> --scratch /dev/shm",
+      "host_direct_udp_and_tcp_control": "probe_host_egress in scripts/probe-qemu-offline-network-egress.py",
+      "local_service_comparison": "temporary host TCP and UDP echo servers probed from restrict=on/off Alpine guests"
+    },
+    "result": {
+      "restricted_guest": {
+        "route_present": true,
+        "local_udp_to_host": "blocked",
+        "local_tcp_to_host": "blocked",
+        "public_dns_udp": "no response/timeout",
+        "public_tcp": "connection failed",
+        "qemu_exit_code": 0
+      },
+      "unrestricted_guest_control": {
+        "route_present": true,
+        "local_udp_to_host": "reachable",
+        "local_tcp_to_host": "reachable",
+        "public_dns_udp": "Connection refused then timeout",
+        "public_tcp": "connection failed",
+        "qemu_exit_code": 0
+      },
+      "host_direct_control": {
+        "public_dns_udp": "timeout",
+        "public_tcp": "ConnectionRefusedError"
+      },
+      "local_udp_interpretation": "restricted_mode_denied_local_udp",
+      "local_tcp_interpretation": "restricted_mode_denied_local_tcp",
+      "public_dns_interpretation": "inconclusive_unrestricted_control_also_failed",
+      "public_tcp_interpretation": "inconclusive_unrestricted_control_also_failed",
+      "overall_interpretation": "QEMU restriction effect reproduced by local host service",
+      "d114_ssh_host_forward": "separately verified; not part of these D-145 runs",
+      "macos_guest_started": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-offline-network-udp-2026-12-13-01.md",
+    "private_evidence_sha256": "6ae8d0845380017acdd7a1e260066d94f380d0b123fa78fa7badfde27304208f",
+    "private_log": "../macemu-private/evidence/mv006-offline-network-udp-2026-12-13-01.log",
+    "private_log_sha256": "b0b9605dc7a8f0b4010dbfe1034d747039de82774194b1cac5f2de554869b1d7",
+    "qualification_boundary": "The local TCP/UDP echo comparison reproduces QEMU restrict=on host isolation. Public egress remains blocked in this Cloud environment in restricted, unrestricted, and host-direct controls. This is Alpine on QEMU virt, not macOS/VMapple; T20/M2 remain open. Apple image-use status is undetermined.",
+    "source_sha256": {
+      "TODO.md": "aab93de8dfc4f9305c20fe46eb6546d954f924c713a555948ed0a13d14961ffc",
+      "docs/DECISIONS.md": "9d2285b3d0f12f196c63bf7b236460edeaef890b3309b99e4c9e6625df1ba5ec",
+      "docs/PROGRESS.md": "9bec01cf6ff2b617e2d84465b0e38b820e515a297f1b367a56fa92572368ab69",
+      "scripts/probe-qemu-offline-network-egress.py": "86ac3ecadd1548b32048b74172584b4d1f934273361f7bdffe701b5bf1d961f6"
     }
   }
 }
