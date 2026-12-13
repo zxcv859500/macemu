@@ -2,6 +2,6 @@
 
 package supervisor
 
-func startQEMUDescendantRecorder(string, string, <-chan struct{}) {}
+func startQEMUDescendantRecorder(string, string, <-chan struct{}) <-chan struct{} { return nil }
 
 func recordLinuxDescendantSnapshot(string, string) {}

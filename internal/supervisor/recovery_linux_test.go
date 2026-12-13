@@ -759,6 +759,214 @@ func TestQEMUDescendantRecorderRetainsReparentedProcess(t *testing.T) {
 	}
 }
 
+func TestQEMUDescendantRecorderCapturesAdoptedProcessAfterSamplingGap(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	pidPath := filepath.Join(runDir, "adopted-descendant.pid")
+	helper := exec.Command(os.Args[0], "-test.run=^TestQEMUDescendantRecorderAdoptedSubreaperHelper$")
+	helper.Env = append(os.Environ(), "MACEMU_DESCENDANT_ADOPTED_HELPER=1", "MACEMU_DESCENDANT_ADOPTED_RUN_DIR="+runDir)
+	helper.Stdout, helper.Stderr = os.Stderr, os.Stderr
+	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := helper.Start(); err != nil {
+		t.Fatalf("start child-subreaper helper: %v", err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- helper.Wait() }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("child-subreaper recovery helper: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		_ = helper.Process.Kill()
+		<-waited
+		if data, err := os.ReadFile(pidPath); err == nil {
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+			if _, statErr := readLinuxProcessStat(pid); statErr == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		t.Fatal("child-subreaper recovery helper timed out")
+	}
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), "run-descendant-adopted-gap-001")
+	if err != nil {
+		t.Fatalf("read recovered journal: %v", err)
+	}
+	if snapshot.Finalization != "complete" || snapshot.State != StateFinished || snapshot.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("recovered journal=%+v; want completed interrupted run", snapshot)
+	}
+}
+
+func TestQEMUDescendantRecorderAdoptedSubreaperHelper(t *testing.T) {
+	if os.Getenv("MACEMU_DESCENDANT_ADOPTED_HELPER") != "1" {
+		return
+	}
+	runDir := os.Getenv("MACEMU_DESCENDANT_ADOPTED_RUN_DIR")
+	if err := EnableChildSubreaper(); err != nil {
+		t.Fatalf("enable child subreaper: %v", err)
+	}
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	triggerPath := filepath.Join(runDir, "spawn-detached-child")
+	pidPath := filepath.Join(runDir, "adopted-descendant.pid")
+	config := DaemonConfig{
+		RunID: "run-descendant-adopted-gap-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: qmpPath, QMPQuitTimeout: 100 * time.Millisecond},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StateBooting)
+	executable, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := exec.Command(executable, "-test.run=^TestQEMUDescendantRecorderSamplingGapRootHelper$")
+	root.Env = append(os.Environ(), "MACEMU_DESCENDANT_GAP_ROOT=1", "MACEMU_DESCENDANT_GAP_TRIGGER="+triggerPath, "MACEMU_DESCENDANT_GAP_PID="+pidPath)
+	root.Stdout, root.Stderr = io.Discard, io.Discard
+	root.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := root.Start(); err != nil {
+		t.Fatalf("start QEMU sampling-gap helper: %v", err)
+	}
+	rootWaited := false
+	done := make(chan struct{})
+	doneClosed := false
+	var child linuxProcessInstance
+	childReaped := false
+	defer func() {
+		if !doneClosed {
+			close(done)
+		}
+		if !rootWaited {
+			_ = root.Process.Kill()
+			_ = root.Wait()
+		}
+		if child.pid == 0 {
+			if data, readErr := os.ReadFile(pidPath); readErr == nil {
+				child.pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+				if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil {
+					child.startTimeTicks = stat.startTimeTicks
+				}
+			}
+		}
+		if child.pid > 0 && !childReaped {
+			if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil && stat.startTimeTicks == child.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+				_ = syscall.Kill(child.pid, syscall.SIGKILL)
+				var status syscall.WaitStatus
+				_, _ = syscall.Wait4(child.pid, &status, 0, nil)
+			}
+		}
+	}()
+	if supported, err := persistQEMUProcessIdentity(runDir, root, qmpPath); err != nil || !supported {
+		t.Fatalf("persist QEMU sampling-gap identity supported=%t error=%v", supported, err)
+	}
+	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil || status != qemuProcessActive {
+		t.Fatalf("inspect sampling-gap root status=%q error=%v", status, err)
+	}
+	ready := startQEMUDescendantRecorder(runDir, qmpPath, done)
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("descendant recorder did not complete its initial sample")
+	}
+	if err := os.WriteFile(triggerPath, []byte("spawn\n"), 0o600); err != nil {
+		t.Fatalf("release QEMU helper to spawn detached child: %v", err)
+	}
+	rootWait := make(chan error, 1)
+	go func() { rootWait <- root.Wait() }()
+	select {
+	case err := <-rootWait:
+		if err != nil {
+			t.Fatalf("QEMU sampling-gap root helper: %v", err)
+		}
+		rootWaited = true
+	case <-time.After(5 * time.Second):
+		t.Fatal("QEMU sampling-gap root did not exit")
+	}
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatalf("read detached child PID: %v", err)
+	}
+	child.pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || child.pid <= 0 {
+		t.Fatalf("parse detached child PID %q: %v", data, err)
+	}
+	stat, err := readLinuxProcessStat(child.pid)
+	if err != nil {
+		t.Fatalf("inspect adopted child: %v", err)
+	}
+	child.startTimeTicks = stat.startTimeTicks
+	if stat.parentPID != os.Getpid() {
+		t.Fatalf("adopted child parent PID=%d; want child subreaper %d", stat.parentPID, os.Getpid())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		recorded, loadErr := loadLinuxRecordedDescendants(runDir, identity)
+		if loadErr == nil && containsLinuxProcessInstance(recorded, child) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if recorded, loadErr := loadLinuxRecordedDescendants(runDir, identity); loadErr != nil || !containsLinuxProcessInstance(recorded, child) {
+		adopted, adoptedErr := snapshotLinuxAdoptedQEMUDescendants(identity)
+		t.Fatalf("adopted child was not durably recorded: descendants=%+v error=%v adopted=%+v adopted_error=%v want=%+v stat=%+v supervisor_pgrp=%d", recorded, loadErr, adopted, adoptedErr, child, stat, syscall.Getpgrp())
+	}
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
+		t.Fatalf("recovery error=%v; want fail-closed live adopted descendant", err)
+	}
+	if err := syscall.Kill(child.pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("kill adopted child: %v", err)
+	}
+	var statusAfterKill syscall.WaitStatus
+	if waitedPID, err := syscall.Wait4(child.pid, &statusAfterKill, 0, nil); err != nil || waitedPID != child.pid {
+		t.Fatalf("reap adopted child pid=%d error=%v; want %d", waitedPID, err, child.pid)
+	}
+	childReaped = true
+	close(done)
+	doneClosed = true
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recovery after adopted descendant exit: %v", err)
+	}
+	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("recovered run=%+v; want finalized HOST_INTERRUPTED after adopted child exit", recovered)
+	}
+}
+
+func TestQEMUDescendantRecorderSamplingGapRootHelper(t *testing.T) {
+	if os.Getenv("MACEMU_DESCENDANT_GAP_ROOT") != "1" {
+		return
+	}
+	triggerPath := os.Getenv("MACEMU_DESCENDANT_GAP_TRIGGER")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(triggerPath); err == nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := os.Stat(triggerPath); err != nil {
+		t.Fatalf("wait for sampling-gap trigger: %v", err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestQEMUDescendantRecorderSamplingGapChildHelper$")
+	child.Env = append(os.Environ(), "MACEMU_DESCENDANT_GAP_CHILD=1")
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := child.Start(); err != nil {
+		t.Fatalf("start escaped QEMU descendant: %v", err)
+	}
+	if err := os.WriteFile(os.Getenv("MACEMU_DESCENDANT_GAP_PID"), []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err != nil {
+		_ = child.Process.Kill()
+		_, _ = child.Process.Wait()
+		t.Fatalf("write escaped descendant PID: %v", err)
+	}
+	if err := child.Process.Release(); err != nil {
+		t.Fatalf("release escaped descendant process handle: %v", err)
+	}
+}
+
+func TestQEMUDescendantRecorderSamplingGapChildHelper(t *testing.T) {
+	if os.Getenv("MACEMU_DESCENDANT_GAP_CHILD") == "1" {
+		select {}
+	}
+}
+
 func TestRecoverExistingRunRejectsCorruptDescendantRecord(t *testing.T) {
 	runDir := newRecoveryRunDir(t)
 	config := DaemonConfig{

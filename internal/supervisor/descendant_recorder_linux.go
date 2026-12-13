@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -39,39 +41,88 @@ type recordedLinuxProcessInstance struct {
 
 var linuxDescendantRecordMu sync.Mutex
 
-func startLinuxDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) {
+func startLinuxDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <-chan struct{} {
+	ready := make(chan struct{})
 	if done == nil {
-		return
+		close(ready)
+		return ready
 	}
 	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
 	if err != nil || status != qemuProcessActive {
-		return
+		close(ready)
+		return ready
 	}
 	go func() {
 		capture := func() {
-			captured, err := snapshotLinuxProcessDescendantsForIdentity(identity)
-			if err != nil {
+			captured, treeErr := snapshotLinuxProcessDescendantsForIdentity(identity)
+			adopted, adoptedErr := snapshotLinuxAdoptedQEMUDescendants(identity)
+			if treeErr != nil && adoptedErr != nil {
 				return
 			}
+			captured = mergeLinuxProcessInstances(captured, adopted)
 			_ = recordLinuxDescendantIdentities(runDir, identity, captured)
 		}
 
 		capture()
+		close(ready)
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
+				capture()
 				return
 			case <-ticker.C:
 				capture()
 			}
 		}
 	}()
+	return ready
 }
 
-func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) {
-	startLinuxDescendantRecorder(runDir, qmpPath, done)
+func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <-chan struct{} {
+	return startLinuxDescendantRecorder(runDir, qmpPath, done)
+}
+
+// snapshotLinuxAdoptedQEMUDescendants finds live detached children adopted by
+// this supervisor while QEMU is active. QEMU has its own process group, so
+// ordinary direct subprocesses of the supervisor remain distinguishable from
+// escaped QEMU children.
+func snapshotLinuxAdoptedQEMUDescendants(identity qemuProcessIdentity) ([]linuxProcessInstance, error) {
+	if identity.PID <= 0 || identity.StartTimeTicks == 0 {
+		return nil, errors.New("supervisor: invalid QEMU identity for adopted descendant scan")
+	}
+	supervisorPID := os.Getpid()
+	supervisorProcessGroup := syscall.Getpgrp()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, fmt.Errorf("scan Linux processes for adopted QEMU descendants: %w", err)
+	}
+	seen := make(map[linuxProcessInstance]struct{})
+	var descendants []linuxProcessInstance
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 || pid == identity.PID {
+			continue
+		}
+		stat, err := readLinuxProcessStat(pid)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect process %d while scanning adopted QEMU descendants: %w", pid, err)
+		}
+		if stat.parentPID != supervisorPID || stat.processGroup == supervisorProcessGroup || stat.state == "Z" || stat.state == "X" {
+			continue
+		}
+		instance := linuxProcessInstance{pid: pid, startTimeTicks: stat.startTimeTicks}
+		if _, ok := seen[instance]; ok {
+			continue
+		}
+		seen[instance] = struct{}{}
+		descendants = append(descendants, instance)
+	}
+	return descendants, nil
 }
 
 func recordLinuxDescendantSnapshot(runDir, qmpPath string) {

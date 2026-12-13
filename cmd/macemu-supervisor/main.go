@@ -24,5 +24,8 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 2 || args[0] != "--config" {
 		return errors.New("usage: macemu-supervisor --config /absolute/private/run/daemon.json")
 	}
+	if err := supervisor.EnableChildSubreaper(); err != nil {
+		return fmt.Errorf("enable process recovery: %w", err)
+	}
 	return supervisor.RunDaemon(ctx, args[1])
 }
