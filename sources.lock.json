@@ -10075,5 +10075,88 @@
       "docs/PROGRESS.md": "599c0a4f96e90ab53ec73a80726483c41c34adc6c7747adbdab48b12d6805b4f",
       "scripts/probe-qemu-offline-network-egress.py": "c70413bb3365fcf9e088da00748fff717b6a3dc0cb136a2c98c1ef88e68d1fce"
     }
+  },
+  "mv006_qemu_network_model_audit_d147": {
+    "run_id": "mv006-qemu-network-model-audit-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-147",
+    "related_spec": "SPEC §§4.1, 15.2; MV-006; T20",
+    "evidence": "pinned_qemu_nic_model_audit_and_network_guard_regression",
+    "provider": "cloud",
+    "based_on_commit": "92037aa",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "target": "aarch64-softmmu",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "device_help_sha256": "fc129ca73dc4e00687e270eea05ccd02fb51ecda506aa19e9defc40be48cf178"
+    },
+    "audited_network_models_and_aliases": [
+      "e1000",
+      "e1000-82540em",
+      "e1000-82544gc",
+      "e1000-82545em",
+      "e1000e",
+      "i82550",
+      "i82551",
+      "i82557a",
+      "i82557b",
+      "i82557c",
+      "i82558a",
+      "i82558b",
+      "i82559a",
+      "i82559b",
+      "i82559c",
+      "i82559er",
+      "i82562",
+      "i82801",
+      "igb",
+      "ne2k_pci",
+      "pcnet",
+      "rocker",
+      "rtl8139",
+      "tulip",
+      "usb-net",
+      "virtio-net-device",
+      "virtio-net-pci",
+      "virtio-net",
+      "virtio-net-pci-non-transitional",
+      "virtio-net-pci-transitional",
+      "vmxnet3"
+    ],
+    "guard_changes": {
+      "newly_rejected": [
+        "rocker",
+        "tulip"
+      ],
+      "exact_match_model": "i82801",
+      "allowed_non_network_prefix_neighbor": "i82801b11-bridge"
+    },
+    "checks": {
+      "inventory_coverage": "all 29 advertised model names and two aliases are classified and rejected by TestIsQEMUNetworkDeviceCoversPinnedQEMUModels; the similarly prefixed bridge is allowed",
+      "focused_tests": "go test -race -count=1 ./internal/supervisor -run 'TestValidateNoQEMUUserNetwork|TestIsQEMUNetworkDeviceCoversPinnedQEMUModels'",
+      "focused_log_sha256": "dcf10fb8b5521d83f55cba13ef67dd2b5a48e9db3988f51dbea5c2b93d38bb63",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "9c9028fe563da7756d3e8ad8129654cbfaa439eb9862869d0ff777381a9a174b",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-network-model-audit-2026-12-13-01.md",
+    "private_evidence_sha256": "2ceacb411c22c0b9c37e1da1f34498e68b757368b42b619dfddab00b8d67f7e6",
+    "private_log": "../macemu-private/evidence/mv006-qemu-network-model-audit-2026-12-13-01.log",
+    "private_log_sha256": "8ee63cbbce606eaad59895404dd9788b3add6a4151708add7ab9adc251f78086",
+    "qualification_boundary": "The guard and regression cover only network models/aliases advertised by the pinned QEMU 11.1.50 aarch64 build. Other versions and targets need an updated audit. This is host-side policy validation, not macOS guest evidence.",
+    "source_sha256": {
+      "TODO.md": "e6b20ee9049b523964e064eb4e82948ab7b6dc6debee508c8a7085bbe56072b8",
+      "docs/DECISIONS.md": "7cb754b87e76428d926683dfa2399d014b01d99930419b3d91028fe225fe9e91",
+      "docs/PROGRESS.md": "b268c75531bffc9faa09803c3659277e2e078189d65e333d2a019a75a310ffd4",
+      "internal/supervisor/network.go": "48e7790a205693cd627844a1e791cb7d5c0dbb95b1a9952a82ef6a37f95dd0d1",
+      "internal/supervisor/network_test.go": "3963927ad236a16163851fcc580951e5b43119fa5ea2831c43971bfc68e63d14"
+    }
   }
 }

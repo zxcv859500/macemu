@@ -628,6 +628,14 @@ The pinned Alpine ARM64 probe now establishes a temporary guest TCP listener and
 
 **Boundary:** this establishes a generic TCP host-forward and local egress restriction in the same Linux ARM64 `virt` run. SSH authentication remains separately verified by D-114; actual macOS/VMapple T20/M2 and provisioning mode remain open.
 
+### MV-006 · Audit pinned QEMU NIC models (D-147)
+
+The supervisor rejects caller-supplied NIC devices so offline validation cannot add an unmanaged network interface. An audit against the pinned QEMU 11.1.50 aarch64 `-device help` output found two missing models (`rocker`, `tulip`) and an overbroad `i82801` prefix that also matched the non-network `i82801b11-bridge`. The guard now rejects every advertised NIC model and alias while allowing that bridge.
+
+**Verification:** the regression table covers all 29 network device models and their two aliases from the pinned QEMU output. Focused supervisor race tests pass with the added names and bridge case. The Cloud full-suite script passed the repository race tests, vet, Linux build, and Darwin/arm64 cross-build and supervisor test-binary compile. QEMU help output, command logs, and source hashes are recorded in D-147 and private evidence `../macemu-private/evidence/mv006-qemu-network-model-audit-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the audit covers this pinned QEMU target and version; a different build needs a new NIC inventory. This remains host-side policy validation and is not macOS guest/T20 evidence.
+
 
 ### MV-006 · SSH host-key change rejection (D-115)
 

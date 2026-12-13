@@ -76,6 +76,8 @@ func TestValidateNoQEMUUserNetwork(t *testing.T) {
 		{name: "virtio NIC", args: []string{"-device", "virtio-net-pci,netdev=outside"}, want: "network device"},
 		{name: "e1000 NIC", args: []string{"-device=e1000,netdev=outside"}, want: "network device"},
 		{name: "i825 NIC", args: []string{"-device", "i82550"}, want: "network device"},
+		{name: "rocker switch", args: []string{"-device", "rocker"}, want: "network device"},
+		{name: "tulip NIC", args: []string{"-device", "tulip"}, want: "network device"},
 		{name: "USB NIC", args: []string{"-device=usb-net"}, want: "network device"},
 		{name: "QEMU config file", args: []string{"-readconfig", "qemu.conf"}, want: "-readconfig"},
 		{name: "QEMU config file equals", args: []string{"-readconfig=qemu.conf"}, want: "-readconfig"},
@@ -90,5 +92,29 @@ func TestValidateNoQEMUUserNetwork(t *testing.T) {
 	}
 	if err := validateNoQEMUUserNetwork([]string{"-device", "virtio-blk-pci", "-S"}); err != nil {
 		t.Fatalf("non-network device and pause option rejected: %v", err)
+	}
+	if err := validateNoQEMUUserNetwork([]string{"-device", "i82801b11-bridge"}); err != nil {
+		t.Fatalf("QEMU bridge device was rejected as a NIC: %v", err)
+	}
+}
+
+func TestIsQEMUNetworkDeviceCoversPinnedQEMUModels(t *testing.T) {
+	models := []string{
+		"e1000", "e1000-82540em", "e1000-82544gc", "e1000-82545em", "e1000e",
+		"i82550", "i82551", "i82557a", "i82557b", "i82557c", "i82558a", "i82558b",
+		"i82559a", "i82559b", "i82559c", "i82559er", "i82562", "i82801", "igb",
+		"ne2k_pci", "pcnet", "rocker", "rtl8139", "tulip", "usb-net",
+		"virtio-net", "virtio-net-device", "virtio-net-pci", "virtio-net-pci-non-transitional",
+		"virtio-net-pci-transitional", "vmxnet3",
+	}
+	for _, model := range models {
+		t.Run(model, func(t *testing.T) {
+			if !isQEMUNetworkDevice(model) {
+				t.Errorf("pinned QEMU network model %q was not classified as a NIC", model)
+			}
+			if err := validateNoQEMUUserNetwork([]string{"-device", model}); err == nil || !strings.Contains(err.Error(), "network device") {
+				t.Errorf("pinned QEMU network model %q was not rejected: %v", model, err)
+			}
+		})
 	}
 }

@@ -87,9 +87,12 @@ func validateNoQEMUUserNetwork(args []string) error {
 
 func isQEMUNetworkDevice(value string) bool {
 	device, _, _ := strings.Cut(value, ",")
+	switch device {
+	case "i82801", "igb", "ne2k_pci", "pcnet", "rocker", "rtl8139", "sungem", "spapr-vlan", "tulip", "usb-net", "vmxnet3":
+		return true
+	}
 	for _, prefix := range []string{
-		"virtio-net", "e1000", "vmxnet3", "rtl8139", "ne2k", "pcnet",
-		"i825", "i82801", "igb", "sungem", "spapr-vlan", "usb-net",
+		"virtio-net", "e1000", "ne2k", "i825",
 		"cadence_gem", "xlnx-zynqmp-eth",
 	} {
 		if strings.HasPrefix(device, prefix) {
