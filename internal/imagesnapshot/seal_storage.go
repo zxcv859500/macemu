@@ -2,17 +2,15 @@ package imagesnapshot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const (
-	sealCopyAllocationSlack           = uint64(1024)    // Two regular-file allocation units of 512 bytes.
-	sealMinimumRetainedFreeSpaceBytes = uint64(1) << 30 // Match the minimum floor used by storage preflight.
+	sealCopyAllocationSlack           = baseImageCopyAllocationSlack
+	sealMinimumRetainedFreeSpaceBytes = baseImageMinimumRetainedFreeSpaceBytes
 )
 
 type sealStorageProgress struct {
@@ -27,30 +25,12 @@ type sealStorageProgress struct {
 }
 
 func newSealStorageProgress(directory string, rootBytes, auxBytes int64) (*sealStorageProgress, error) {
-	if directory == "" || rootBytes <= 0 || auxBytes <= 0 || uint64(rootBytes) > math.MaxUint64-uint64(auxBytes) {
-		return nil, fmt.Errorf("image seal: invalid base-image copy size")
-	}
-	copyBytes := uint64(rootBytes) + uint64(auxBytes)
-	if copyBytes > math.MaxUint64-sealCopyAllocationSlack {
-		return nil, fmt.Errorf("image seal: base-image copy size overflows storage budget")
-	}
-	known := func(bytes uint64) storage.Bound { return storage.Bound{Bytes: bytes, Known: true} }
-	monitor, estimate, err := storage.NewMonitor(directory, storage.Inputs{
-		BaseImageDataBytes:          known(copyBytes + sealCopyAllocationSlack),
-		DownloadExtractionPeakBytes: known(0),
-		BuildToolchainBytes:         known(0),
-		RunRootAuxCopyBytes:         known(0),
-		RunWritableGrowthBytes:      known(0),
-		JobSourceArchiveBytes:       known(0),
-		JobSourceExtractedBytes:     known(0),
-		JobArtifactBytes:            known(0),
-		RetainedFreeSpaceBytes:      known(sealMinimumRetainedFreeSpaceBytes),
-	})
+	monitor, estimate, rootSize, auxSize, err := newBaseImageStorageMonitor(directory, rootBytes, auxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("image seal: reserve base-image copy storage: %w", err)
 	}
 	return &sealStorageProgress{
-		monitor: monitor, rootBytes: uint64(rootBytes), auxBytes: uint64(auxBytes), estimate: estimate,
+		monitor: monitor, rootBytes: rootSize, auxBytes: auxSize, estimate: estimate,
 	}, nil
 }
 
@@ -80,9 +60,9 @@ func (p *sealStorageProgress) copyFile(ctx context.Context, source, destination 
 			return fmt.Errorf("image seal: copied byte count overflowed its reservation")
 		}
 		written := p.copiedBytes + fileWritten
-		allocated, err := p.measureAllocated()
+		allocated, err := measureBaseImageAllocation(p.rootPath, p.auxPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("image seal: %w", err)
 		}
 		if allocated < written {
 			allocated = written
@@ -111,9 +91,9 @@ func (p *sealStorageProgress) complete() error {
 	if p == nil || p.monitor == nil || p.copiedBytes != p.rootBytes+p.auxBytes {
 		return fmt.Errorf("image seal: base-image copies did not complete their reservation")
 	}
-	allocated, err := p.measureAllocated()
+	allocated, err := measureBaseImageAllocation(p.rootPath, p.auxPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("image seal: %w", err)
 	}
 	if allocated < p.copiedBytes {
 		allocated = p.copiedBytes
@@ -127,27 +107,4 @@ func (p *sealStorageProgress) complete() error {
 	}
 	p.highWater, p.estimate = allocated, estimate
 	return nil
-}
-
-func (p *sealStorageProgress) measureAllocated() (uint64, error) {
-	var total uint64
-	for _, path := range []string{p.rootPath, p.auxPath} {
-		if path == "" {
-			continue
-		}
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return 0, fmt.Errorf("image seal: inspect copied disk allocation: %w", err)
-		}
-		allocated, err := storage.AllocatedBytes(path)
-		if err != nil {
-			return 0, fmt.Errorf("image seal: measure copied disk allocation: %w", err)
-		}
-		if math.MaxUint64-total < allocated {
-			return 0, fmt.Errorf("image seal: copied disk allocation overflows")
-		}
-		total += allocated
-	}
-	return total, nil
 }

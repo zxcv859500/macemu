@@ -11562,5 +11562,49 @@
       "internal/imagesnapshot/seal_storage_test.go": "05dca204eba9457ea71c00947f4838231c6ce48bc69fa4e488bb093a17dde361"
     },
     "qualification_boundary": "Monitors only candidate root/AUX copies during image seal. image snapshot qemu-img flatten, initial IPSW restore, guest toolchain installation, macOS guest execution, and Apple image-use applicability remain unverified or separate."
+  },
+  "mv007_snapshot_flatten_progress_d177": {
+    "run_id": "mv007-snapshot-flatten-progress-2026-12-13-01",
+    "work_item": "MV-003/MV-006",
+    "decision": "D-177",
+    "related_spec": "SPEC \u00a7\u00a75.3, 16.1; MV-003/MV-006; T20",
+    "evidence": "monitored_image_snapshot_root_flatten_and_aux_output_allocation",
+    "provider": "cloud",
+    "based_on_commit": "237e5ad319dc0c7e63952724f6f7216a51d09a3e",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "storage_progress_race": "go test -race -count=1 -v ./internal/imagesnapshot -run '^(TestSealStorageProgress|TestSnapshotStorageProgress|TestRunQEMUImgWithProgress)' passed; 6 tests",
+      "storage_progress_log_sha256": "064122f5f83ca76483eab886be4d3edc909fc22d1f61f11de9072089a73e819b",
+      "pinned_image_tool_integration": "TestCreateFlattensRetainedRunIntoUnverifiedTuple passed; 3.50s; synthetic evidence and no guest instructions",
+      "pinned_qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "profile_qemu_sha256": "fa811766072937e49166dfa484b35c1e684f9088426f60bd02835ac9860e89a8",
+      "flush_report_sha256": "adf75e94162f5ddc26b5d063f6d80870c6d6c80564de1170b5752aa2501cba0e",
+      "retained_free_space_floor_bytes": 1073741824,
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, go vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "full_cloud_suite_log_sha256": "1fa5077677fb033a93b6171ac8eeec43e9804ae4d084fe884fa6e7097850a2a8",
+      "pinned_integration_log_sha256": "3ccd7354bc1c372cbacd3792a371bbb7d2af37f3aaf160c36ab05e6be4fbefbd",
+      "gofmt": "gofmt -d reported no changes",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-snapshot-flatten-progress-2026-12-13-01.md",
+    "private_evidence_sha256": "29a045e053a8cc3a750f27467f0851a9d7e968f6b764e5241cf0a8422bd15929",
+    "private_log": "../macemu-private/evidence/mv007-snapshot-flatten-progress-2026-12-13-01.log",
+    "private_log_sha256": "c9d688d0ffd8a3e0c19fd69b4165311dfce7a8d272789242b0d827412c595c59",
+    "source_sha256": {
+      "TODO.md": "1ed391f0f11958d1136b32f863adc5597de5fb32fd4c2c06223666fed35e86eb",
+      "docs/DECISIONS.md": "858b48b33900ebdcbe3301b36b2795ecb82e3d661cee9d3b82a18d8585854465",
+      "docs/PROGRESS.md": "8f3da7891f2b18629855046c2aea9254a8515c06b896437f6f1f400ab22854ca",
+      "internal/imagesnapshot/snapshot.go": "691d9cbc994e1a7ba075e83fcf5dc2c7968540fc76feeeb954c9f522f5f6a2a8",
+      "internal/imagesnapshot/seal_storage.go": "5f809763771dbb36a87743e3784993d07fba95a2c14c41401af1f0c56e9d1fdd",
+      "internal/imagesnapshot/base_image_storage.go": "7f62d8685f0c817657535ff6ef0e9e9d9920f71458a2f9623409d50aebba2b92",
+      "internal/imagesnapshot/snapshot_storage.go": "94b039384074254e1b88292ce13ab00f7c731d343372458dbff7a94d0fd31879",
+      "internal/imagesnapshot/snapshot_storage_test.go": "8443a6da1d9513a7477412776a21f5505d138bae350ffae8e7bf3e2d7bcda3a3"
+    },
+    "qualification_boundary": "Monitors image-snapshot root flatten and AUX output only. Initial IPSW restore and guest toolchain installation remain unmonitored; actual macOS guest execution and Apple image-use applicability remain undetermined."
   }
 }

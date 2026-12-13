@@ -24,7 +24,6 @@ import (
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
-	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
@@ -224,7 +223,8 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("image snapshot: hash retained AUX: %w", err)
 	}
-	if err := requireSpace(request.ImageStoreDir, verifiedBase.RootVirtualBytes, auxDiskBytes); err != nil {
+	snapshotProgress, err := newSnapshotStorageProgress(request.ImageStoreDir, verifiedBase.RootVirtualBytes, auxDiskBytes)
+	if err != nil {
 		return Result{}, err
 	}
 
@@ -247,6 +247,9 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 
 	operationCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	rootTarget := filepath.Join(stageDir, "disk.raw")
+	auxTarget := filepath.Join(stageDir, "aux.img.trimmed")
+	snapshotProgress.setTargets(rootTarget, auxTarget)
 	if err := verifyBaseRootWithQEMU(operationCtx, backend, stageDir, filepath.Join(sourceImageDir, filepath.FromSlash(manifest.Root.Path)), manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
 		return Result{}, err
 	}
@@ -254,8 +257,8 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err := verifyRetainedOverlay(operationCtx, backend, stageDir, runRootPath, baseRoot, manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
 		return Result{}, err
 	}
-	rootTarget := filepath.Join(stageDir, "disk.raw")
-	if _, err := runQEMUImg(operationCtx, backend, stageDir, "convert", "-S", "4k", "-f", "qcow2", "-O", "raw", runRootPath, rootTarget); err != nil {
+	if _, err := runQEMUImgWithProgress(operationCtx, backend, stageDir, snapshotProgress.reportRootAllocation,
+		"convert", "-S", "4k", "-f", "qcow2", "-O", "raw", runRootPath, rootTarget); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: flatten retained root overlay: %w", err)
 	}
 	if err := os.Chmod(rootTarget, 0o400); err != nil {
@@ -275,9 +278,11 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("image snapshot: hash flattened root: %w", err)
 	}
-	auxTarget := filepath.Join(stageDir, "aux.img.trimmed")
-	if err := copyPrivateFile(operationCtx, runAuxPath, auxTarget, auxDiskBytes); err != nil {
+	if err := snapshotProgress.copyAux(operationCtx, runAuxPath, auxTarget, auxDiskBytes); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: copy retained AUX: %w", err)
+	}
+	if err := snapshotProgress.complete(); err != nil {
+		return Result{}, err
 	}
 	auxDigest, err := hashFile(operationCtx, auxTarget)
 	if err != nil || !strings.EqualFold(auxDigest, auxRunDigest) {
@@ -533,6 +538,10 @@ func parseImageInfo(data []byte) (imageInfo, error) {
 }
 
 func runQEMUImg(ctx context.Context, backend runconfig.Backend, cwd string, args ...string) ([]byte, error) {
+	return runQEMUImgWithProgress(ctx, backend, cwd, nil, args...)
+}
+
+func runQEMUImgWithProgress(ctx context.Context, backend runconfig.Backend, cwd string, progress func() error, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, backend.QEMUImg, args...)
 	command.Dir = cwd
 	env := []string{"PATH=/usr/bin:/bin", "HOME=" + cwd, "TMPDIR=" + cwd, "LC_ALL=C"}
@@ -546,10 +555,56 @@ func runQEMUImg(ctx context.Context, backend runconfig.Backend, cwd string, args
 	command.Env = env
 	stdout, stderr := &boundedOutput{}, &boundedOutput{}
 	command.Stdout, command.Stderr = stdout, stderr
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("qemu-img %v: %w: %s", args, err, strings.TrimSpace(string(append(stdout.Bytes(), stderr.Bytes()...))))
+	if progress == nil {
+		if err := command.Run(); err != nil {
+			return nil, fmt.Errorf("qemu-img %v: %w: %s", args, err, strings.TrimSpace(string(append(stdout.Bytes(), stderr.Bytes()...))))
+		}
+		return stdout.Bytes(), nil
 	}
-	return stdout.Bytes(), nil
+	if err := command.Start(); err != nil {
+		return nil, fmt.Errorf("qemu-img %v: %w", args, err)
+	}
+	wait := make(chan error, 1)
+	go func() { wait <- command.Wait() }()
+	finish := func(waitErr error) ([]byte, error) {
+		if waitErr != nil {
+			return nil, fmt.Errorf("qemu-img %v: %w: %s", args, waitErr, strings.TrimSpace(string(append(stdout.Bytes(), stderr.Bytes()...))))
+		}
+		return stdout.Bytes(), nil
+	}
+	stop := func(cause error) ([]byte, error) {
+		if command.Process != nil {
+			_ = command.Process.Kill()
+		}
+		waitErr := <-wait
+		if waitErr != nil {
+			cause = errors.Join(cause, waitErr)
+		}
+		return nil, fmt.Errorf("qemu-img %v stopped: %w", args, cause)
+	}
+	if err := progress(); err != nil {
+		return stop(fmt.Errorf("report image allocation progress: %w", err))
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-wait:
+			if err != nil {
+				return finish(err)
+			}
+			if progressErr := progress(); progressErr != nil {
+				return nil, fmt.Errorf("qemu-img %v completed but allocation progress failed: %w", args, progressErr)
+			}
+			return finish(nil)
+		case <-ctx.Done():
+			return stop(ctx.Err())
+		case <-ticker.C:
+			if err := progress(); err != nil {
+				return stop(fmt.Errorf("report image allocation progress: %w", err))
+			}
+		}
+	}
 }
 
 type boundedOutput struct{ bytes.Buffer }
@@ -630,21 +685,6 @@ func verifyPrivateFileDigest(directory, name string, limit int64, expected strin
 	}
 	if !strings.EqualFold(digestBytes(data), expected) {
 		return errors.New("SHA-256 changed")
-	}
-	return nil
-}
-
-func requireSpace(path string, rootBytes, auxBytes int64) error {
-	if rootBytes <= 0 || auxBytes <= 0 || uint64(rootBytes) > ^uint64(0)-uint64(auxBytes) {
-		return errors.New("image snapshot: invalid copy size estimate")
-	}
-	available, err := storage.AvailableBytes(path)
-	if err != nil {
-		return fmt.Errorf("image snapshot: %w", err)
-	}
-	required := uint64(rootBytes) + uint64(auxBytes)
-	if available < required {
-		return fmt.Errorf("image snapshot: %w: require %d bytes, have %d", storage.ErrInsufficientSpace, required, available)
 	}
 	return nil
 }

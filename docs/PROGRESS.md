@@ -1021,7 +1021,7 @@ Provisioning downloads now report a conservative allocation high-water through t
 
 **Verification:** race tests cover monotonic progress, storage-limit rejection during copying, cleanup of the partial AUX file, and supervisor phase accounting. The pinned QEMU disk-preparation integration also passed with its runtime library directory; the VM remained paused before guest instructions. The first full race-suite run exposed the unrelated QEMU-exit process-identity race recorded in D-175 and stopped before vet/build; outputs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-vmapple-aux-copy-progress-2026-12-13-01.md` and `.log`.
 
-**Boundary:** this covers run-private AUX staging only. D-176 now monitors the candidate-to-qualified root/AUX copy in `image seal`; `image snapshot`'s qemu-img root flatten, initial IPSW restore, and guest toolchain installation still lack live phase progress. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
+**Boundary:** this covers run-private AUX staging only. D-176 monitors candidate-to-qualified root/AUX copies in `image seal`, and D-177 monitors the `image snapshot` root flatten and AUX output. Initial IPSW restore and guest toolchain installation still lack live phase progress. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
 
 
 ### MV-006 · Recheck process state after cmdline read races (D-175)
@@ -1039,7 +1039,7 @@ Linux run recovery now rereads `/proc/PID/stat` after a verified process's comma
 
 **Verification:** race tests cover root/AUX high-water progress, release of the phase reservation while preserving the 1 GiB margin, aborting an over-bound copy and deleting its partial file, and invalid copy order/bounds. The pinned QEMU `qemu-img` snapshot/seal integration passed using synthetic evidence; no guest instructions ran. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation passed. Results and source hashes are in D-176, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-baseline-seal-copy-progress-2026-12-13-01.md` and `.log`.
 
-**Boundary:** this monitors the root/AUX copies in `image seal`. `image snapshot`'s qemu-img root flatten, initial IPSW restore, and guest toolchain installation still need phase progress monitoring; no actual macOS guest ran.
+**Boundary:** this monitors the root/AUX copies in `image seal`. D-177 adds `image snapshot` root-flatten and AUX-output progress monitoring. Initial IPSW restore and guest toolchain installation still need phase progress; no actual macOS guest ran.
 
 
 ### MV-006 · Install pinned signed packages in provisioning runs (D-155)
@@ -1070,3 +1070,12 @@ The guest native-smoke script now treats compiler-version lookup and SDK metadat
 **Verification:** focused race-independent guestprobe, readiness, and supervisor tests passed; the generated shell script passed syntax validation. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compile passed. Logs and hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md and .log.
 
 **Boundary:** the missing-capability response is synthetic. Cloud Linux cannot run the macOS toolchain, SDK, xcrun, PlistBuddy, or a guest. This improves T11 evidence handling but does not claim M3.
+
+
+### MV-003/MV-006 · Monitor image-snapshot flatten allocation (D-177)
+
+`image snapshot` now reserves base-image storage for the root and AUX outputs plus two 512-byte allocation units and a 1 GiB retained-free-space floor. While pinned `qemu-img` flattens the retained root, the host samples physical allocation every 100 ms and after process exit. AUX-copy allocation is reported after every 1 MiB write, conservatively at least the written byte count. Storage errors stop and reap `qemu-img`; failed operations remove their staging directory. The phase reservation is released only after both outputs are synced.
+
+**Verification:** race tests cover root/AUX high-water tracking, phase completion and retained margin, invalid/over-bound allocation, and stopping `qemu-img` when its progress callback fails. The pinned-QEMU snapshot/seal integration passed with synthetic evidence and no guest instructions. `scripts/run-full-suite-cloud.sh` passed the full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation. Logs and hashes are in D-177, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv007-snapshot-flatten-progress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** initial IPSW restore and guest toolchain installation still lack live phase monitoring. No actual macOS guest ran; Apple image-use applicability remains undetermined.
