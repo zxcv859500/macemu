@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	ProvisioningInstallVersion         = 2
 	MaxProvisioningInstallRequestBytes = 256 << 10
 	MaxProvisioningInstallResultBytes  = 64 << 10
 	MaxProvisioningPackageCount        = 64
@@ -18,13 +19,14 @@ const (
 // ProvisioningPackage authorizes one fixed system-installer action for one
 // transfer-owned artifact. It contains no caller-selected command or target.
 type ProvisioningPackage struct {
-	ArtifactID string `json:"artifact_id"`
-	Path       string `json:"path"`
-	SizeBytes  uint64 `json:"size_bytes"`
-	SHA256     string `json:"sha256"`
-	PackageID  string `json:"package_id"`
-	Version    string `json:"version"`
-	TeamID     string `json:"team_id"`
+	ArtifactID              string `json:"artifact_id"`
+	Path                    string `json:"path"`
+	SizeBytes               uint64 `json:"size_bytes"`
+	SHA256                  string `json:"sha256"`
+	PackageID               string `json:"package_id"`
+	Version                 string `json:"version"`
+	TeamID                  string `json:"team_id,omitempty"`
+	SignerCertificateSHA256 string `json:"signer_certificate_sha256,omitempty"`
 }
 
 // ProvisioningInstallRequest is a bounded internal operation, separate from
@@ -40,12 +42,13 @@ type ProvisioningInstallRequest struct {
 }
 
 type ProvisioningPackageResult struct {
-	ArtifactID      string `json:"artifact_id"`
-	PackageID       string `json:"package_id"`
-	ExpectedVersion string `json:"expected_version"`
-	ReceiptVersion  string `json:"receipt_version"`
-	TeamID          string `json:"team_id"`
-	Status          string `json:"status"`
+	ArtifactID              string `json:"artifact_id"`
+	PackageID               string `json:"package_id"`
+	ExpectedVersion         string `json:"expected_version"`
+	ReceiptVersion          string `json:"receipt_version"`
+	TeamID                  string `json:"team_id,omitempty"`
+	SignerCertificateSHA256 string `json:"signer_certificate_sha256,omitempty"`
+	Status                  string `json:"status"`
 }
 
 type ProvisioningInstallResult struct {
@@ -121,7 +124,7 @@ func ProvisioningInstallResultMatches(request ProvisioningInstallRequest, result
 	for index, pkg := range request.Packages {
 		observed := result.Packages[index]
 		if observed.ExpectedVersion != pkg.Version || observed.ReceiptVersion != pkg.Version ||
-			observed.TeamID != pkg.TeamID || observed.Status != "installed" {
+			observed.TeamID != pkg.TeamID || observed.SignerCertificateSHA256 != pkg.SignerCertificateSHA256 || observed.Status != "installed" {
 			return false
 		}
 	}
@@ -136,7 +139,7 @@ func ProvisioningInstallResultCorrelates(request ProvisioningInstallRequest, res
 	for index, pkg := range request.Packages {
 		observed := result.Packages[index]
 		if observed.ArtifactID != pkg.ArtifactID || observed.PackageID != pkg.PackageID ||
-			observed.ExpectedVersion != pkg.Version || observed.TeamID != pkg.TeamID {
+			observed.ExpectedVersion != pkg.Version || observed.TeamID != pkg.TeamID || observed.SignerCertificateSHA256 != pkg.SignerCertificateSHA256 {
 			return false
 		}
 	}
@@ -144,7 +147,7 @@ func ProvisioningInstallResultCorrelates(request ProvisioningInstallRequest, res
 }
 
 func validateProvisioningInstallRequest(request ProvisioningInstallRequest) error {
-	if request.Version != Version || !safeIdentifier(request.RunID, 128) || !safeIdentifier(request.PlanID, 128) ||
+	if request.Version != ProvisioningInstallVersion || !safeIdentifier(request.RunID, 128) || !safeIdentifier(request.PlanID, 128) ||
 		!validProvisioningTransferID(request.TransferID) || !validGuestRunnerRoot(request.RunRoot) ||
 		len(request.Packages) == 0 || len(request.Packages) > MaxProvisioningPackageCount {
 		return errors.New("guest protocol: provisioning install request identity or package count is invalid")
@@ -156,7 +159,7 @@ func validateProvisioningInstallRequest(request ProvisioningInstallRequest) erro
 		if !validProvisioningID(pkg.ArtifactID) || pkg.SizeBytes == 0 || pkg.SizeBytes > MaxProvisioningPackageBytes ||
 			len(pkg.SHA256) != 64 || strings.ToLower(pkg.SHA256) != pkg.SHA256 || !hexValue(pkg.SHA256, 64) ||
 			!validProvisioningPackageIdentifier(pkg.PackageID) || !validProvisioningPackageVersion(pkg.Version) ||
-			!validProvisioningTeamID(pkg.TeamID) {
+			!validProvisioningSignerPin(pkg.TeamID, pkg.SignerCertificateSHA256) {
 			return errors.New("guest protocol: provisioning package metadata is invalid")
 		}
 		if _, exists := seenArtifacts[pkg.ArtifactID]; exists {
@@ -180,7 +183,7 @@ func validateProvisioningInstallRequest(request ProvisioningInstallRequest) erro
 }
 
 func validateProvisioningInstallResult(result ProvisioningInstallResult) error {
-	if result.Version != Version || !safeIdentifier(result.RunID, 128) || !safeIdentifier(result.PlanID, 128) ||
+	if result.Version != ProvisioningInstallVersion || !safeIdentifier(result.RunID, 128) || !safeIdentifier(result.PlanID, 128) ||
 		!validProvisioningTransferID(result.TransferID) || result.Status != "installed" && result.Status != "failed" ||
 		len(result.Packages) == 0 || len(result.Packages) > MaxProvisioningPackageCount {
 		return errors.New("guest protocol: provisioning install result identity or status is invalid")
@@ -193,7 +196,7 @@ func validateProvisioningInstallResult(result ProvisioningInstallResult) error {
 	failed := false
 	for _, pkg := range result.Packages {
 		if !validProvisioningID(pkg.ArtifactID) || !validProvisioningPackageIdentifier(pkg.PackageID) ||
-			!validProvisioningPackageVersion(pkg.ExpectedVersion) || !validProvisioningTeamID(pkg.TeamID) {
+			!validProvisioningPackageVersion(pkg.ExpectedVersion) || !validProvisioningSignerPin(pkg.TeamID, pkg.SignerCertificateSHA256) {
 			return errors.New("guest protocol: provisioning install package result is invalid")
 		}
 		switch pkg.Status {
@@ -288,4 +291,14 @@ func validProvisioningTeamID(value string) bool {
 		}
 	}
 	return true
+}
+
+func validProvisioningSignerPin(teamID, certificateSHA256 string) bool {
+	if teamID != "" && certificateSHA256 != "" {
+		return false
+	}
+	if teamID != "" {
+		return validProvisioningTeamID(teamID)
+	}
+	return len(certificateSHA256) == 64 && strings.ToLower(certificateSHA256) == certificateSHA256 && hexValue(certificateSHA256, 64)
 }

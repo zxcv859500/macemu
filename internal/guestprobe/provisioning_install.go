@@ -36,7 +36,7 @@ func InstallProvisioningPackages(ctx context.Context, session GuestCommandSessio
 		staged[artifact.ID] = artifact
 	}
 	request := guestprotocol.ProvisioningInstallRequest{
-		Version: guestprotocol.Version, RunID: runID, PlanID: manifest.PlanID,
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: runID, PlanID: manifest.PlanID,
 		TransferID: transfer.TransferID, RunRoot: session.Deployment.RemoteDirectory,
 		Packages: make([]guestprotocol.ProvisioningPackage, 0, len(manifest.Packages)),
 	}
@@ -48,6 +48,7 @@ func InstallProvisioningPackages(ctx context.Context, session GuestCommandSessio
 		request.Packages = append(request.Packages, guestprotocol.ProvisioningPackage{
 			ArtifactID: artifact.ID, Path: artifact.Path, SizeBytes: artifact.SizeBytes, SHA256: artifact.SHA256,
 			PackageID: pkg.PackageID, Version: pkg.Version, TeamID: pkg.TeamID,
+			SignerCertificateSHA256: pkg.SignerCertificateSHA256,
 		})
 	}
 	encoded, err := guestprotocol.EncodeProvisioningInstallRequest(request)

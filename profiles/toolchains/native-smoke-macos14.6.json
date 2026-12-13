@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "plan_id": "native-smoke-macos14.6-tools",
+  "source_hosts": [
+    "download.swift.org",
+    "swcdn.apple.com"
+  ],
+  "artifacts": [
+    {
+      "id": "swift-6.2.4-RELEASE-osx.pkg",
+      "url": "https://download.swift.org/swift-6.2.4-release/xcode/swift-6.2.4-RELEASE/swift-6.2.4-RELEASE-osx.pkg",
+      "size_bytes": 1727023063,
+      "sha256": "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9"
+    },
+    {
+      "id": "CLTools_macOSNMOS_SDK.pkg",
+      "url": "https://swcdn.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_macOSNMOS_SDK.pkg",
+      "size_bytes": 58513026,
+      "sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
+    }
+  ],
+  "packages": [
+    {
+      "artifact_id": "swift-6.2.4-RELEASE-osx.pkg",
+      "package_id": "org.swift.624202602241a",
+      "version": "6.2.4.20260224101",
+      "team_id": "V9AUD2URP3"
+    },
+    {
+      "artifact_id": "CLTools_macOSNMOS_SDK.pkg",
+      "package_id": "com.apple.pkg.CLTools_SDK_macOS_NMOS",
+      "version": "16.4.0.0.1.1747106510",
+      "signer_certificate_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4"
+    }
+  ]
+}

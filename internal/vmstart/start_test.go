@@ -172,7 +172,7 @@ func TestWriteProvisioningInstallRecordUsesPrivateDurableShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := guestprotocol.ProvisioningInstallResult{
-		Version: guestprotocol.Version, RunID: "run-install-001", PlanID: "plan-install-001",
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: "run-install-001", PlanID: "plan-install-001",
 		TransferID: strings.Repeat("a", 24), Status: "failed", FailureCode: "PROVISIONING_INSTALL_FAILED",
 		Packages: []guestprotocol.ProvisioningPackageResult{{
 			ArtifactID: "tool.pkg", PackageID: "org.example.tool", ExpectedVersion: "1.2.3",

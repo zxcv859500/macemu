@@ -46,6 +46,32 @@ func TestInstallPackagesVerifiesAllSignaturesBeforeFixedInstalls(t *testing.T) {
 	}
 }
 
+func TestInstallPackagesVerifiesPinnedAppleSignerCertificate(t *testing.T) {
+	request, root, _ := guestPackageFixture(t)
+	pkg := &request.Packages[1]
+	packageBytes, fingerprint := makeTestXAR(t)
+	pkg.TeamID = ""
+	pkg.SignerCertificateSHA256 = fingerprint
+	pkg.SizeBytes = uint64(len(packageBytes))
+	digest := sha256.Sum256(packageBytes)
+	pkg.SHA256 = hex.EncodeToString(digest[:])
+	if err := os.WriteFile(filepath.Join(root, filepath.Base(pkg.Path)), packageBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeCommandRunner{certificateSignerArtifact: pkg.ArtifactID}
+	result, err := installPackagesAtRoot(context.Background(), request, root, runner)
+	if err != nil || result.Status != "installed" || result.Packages[1].SignerCertificateSHA256 != fingerprint {
+		t.Fatalf("pinned Apple certificate install result=%+v err=%v", result, err)
+	}
+
+	request.Packages[1].SignerCertificateSHA256 = strings.Repeat("0", 64)
+	runner = &fakeCommandRunner{certificateSignerArtifact: pkg.ArtifactID}
+	result, err = installPackagesAtRoot(context.Background(), request, root, runner)
+	if err == nil || result.FailureCode != "PROVISIONING_PACKAGE_SIGNATURE_INVALID" || strings.Contains(strings.Join(runner.commands, "\n"), "/usr/bin/sudo") {
+		t.Fatalf("mismatched Apple signer certificate result=%+v err=%v commands=%q", result, err, runner.commands)
+	}
+}
+
 func TestInstallPackagesRevalidatesLaterFilesAfterRootPackageScripts(t *testing.T) {
 	request, root, _ := guestPackageFixture(t)
 	runner := &fakeCommandRunner{}
@@ -148,6 +174,27 @@ func TestTrustedInstallerTeamRequiresGatekeeperAndExactLeafTeam(t *testing.T) {
 	}
 }
 
+func TestTrustedPackageSignatureRequiresGatekeeperAndSelectedSignerPin(t *testing.T) {
+	teamOutput := "Status: signed by a certificate trusted by Gatekeeper\nCertificate Chain:\n    1. Developer ID Installer: Example Inc. (A1B2C3D4E5)\n"
+	teamPackage := guestprotocol.ProvisioningPackage{TeamID: "A1B2C3D4E5"}
+	if !trustedPackageSignature(teamOutput, teamPackage) {
+		t.Fatal("trusted Developer ID signature was rejected")
+	}
+	certificateOutput := "Status: signed by a certificate trusted by Gatekeeper\nCertificate Chain:\n    1. Software Update, Apple Inc.\n    2. Apple Software Update Certification Authority\n"
+	certificatePackage := guestprotocol.ProvisioningPackage{SignerCertificateSHA256: strings.Repeat("a", 64)}
+	if !trustedPackageSignature(certificateOutput, certificatePackage) {
+		t.Fatal("Gatekeeper-trusted certificate signature was rejected")
+	}
+	for _, output := range []string{
+		strings.ReplaceAll(certificateOutput, "trusted by Gatekeeper", "not trusted by Gatekeeper"),
+		"Status: signed by a certificate trusted by Gatekeeper\nCertificate Chain:\n",
+	} {
+		if trustedPackageSignature(output, certificatePackage) {
+			t.Errorf("accepted incomplete or untrusted certificate result %q", output)
+		}
+	}
+}
+
 func guestPackageFixture(t *testing.T) (guestprotocol.ProvisioningInstallRequest, string, [][]byte) {
 	t.Helper()
 	root := t.TempDir()
@@ -172,7 +219,7 @@ func guestPackageFixture(t *testing.T) (guestprotocol.ProvisioningInstallRequest
 		packages[index].SHA256 = hex.EncodeToString(hash[:])
 	}
 	request := guestprotocol.ProvisioningInstallRequest{
-		Version: guestprotocol.Version, RunID: "run-001", PlanID: "plan-1", TransferID: transfer,
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: "run-001", PlanID: "plan-1", TransferID: transfer,
 		RunRoot: guestprotocol.GuestRunnerRemotePrefix + strings.Repeat("b", 64), Packages: packages,
 	}
 	if _, err := guestprotocol.EncodeProvisioningInstallRequest(request); err != nil {
@@ -182,11 +229,12 @@ func guestPackageFixture(t *testing.T) (guestprotocol.ProvisioningInstallRequest
 }
 
 type fakeCommandRunner struct {
-	commands          []string
-	badSignerArtifact string
-	failInstallerID   string
-	badReceiptID      string
-	afterFirstInstall func()
+	commands                  []string
+	badSignerArtifact         string
+	certificateSignerArtifact string
+	failInstallerID           string
+	badReceiptID              string
+	afterFirstInstall         func()
 }
 
 func (runner *fakeCommandRunner) Run(_ context.Context, _, program string, args ...string) ([]byte, []byte, error) {
@@ -196,6 +244,9 @@ func (runner *fakeCommandRunner) Run(_ context.Context, _, program string, args 
 	case "/usr/sbin/pkgutil":
 		switch args[0] {
 		case "--check-signature":
+			if runner.certificateSignerArtifact != "" && strings.Contains(args[1], runner.certificateSignerArtifact) {
+				return []byte("Status: signed by a certificate trusted by Gatekeeper\nCertificate Chain:\n    1. Software Update, Apple Inc.\n    2. Apple Software Update Certification Authority\n"), nil, nil
+			}
 			teamID := "A1B2C3D4E5"
 			if strings.Contains(args[1], "two.pkg") {
 				teamID = "F1E2D3C4B5"

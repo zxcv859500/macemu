@@ -42,6 +42,12 @@ func TestProvisioningInstallRequestRejectsUnsafeAndUnboundInputs(t *testing.T) {
 			request.Packages[0].Path = filepath.Join(request.RunRoot, ".macemu-provisioning-"+strings.Repeat("0", 24)+"-swift.pkg")
 		}},
 		{name: "wrong team ID", mutate: func(request *ProvisioningInstallRequest) { request.Packages[0].TeamID = "lowercase1" }},
+		{name: "ambiguous signer pins", mutate: func(request *ProvisioningInstallRequest) {
+			request.Packages[0].SignerCertificateSHA256 = strings.Repeat("a", 64)
+		}},
+		{name: "invalid signer certificate digest", mutate: func(request *ProvisioningInstallRequest) {
+			request.Packages[1].SignerCertificateSHA256 = "not-a-digest"
+		}},
 		{name: "duplicate package ID", mutate: func(request *ProvisioningInstallRequest) {
 			request.Packages[1].PackageID = request.Packages[0].PackageID
 		}},
@@ -88,6 +94,11 @@ func TestProvisioningInstallResultMustMatchRequestedPackages(t *testing.T) {
 	if _, err := EncodeProvisioningInstallResult(result); err == nil {
 		t.Fatal("result encoder accepted duplicate package IDs")
 	}
+	result = provisioningInstallTestResult(request)
+	result.Packages[1].SignerCertificateSHA256 = strings.Repeat("c", 64)
+	if ProvisioningInstallResultMatches(request, result) {
+		t.Fatal("result with a different pinned signer certificate matched the request")
+	}
 	valid := provisioningInstallTestResult(request)
 	data, err := json.Marshal(valid)
 	if err != nil {
@@ -103,12 +114,12 @@ func provisioningInstallTestRequest() ProvisioningInstallRequest {
 	transfer := strings.Repeat("a", 24)
 	packages := []ProvisioningPackage{
 		{ArtifactID: "swift.pkg", PackageID: "org.swift.toolchain", Version: "6.2.1", TeamID: "A1B2C3D4E5", SHA256: strings.Repeat("1", 64), SizeBytes: 10},
-		{ArtifactID: "sdk.pkg", PackageID: "org.example.sdk", Version: "14.6.0", TeamID: "F1E2D3C4B5", SHA256: strings.Repeat("2", 64), SizeBytes: 20},
+		{ArtifactID: "sdk.pkg", PackageID: "org.example.sdk", Version: "14.6.0", SignerCertificateSHA256: strings.Repeat("b", 64), SHA256: strings.Repeat("2", 64), SizeBytes: 20},
 	}
 	for index := range packages {
 		packages[index].Path = filepath.Join(runRoot, ".macemu-provisioning-"+transfer+"-"+packages[index].ArtifactID)
 	}
-	return ProvisioningInstallRequest{Version: Version, RunID: "run-001", PlanID: "plan-1", TransferID: transfer, RunRoot: runRoot, Packages: packages}
+	return ProvisioningInstallRequest{Version: ProvisioningInstallVersion, RunID: "run-001", PlanID: "plan-1", TransferID: transfer, RunRoot: runRoot, Packages: packages}
 }
 
 func provisioningInstallTestResult(request ProvisioningInstallRequest) ProvisioningInstallResult {
@@ -119,7 +130,7 @@ func provisioningInstallTestResult(request ProvisioningInstallRequest) Provision
 	for _, pkg := range request.Packages {
 		result.Packages = append(result.Packages, ProvisioningPackageResult{
 			ArtifactID: pkg.ArtifactID, PackageID: pkg.PackageID, ExpectedVersion: pkg.Version,
-			ReceiptVersion: pkg.Version, TeamID: pkg.TeamID, Status: "installed",
+			ReceiptVersion: pkg.Version, TeamID: pkg.TeamID, SignerCertificateSHA256: pkg.SignerCertificateSHA256, Status: "installed",
 		})
 	}
 	return result

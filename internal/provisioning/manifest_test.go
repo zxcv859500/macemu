@@ -32,6 +32,28 @@ func TestSwift624ToolchainProfileHasPublisherPinnedInputs(t *testing.T) {
 	}
 }
 
+func TestNativeSmokeProvisioningProfilePinsSwiftToolchainAndAppleSDK(t *testing.T) {
+	path := filepath.Join("..", "..", "profiles", "toolchains", "native-smoke-macos14.6.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse native-smoke provisioning profile: %v", err)
+	}
+	if manifest.PlanID != "native-smoke-macos14.6-tools" || len(manifest.Artifacts) != 2 || len(manifest.Packages) != 2 {
+		t.Fatalf("profile plan=%q artifacts=%d packages=%d", manifest.PlanID, len(manifest.Artifacts), len(manifest.Packages))
+	}
+	if manifest.Artifacts[0].ID != "swift-6.2.4-RELEASE-osx.pkg" || manifest.Artifacts[0].SHA256 != "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9" ||
+		manifest.Artifacts[1].ID != "CLTools_macOSNMOS_SDK.pkg" || manifest.Artifacts[1].SHA256 != "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a" ||
+		manifest.Packages[0].ArtifactID != manifest.Artifacts[0].ID || manifest.Packages[0].TeamID != "V9AUD2URP3" || manifest.Packages[0].SignerCertificateSHA256 != "" ||
+		manifest.Packages[1].TeamID != "" || manifest.Packages[1].SignerCertificateSHA256 != "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4" ||
+		manifest.Packages[1].ArtifactID != manifest.Artifacts[1].ID || manifest.Packages[1].PackageID != "com.apple.pkg.CLTools_SDK_macOS_NMOS" || manifest.Packages[1].Version != "16.4.0.0.1.1747106510" {
+		t.Fatalf("profile package signer or receipt pins are incorrect: %+v", manifest.Packages)
+	}
+}
+
 func TestManifestParseAndValidate(t *testing.T) {
 	body := []byte("pinned provisioning package")
 	data, err := json.Marshal(Manifest{
@@ -110,6 +132,8 @@ func TestManifestValidatesPinnedPackageInstallActions(t *testing.T) {
 		{name: "unsafe package identifier", mutate: func(m *Manifest) { m.Packages[0].PackageID = "org.swift;touch" }, want: "package_id"},
 		{name: "invalid package version", mutate: func(m *Manifest) { m.Packages[0].Version = "6.2.1;touch" }, want: "package version"},
 		{name: "invalid team id", mutate: func(m *Manifest) { m.Packages[0].TeamID = "a1b2c3d4e5" }, want: "team_id"},
+		{name: "both signer pins", mutate: func(m *Manifest) { m.Packages[0].SignerCertificateSHA256 = strings.Repeat("a", 64) }, want: "exactly one valid"},
+		{name: "invalid certificate pin", mutate: func(m *Manifest) { m.Packages[0].TeamID = ""; m.Packages[0].SignerCertificateSHA256 = "not-a-digest" }, want: "exactly one valid"},
 		{name: "duplicate artifact action", mutate: func(m *Manifest) { m.Packages = append(m.Packages, m.Packages[0]) }, want: "more than one package action"},
 		{name: "duplicate package receipt", mutate: func(m *Manifest) {
 			m.Artifacts = append(m.Artifacts, Artifact{ID: "other.pkg", URL: "https://packages.example/other.pkg", SizeBytes: 1, SHA256: strings.Repeat("b", 64)})

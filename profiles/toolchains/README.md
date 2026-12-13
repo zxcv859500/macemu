@@ -27,3 +27,9 @@ python3 scripts/verify-apple-sdk-package.py --scratch-dir /dev/shm
 ```
 
 `--self-test` runs only local parser fixtures. The full verifier needs `openssl` and network access to the four pinned Apple hosts. Successful source verification does not establish guest installation, `xcrun` discovery, compilation, or Apple image-use authorization.
+
+## Combined native-smoke provisioning profile
+
+[`native-smoke-macos14.6.json`](native-smoke-macos14.6.json) combines the pinned Swift 6.2.4 compiler and Apple macOS 15.5 SDK artifacts into one package-only provisioning plan for the existing macOS 14.6 native-smoke target. Each download is pinned by exact byte length and SHA-256. The Swift package uses its Developer ID Team ID; the Apple SDK package pins the SHA-256 fingerprint of its XAR signer certificate. The guest installer independently requires Gatekeeper-trusted package signatures and exact receipt IDs and versions.
+
+The plan downloads about 1.73 GB and declares the two signed installer actions. It can be passed to `macemu vm start --provisioning-manifest ...`; actual package installation and `xcrun` discovery still require a booted macOS guest and have not run in Cloud Linux.

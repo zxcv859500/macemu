@@ -10795,5 +10795,93 @@
       "scripts/verify-apple-sdk-package.py": "8bafa3e327e33efd54be540f5f33a9c0ee8677ce3963ba20b484e4a0c67a8f12"
     },
     "qualification_boundary": "Apple SDK source and package signature/content were verified in temporary scratch storage. No install, macOS guest, xcrun, native compile/smoke or M3 result; Cloud is Linux. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv005_apple_sdk_signer_provisioning_d160": {
+    "run_id": "mv005-apple-sdk-signer-provisioning-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-160",
+    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 15.1\u201315.2, 16.1; MV-005, MV-006; T11",
+    "evidence": "apple_xar_leaf_certificate_pin_enforced_in_provisioning",
+    "provider": "cloud",
+    "based_on_commit": "3a55d7e",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "guest_install_protocol": {
+      "version": 2,
+      "signer_pins": [
+        "developer_id_team_id",
+        "xar_leaf_certificate_sha256"
+      ]
+    },
+    "apple_sdk_package_test": {
+      "path_during_test": "/dev/shm/macemu-sdk-xar-integration.pkg",
+      "size_bytes": 58513026,
+      "sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
+      "xar_signer_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+      "result": "Go XAR parser matched the D-159 signer pin; package subsequently removed from temporary scratch storage"
+    },
+    "combined_profile": {
+      "path": "profiles/toolchains/native-smoke-macos14.6.json",
+      "plan_id": "native-smoke-macos14.6-tools",
+      "artifacts": [
+        {
+          "id": "swift-6.2.4-RELEASE-osx.pkg",
+          "size_bytes": 1727023063,
+          "sha256": "9c94637fda8312901a08e572a651c3a18a672689ad867f96c9257b43775159e9"
+        },
+        {
+          "id": "CLTools_macOSNMOS_SDK.pkg",
+          "size_bytes": 58513026,
+          "sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
+        }
+      ],
+      "package_receipts": [
+        {
+          "package_id": "org.swift.624202602241a",
+          "version": "6.2.4.20260224101",
+          "team_id": "V9AUD2URP3"
+        },
+        {
+          "package_id": "com.apple.pkg.CLTools_SDK_macOS_NMOS",
+          "version": "16.4.0.0.1.1747106510",
+          "signer_certificate_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4"
+        }
+      ]
+    },
+    "checks": {
+      "focused_tests": "go test ./internal/guestprovision ./internal/guestprotocol ./internal/provisioning ./internal/guestprobe ./internal/vmstart passed with actual Apple SDK package configured",
+      "apple_package_test_log_sha256": "e52fb12df9335e56526a512f922f1ce136c3474aff949f4156b8cb78f790fbb3",
+      "focused_log_sha256": "3ba6a52b5746be286f0c5a7d59600033341e3606593ebd8ea4e91c8f101d7825",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compile",
+      "full_suite_log_sha256": "f47762ab7cd9ad578ba74f13cb925ddb48d2dece4418881ef41bce977b9d5cfe",
+      "format_and_diff": "gofmt, profile JSON parse, git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-apple-sdk-signer-provisioning-2026-12-13-01.md",
+    "private_evidence_sha256": "a826a370a17140e1dda743a46086b37004b85137f15f3ee8c0ecd595f42defb1",
+    "private_log": "../macemu-private/evidence/mv005-apple-sdk-signer-provisioning-2026-12-13-01.log",
+    "private_log_sha256": "a359b2bbadcfed9fd525979876eee4e506532dbe42ca8e45a038b82c81bc6a51",
+    "source_sha256": {
+      "TODO.md": "78bfd16506ffa780debc9a33dfb28ec30548f6d1c394749f12ddb02930977a3c",
+      "docs/DECISIONS.md": "5cb2593c7a88cb8ef19227aad3b74d76dcbaf0e7fefc276830e8d563eb7d8bd3",
+      "docs/PROGRESS.md": "63e527b08f7fa406d3fb39a93691600dc6fadbfd6fd535bae64c2d8c69784a7c",
+      "profiles/toolchains/README.md": "73215db9b09de161342608cf152385a1c2504719659048395b50458bc2faad7c",
+      "profiles/toolchains/native-smoke-macos14.6.json": "15143e7e5999b49f3f7b75516bd7229b25a77ca0be1a23bc2c05b53b2fa17bd5",
+      "internal/guestprobe/provisioning_install.go": "4f79d1a9384ba166125d1a78cecf81420dd0160f5c7012c48e1ecbb723e9ac15",
+      "internal/guestprobe/provisioning_install_test.go": "babad960e10aee2325da9250d403fdcca7818bbbc1b11742bf444a23eceb8323",
+      "internal/guestprotocol/provisioning_install.go": "e13da4595a21675ba7bfb9e2d53c5403898a26d3a03ad3e243e20727e10cdc94",
+      "internal/guestprotocol/provisioning_install_test.go": "f15d26b07451ef45685a3933442b19f26112a739d3d5c3a63e9c57376873b39c",
+      "internal/guestprovision/install.go": "a36a9a1a82547a5fc22da2e245f0aecb9d0640361d4056999a3019dbc3515834",
+      "internal/guestprovision/install_test.go": "2fa88ebea4fcd4b928786798b69e35955299266373424f5dd043fa27a3254c2f",
+      "internal/guestprovision/xar_signer.go": "e80d0d3d13be38e8fa82d88f9abe753be0b01ec612afba50ee695ed4c3d7d3b9",
+      "internal/guestprovision/xar_signer_test.go": "25435235b39058c9f067d804a4fa2a72822bab801bad07e3a975363fd2251c75",
+      "internal/provisioning/manifest.go": "25f8014cf75999bbb1e054872260d08a6edc62918457e859dfa305b041d3830c",
+      "internal/provisioning/manifest_test.go": "be283581b1df769693ad84b03f549d5de7cc69e8b564bacab58cd1cd4e453378",
+      "internal/vmstart/start_test.go": "c7af121bb7bc9ee83ee96779f917be74e9e2cb3ba93e2eb69bd25cb4276ba032"
+    },
+    "qualification_boundary": "Go XAR certificate extraction matched the verified Apple SDK package; Gatekeeper/pkgutil and installer behavior are covered by command-shim tests only. No macOS guest install, xcrun, compile, native smoke or M3; Cloud is Linux. Apple image-use authorization remains undetermined and separate."
   }
 }

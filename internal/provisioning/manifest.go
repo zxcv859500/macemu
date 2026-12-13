@@ -45,12 +45,14 @@ type Artifact struct {
 }
 
 // Package binds one downloaded artifact to a single signed macOS installer
-// receipt. Installation always targets / through the fixed system installer.
+// receipt. The signer is pinned by Developer ID Team ID or leaf certificate
+// SHA-256. Installation always targets / through the fixed system installer.
 type Package struct {
-	ArtifactID string `json:"artifact_id"`
-	PackageID  string `json:"package_id"`
-	Version    string `json:"version"`
-	TeamID     string `json:"team_id"`
+	ArtifactID              string `json:"artifact_id"`
+	PackageID               string `json:"package_id"`
+	Version                 string `json:"version"`
+	TeamID                  string `json:"team_id,omitempty"`
+	SignerCertificateSHA256 string `json:"signer_certificate_sha256,omitempty"`
 }
 
 // Parse strictly decodes and validates a bounded provisioning manifest.
@@ -167,16 +169,35 @@ func (manifest Manifest) Validate() error {
 		if !validPackageVersion(pkg.Version) {
 			return errors.New("provisioning manifest: package version is empty, oversized, or contains unsafe characters")
 		}
-		if len(pkg.TeamID) != 10 || strings.ToUpper(pkg.TeamID) != pkg.TeamID {
-			return errors.New("provisioning manifest: team_id must be a 10-character uppercase signing team identifier")
-		}
-		for _, char := range pkg.TeamID {
-			if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9') {
-				return errors.New("provisioning manifest: team_id must be a 10-character uppercase signing team identifier")
-			}
+		if !validPackageSignerPin(pkg.TeamID, pkg.SignerCertificateSHA256) {
+			return errors.New("provisioning manifest: exactly one valid team_id or signer_certificate_sha256 is required")
 		}
 	}
 	return nil
+}
+
+func validPackageSignerPin(teamID, certificateSHA256 string) bool {
+	if teamID != "" && certificateSHA256 != "" {
+		return false
+	}
+	if teamID != "" {
+		if len(teamID) != 10 || strings.ToUpper(teamID) != teamID {
+			return false
+		}
+		for _, char := range teamID {
+			if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9') {
+				return false
+			}
+		}
+		return true
+	}
+	if len(certificateSHA256) != 64 || strings.ToLower(certificateSHA256) != certificateSHA256 {
+		return false
+	}
+	if _, err := hex.DecodeString(certificateSHA256); err != nil {
+		return false
+	}
+	return true
 }
 
 func validPackageIdentifier(value string) bool {

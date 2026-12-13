@@ -22,6 +22,9 @@ import (
 const maxToolOutputBytes = 64 << 10
 
 var installerTeamIDLine = regexp.MustCompile(`(?m)^\s*[0-9]+\.\s+Developer ID Installer:[^\r\n]*\(([A-Z0-9]{10})\)\s*$`)
+var installerLeafCertificateLine = regexp.MustCompile(`(?m)^\s*1\.\s+[^\r\n]+$`)
+
+var errPinnedSignerCertificateMismatch = errors.New("pinned signer certificate does not match the package")
 
 type CommandRunner interface {
 	Run(context.Context, string, string, ...string) ([]byte, []byte, error)
@@ -97,7 +100,7 @@ func installPackagesAtRoot(ctx context.Context, request guestprotocol.Provisioni
 	for index, pkg := range request.Packages {
 		result.Packages[index] = guestprotocol.ProvisioningPackageResult{
 			ArtifactID: pkg.ArtifactID, PackageID: pkg.PackageID, ExpectedVersion: pkg.Version,
-			TeamID: pkg.TeamID, Status: "not_started",
+			TeamID: pkg.TeamID, SignerCertificateSHA256: pkg.SignerCertificateSHA256, Status: "not_started",
 		}
 	}
 	fail := func(index int, code string) (guestprotocol.ProvisioningInstallResult, error) {
@@ -112,13 +115,16 @@ func installPackagesAtRoot(ctx context.Context, request guestprotocol.Provisioni
 
 	for index, pkg := range request.Packages {
 		if err := verifyStagedPackage(request.RunRoot, filesystemRoot, pkg); err != nil {
+			if errors.Is(err, errPinnedSignerCertificateMismatch) {
+				return fail(index, "PROVISIONING_PACKAGE_SIGNATURE_INVALID")
+			}
 			return fail(index, "PROVISIONING_PACKAGE_INTEGRITY_FAILED")
 		}
 		stdout, stderr, err := runner.Run(ctx, request.RunRoot, "/usr/sbin/pkgutil", "--check-signature", pkg.Path)
 		if err != nil {
 			return fail(index, commandFailureCode(ctx, err, "PROVISIONING_PACKAGE_SIGNATURE_FAILED"))
 		}
-		if len(stdout) > maxToolOutputBytes || len(stderr) > maxToolOutputBytes || !trustedInstallerTeam(string(stdout), pkg.TeamID) {
+		if len(stdout) > maxToolOutputBytes || len(stderr) > maxToolOutputBytes || !trustedPackageSignature(string(stdout), pkg) {
 			return fail(index, "PROVISIONING_PACKAGE_SIGNATURE_INVALID")
 		}
 	}
@@ -130,13 +136,16 @@ func installPackagesAtRoot(ctx context.Context, request guestprotocol.Provisioni
 		// Earlier package scripts run as root and may have changed later staged
 		// files. Recheck the exact bytes and signer immediately before use.
 		if err := verifyStagedPackage(request.RunRoot, filesystemRoot, pkg); err != nil {
+			if errors.Is(err, errPinnedSignerCertificateMismatch) {
+				return fail(index, "PROVISIONING_PACKAGE_SIGNATURE_INVALID")
+			}
 			return fail(index, "PROVISIONING_PACKAGE_INTEGRITY_FAILED")
 		}
 		stdout, stderr, err := runner.Run(ctx, request.RunRoot, "/usr/sbin/pkgutil", "--check-signature", pkg.Path)
 		if err != nil {
 			return fail(index, commandFailureCode(ctx, err, "PROVISIONING_PACKAGE_SIGNATURE_FAILED"))
 		}
-		if len(stdout) > maxToolOutputBytes || len(stderr) > maxToolOutputBytes || !trustedInstallerTeam(string(stdout), pkg.TeamID) {
+		if len(stdout) > maxToolOutputBytes || len(stderr) > maxToolOutputBytes || !trustedPackageSignature(string(stdout), pkg) {
 			return fail(index, "PROVISIONING_PACKAGE_SIGNATURE_INVALID")
 		}
 		_, _, err = runner.Run(ctx, request.RunRoot, "/usr/bin/sudo", "-n", "/usr/sbin/installer", "-pkg", pkg.Path, "-target", "/")
@@ -206,6 +215,12 @@ func verifyStagedPackage(runRoot, filesystemRoot string, pkg guestprotocol.Provi
 	if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || readBytes != before.Size() || hex.EncodeToString(hash.Sum(nil)) != pkg.SHA256 {
 		return errors.New("staged package changed or its SHA-256 does not match")
 	}
+	if pkg.SignerCertificateSHA256 != "" {
+		fingerprint, err := xarSignerCertificateSHA256(file, before.Size())
+		if err != nil || fingerprint != pkg.SignerCertificateSHA256 {
+			return errPinnedSignerCertificateMismatch
+		}
+	}
 	return nil
 }
 
@@ -233,6 +248,19 @@ func trustedInstallerTeam(output, expectedTeamID string) bool {
 	}
 	matches := installerTeamIDLine.FindAllStringSubmatch(output, -1)
 	return trustedStatus && len(matches) == 1 && matches[0][1] == expectedTeamID
+}
+
+func trustedPackageSignature(output string, pkg guestprotocol.ProvisioningPackage) bool {
+	if pkg.TeamID != "" {
+		return trustedInstallerTeam(output, pkg.TeamID)
+	}
+	if pkg.SignerCertificateSHA256 == "" || strings.Count(output, "Status: signed by a certificate trusted by Gatekeeper") != 1 ||
+		strings.Count(output, "Certificate Chain:") != 1 {
+		return false
+	}
+	chainStart := strings.Index(output, "Certificate Chain:") + len("Certificate Chain:")
+	leafLines := installerLeafCertificateLine.FindAllString(output[chainStart:], -1)
+	return len(leafLines) == 1
 }
 
 func receiptMatches(output, packageID, version string) bool {

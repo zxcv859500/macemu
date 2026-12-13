@@ -17,7 +17,7 @@ import (
 func TestInstallProvisioningPackagesUsesFixedRunnerAndCorrelatesResult(t *testing.T) {
 	manifest, transfer, session := guestProvisionInstallFixture(t)
 	request := guestprotocol.ProvisioningInstallRequest{
-		Version: guestprotocol.Version, RunID: "run-install-001", PlanID: manifest.PlanID,
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: "run-install-001", PlanID: manifest.PlanID,
 		TransferID: transfer.TransferID, RunRoot: session.Deployment.RemoteDirectory,
 		Packages: []guestprotocol.ProvisioningPackage{
 			{ArtifactID: "swift.pkg", Path: transfer.Artifacts[0].Path, SizeBytes: transfer.Artifacts[0].SizeBytes, SHA256: transfer.Artifacts[0].SHA256, PackageID: manifest.Packages[0].PackageID, Version: manifest.Packages[0].Version, TeamID: manifest.Packages[0].TeamID},
@@ -55,10 +55,48 @@ func TestInstallProvisioningPackagesUsesFixedRunnerAndCorrelatesResult(t *testin
 	}
 }
 
+func TestInstallProvisioningPackagesPropagatesCertificateSignerPin(t *testing.T) {
+	manifest, transfer, session := guestProvisionInstallFixture(t)
+	manifest.Packages[0].TeamID = ""
+	manifest.Packages[0].SignerCertificateSHA256 = "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4"
+	request := guestprotocol.ProvisioningInstallRequest{
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: "run-install-001", PlanID: manifest.PlanID,
+		TransferID: transfer.TransferID, RunRoot: session.Deployment.RemoteDirectory,
+		Packages: []guestprotocol.ProvisioningPackage{{
+			ArtifactID: "swift.pkg", Path: transfer.Artifacts[0].Path, SizeBytes: transfer.Artifacts[0].SizeBytes,
+			SHA256: transfer.Artifacts[0].SHA256, PackageID: manifest.Packages[0].PackageID,
+			Version: manifest.Packages[0].Version, SignerCertificateSHA256: manifest.Packages[0].SignerCertificateSHA256,
+		}},
+	}
+	encoded, err := guestprotocol.EncodeProvisioningInstallResult(guestprotocol.ProvisioningInstallResult{
+		Version: request.Version, RunID: request.RunID, PlanID: request.PlanID, TransferID: request.TransferID,
+		Status: "installed", Packages: []guestprotocol.ProvisioningPackageResult{{
+			ArtifactID: "swift.pkg", PackageID: "org.example.swift", ExpectedVersion: "6.2.1", ReceiptVersion: "6.2.1",
+			SignerCertificateSHA256: manifest.Packages[0].SignerCertificateSHA256, Status: "installed",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installSSHShim(t, &session, encoded, 0)
+	result, err := InstallProvisioningPackages(context.Background(), session, request.RunID, manifest, transfer)
+	if err != nil || !guestprotocol.ProvisioningInstallResultMatches(request, result) {
+		t.Fatalf("InstallProvisioningPackages() = %+v, %v", result, err)
+	}
+	requestBytes, err := os.ReadFile(filepath.Join(session.RunDir, "provisioning-install-request.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := guestprotocol.DecodeProvisioningInstallRequest(requestBytes)
+	if err != nil || decoded.Packages[0].SignerCertificateSHA256 != manifest.Packages[0].SignerCertificateSHA256 || decoded.Packages[0].TeamID != "" {
+		t.Fatalf("guest request signer pin=%+v error=%v", decoded.Packages, err)
+	}
+}
+
 func TestInstallProvisioningPackagesRetainsPartialGuestOutcome(t *testing.T) {
 	manifest, transfer, session := guestProvisionInstallFixture(t)
 	request := guestprotocol.ProvisioningInstallRequest{
-		Version: guestprotocol.Version, RunID: "run-install-001", PlanID: manifest.PlanID,
+		Version: guestprotocol.ProvisioningInstallVersion, RunID: "run-install-001", PlanID: manifest.PlanID,
 		TransferID: transfer.TransferID, RunRoot: session.Deployment.RemoteDirectory,
 		Packages: []guestprotocol.ProvisioningPackage{{
 			ArtifactID: "swift.pkg", Path: transfer.Artifacts[0].Path, SizeBytes: transfer.Artifacts[0].SizeBytes,
