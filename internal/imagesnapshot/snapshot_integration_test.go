@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
@@ -206,6 +207,18 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
+	authRotation := guestprobe.AuthRotationEvidence{
+		SchemaVersion: 1, RunID: runID, GuestHostKeySHA256: ready.KnownHostsSHA256,
+		BootstrapPublicKeySHA256: manifest.Qualification.BootstrapIdentitySHA256,
+		PerRunPublicKeySHA256:    strings.Repeat("b", 64), PerRunAuthorizationInstalled: true,
+		PerRunAuthorizationVerified: true, BootstrapAuthorizationRemoved: true,
+		BootstrapAuthorizationRejected: true, KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
+	}
+	authRotationBytes, err := json.Marshal(authRotation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(runDir, "auth-rotation.json"), append(authRotationBytes, '\n'), 0o600)
 
 	result, err := Create(context.Background(), Request{
 		RunRoot: runRoot, RunID: runID, ImageStoreDir: imageStore, BackendProfile: profilePath,
@@ -215,7 +228,8 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.QualificationStatus != "unverified" || result.Manifest.Status != "unverified" || result.Manifest.Lineage == nil ||
-		result.Manifest.Lineage.ParentImageID != sourceImageID || result.Manifest.Lineage.RunID != runID || result.Manifest.Root.Format != "raw" {
+		result.Manifest.Lineage.ParentImageID != sourceImageID || result.Manifest.Lineage.RunID != runID ||
+		result.Manifest.Lineage.AuthRotationSHA256 != hashFixture(append(authRotationBytes, '\n')) || result.Manifest.Root.Format != "raw" {
 		t.Fatalf("snapshot result=%+v", result)
 	}
 	if err := imagemanifest.CheckUsable(result.Manifest, backend.ID); err == nil {

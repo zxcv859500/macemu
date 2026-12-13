@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 per-run authentication evidence (D-131; baseline sealing and macOS guest shutdown remain open)
+**Active work item:** MV-006 snapshot authentication provenance (D-132; baseline sealing and macOS guest shutdown remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -750,3 +750,11 @@ The supervisor now binds the D-116 per-run SSH key rotation to the run ID and wr
 **Verification:** focused race tests cover strict schema/run binding, failed or mismatched observations, create-only initial writes, mode-0600 persistence, cleanup update, and symlink rejection. The disposable SSH integration now also checks the persisted record when enabled.
 
 **Boundary:** current Cloud validation does not run an SSH macOS guest. This records per-run bootstrap-key revocation and temporary-key cleanup; it does not prove supplier authentication removal from an imported image or install a new baseline bootstrap identity. The evidence still needs to be checked by the future §16.1 seal operation. T23/T24/M2 and macOS guest evidence remain open.
+
+### MV-006 · Bind retained-run snapshots to auth-rotation evidence (D-132)
+
+`macemu image snapshot` now requires the private D-131 `auth-rotation.json` file to match the finalized run ID, the parent baseline's recorded bootstrap identity, and the guest host-key enrollment in OS_READY. It also requires confirmation that the temporary host private key was removed. The snapshot remains unverified and its lineage now includes the auth-evidence digest.
+
+**Verification:** manifest tests check the new strict lineage digest; snapshot unit tests reject wrong run, parent-key, host-key, and cleanup evidence. The pinned-QEMU integration publishes an unverified snapshot and verifies the recorded evidence digest.
+
+**Boundary:** the report proves per-run credential isolation only. It does not install a replacement bootstrap identity in the candidate image, remove supplier authentication, or establish macOS root/AUX flush qualification. The §16.1 seal command and actual macOS guest evidence remain open.

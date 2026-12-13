@@ -51,6 +51,7 @@ type Lineage struct {
 	RunID                string `json:"run_id"`
 	RunResultSHA256      string `json:"run_result_sha256"`
 	BackendProfileSHA256 string `json:"backend_profile_sha256"`
+	AuthRotationSHA256   string `json:"auth_rotation_sha256"`
 	RunRootDiskSHA256    string `json:"run_root_disk_sha256"`
 	RunAuxDiskSHA256     string `json:"run_aux_disk_sha256"`
 }
@@ -287,7 +288,7 @@ func (m Manifest) Validate() error {
 		}
 		for _, digest := range []string{
 			lineage.ParentManifestSHA256, lineage.RunResultSHA256, lineage.BackendProfileSHA256,
-			lineage.RunRootDiskSHA256, lineage.RunAuxDiskSHA256,
+			lineage.AuthRotationSHA256, lineage.RunRootDiskSHA256, lineage.RunAuxDiskSHA256,
 		} {
 			if !validSHA256(digest) {
 				return errors.New("image manifest: lineage contains an invalid SHA-256 digest")
@@ -608,7 +609,7 @@ func (l *Lineage) UnmarshalJSON(data []byte) error {
 	var value wire
 	if err := decodeStrictObject(data, &value,
 		"kind", "parent_image_id", "parent_manifest_sha256", "run_id", "run_result_sha256",
-		"backend_profile_sha256", "run_root_disk_sha256", "run_aux_disk_sha256"); err != nil {
+		"backend_profile_sha256", "auth_rotation_sha256", "run_root_disk_sha256", "run_aux_disk_sha256"); err != nil {
 		return err
 	}
 	*l = Lineage(value)

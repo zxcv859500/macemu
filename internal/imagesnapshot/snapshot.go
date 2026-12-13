@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
@@ -170,6 +171,14 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err := validateRuntimeImage(runtimeEvidence, manifest, sourceManifestDigest, verifiedBase); err != nil {
 		return Result{}, err
 	}
+	authRotationBytes, err := readPrivateFile(runDir, "auth-rotation.json", 16<<10)
+	if err != nil {
+		return Result{}, fmt.Errorf("image snapshot: read private authentication-rotation evidence: %w", err)
+	}
+	authRotationDigest, err := validateAuthRotationEvidence(authRotationBytes, request.RunID, manifest, journal.OSReady)
+	if err != nil {
+		return Result{}, fmt.Errorf("image snapshot: %w", err)
+	}
 	identifierBytes, err := readPrivateFile(sourceImageDir, "machine-identifier.bin", 1<<20)
 	if err != nil {
 		return Result{}, fmt.Errorf("image snapshot: read source machine identifier: %w", err)
@@ -190,6 +199,7 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		Build:          buildDigest,
 		Runtime:        runtimeDigest,
 		BackendProfile: backendDigest,
+		AuthRotation:   authRotationDigest,
 	}
 	runRootPath := filepath.Join(runDir, "root-overlay.qcow2")
 	runAuxPath := filepath.Join(runDir, "aux.img.trimmed")
@@ -284,7 +294,7 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		Lineage: &imagemanifest.Lineage{
 			Kind: "retained-run-snapshot-v1", ParentImageID: manifest.ImageID,
 			ParentManifestSHA256: sourceManifestDigest, RunID: request.RunID,
-			RunResultSHA256: resultDigest, BackendProfileSHA256: backendDigest,
+			RunResultSHA256: resultDigest, BackendProfileSHA256: backendDigest, AuthRotationSHA256: authRotationDigest,
 			RunRootDiskSHA256: rootRunDigest, RunAuxDiskSHA256: auxRunDigest,
 		},
 	}
@@ -340,6 +350,23 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		QualificationStatus:   "unverified",
 		QualificationBoundary: "snapshot only; macOS root/AUX flush qualification, bootstrap resealing, and SPEC section 16.1 acceptance are not asserted",
 	}, nil
+}
+
+func validateAuthRotationEvidence(data []byte, runID string, parent imagemanifest.Manifest, ready *supervisor.OSReadyEvidence) (string, error) {
+	evidence, err := guestprobe.ParseAuthRotationEvidence(data, runID)
+	if err != nil {
+		return "", fmt.Errorf("authentication-rotation evidence is invalid: %w", err)
+	}
+	if ready == nil || ready.KnownHostsSHA256 == "" || evidence.GuestHostKeySHA256 != ready.KnownHostsSHA256 {
+		return "", errors.New("authentication-rotation evidence does not match the OS_READY host-key enrollment")
+	}
+	if parent.Qualification == nil || evidence.BootstrapPublicKeySHA256 != parent.Qualification.BootstrapIdentitySHA256 {
+		return "", errors.New("authentication-rotation evidence does not match the parent baseline bootstrap identity")
+	}
+	if !evidence.PrivateIdentityRemoved {
+		return "", errors.New("authentication-rotation evidence does not confirm temporary private-key cleanup")
+	}
+	return digestBytes(data), nil
 }
 
 func validateSnapshotRun(journal supervisor.RecoveredRun) error {
@@ -499,6 +526,7 @@ type snapshotEvidenceDigests struct {
 	Build          string
 	Runtime        string
 	BackendProfile string
+	AuthRotation   string
 }
 
 func verifyInputsUnchanged(ctx context.Context, request Request, runDir, sourceDir string, manifest imagemanifest.Manifest, expected imagemanifest.FileVerification, digests snapshotEvidenceDigests, rootPath, rootDigest, auxPath, auxDigest string) error {
@@ -524,6 +552,7 @@ func verifyInputsUnchanged(ctx context.Context, request Request, runDir, sourceD
 	}{
 		{directory: runDir, name: "build-manifest.json", digest: digests.Build},
 		{directory: runDir, name: "runtime-resolved.json", digest: digests.Runtime},
+		{directory: runDir, name: "auth-rotation.json", digest: digests.AuthRotation},
 		{directory: filepath.Join(runDir, "journal", request.RunID), name: "result.json", digest: digests.RunResult},
 	} {
 		if err := verifyPrivateFileDigest(item.directory, item.name, maxEvidence, item.digest); err != nil {

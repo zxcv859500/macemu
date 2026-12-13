@@ -66,6 +66,7 @@ func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
     "run_id": "run-snapshot-001",
     "run_result_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "backend_profile_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "auth_rotation_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "run_root_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "run_aux_disk_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
   },`, 1)
@@ -84,6 +85,13 @@ func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
 	unknown := strings.Replace(data, `"run_id": "run-snapshot-001",`, `"run_id": "run-snapshot-001", "unexpected": true,`, 1)
 	if _, err := Decode([]byte(unknown)); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("unknown lineage field error=%v", err)
+	}
+	badAuthDigest := manifest
+	badLineage := *manifest.Lineage
+	badLineage.AuthRotationSHA256 = "not-a-digest"
+	badAuthDigest.Lineage = &badLineage
+	if err := badAuthDigest.Validate(); err == nil || !strings.Contains(err.Error(), "lineage contains an invalid SHA-256 digest") {
+		t.Fatalf("invalid auth-rotation lineage digest error=%v", err)
 	}
 	qualified := manifest
 	qualified.Status = "qualified"

@@ -3,9 +3,12 @@ package imagesnapshot
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
@@ -39,6 +42,65 @@ func TestValidateSnapshotRunRequiresFinalCleanNativeSmokeRun(t *testing.T) {
 			test.mutate(&candidate)
 			if err := validateSnapshotRun(candidate); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("validateSnapshotRun error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateAuthRotationEvidenceBindsParentRunAndGuest(t *testing.T) {
+	bootstrapDigest := strings.Repeat("a", 64)
+	hostKeyDigest := strings.Repeat("b", 64)
+	parent := imagemanifest.Manifest{Qualification: &imagemanifest.Qualification{BootstrapIdentitySHA256: bootstrapDigest}}
+	ready := &supervisor.OSReadyEvidence{KnownHostsSHA256: hostKeyDigest}
+	evidence := guestprobe.AuthRotationEvidence{
+		SchemaVersion: 1, RunID: "run-snapshot-001", GuestHostKeySHA256: hostKeyDigest,
+		BootstrapPublicKeySHA256: bootstrapDigest, PerRunPublicKeySHA256: strings.Repeat("c", 64),
+		PerRunAuthorizationInstalled: true, PerRunAuthorizationVerified: true,
+		BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
+		KnownHostsUnchanged: true, PrivateIdentityRemoved: true,
+	}
+	data, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := validateAuthRotationEvidence(data, "run-snapshot-001", parent, ready)
+	if err != nil || digest != digestBytes(data) {
+		t.Fatalf("valid evidence digest=%q err=%v", digest, err)
+	}
+
+	tests := []struct {
+		name   string
+		want   string
+		mutate func(*guestprobe.AuthRotationEvidence, *imagemanifest.Manifest, *supervisor.OSReadyEvidence)
+	}{
+		{name: "wrong run", want: "expected run", mutate: func(e *guestprobe.AuthRotationEvidence, _ *imagemanifest.Manifest, _ *supervisor.OSReadyEvidence) {
+			e.RunID = "another-run"
+		}},
+		{name: "wrong parent bootstrap", want: "parent baseline", mutate: func(e *guestprobe.AuthRotationEvidence, _ *imagemanifest.Manifest, _ *supervisor.OSReadyEvidence) {
+			e.BootstrapPublicKeySHA256 = strings.Repeat("d", 64)
+		}},
+		{name: "wrong host enrollment", want: "OS_READY host-key", mutate: func(e *guestprobe.AuthRotationEvidence, _ *imagemanifest.Manifest, _ *supervisor.OSReadyEvidence) {
+			e.GuestHostKeySHA256 = strings.Repeat("d", 64)
+		}},
+		{name: "private identity not removed", want: "cleanup", mutate: func(e *guestprobe.AuthRotationEvidence, _ *imagemanifest.Manifest, _ *supervisor.OSReadyEvidence) {
+			e.PrivateIdentityRemoved = false
+		}},
+		{name: "missing parent qualification", want: "parent baseline", mutate: func(_ *guestprobe.AuthRotationEvidence, m *imagemanifest.Manifest, _ *supervisor.OSReadyEvidence) {
+			m.Qualification = nil
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := evidence
+			manifest := parent
+			osReady := *ready
+			test.mutate(&candidate, &manifest, &osReady)
+			candidateData, err := json.Marshal(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := validateAuthRotationEvidence(candidateData, "run-snapshot-001", manifest, &osReady); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("validation error=%v, want %q", err, test.want)
 			}
 		})
 	}

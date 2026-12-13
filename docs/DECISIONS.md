@@ -1325,3 +1325,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.3, 9.3, 16.1; MV-006; T23.
 - **Verification:** strict parsing, run binding, rotation outcome checks, private mode, create-only writes, cleanup update, and symlink rejection pass under the race detector. The opt-in disposable SSH integration checks the record when run with a configured guest.
 - **Boundary:** the report documents per-run bootstrap-key revocation, not removal of supplier authentication from an imported image or installation of a new baseline bootstrap identity. No macOS guest ran. The future seal operation must validate the file against its run and image evidence.
+
+## D-132 · Bind retained-run snapshots to auth-rotation evidence
+
+- **Date:** 2026-12-13
+- **Status:** implemented; pinned-QEMU snapshot integration passes.
+- **Decision:** require a strict D-131 authentication-rotation record before snapshotting retained run disks. Verify the record's run ID, the removed bootstrap public-key digest against the parent qualified manifest (SHA-256 over the canonical OpenSSH key type and base64 blob, without comment/newline), the pinned host-key digest against OS_READY, and removal of the temporary private identity. Record the exact evidence-file SHA-256 in the snapshot's unverified lineage.
+- **Reason:** a retained pair should preserve auditable credential lifecycle evidence even before it satisfies the full baseline sealing gate.
+- **Affected contracts:** SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24.
+- **Verification:** strict lineage parsing and invalid digest tests, auth-evidence identity/run/cleanup tests, and the pinned-QEMU retained-run snapshot integration all pass. Commands and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-snapshot-auth-provenance-2026-12-13-01.md` and `.log`.
+- **Boundary:** the snapshot remains unverified and cannot start as a baseline. The record covers per-run bootstrap-key revocation and temporary host-key cleanup; supplier-auth removal, replacement baseline credential installation, macOS disk flush, and the §16.1 seal operation remain open.

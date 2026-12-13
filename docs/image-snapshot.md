@@ -1,6 +1,6 @@
 # Freeze retained run disks as an unverified image snapshot
 
-`macemu image snapshot` copies the root/AUX pair from a finalized passing run into a new create-only image directory. It accepts only runs whose runtime explicitly enabled `storage.retain_for_promotion`, whose journal records a passing native-smoke v1 job, and whose QEMU exit was unforced, guest-initiated, and zero. It rechecks the run journal, source image tuple, backend profile, runtime/build evidence, and private disk paths before copying.
+`macemu image snapshot` copies the root/AUX pair from a finalized passing run into a new create-only image directory. It accepts only runs whose runtime explicitly enabled `storage.retain_for_promotion`, whose journal records a passing native-smoke v1 job, and whose QEMU exit was unforced, guest-initiated, and zero. It rechecks the run journal, source image tuple, backend profile, runtime/build evidence, authentication-rotation record, and private disk paths before copying. The snapshot lineage records the authentication evidence digest after checking that the parent bootstrap identity was revoked, the run identity was removed from the host, and the pinned host key matches OS_READY.
 
 ```sh
 macemu image snapshot \

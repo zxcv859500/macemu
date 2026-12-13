@@ -9098,4 +9098,62 @@
       "internal/supervisor/daemon_job_test.go": "0c7f6e1733131027131677b36c15b8b37935009879541c0cd24fe2691dcadc0a"
     }
   }
+,
+  "mv006_snapshot_auth_provenance_d132": {
+    "run_id": "mv006-snapshot-auth-provenance-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-132",
+    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "evidence": "implemented_and_host_validated",
+    "provider": "cloud",
+    "based_on_commit": "59ab347",
+    "scope": "Require per-run SSH rotation evidence for retained-run snapshots and bind its digest into unverified image lineage.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "focused_tests": "go test -race -count=1 ./internal/imagemanifest ./internal/imagesnapshot",
+      "pinned_qemu_integration": "MACEMU_TEST_BACKEND_PROFILE=/dev/shm/macemu-d129-test/backend.json go test -race -count=1 ./internal/imagesnapshot",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt -d over changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_tests": "passed",
+      "pinned_qemu_integration": "passed; retained root flattened/compared and new snapshot remained unverified with auth evidence digest in lineage",
+      "cloud_validation_suite": "exit 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "qualification_boundary": "synthetic source/run/disk inputs; no actual macOS guest or baseline sealing",
+      "auth_rotation_evidence_rechecked_before_publish": true
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-snapshot-auth-provenance-2026-12-13-01.md",
+    "private_evidence_sha256": "43a45d9b2393d8b0ce5a72e7b44e24ef27702440d81ba0e7ec7b46bdbdfbee04",
+    "private_log": "../macemu-private/evidence/mv006-snapshot-auth-provenance-2026-12-13-01.log",
+    "private_log_sha256": "2761a861c1aa0976d725fcf5752e9b211f1e40fa832ff24e22a79d355186fd6f",
+    "qualification_boundary": "The record binds per-run bootstrap-key revocation and temporary host-key cleanup to the retained snapshot. It does not install a replacement baseline credential, prove supplier-authentication removal, or qualify macOS root/AUX flush. The snapshot remains unverified and no macOS guest ran.",
+    "source_sha256": {
+      "TODO.md": "5a698cbc2654e06c1b7d9d6c50e593f2ed495f9c3390831589debd3aea337bd1",
+      "docs/DECISIONS.md": "bb1a6c7d42a485d5732c6f83428d003bb1baed165922d75d41313ec0dcfaa075",
+      "docs/PROGRESS.md": "8026bad8b2abd052ff4a398df875c145e7291d6a88933b2ce94b4d2baa10fd01",
+      "docs/image-snapshot.md": "4f18192fccb55c540b275a0852efcffd9b589d4224d17ee4a49af4397f8231a0",
+      "internal/imagemanifest/manifest.go": "974df56fc861f555a5197d75f1c632f451f34c893f5d6b4d257497a1203fb71a",
+      "internal/imagemanifest/manifest_test.go": "40bd0389ea8d235fe9de9e90d1d4a61a28485efbff3a6be9f169b68db417ca3c",
+      "internal/imagesnapshot/snapshot.go": "1f1d4cd5337b8020dfd323430f47af75e5ab22cc90146a7b562422d8e0c50879",
+      "internal/imagesnapshot/snapshot_integration_test.go": "d82706f83cee14483759f2454b651cf827e2c3e1497dc73492382696fc9ecc2b",
+      "internal/imagesnapshot/snapshot_test.go": "df73e34a507f63a1103c3770beb2a6d0c9b985529c4ec2a77fc1b40bae252c57",
+      "macos-cloud-emulator-spec.en.md": "1eeaf9905b9f4de985bd2ad5f3a1ffa401f6d9f10442e5abf65a873c57c7419d"
+    }
+  }
 }
