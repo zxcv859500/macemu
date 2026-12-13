@@ -1106,3 +1106,12 @@ The current patched restore CLI reads the pinned IPSW by conditional ranges, res
 **Verification:** the range-backed CLI exited at its expected capacity gate. The binary hash, exact invocation, output log, and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.md` and `.log`.
 
 **Boundary:** no ticket, full IPSW body, restore output, output tuple, or guest was produced. The storage prerequisite and earlier TSS proxy 503 remain technical blockers; Apple image-use authorization is undetermined and separate.
+
+
+### MV-006 · Baseline-seal implementation audit (D-181)
+
+The baseline-seal implementation is present: `macemu image seal` invokes `internal/imagesnapshot.Seal`, which validates the finalized run, source tuple, guest shutdown and backend-flush evidence, authentication/key handoff, and snapshot hashes before publishing a distinct qualified image identity. The operation also monitors root/AUX copy allocation.
+
+**Verification:** the pinned Go 1.26.5 full Cloud suite passed, including the synthetic seal integration, full race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test compilation. The Go archive checksum, source hashes, and private evidence are in `sources.lock.json` and `../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the integrated path uses synthetic evidence. Real macOS guest shutdown, macOS-qualified backend flush behavior, a sealed actual tuple, and guest boot remain unverified.

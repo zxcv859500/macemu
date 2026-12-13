@@ -11720,5 +11720,37 @@
       "docs/m0-inputs.md": "23aa0393c101358d215b65376625722e034ac530a24bdcdc6a04b6993ef2ebfd"
     },
     "qualification_boundary": "Live ranged metadata/input resolution only. The storage preflight stopped execution before TSS or output writes; no full IPSW body, ticket, restore output, tuple, or guest was produced. Prior Cloud TSS proxy HTTP 503 observations remain separate. Apple image-use authorization remains undetermined and is not a technical conclusion."
+  },
+  "mv006_baseline_seal_path_audit_d181": {
+    "run_id": "mv006-baseline-seal-path-audit-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-181",
+    "related_spec": "SPEC \u00a7\u00a79.3, 14.1, 16.1; MV-006; T24",
+    "evidence": "baseline_seal_host_implementation_and_cloud_validation_audit",
+    "provider": "cloud",
+    "based_on_commit": "272cc167d324e22f9907fd7555faf6dfcd3ad883",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "go_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "supervisor_race": "passed in 82.921s",
+      "focused_image_tests": "go test -race -count=1 ./internal/imagesnapshot and image-related cmd/macemu tests passed",
+      "implementation": "cmd/macemu image snapshot/seal and evidence-bound internal/imagesnapshot.Seal are implemented; synthetic seal integration passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.md",
+    "private_evidence_sha256": "773dcb3dcf49caaec8d5a88c9c8b6ce0fd9e508a065fc6388ab9e67352634640",
+    "private_log": "../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.log",
+    "private_log_sha256": "9e560c7dde48b83580802df45cf5abdf682cdb201c19b9376aeb23a10e2f2520",
+    "source_sha256": {
+      "TODO.md": "227cfcffdde0362bd49fff5df3d129d31a9b5ecc91aa87121fee7302884c626c",
+      "docs/DECISIONS.md": "cb700ba6bd3411f238ff1b154a3cb69dea5503110f7014f3cfb50bbdde8dd2fb",
+      "docs/PROGRESS.md": "772ee4c47f4198b1004406946041faa2bce55344b60bc38faf27931d12d5ac17"
+    },
+    "qualification_boundary": "Host-side seal implementation and synthetic Linux tests pass. No macOS guest-initiated shutdown, macOS-qualified root/AUX flush result, actual tuple, or guest boot was observed. Apple image-use authorization remains undetermined and separate."
   }
 }

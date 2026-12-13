@@ -1826,3 +1826,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
 - **Verification:** the CLI read bounded conditional IPSW ranges, identified macOS 14.6.1 (23G93), and exited at preflight with 23,038,750,538 bytes required, 4,704,813,056 available, and 18,333,937,482 short. The output directory was empty and removed. No TSS request or output write occurred. The exact command, binary hash, log, and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-retained-floor-range-preflight-2026-12-13-01.md` and `.log`.
 - **Boundary:** this is a current capacity rejection, not a restore. No full IPSW body, ticket, output tuple, or guest was produced. TSS upstream behavior remains constrained by earlier proxy HTTP 503 observations; Apple image-use authorization remains undetermined and separate.
+
+## D-181 · Audit the baseline-seal implementation status
+
+- **Date:** 2026-12-13
+- **Status:** the host-side baseline sealing path is implemented and passes synthetic Cloud integration; real macOS qualification remains unverified.
+- **Decision:** describe `internal/imagesnapshot.Seal` and `macemu image seal` as implemented. Keep actual macOS guest execution and a macOS-qualified root/AUX flush result as acceptance evidence still required.
+- **Reason:** the MV-006 summary still listed baseline promotion/sealing as missing, although the CLI, evidence-bound seal operation, storage-monitored copies, and integration tests are present.
+- **Affected contracts:** SPEC §§9.3, 14.1, 16.1; MV-006; T24.
+- **Verification:** the official Go 1.26.5 toolchain archive was SHA-256 verified (`5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053`). `scripts/run-full-suite-cloud.sh` exited 0: the full race suite (including image snapshot/seal and CLI tests), `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation passed. Exact environment and results are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-baseline-seal-path-audit-2026-12-13-01.md` and `.log`.
+- **Boundary:** fixtures use a synthetic Linux guest and test images. They do not qualify macOS guest shutdown or the QEMU root/AUX flush path for a real macOS tuple. No actual tuple was sealed; Apple image-use authorization remains undetermined and separate.
