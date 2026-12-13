@@ -39,21 +39,24 @@ func finalizeInterruptedRun(config DaemonConfig, snapshot RecoveredRun, stopped 
 		PortCleanupVerified:    &portCleanupVerified,
 		Errors:                 socketErrors,
 	}
+	qmpStopped := stopped != nil && stopped.Method == "qmp-quit"
 	if stopped != nil {
 		cleanup.StopResult = stopped
+	}
+	if qmpStopped {
 		cleanup.ShutdownMode = stringPointer("recovery-qmp-quit")
 	} else {
 		cleanup.ShutdownMode = stringPointer("recovery-process-already-gone")
 	}
 	outcome := OutcomeHostInterrupted
 	reason := "host interruption was recovered; QEMU process exit was verified and guest success was not inferred"
-	if stopped != nil {
+	if qmpStopped {
 		reason = "host interruption was recovered; the verified run-owned QEMU orphan was stopped with QMP quit; guest shutdown is unconfirmed"
 	}
 	if jobUnknown {
 		outcome = OutcomeResultUnknown
 		reason = "host interruption was recovered while guest job completion was unknown; the job was not redispatched"
-		if stopped != nil {
+		if qmpStopped {
 			reason += "; the verified run-owned QEMU orphan was stopped with QMP quit"
 		}
 	}

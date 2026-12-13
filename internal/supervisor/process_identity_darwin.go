@@ -108,6 +108,12 @@ func persistQEMUProcessIdentity(runDir string, cmd *exec.Cmd, qmpPath string) (b
 	if err := createDarwinIdentityFile(runDir, path, encoded); err != nil {
 		return false, fmt.Errorf("persist QEMU process identity: %w", err)
 	}
+	if err := recordDarwinDescendantIdentities(runDir, identity, nil); err != nil {
+		_ = os.Remove(filepath.Join(runDir, darwinDescendantRecordFilename))
+		_ = os.Remove(path)
+		_ = syncDirectory(runDir)
+		return false, fmt.Errorf("initialize Darwin QEMU descendant record: %w", err)
+	}
 	return true, nil
 }
 
@@ -193,6 +199,9 @@ func readDarwinProcessInfo(pid int) (darwinProcessInfo, error) {
 			return darwinProcessInfo{}, os.ErrNotExist
 		}
 		return darwinProcessInfo{}, fmt.Errorf("inspect Darwin process %d with ps: %w", pid, err)
+	}
+	if len(bytes.TrimSpace(output)) == 0 {
+		return darwinProcessInfo{}, os.ErrNotExist
 	}
 	process, err := parseDarwinProcessInfo(output)
 	if err != nil {

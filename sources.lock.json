@@ -11921,5 +11921,41 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Darwin process-group-based recovery implementation and Linux validation only. Darwin detached descendants, native Apple Silicon execution, and macOS guest boot remain unverified. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv006_darwin_descendant_recovery_d188": {
+    "run_id": "mv006-darwin-descendant-recovery-2026-12-14-01",
+    "work_item": "MV-006",
+    "decision": "D-188",
+    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "evidence": "Darwin QEMU descendant recording and interrupted-run cleanup",
+    "provider": "cloud",
+    "based_on_commit": "a21621c",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "darwin_integration": "Detached-child tracking and QMP recovery tests compile for Darwin/arm64; native execution was not possible on Linux",
+      "process_identity": "Confirmed Go 1.26.5 Darwin arm64 KinfoProc layout places Timeval first in ExternProc; runtime kern.proc.pid behavior still requires native validation"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-descendant-recovery-2026-12-14-01.md",
+    "private_evidence_sha256": "d96da4fc494d574238fc6fad3e6da472dc5afb65e0689b6d30f81dd3d8e754f2",
+    "private_log": "../macemu-private/evidence/mv006-darwin-descendant-recovery-2026-12-14-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "internal/supervisor/descendant_recorder_darwin.go": "aaeb4bdbae5648af57e14a593d3ed11c772e46a1aa39e9d6b9850d070650fd27",
+      "internal/supervisor/process_identity_darwin.go": "771a669291d5a40a21b219533effbe50841499b0f648acb9044b21c28d26f803",
+      "internal/supervisor/process_identity_darwin_test.go": "f5cebe10d7226641ed2ae717c5d79316e1b7ebf5c4420d5cff4b86658922814f",
+      "internal/supervisor/recovery_common.go": "f9764adedbffc5ab718a80333c581abaf60eb7f49c72b78f3d1c5a30aa5a7c9f",
+      "internal/supervisor/recovery_darwin.go": "68b3dcb5e44424c25520b1f72cd58de2cab5643cbfa9b606b6cbdf3eb4522848",
+      "TODO.md": "46633648ac77abbd005a14fe781fe22842e5ea61aaa30a5efb98bef0cb9a9f89",
+      "docs/DECISIONS.md": "1675085c39abc1318607b030ade95632a6eb7ceea446714753d5203e95223243",
+      "docs/PROGRESS.md": "9f8d96d165a6989c4664209deaea36150c8f8e31110c527cab9a70cedaad39af",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Darwin descendant recording and recovery compile successfully and Linux host-side checks pass. Native Darwin ps/kern.proc.pid/process-group/QMP tests were not run. The 250 ms sampler can miss a child reparented before durable capture; no macOS guest boot or Apple service request occurred. Apple image-use authorization remains undetermined and separate."
   }
 }
