@@ -11219,5 +11219,48 @@
       "docs/m0-inputs.md": "ba3b6e10b012851c34fa1ca61e2710a7e45ac6e0f94466d5ddca30464313c5b3"
     },
     "qualification_boundary": "One current DNS A answer and three direct TCP attempts only; this does not establish all routes unreachable, obtain Apple application evidence, or determine image-use authorization."
+  },
+  "mv006_qemu_parent_death_signal_d169": {
+    "run_id": "mv006-qemu-parent-death-signal-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-169",
+    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "evidence": "linux_supervisor_parent_death_terminates_owned_qemu",
+    "provider": "cloud",
+    "based_on_commit": "6f58ab9",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5"
+    },
+    "checks": {
+      "parent_death_race_test": "A process fixture used the production QEMU process attributes, remained live while its parent was active, then exited after parent SIGKILL.",
+      "focused_race_tests": "Parent-death and persisted-descendant recovery race tests passed.",
+      "full_race_suite": "go test -race -count=1 ./... passed; internal/supervisor 80.059s",
+      "full_race_log_sha256": "5008e52995fb2e727b95a7abe8be3099871e72f8496c072561b132fb4345257b",
+      "pinned_qemu": "QEMU 11.1.50 orphan-recovery and prelaunch-resume probes passed with blank pflash and -S.",
+      "pinned_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "pinned_qemu_log_sha256": "a4a85b5f62ad037c224891bf4baca7863548f26d023e4831b15db91f09e7b2f2",
+      "vet": "go vet ./... passed",
+      "linux_build": "go build ./... passed",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./... passed; compile-only",
+      "darwin_supervisor_test_compile": "Darwin/arm64 supervisor test binary compiled; compile-only",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-qemu-parent-death-signal-2026-12-13-01.md",
+    "private_evidence_sha256": "dfa5d59ed609ce2b8f92ee144710075f523dab93d86a72b64db40ac981bf6764",
+    "private_log": "../macemu-private/evidence/mv006-qemu-parent-death-signal-2026-12-13-01.log",
+    "private_log_sha256": "d557464fe89f03957bf4b0fc08f4ab72b8d27f512990fc93fc8f80d616c142f6",
+    "source_sha256": {
+      "internal/supervisor/process_identity_linux.go": "bee1c88f213ecd9a30d9dc8d98c685cc40c0a60e64206bb623cbc7e6dfbbe4ca",
+      "internal/supervisor/process_identity_other.go": "2c0862b67f699ade6338d33b59241eeb44fc055287e8ef0a469965a980f7f860",
+      "internal/supervisor/qemu.go": "04ac6c9f64369554dd522d507c4cd2682b7608eb8569786b362b0da4b9da2f79",
+      "internal/supervisor/recovery_linux_test.go": "aaae0e0f57fef90aa18c1dc95a0d39afb2df972a1e0f3472b124a2d83e7d302f",
+      "TODO.md": "0c98b94dad554b518e58fe7f9b3fb77d9df62b1f66786d2e11f5e09ddea168f7",
+      "docs/DECISIONS.md": "4cdd4793593aac5e2628907952a5960844f43eadbde78a3d26e633aff21246d6",
+      "docs/PROGRESS.md": "21c5840dc658b408e9059c752f3b5a0a5348f92f639adc8fea7c8a753a107f7c"
+    },
+    "qualification_boundary": "Parent-death handling prevents the Linux QEMU root from surviving its supervisor but does not guarantee detached descendants exit, clean guest shutdown, or Cloud-wide restart behavior. Darwin is compile-only and T19 remains open. Apple image-use authorization remains undetermined."
   }
 }

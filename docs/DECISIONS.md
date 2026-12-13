@@ -1696,6 +1696,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** DoH returned `gs.apple.com` A=`17.111.103.15` and no AAAA record. Direct `connect_ex` to port 443 returned `ECONNREFUSED` three times; an unproxied curl using an earlier proxy-resolved answer also failed immediately, while unproxied DNS had timed out after five seconds. No TSS request, Apple application response, ticket, or output file was produced. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-direct-tss-route-check-2026-12-13-01.md` and `.log`.
 - **Boundary:** the check covers one current IPv4 answer and three TCP attempts; it does not establish that every Apple address or network route is unreachable. It is an environment path observation, not a license finding. Apple image-use authorization remains undetermined and separate.
 
+## D-169 · Terminate Linux QEMU when its supervisor exits
+
+- **Date:** 2026-12-13
+- **Status:** directly launched Linux QEMU now receives `SIGTERM` if its supervisor process exits; a pinned Go OS thread prevents the parent-death signal from firing merely because a runtime thread was retired.
+- **Decision:** set Linux `SysProcAttr.Pdeathsig` to `SIGTERM` for QEMU and start it on a dedicated goroutine locked to its OS thread. Release that thread only after `cmd.Wait` reaps QEMU, or after startup-identity failure cleanup has waited for QEMU. Keep non-Linux process attributes unchanged.
+- **Reason:** an unexpected supervisor exit should not leave its QEMU process running as an orphan. Go's Linux implementation sends `Pdeathsig` when the creating thread exits, which may precede process exit; pinning the thread to the child lifetime scopes the signal to supervisor death.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** a Linux process fixture starts a child with the production QEMU attributes, keeps the parent alive while the dedicated thread is pinned, then kills the parent and confirms the child exits from `SIGTERM`. The focused parent-death and descendant-recovery race tests pass. The full race suite (including `internal/supervisor`, 80.059s), vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, and pinned QEMU orphan-recovery and prelaunch-resume probes pass. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-parent-death-signal-2026-12-13-01.md` and `.log`.
+- **Boundary:** this prevents the Linux QEMU root from surviving its supervisor; it does not terminate every detached descendant, establish clean guest shutdown, guarantee Cloud-wide process survival or restart behavior, or complete T19. Darwin remains compile-only. Apple image-use authorization remains undetermined and separate.
+
 ## D-166 · Recheck ranged restore in the current Cloud environment
 
 - **Date:** 2026-12-13

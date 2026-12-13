@@ -94,13 +94,14 @@ type Process struct {
 	qmpLogDiscarded int64
 	qmpLogTruncated bool
 
-	done      chan struct{}
-	eventDone chan struct{}
-	waitMu    sync.Mutex
-	waitErr   error
-	logMu     sync.Mutex
-	logErr    error
-	commandMu sync.Mutex
+	done                 chan struct{}
+	eventDone            chan struct{}
+	waitMu               sync.Mutex
+	waitErr              error
+	logMu                sync.Mutex
+	logErr               error
+	commandMu            sync.Mutex
+	releaseProcessThread func()
 
 	eventMu       sync.Mutex
 	guestShutdown bool
@@ -215,8 +216,9 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 	cmd.Dir = workingDir
 	cmd.Env = qemuEnv
 	cmd.Stdout, cmd.Stderr = output.writers()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	cmd.SysProcAttr = qemuProcessSysProcAttr()
+	releaseProcessThread, err := startQEMUProcess(cmd)
+	if err != nil {
 		_ = output.close()
 		if serial != nil {
 			_ = serial.close()
@@ -228,6 +230,7 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 	if err != nil {
 		killErr := cmd.Process.Kill()
 		waitErr := cmd.Wait()
+		releaseProcessThread()
 		_ = output.close()
 		if serial != nil {
 			_ = serial.close()
@@ -237,16 +240,17 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 	}
 
 	p := &Process{
-		cmd:           cmd,
-		conf:          conf,
-		qmpLog:        qmpLog,
-		output:        output,
-		serial:        serial,
-		qmpLogLimit:   conf.QMPLogMaxBytes,
-		pgid:          cmd.Process.Pid,
-		done:          make(chan struct{}),
-		eventDone:     make(chan struct{}),
-		phaseObserver: observe,
+		cmd:                  cmd,
+		releaseProcessThread: releaseProcessThread,
+		conf:                 conf,
+		qmpLog:               qmpLog,
+		output:               output,
+		serial:               serial,
+		qmpLogLimit:          conf.QMPLogMaxBytes,
+		pgid:                 cmd.Process.Pid,
+		done:                 make(chan struct{}),
+		eventDone:            make(chan struct{}),
+		phaseObserver:        observe,
 	}
 	go p.wait()
 	if identitySupported {
@@ -387,6 +391,9 @@ func dialUntilReady(ctx context.Context, socket string, timeout time.Duration, e
 
 func (p *Process) wait() {
 	err := p.cmd.Wait()
+	if p.releaseProcessThread != nil {
+		p.releaseProcessThread()
+	}
 	_ = p.output.close()
 	if p.serial != nil {
 		_ = p.serial.close()

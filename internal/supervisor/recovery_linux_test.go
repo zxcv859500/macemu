@@ -788,6 +788,109 @@ func containsLinuxProcessInstance(instances []linuxProcessInstance, want linuxPr
 	return false
 }
 
+func TestQEMUParentDeathSignalStopsOwnedChild(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	pidPath := filepath.Join(runDir, "qemu-child.pid")
+	executable, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := exec.Command(executable, "-test.run=^TestQEMUDeathSignalParentHelper$")
+	parent.Env = append(os.Environ(), "MACEMU_QEMU_DEATH_SIGNAL_PARENT=1", "MACEMU_QEMU_DEATH_SIGNAL_PID="+pidPath)
+	parent.Stdout, parent.Stderr = io.Discard, io.Discard
+	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := parent.Start(); err != nil {
+		t.Fatalf("start QEMU parent-death helper: %v", err)
+	}
+	var child linuxProcessInstance
+	parentExited := false
+	defer func() {
+		if !parentExited {
+			_ = parent.Process.Kill()
+			_ = parent.Wait()
+		}
+		if child.pid == 0 {
+			if data, readErr := os.ReadFile(pidPath); readErr == nil {
+				child.pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+				if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil {
+					child.startTimeTicks = stat.startTimeTicks
+				}
+			}
+		}
+		if child.pid > 0 {
+			if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil && stat.startTimeTicks == child.startTimeTicks && stat.state != "Z" && stat.state != "X" {
+				_ = syscall.Kill(child.pid, syscall.SIGKILL)
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		data, readErr := os.ReadFile(pidPath)
+		if readErr == nil {
+			pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+			if parseErr == nil && pid > 0 {
+				stat, statErr := readLinuxProcessStat(pid)
+				if statErr == nil {
+					child = linuxProcessInstance{pid: pid, startTimeTicks: stat.startTimeTicks}
+					break
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if child.pid <= 0 {
+		t.Fatal("QEMU child helper did not start")
+	}
+	if attrs := qemuProcessSysProcAttr(); attrs == nil || !attrs.Setpgid || attrs.Pdeathsig != syscall.SIGTERM {
+		t.Fatalf("QEMU SysProcAttr=%+v; want process group and SIGTERM parent-death signal", attrs)
+	}
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatalf("kill QEMU parent helper: %v", err)
+	}
+	if err := parent.Wait(); err == nil {
+		t.Fatal("QEMU parent helper unexpectedly exited successfully")
+	}
+	parentExited = true
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		stat, statErr := readLinuxProcessStat(child.pid)
+		if errors.Is(statErr, os.ErrNotExist) || (statErr == nil && (stat.state == "Z" || stat.state == "X")) {
+			return
+		}
+		if statErr != nil {
+			t.Fatalf("inspect QEMU child after parent exit: %v", statErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("QEMU child remained live after its supervisor parent exited")
+}
+
+func TestQEMUDeathSignalParentHelper(t *testing.T) {
+	if os.Getenv("MACEMU_QEMU_DEATH_SIGNAL_PARENT") != "1" {
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestQEMUDeathSignalChildHelper$")
+	child.Env = append(os.Environ(), "MACEMU_QEMU_DEATH_SIGNAL_PARENT=0", "MACEMU_QEMU_DEATH_SIGNAL_CHILD=1")
+	child.Stdout, child.Stderr = io.Discard, io.Discard
+	child.SysProcAttr = qemuProcessSysProcAttr()
+	if _, err := startQEMUProcess(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("MACEMU_QEMU_DEATH_SIGNAL_PID"), []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+		_ = child.Process.Kill()
+		t.Fatal(err)
+	}
+	select {}
+}
+
+func TestQEMUDeathSignalChildHelper(t *testing.T) {
+	if os.Getenv("MACEMU_QEMU_DEATH_SIGNAL_CHILD") == "1" {
+		select {}
+	}
+}
+
 func TestQEMUDescendantRecorderRootHelper(t *testing.T) {
 	if os.Getenv("MACEMU_DESCENDANT_RECORDER_ROOT") != "1" {
 		return

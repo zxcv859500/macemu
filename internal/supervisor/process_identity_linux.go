@@ -13,8 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -41,6 +44,31 @@ const (
 )
 
 const qemuProcessIdentityFilename = "qemu-process.json"
+
+func qemuProcessSysProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+}
+
+func startQEMUProcess(cmd *exec.Cmd) (func(), error) {
+	started := make(chan error, 1)
+	release := make(chan struct{})
+	go func() {
+		// Linux sends Pdeathsig when the creating OS thread exits, so pin this
+		// thread until QEMU has been reaped to match the supervisor's lifetime.
+		runtime.LockOSThread()
+		err := cmd.Start()
+		started <- err
+		if err == nil {
+			<-release
+		}
+		runtime.UnlockOSThread()
+	}()
+	if err := <-started; err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { close(release) }) }, nil
+}
 
 func persistQEMUProcessIdentity(runDir string, cmd *exec.Cmd, qmpPath string) (bool, error) {
 	if cmd == nil || cmd.Process == nil || runDir == "" {

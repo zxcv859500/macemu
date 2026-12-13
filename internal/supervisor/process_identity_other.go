@@ -5,6 +5,7 @@ package supervisor
 import (
 	"errors"
 	"os/exec"
+	"syscall"
 )
 
 type qemuProcessIdentity struct {
@@ -26,6 +27,17 @@ const (
 	qemuProcessMismatch    qemuProcessIdentityStatus = "identity_mismatch"
 	qemuProcessUnsupported qemuProcessIdentityStatus = "unsupported"
 )
+
+func qemuProcessSysProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Setpgid: true}
+}
+
+func startQEMUProcess(cmd *exec.Cmd) (func(), error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return func() {}, nil
+}
 
 // Process identity recovery currently depends on Linux /proc semantics.
 func persistQEMUProcessIdentity(string, *exec.Cmd, string) (bool, error) {
