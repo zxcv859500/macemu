@@ -127,7 +127,28 @@ func newDaemonGuestJobServiceWithOps(ctx context.Context, config DaemonConfig, s
 }
 
 func (service *daemonGuestJobService) handlers() ControlJobHandlers {
-	return ControlJobHandlers{Run: service.submit, Status: service.status, Cancel: service.cancelJob, Finalize: service.finalize}
+	return ControlJobHandlers{
+		Run: service.submit, Status: service.status, Cancel: service.cancelJob, Finalize: service.finalize,
+		StorageProgress: service.reportStorageProgress,
+	}
+}
+
+func (service *daemonGuestJobService) reportStorageProgress(ctx context.Context, progress ControlStorageProgress) error {
+	if ctx == nil || ctx.Err() != nil {
+		return errors.New("storage progress context is unavailable")
+	}
+	if progress.Component != storage.ComponentDownloadExtractionPeak {
+		return errors.New("storage progress component is not permitted")
+	}
+	if service.storageMonitor == nil {
+		return errors.New("run storage monitor is unavailable")
+	}
+	if progress.Complete {
+		_, err := service.storageMonitor.CompletePhase(progress.Component, progress.AllocatedBytes)
+		return err
+	}
+	_, err := service.storageMonitor.ReportAllocated(progress.Component, progress.AllocatedBytes)
+	return err
 }
 
 func (service *daemonGuestJobService) finalize(ctx context.Context) error {

@@ -25,6 +25,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/secretrefs"
+	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
@@ -32,6 +33,7 @@ const (
 	sshPortReservationAddress = "127.0.0.1:0"
 	readinessPollInterval     = 250 * time.Millisecond
 	bootDeadlineGrace         = 60 * time.Second
+	artifactAllocationSlack   = uint64(1) << 20
 )
 
 // Inputs names non-secret configuration for one run. The actual SSH private
@@ -172,8 +174,10 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if provisioningManifest != nil {
 		networkMode = supervisor.NetworkModeProvisioning
 		provisioningHosts = append([]string(nil), provisioningManifest.SourceHosts...)
-		for _, artifact := range provisioningManifest.Artifacts {
-			provisioningBytes += artifact.SizeBytes
+		provisioningBytes, err = provisioningStorageReservationBytes(*provisioningManifest)
+		if err != nil {
+			_ = portListener.Close()
+			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
 		}
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
@@ -451,7 +455,9 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning {
 		return nil, errors.New("provisioning run lacks the managed network or guest readiness configuration")
 	}
-	fetched, err := provisioning.NewFetcher().Fetch(ctx, manifest, runDir)
+	fetcher := provisioning.NewFetcher()
+	fetcher.Progress = provisioningStorageProgressReporter(ctx, config.RunID, config.ControlSocketPath)
+	fetched, err := fetcher.Fetch(ctx, manifest, runDir)
 	if err != nil {
 		return nil, fmt.Errorf("fetch pinned provisioning artifacts: %w", err)
 	}
@@ -514,6 +520,42 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 		}
 	}
 	return stage, nil
+}
+
+func provisioningStorageReservationBytes(manifest provisioning.Manifest) (uint64, error) {
+	if err := manifest.Validate(); err != nil {
+		return 0, err
+	}
+	var total uint64
+	for _, artifact := range manifest.Artifacts {
+		if ^uint64(0)-total < artifact.SizeBytes {
+			return 0, errors.New("provisioning artifact storage bound overflowed")
+		}
+		total += artifact.SizeBytes
+		if ^uint64(0)-total < artifactAllocationSlack {
+			return 0, errors.New("provisioning artifact allocation slack overflowed")
+		}
+		total += artifactAllocationSlack
+	}
+	return total, nil
+}
+
+func provisioningStorageProgressReporter(ctx context.Context, runID, socketPath string) func(uint64, bool) error {
+	return func(allocatedBytes uint64, complete bool) error {
+		response, err := supervisor.Control(ctx, socketPath, supervisor.ControlRequest{
+			Version: supervisor.ControlProtocolVersion, RunID: runID, Operation: "storage_progress",
+			StorageProgress: &supervisor.ControlStorageProgress{
+				Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: allocatedBytes, Complete: complete,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		if response.OperationStatus != "succeeded" {
+			return errors.New(response.Error)
+		}
+		return nil
+	}
 }
 
 func digestGuestRunner(path string) (string, error) {

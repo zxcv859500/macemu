@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 // ControlProtocolVersion is the run-scoped Unix-socket request/response version.
@@ -24,11 +26,20 @@ const maxControlConnections = 16
 
 // ControlRequest is one versioned, run-scoped local management request.
 type ControlRequest struct {
-	Version   int                `json:"version"`
-	RunID     string             `json:"run_id"`
-	Operation string             `json:"operation"`
-	Job       *ControlJobRequest `json:"job,omitempty"`
-	JobID     string             `json:"job_id,omitempty"`
+	Version         int                     `json:"version"`
+	RunID           string                  `json:"run_id"`
+	Operation       string                  `json:"operation"`
+	Job             *ControlJobRequest      `json:"job,omitempty"`
+	JobID           string                  `json:"job_id,omitempty"`
+	StorageProgress *ControlStorageProgress `json:"storage_progress,omitempty"`
+}
+
+// ControlStorageProgress reports the conservative allocation high-water owned by a bounded
+// storage phase. Download progress is reported by vm start while the supervisor owns the run.
+type ControlStorageProgress struct {
+	Component      storage.Component `json:"component"`
+	AllocatedBytes uint64            `json:"allocated_bytes"`
+	Complete       bool              `json:"complete,omitempty"`
 }
 
 // ControlResponse keeps management-operation status separate from QEMU state.
@@ -295,6 +306,21 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		}
 		result, err := s.jobs.Cancel(s.ctx, request.JobID)
 		return controlJobResponse(response, result, err)
+	case "storage_progress":
+		if s.jobs.StorageProgress == nil {
+			response.OperationStatus = "failed"
+			response.Error = "storage progress reporting is unavailable for this run"
+			return response
+		}
+		if err := s.jobs.StorageProgress(s.ctx, *request.StorageProgress); err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = !s.process.exited()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = !s.process.exited()
+		return response
 	case "finalize":
 		if !s.process.exited() {
 			response.OperationStatus = "failed"
@@ -379,20 +405,27 @@ func validateControlRequest(request ControlRequest) error {
 	}
 	switch request.Operation {
 	case "job_run":
-		if request.Job == nil || request.JobID != "" {
+		if request.Job == nil || request.JobID != "" || request.StorageProgress != nil {
 			return errors.New("control request job_run requires job inputs only")
 		}
 		return request.Job.validate()
 	case "job_status", "job_cancel":
-		if request.Job != nil || !validControlJobID(request.JobID) {
+		if request.Job != nil || request.StorageProgress != nil || !validControlJobID(request.JobID) {
 			return errors.New("control request job operation requires a valid job_id only")
 		}
+	case "storage_progress":
+		if request.Job != nil || request.JobID != "" || request.StorageProgress == nil {
+			return errors.New("control request storage_progress requires storage progress only")
+		}
+		if request.StorageProgress.Component != storage.ComponentDownloadExtractionPeak {
+			return errors.New("control request storage_progress supports download allocation only")
+		}
 	case "finalize":
-		if request.Job != nil || request.JobID != "" {
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
 			return errors.New("control request finalize does not accept job fields")
 		}
 	default:
-		if request.Job != nil || request.JobID != "" {
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
 			return errors.New("control request job fields are not valid for this operation")
 		}
 	}

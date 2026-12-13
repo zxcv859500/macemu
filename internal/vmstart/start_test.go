@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +14,90 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
+	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
+
+func TestProvisioningStorageReservationIncludesFilesystemSlack(t *testing.T) {
+	manifest := provisioning.Manifest{
+		SchemaVersion: provisioning.ManifestVersion, PlanID: "plan-storage-001", SourceHosts: []string{"packages.example"},
+		Artifacts: []provisioning.Artifact{
+			{ID: "first", URL: "https://packages.example/first.pkg", SizeBytes: 100, SHA256: strings.Repeat("a", 64)},
+			{ID: "second", URL: "https://packages.example/second.pkg", SizeBytes: 200, SHA256: strings.Repeat("b", 64)},
+		},
+	}
+	got, err := provisioningStorageReservationBytes(manifest)
+	if err != nil {
+		t.Fatalf("provisioningStorageReservationBytes: %v", err)
+	}
+	want := uint64(300) + 2*artifactAllocationSlack
+	if got != want {
+		t.Fatalf("reservation=%d, want %d", got, want)
+	}
+}
+
+func TestProvisioningStorageProgressReporterUsesRunControl(t *testing.T) {
+	root := t.TempDir()
+	socket := filepath.Join(root, "control.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatalf("listen on control socket: %v", err)
+	}
+	defer listener.Close()
+	requests := make(chan supervisor.ControlRequest, 2)
+	serverErr := make(chan error, 1)
+	go func() {
+		for range 2 {
+			connection, err := listener.AcceptUnix()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			var request supervisor.ControlRequest
+			if err := json.NewDecoder(connection).Decode(&request); err != nil {
+				_ = connection.Close()
+				serverErr <- err
+				return
+			}
+			requests <- request
+			response := supervisor.ControlResponse{
+				Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: "run-download-001",
+			}
+			err = json.NewEncoder(connection).Encode(response)
+			_ = connection.Close()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	report := provisioningStorageProgressReporter(ctx, "run-download-001", socket)
+	if err := report(4096, false); err != nil {
+		t.Fatalf("report partial download allocation: %v", err)
+	}
+	if err := report(8192, true); err != nil {
+		t.Fatalf("complete download allocation phase: %v", err)
+	}
+	for _, want := range []supervisor.ControlStorageProgress{
+		{Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 4096},
+		{Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 8192, Complete: true},
+	} {
+		select {
+		case request := <-requests:
+			if request.Operation != "storage_progress" || request.RunID != "run-download-001" || request.StorageProgress == nil || *request.StorageProgress != want {
+				t.Fatalf("storage progress request=%+v, want %+v", request, want)
+			}
+		case err := <-serverErr:
+			t.Fatalf("control listener ended before request: %v", err)
+		case <-ctx.Done():
+			t.Fatal("storage progress control request timed out")
+		}
+	}
+}
 
 func TestWaitForOSReadyReturnsAuthenticatedJournalObservation(t *testing.T) {
 	config, journal := bootingJournal(t)

@@ -57,9 +57,11 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime                runtimeconfig.Runtime
-	NetworkMode            string
-	ProvisioningHosts      []string
+	Runtime           runtimeconfig.Runtime
+	NetworkMode       string
+	ProvisioningHosts []string
+	// ProvisioningInputBytes is the download allocation reservation, including
+	// per-artifact filesystem allocation slack.
 	ProvisioningInputBytes uint64
 	RunID                  string
 	RunRoot                string

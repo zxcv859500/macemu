@@ -301,6 +301,41 @@ func TestDaemonGuestJobServiceFinalizeWaitsForTerminalJobState(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServiceBoundsAndCompletesProvisioningDownloadStorage(t *testing.T) {
+	knownZero := storage.Bound{Known: true}
+	monitor, _, err := storage.NewMonitor(t.TempDir(), storage.Inputs{
+		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: storage.Bound{Bytes: 1 << 20, Known: true},
+		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero, RunWritableGrowthBytes: knownZero,
+		JobSourceArchiveBytes: knownZero, JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero,
+		RetainedFreeSpaceBytes: knownZero,
+	})
+	if err != nil {
+		t.Fatalf("create provisioning storage monitor: %v", err)
+	}
+	service := &daemonGuestJobService{storageMonitor: monitor}
+	handler := service.handlers().StorageProgress
+	if err := handler(context.Background(), ControlStorageProgress{
+		Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 1<<20 + 1,
+	}); !errors.Is(err, storage.ErrComponentLimitExceeded) {
+		t.Fatalf("over-bound download progress error=%v", err)
+	}
+	if err := handler(context.Background(), ControlStorageProgress{
+		Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 4096,
+	}); err != nil {
+		t.Fatalf("report download progress: %v", err)
+	}
+	if err := handler(context.Background(), ControlStorageProgress{
+		Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 4096, Complete: true,
+	}); err != nil {
+		t.Fatalf("complete download storage phase: %v", err)
+	}
+	if err := handler(context.Background(), ControlStorageProgress{
+		Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 4096,
+	}); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("report after download phase completion error=%v", err)
+	}
+}
+
 func TestDaemonGuestJobServiceBaselineHandoffFailureKeepsCandidateIneligible(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	secretRoot := t.TempDir()

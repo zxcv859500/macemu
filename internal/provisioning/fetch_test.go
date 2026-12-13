@@ -1,6 +1,7 @@
 package provisioning
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -61,6 +63,71 @@ func TestFetcherDownloadsVerifiesAndReusesPinnedArtifact(t *testing.T) {
 	}
 	if len(second.Artifacts) != 1 || !second.Artifacts[0].Cached || requests.Load() != 1 {
 		t.Fatalf("cached result=%+v requests=%d, want one network request", second, requests.Load())
+	}
+}
+
+func TestFetcherReportsAllocatedDownloadProgressAndCompletion(t *testing.T) {
+	body := bytes.Repeat([]byte("p"), 20<<20)
+	server, client := newPackageTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write(body)
+	}))
+	defer server.Close()
+	manifest := testManifest(server.Listener.Addr().(*net.TCPAddr).Port, body)
+	var allocated []uint64
+	var completed []bool
+	fetcher := &Fetcher{Client: client, Timeout: 5 * time.Second}
+	fetcher.Progress = func(bytes uint64, complete bool) error {
+		allocated = append(allocated, bytes)
+		completed = append(completed, complete)
+		return nil
+	}
+	result, err := fetcher.Fetch(context.Background(), manifest, t.TempDir())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(result.Artifacts) != 1 || len(allocated) < 3 {
+		t.Fatalf("Fetch result=%+v progress=%v, want intermediate, artifact-complete, and phase-complete reports", result, allocated)
+	}
+	for index, value := range allocated {
+		if index != 0 && value < allocated[index-1] {
+			t.Fatalf("allocated progress regressed: %v", allocated)
+		}
+		if completed[index] != (index == len(completed)-1) {
+			t.Fatalf("complete flags=%v, want only the final report to complete the phase", completed)
+		}
+	}
+	if allocated[len(allocated)-1] == 0 || allocated[len(allocated)-1] != allocated[len(allocated)-2] {
+		t.Fatalf("phase completion allocation=%v, want final allocation repeated", allocated)
+	}
+}
+
+func TestFetcherStopsAndRemovesPartialArtifactWhenProgressIsRejected(t *testing.T) {
+	body := bytes.Repeat([]byte("p"), 20<<20)
+	server, client := newPackageTestServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write(body)
+	}))
+	defer server.Close()
+	manifest := testManifest(server.Listener.Addr().(*net.TCPAddr).Port, body)
+	root := t.TempDir()
+	monitorErr := errors.New("storage monitor rejected allocation")
+	var reported bool
+	fetcher := &Fetcher{Client: client, Timeout: 5 * time.Second}
+	fetcher.Progress = func(_ uint64, complete bool) error {
+		if !complete {
+			reported = true
+			return monitorErr
+		}
+		return nil
+	}
+	if _, err := fetcher.Fetch(context.Background(), manifest, root); !errors.Is(err, monitorErr) {
+		t.Fatalf("Fetch progress rejection error=%v, want %v", err, monitorErr)
+	}
+	if !reported {
+		t.Fatal("Fetch never reported intermediate allocation")
+	}
+	artifactPath := filepath.Join(root, "provisioning-artifacts", manifest.PlanID, manifest.Artifacts[0].ID)
+	if _, err := os.Lstat(artifactPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial artifact remains after storage rejection: %v", err)
 	}
 }
 

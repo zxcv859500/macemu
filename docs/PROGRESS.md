@@ -1006,6 +1006,15 @@ Provisioning run resolution now accepts an exact manifest download-byte total, c
 **Boundary:** tests do not start a real VMapple/macOS guest or fetch Apple artifacts. This work stops after transfer and integrity verification; package installation, bootstrapping, and image-seal handoff remain open. No Apple service or license status is asserted.
 
 
+### MV-006 · Monitor provisioning download allocation (D-173)
+
+Provisioning downloads now report a conservative allocation high-water through the run-scoped control socket to the supervisor's storage monitor. The monitor measures file allocation during streaming and accounts at least for bytes written, then reports each artifact's final allocation and completes the download phase. The `vm start` reservation includes 1 MiB of allocation slack per manifest artifact, so a filesystem that allocates more than the declared payload can be rejected before the download exceeds its bound.
+
+**Verification:** focused race tests for provisioning, supervisor control/monitoring, vmstart, and runconfig passed. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation are recorded in D-173 and private evidence `../macemu-private/evidence/mv007-provisioning-download-progress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this observes the staged provisioning-artifact download only. Initial IPSW restore, image build, baseline clone, and their storage progress remain open. No Apple source was selected or contacted, no guest was booted, and Apple image-use authorization remains undetermined and separate.
+
+
 ### MV-006 · Install pinned signed packages in provisioning runs (D-155)
 
 Provisioning manifests can now bind staged artifacts to exact macOS package receipt IDs, versions, and Developer ID Installer Team IDs. The host sends a bounded structured request through the pinned guest runner. The guest checks each staged file's private regular-file status, exact byte count, and SHA-256; requires Gatekeeper-trusted package signatures from the pinned Team ID; invokes only `/usr/sbin/installer -pkg … -target /`; and verifies each installed receipt's package ID and version. No arbitrary command or target is accepted. Results preserve package-by-package partial failure and are written to a private mode-0600 run record. Since an earlier root package script can alter later staged files, every package's bytes and signature are checked again immediately before its installation.

@@ -11393,5 +11393,49 @@
       "TODO.md": "ae2ad0aea9389f33ef0fbaf16d449be587ce88c25bfd3fa05c103a7775271e6c"
     },
     "qualification_boundary": "Linux ARM64 QEMU virt only. This proves the SSH host forward remained usable while restrict=on blocked access to host-local TCP/UDP services. It does not prove public internet denial/availability, VMapple/macOS T20, or provisioning mode. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv007_provisioning_download_progress_d173": {
+    "run_id": "mv007-provisioning-download-progress-2026-12-13-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-173",
+    "related_spec": "SPEC \u00a7\u00a75.3, 15.2, 18; MV-006/MV-007; T20",
+    "evidence": "provisioning_artifact_download_storage_progress",
+    "provider": "cloud",
+    "based_on_commit": "3fddfd2b78838d29f42e6a7fb18ef39d3de8d850",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "focused_race": "go test -race -count=1 ./internal/provisioning ./internal/supervisor ./internal/vmstart ./internal/runconfig passed; supervisor 82.271s",
+      "focused_log_sha256": "f64ffad84a9ce031e0494254ca8b1c78f864bd8d19900f1741e5624d23c6c97b",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, go vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation",
+      "full_cloud_suite_log_sha256": "590795ef5752f99cda25f40406b8bd779f9e6b586789cb8932635c8328428aec",
+      "gofmt": "gofmt -d reported no changes",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-provisioning-download-progress-2026-12-13-01.md",
+    "private_evidence_sha256": "56bdb6192b75439d04fdde0c11557c237eb017eb032caece985beea11575219b",
+    "private_log": "../macemu-private/evidence/mv007-provisioning-download-progress-2026-12-13-01.log",
+    "private_log_sha256": "67bfa69484535a0b61001bb0980bf6fcbc132b41adc60e78ce9bcad914be85e0",
+    "source_sha256": {
+      "TODO.md": "25bc8abf8a35df85f68cfd40decb9a786b4008ec43bf591ca4aaff485566ab35",
+      "docs/DECISIONS.md": "a30861cfd36e19960f119fd5e0efb7f0ae7747a7c364d2154d16e12beeff9a06",
+      "docs/PROGRESS.md": "8f73cb46cba9edc8de5751f8150ecc24dd125d2e0151ef863769fd7fca231209",
+      "internal/provisioning/fetch.go": "5a684397410c8520611500f6f22def51840ba4144e36583e71a79c6f7360062f",
+      "internal/provisioning/fetch_test.go": "d2592df0073956bc523a822129ad7571034f81ac1437e63eb10e7ea28173be75",
+      "internal/runconfig/resolve.go": "7adbbc58ac24069785f092d7aa41ed2cefa1c38d7dd9e22b7db2f4e55fc12a92",
+      "internal/supervisor/control.go": "379a366c1b551e7e43730b6e45046043cd4b74bbbe3e02c775b40b25ae44f940",
+      "internal/supervisor/control_job.go": "91ca5ef4066d3bc209910cbda04e942ef27d910598cd84a2b057238d049be0bf",
+      "internal/supervisor/control_test.go": "c501cc546a022a8267e9e016a8fc65bedd279449b2703bab7819bc372af9fee0",
+      "internal/supervisor/daemon_job.go": "6d59fd23d40a3b1f0f112348169984e495249d29de55480aedd9dc24e22b5326",
+      "internal/supervisor/daemon_job_test.go": "6c7c9767e6e2d3055333a3545e83c1dcb35255880af4570276bb5eaec162aa0e",
+      "internal/vmstart/start.go": "6f9062b76649fabda22ca303f1f701ab6ac461bcb390cd566778cd7c5b773200",
+      "internal/vmstart/start_test.go": "4bcc89163eef2e930f1559cacbd0f54bb717ada96ffca01f8ca21b63b0dabd6f"
+    },
+    "qualification_boundary": "Provisioning artifact download only. Initial IPSW restore, image build, baseline clone, macOS/VMapple execution, Apple source use, TSS, and Apple image-use authorization remain unverified or undetermined."
   }
+
 }

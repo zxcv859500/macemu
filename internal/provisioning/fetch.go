@@ -16,11 +16,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const (
 	defaultDownloadTimeout = 45 * time.Minute
 	maxDownloadTimeout     = 4 * time.Hour
+	allocationReportBytes  = 16 << 20
 )
 
 var errRedirectPolicy = errors.New("redirect violates the source host policy")
@@ -28,8 +31,9 @@ var errRedirectPolicy = errors.New("redirect violates the source host policy")
 // Fetcher downloads manifest-pinned artifacts through the host's configured
 // HTTP(S) proxy and stores them create-only beneath a private run directory.
 type Fetcher struct {
-	Client  *http.Client
-	Timeout time.Duration
+	Client   *http.Client
+	Timeout  time.Duration
+	Progress func(allocatedBytes uint64, complete bool) error
 }
 
 // NewFetcher creates a downloader that honors HTTP_PROXY/HTTPS_PROXY while
@@ -106,6 +110,7 @@ func (fetcher *Fetcher) Fetch(ctx context.Context, manifest Manifest, runDir str
 	}
 	planDigest := sha256.Sum256(manifestBytes)
 	result := Result{PlanID: manifest.PlanID, PlanSHA256: hex.EncodeToString(planDigest[:]), Artifacts: make([]ArtifactResult, 0, len(manifest.Artifacts))}
+	var allocatedBytes uint64
 	allowedHosts := make(map[string]struct{}, len(manifest.SourceHosts))
 	for _, host := range manifest.SourceHosts {
 		allowedHosts[strings.ToLower(strings.TrimSuffix(host, "."))] = struct{}{}
@@ -118,17 +123,38 @@ func (fetcher *Fetcher) Fetch(ctx context.Context, manifest Manifest, runDir str
 		return nil
 	}
 	for _, artifact := range manifest.Artifacts {
-		artifactResult, err := fetchArtifact(ctx, &client, timeout, artifactDir, artifact)
+		artifactResult, err := fetchArtifact(ctx, &client, timeout, artifactDir, artifact, allocatedBytes, fetcher.Progress)
 		if err != nil {
 			return Result{}, err
+		}
+		artifactAllocated, err := storage.AllocatedBytes(artifactResult.Path)
+		if err != nil {
+			return Result{}, fmt.Errorf("provisioning fetch: measure artifact %q allocation: %w", artifact.ID, err)
+		}
+		if artifactAllocated < artifact.SizeBytes {
+			artifactAllocated = artifact.SizeBytes
+		}
+		if ^uint64(0)-allocatedBytes < artifactAllocated {
+			return Result{}, fmt.Errorf("provisioning fetch: artifact allocation total overflowed")
+		}
+		allocatedBytes += artifactAllocated
+		if fetcher.Progress != nil {
+			if err := fetcher.Progress(allocatedBytes, false); err != nil {
+				return Result{}, fmt.Errorf("provisioning fetch: report artifact allocation: %w", err)
+			}
 		}
 		result.Artifacts = append(result.Artifacts, artifactResult)
 		result.TotalSizeBytes += artifact.SizeBytes
 	}
+	if fetcher.Progress != nil {
+		if err := fetcher.Progress(allocatedBytes, true); err != nil {
+			return Result{}, fmt.Errorf("provisioning fetch: complete download allocation phase: %w", err)
+		}
+	}
 	return result, nil
 }
 
-func fetchArtifact(ctx context.Context, client *http.Client, timeout time.Duration, artifactDir string, artifact Artifact) (ArtifactResult, error) {
+func fetchArtifact(ctx context.Context, client *http.Client, timeout time.Duration, artifactDir string, artifact Artifact, allocatedBefore uint64, progress func(uint64, bool) error) (ArtifactResult, error) {
 	destination := filepath.Join(artifactDir, artifact.ID)
 	if info, err := os.Lstat(destination); err == nil {
 		return verifyCachedArtifact(destination, info, artifact)
@@ -183,13 +209,19 @@ func fetchArtifact(ctx context.Context, client *http.Client, timeout time.Durati
 		return ArtifactResult{}, fmt.Errorf("provisioning fetch: secure artifact %q: %w", artifact.ID, err)
 	}
 	digest := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(response.Body, int64(artifact.SizeBytes)+1))
+	var destinationWriter io.Writer = io.MultiWriter(file, digest)
+	if progress != nil {
+		destinationWriter = &allocationProgressWriter{
+			writer: destinationWriter, path: destination, allocatedBefore: allocatedBefore, progress: progress,
+		}
+	}
+	written, copyErr := io.Copy(destinationWriter, io.LimitReader(response.Body, int64(artifact.SizeBytes)+1))
 	if copyErr != nil {
 		_ = file.Close()
 		if requestContext.Err() != nil {
 			return ArtifactResult{}, fmt.Errorf("provisioning fetch: artifact %q download ended: %w", artifact.ID, requestContext.Err())
 		}
-		return ArtifactResult{}, fmt.Errorf("provisioning fetch: artifact %q download failed", artifact.ID)
+		return ArtifactResult{}, fmt.Errorf("provisioning fetch: artifact %q download failed: %w", artifact.ID, copyErr)
 	}
 	if uint64(written) != artifact.SizeBytes {
 		_ = file.Close()
@@ -208,6 +240,38 @@ func fetchArtifact(ctx context.Context, client *http.Client, timeout time.Durati
 	}
 	complete = true
 	return ArtifactResult{ID: artifact.ID, Path: destination, SizeBytes: artifact.SizeBytes, SHA256: artifact.SHA256}, nil
+}
+
+type allocationProgressWriter struct {
+	writer           io.Writer
+	path             string
+	allocatedBefore  uint64
+	progress         func(uint64, bool) error
+	bytesWritten     uint64
+	bytesSinceReport uint64
+}
+
+func (writer *allocationProgressWriter) Write(data []byte) (int, error) {
+	written, writeErr := writer.writer.Write(data)
+	writer.bytesWritten += uint64(written)
+	writer.bytesSinceReport += uint64(written)
+	if written != 0 && writer.bytesSinceReport >= allocationReportBytes {
+		allocated, err := storage.AllocatedBytes(writer.path)
+		if err != nil {
+			return written, fmt.Errorf("measure downloaded artifact allocation: %w", err)
+		}
+		if allocated < writer.bytesWritten {
+			allocated = writer.bytesWritten
+		}
+		if ^uint64(0)-writer.allocatedBefore < allocated {
+			return written, errors.New("downloaded artifact allocation total overflowed")
+		}
+		if err := writer.progress(writer.allocatedBefore+allocated, false); err != nil {
+			return written, fmt.Errorf("report downloaded artifact allocation: %w", err)
+		}
+		writer.bytesSinceReport = 0
+	}
+	return written, writeErr
 }
 
 func verifyCachedArtifact(path string, info os.FileInfo, artifact Artifact) (ArtifactResult, error) {

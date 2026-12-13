@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
@@ -58,6 +60,8 @@ func TestControlJobRequestValidation(t *testing.T) {
 		{name: "invalid runner digest", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_run", Job: &ControlJobRequest{SpecJSON: request.SpecJSON, SourceArchivePath: request.SourceArchivePath, RunnerBinaryPath: request.RunnerBinaryPath, RunnerSHA256: "bad"}}},
 		{name: "unsafe job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "job_cancel", JobID: "../job"}},
 		{name: "finalize with job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "finalize", JobID: "job-0123456789abcdef"}},
+		{name: "missing storage progress", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "storage_progress"}},
+		{name: "wrong storage component", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "storage_progress", StorageProgress: &ControlStorageProgress{Component: storage.ComponentRunWritableGrowth}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := json.Marshal(test.request)
@@ -68,6 +72,50 @@ func TestControlJobRequestValidation(t *testing.T) {
 				t.Fatal("invalid job control request was accepted")
 			}
 		})
+	}
+}
+
+func TestControlServerDispatchesStorageProgress(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
+	updates := make(chan ControlStorageProgress, 2)
+	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, ControlJobHandlers{
+		StorageProgress: func(ctx context.Context, progress ControlStorageProgress) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			updates <- progress
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewControlServerWithHandlers: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+	for _, progress := range []ControlStorageProgress{
+		{Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 4096},
+		{Component: storage.ComponentDownloadExtractionPeak, AllocatedBytes: 8192, Complete: true},
+	} {
+		response, err := Control(context.Background(), socket, ControlRequest{
+			Version: controlProtocolVersion, RunID: "run-control-001", Operation: "storage_progress", StorageProgress: &progress,
+		})
+		if err != nil || response.OperationStatus != "succeeded" || !response.ProcessRunning {
+			t.Fatalf("storage progress response=%+v error=%v", response, err)
+		}
+		select {
+		case got := <-updates:
+			if got != progress {
+				t.Fatalf("storage progress callback=%+v, want %+v", got, progress)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("storage progress callback was not invoked")
+		}
 	}
 }
 
