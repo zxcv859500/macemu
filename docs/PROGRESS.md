@@ -620,6 +620,14 @@ A temporary Alpine 3.22 aarch64 guest booted on QEMU 11.1.50 TCG `virt` using th
 
 **Boundary:** this reproduces QEMU `restrict=on` blocking guest access to the host-local services; it does not establish public internet egress behavior or VMapple/macOS T20. Provisioning mode remains open.
 
+### MV-006 · Verify host forwarding alongside offline isolation (D-146)
+
+The pinned Alpine ARM64 probe now establishes a temporary guest TCP listener and sends a host marker through a QEMU loopback-only `hostfwd` rule. It checks for the marker in guest serial before accepting the result, avoiding a false pass from merely opening the host port. The same guest then probes host-local TCP/UDP and public egress; an unrestricted QEMU control tests the local services in both directions.
+
+**Verification:** three independent runs with the pinned QEMU 11.1.50 binary confirmed host-to-guest payload receipt under both `restrict=on` and `restrict=off`. The restricted guest could not reach either host-local service; the unrestricted guest reached both. Public DNS/TCP remained inconclusive because unrestricted guest and direct-host controls also failed. All six QEMU guests exited 0. Evidence and source hashes are in D-146, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-offline-network-forward-control-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this establishes a generic TCP host-forward and local egress restriction in the same Linux ARM64 `virt` run. SSH authentication remains separately verified by D-114; actual macOS/VMapple T20/M2 and provisioning mode remain open.
+
 
 ### MV-006 · SSH host-key change rejection (D-115)
 

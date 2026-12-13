@@ -9937,5 +9937,143 @@
       "docs/PROGRESS.md": "9bec01cf6ff2b617e2d84465b0e38b820e515a297f1b367a56fa92572368ab69",
       "scripts/probe-qemu-offline-network-egress.py": "86ac3ecadd1548b32048b74172584b4d1f934273361f7bdffe701b5bf1d961f6"
     }
+  },
+  "mv006_offline_network_forward_control_d146": {
+    "run_id": "mv006-offline-network-forward-control-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-146",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
+    "evidence": "same_guest_loopback_forward_and_restricted_egress_probe",
+    "provider": "cloud",
+    "based_on_commit": "0e24571",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "python": "3.12.14",
+      "scratch": "/dev/shm"
+    },
+    "qemu": {
+      "version": "11.1.50",
+      "acceleration": "TCG",
+      "machine": "virt",
+      "binary": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "binary_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08"
+    },
+    "guest": {
+      "distribution": "Alpine Linux 3.22 temporary ARM64 initramfs",
+      "architecture": "aarch64",
+      "kernel_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/vmlinuz-lts",
+      "kernel_sha256": "1fd263aa52f56210dc314f4d128a31734faffd68bc9674b8b10f742488f42f83",
+      "initramfs_url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/initramfs-lts",
+      "initramfs_sha256": "3a15c5b9bdef86b3a4762d7988e61be9c78da4503a67f2c4ab56838742ee6470",
+      "network_address": "10.0.2.15/24",
+      "default_gateway": "10.0.2.2",
+      "guest_listener_port": 39800
+    },
+    "network": {
+      "restricted_user_network": "user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:<ephemeral>-:39800",
+      "unrestricted_control": "user,id=macemu-net0,restrict=off,ipv6=off,hostfwd=tcp:127.0.0.1:<ephemeral>-:39800",
+      "host_payload": "MACEMU_HOST_FORWARD_PING",
+      "host_forward_confirmation": "payload observed in guest serial before result acceptance"
+    },
+    "script": {
+      "path": "scripts/probe-qemu-offline-network-egress.py",
+      "sha256": "c70413bb3365fcf9e088da00748fff717b6a3dc0cb136a2c98c1ef88e68d1fce"
+    },
+    "checks": {
+      "python_syntax": "PYTHONPYCACHEPREFIX=/dev/shm/macemu-pycache python3 -m py_compile scripts/probe-qemu-offline-network-egress.py",
+      "repeatable_probe": "three independent invocations of the pinned probe; each compares restrict=on/off and runs both local TCP/UDP services and public controls"
+    },
+    "results": {
+      "runs": [
+        {
+          "invocation": 1,
+          "generated_test_initramfs_sha256": "d8c7846c0f8800b24c243a0d92c6127d3574f03b9c91af0c8bb4331db250c102",
+          "restricted_case": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "blocked",
+            "local_udp_to_host": "blocked",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "unrestricted_control": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "reachable",
+            "local_udp_to_host": "reachable",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "public_dns_interpretation": "inconclusive_unrestricted_control_also_failed",
+          "public_tcp_interpretation": "inconclusive_unrestricted_control_also_failed"
+        },
+        {
+          "invocation": 2,
+          "generated_test_initramfs_sha256": "ca447df28a7a26d219ff033a66da276948f983d139b4e36a6ad2752cfdad3db8",
+          "restricted_case": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "blocked",
+            "local_udp_to_host": "blocked",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "unrestricted_control": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "reachable",
+            "local_udp_to_host": "reachable",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "public_dns_interpretation": "inconclusive_unrestricted_control_also_failed",
+          "public_tcp_interpretation": "inconclusive_unrestricted_control_also_failed"
+        },
+        {
+          "invocation": 3,
+          "generated_test_initramfs_sha256": "f92bf473af6a3c9ad8842366be5dcbbe0aacd2c2a9991462bbe03978440770c2",
+          "restricted_case": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "blocked",
+            "local_udp_to_host": "blocked",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "unrestricted_control": {
+            "loopback_host_forward": "guest_received_payload",
+            "local_tcp_to_host": "reachable",
+            "local_udp_to_host": "reachable",
+            "public_dns": "no_response_or_error",
+            "public_tcp": "connection_failed",
+            "qemu_exit_code": 0
+          },
+          "public_dns_interpretation": "inconclusive_unrestricted_control_also_failed",
+          "public_tcp_interpretation": "inconclusive_unrestricted_control_also_failed"
+        }
+      ],
+      "summary": {
+        "restricted_host_forward": "guest payload received in 3/3 guests",
+        "unrestricted_host_forward": "guest payload received in 3/3 controls",
+        "restricted_local_tcp": "blocked in 3/3 guests",
+        "restricted_local_udp": "blocked in 3/3 guests",
+        "unrestricted_local_tcp": "reachable in 3/3 controls",
+        "unrestricted_local_udp": "reachable in 3/3 controls",
+        "qemu_exit": "0 in all six guests",
+        "public_egress": "inconclusive; unrestricted guest and direct host controls also failed"
+      }
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-offline-network-forward-control-2026-12-13-01.md",
+    "private_evidence_sha256": "f050b576f9fddd4b78a8b77a01750e07bc83176f9e7e19a396a56ca704797cae",
+    "private_log": "../macemu-private/evidence/mv006-offline-network-forward-control-2026-12-13-01.log",
+    "private_log_sha256": "2b9af01e861a2d4543457f32c3eb73b7ba175dc54ad06c573bdd3d4d871e7bcc",
+    "qualification_boundary": "Generic TCP host-forward and local QEMU egress restriction are reproduced in Alpine ARM64 on QEMU virt. D-114 separately verifies key-authenticated SSH forwarding. macOS/VMapple T20/M2, public egress, and provisioning remain open; Apple image-use status is undetermined.",
+    "source_sha256": {
+      "TODO.md": "73b498132f792893b216a62f2b7d737a7b0f70bd5ae0e599a0cb22fad1bc4206",
+      "docs/DECISIONS.md": "003b5de82e6e78010ea058b541ca75d3956f542f083eac314fe7836f928e5d00",
+      "docs/PROGRESS.md": "599c0a4f96e90ab53ec73a80726483c41c34adc6c7747adbdab48b12d6805b4f",
+      "scripts/probe-qemu-offline-network-egress.py": "c70413bb3365fcf9e088da00748fff717b6a3dc0cb136a2c98c1ef88e68d1fce"
+    }
   }
 }

@@ -32,6 +32,13 @@ busybox ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up || { echo MACEMU_NETWOR
 busybox route add default gw 10.0.2.2 || { echo MACEMU_NETWORK_SETUP_FAILED; busybox poweroff -f; }
 echo MACEMU_NETWORK_READY
 busybox ip route
+echo MACEMU_HOST_FORWARD_LISTENER_READY
+# Keep the guest listener alive while the host retries the initial boot race.
+busybox nc -l -p 39800 &
+host_forward_pid=$!
+busybox sleep 8
+kill "$host_forward_pid" || true
+wait "$host_forward_pid"
 busybox nslookup example.com 1.1.1.1
 dns_rc=$?
 if [ "$dns_rc" -eq 0 ]; then echo MACEMU_DNS_UDP_EGRESS_ALLOWED; else echo MACEMU_DNS_UDP_EGRESS_BLOCKED; fi
@@ -137,6 +144,17 @@ def make_network_initramfs(source, destination, local_host, tcp_port, udp_port):
     fields[4] = 1
     fields[5] = 0
     entries = [entry for i, entry in enumerate(entries) if i not in init_indexes]
+    if not any(entry_name.lstrip(b"./") == b"dev/null" for entry_name, _, _ in entries):
+        # BusyBox ash redirects a background job's stdin to /dev/null.
+        null_name = b"dev/null"
+        null_fields = [0] * 13
+        null_fields[0] = max((entry_fields[0] for _, entry_fields, _ in entries), default=0) + 1
+        null_fields[1] = 0o020666
+        null_fields[4] = 1
+        null_fields[9] = 1
+        null_fields[10] = 3
+        null_fields[11] = len(null_name) + 1
+        entries.append((null_name, null_fields, b""))
     init_script = NETWORK_INIT.replace(b"__LOCAL_SERVICE_HOST__", local_host.encode())
     init_script = init_script.replace(b"__LOCAL_TCP_PORT__", str(tcp_port).encode())
     init_script = init_script.replace(b"__LOCAL_UDP_PORT__", str(udp_port).encode())
@@ -172,6 +190,16 @@ def start_local_services():
         probe.close()
     return local_host, tcp_server, udp_server
 
+
+def allocate_loopback_port():
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+    finally:
+        probe.close()
+
+
 def run_case(qemu, kernel, test_initramfs, timeout, scratch, restrict, local_host, tcp_port, udp_port):
     with tempfile.TemporaryDirectory(prefix="macemu-network-egress-", dir=scratch) as temp:
         root = Path(temp)
@@ -179,12 +207,13 @@ def run_case(qemu, kernel, test_initramfs, timeout, scratch, restrict, local_hos
         stdout_path = root / "qemu.stdout"
         stderr_path = root / "qemu.stderr"
         restrict_value = "on" if restrict else "off"
+        host_forward_port = allocate_loopback_port()
         args = [
             str(qemu), "-machine", "virt", "-nodefaults", "-cpu", "cortex-a57",
             "-accel", "tcg", "-m", "512M", "-smp", "1",
             "-kernel", str(kernel), "-initrd", str(test_initramfs),
             "-append", "console=ttyAMA0,115200 rdinit=/init loglevel=0",
-            "-netdev", f"user,id=macemu-net0,restrict={restrict_value},ipv6=off",
+            "-netdev", f"user,id=macemu-net0,restrict={restrict_value},ipv6=off,hostfwd=tcp:127.0.0.1:{host_forward_port}-:39800",
             "-device", "virtio-net-pci,netdev=macemu-net0,romfile=",
             "-display", "none", "-monitor", "none", "-serial", f"file:{serial_path}",
             "-no-reboot",
@@ -200,16 +229,52 @@ def run_case(qemu, kernel, test_initramfs, timeout, scratch, restrict, local_hos
         with open(stdout_path, "wb") as stdout, open(stderr_path, "wb") as stderr:
             process = subprocess.Popen(args, cwd=root, env=child_env, stdout=stdout, stderr=stderr)
             try:
+                forward_deadline = time.monotonic() + min(timeout, 15)
+                host_forward_received = False
+                forward_connects = 0
+                forward_error = "no connection accepted"
+                while process.poll() is None and time.monotonic() < forward_deadline:
+                    try:
+                        connection = socket.create_connection(("127.0.0.1", host_forward_port), timeout=0.25)
+                    except OSError:
+                        time.sleep(0.05)
+                        continue
+                    try:
+                        with connection:
+                            forward_connects += 1
+                            connection.settimeout(1)
+                            connection.sendall(b"MACEMU_HOST_FORWARD_PING\n")
+                            connection.shutdown(socket.SHUT_WR)
+                    except OSError as error:
+                        forward_error = repr(error)
+                    if serial_path.exists() and b"MACEMU_HOST_FORWARD_PING" in serial_path.read_bytes():
+                        host_forward_received = True
+                        break
+                    time.sleep(0.1)
+                if not host_forward_received:
+                    serial = serial_path.read_bytes() if serial_path.exists() else b""
+                    stderr_tail = stderr_path.read_bytes()[-4096:] if stderr_path.exists() else b""
+                    raise RuntimeError(
+                        "QEMU host-forward did not deliver a loopback payload to the guest; "
+                        f"connects={forward_connects}, last_error={forward_error}, "
+                        f"qemu_exit={process.poll()}, serial={serial[-2048:]!r}, stderr={stderr_tail!r}"
+                    )
                 process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
                 raise TimeoutError(f"QEMU guest network probe exceeded {timeout} seconds")
+            except Exception:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                raise
         serial = serial_path.read_bytes() if serial_path.exists() else b""
         stderr = stderr_path.read_bytes()[-65536:]
         required = (
             b"MACEMU_NETWORK_READY",
             b"default via 10.0.2.2 dev eth0",
+            b"MACEMU_HOST_FORWARD_PING",
             b"MACEMU_NETWORK_PROBE_COMPLETE",
         )
         missing = [marker.decode(errors="replace") for marker in required if marker not in serial]
@@ -233,6 +298,8 @@ def run_case(qemu, kernel, test_initramfs, timeout, scratch, restrict, local_hos
             "tcp_to_1_1_1_1_443": "connected" if tcp_allowed else "connection_failed",
             "local_udp_to_host": "reachable" if local_udp_reachable else "blocked",
             "local_tcp_to_host": "reachable" if local_tcp_reachable else "blocked",
+            "loopback_host_forward": "guest_received_payload" if b"MACEMU_HOST_FORWARD_PING" in serial else "not_confirmed",
+            "loopback_host_forward_host_port": host_forward_port,
             "serial_tail": serial[-4096:].decode(errors="replace"),
             "qemu_exit_code": process.returncode,
             "qemu_stderr_tail": stderr.decode(errors="replace"),
@@ -365,7 +432,8 @@ def main():
             "kernel_sha256_verified": kernel_sha,
             "initramfs_sha256_verified": initramfs_sha,
             "network": "QEMU user network compared with restrict=on and restrict=off control, ipv6=off",
-            "qualification_boundary": "Linux ARM64 virt guest only; combines with D-114 SSH-forward evidence but does not prove macOS/VMapple T20 behavior",
+            "loopback_host_forward": "host sends a marker through QEMU hostfwd and the guest serial confirms receipt in each network mode",
+            "qualification_boundary": "Linux ARM64 virt guest only; a host-forward payload round-trip and egress restriction are tested in the same run; D-114 separately verifies SSH authentication, and neither proves macOS/VMapple T20 behavior",
         })
         print(json.dumps(result, indent=2, sort_keys=True))
 
