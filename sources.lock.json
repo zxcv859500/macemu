@@ -10325,5 +10325,52 @@
       "internal/provisioning/manifest_test.go": "96cf7e9d50d28ff7947dabdffeb70db3f38ee0c80f7329c32b72b6b14e53ed2c",
       "internal/provisioning/fetch_test.go": "86e4feb630121f370a2c3cf38ccb47caafb925a03564748d024bfcaab0be9364"
     }
+  },
+  "mv006_provisioning_artifact_guest_transfer_d151": {
+    "run_id": "mv006-provisioning-artifact-guest-transfer-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-151",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2, 15.1–15.2, 16.1; MV-005, MV-006",
+    "evidence": "strict_sftp_upload_with_guest_side_sha256_verification_and_bounded_cleanup",
+    "provider": "cloud",
+    "based_on_commit": "a641d3c",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "transfer_contract": {
+      "local_preflight": "D-150 plan path beneath private run; regular mode 0600; exact size and SHA-256 rechecked",
+      "transport": "OpenSSH SFTP; StrictHostKeyChecking=yes; host keys pinned by the deployed run; agent and password auth disabled",
+      "guest_staging": "unique transfer ID under the deployed runner private directory; mode 0600",
+      "guest_verification": "fixed /usr/bin/shasum -a 256; exact digest and path response required",
+      "cleanup": "partial failure cleanup plus explicit result-bound SFTP cleanup; path identity validated",
+      "limits": {
+        "artifacts": 64,
+        "per_artifact_bytes": 8589934592
+      }
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/guestprobe -run 'TestTransferProvisioningArtifacts'",
+      "focused_output": "ok github.com/zxcv859500/macemu/internal/guestprobe 1.037s",
+      "focused_log_sha256": "bf8c136269e33bde997b98b69e795e96fc0ae694f60359aeba7138ad8434a0dc",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build and supervisor test-binary compile",
+      "full_suite_log_sha256": "60181da0f72960ca2c154278ef4a7b7be1a00abc8046cf2831bad50b974ae7da",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.md",
+    "private_evidence_sha256": "994230df893dd2f6dd4423603f5081f1f2c5133106bc172c80edf09a72481898",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.log",
+    "private_log_sha256": "2c4258f238ce0def96ba9b71dc52bf2d23ca5f3e73b7d430d97ec16890b9d540",
+    "qualification_boundary": "Transfer core tested only with SSH/SFTP process shims. No live macOS guest, package installation, Apple source, provisioning CLI, seal handoff, boot, or license determination.",
+    "source_sha256": {
+      "TODO.md": "cf84d9cb8e43e8f0ab37e08b76e7e6d791f39299e38356eeab8f27bb55d83e71",
+      "docs/DECISIONS.md": "e16fc07f7c19b7a17e3eeb85a208edd7bf0ec89a2930baa090a99201e8ef346a",
+      "docs/PROGRESS.md": "c825d72ecc1ed3134f23c867c40844e2d717995ec376e11e511d59a02ac2de2c",
+      "internal/guestprobe/provisioning_artifact.go": "53e251faae899618a620680c7540603ac8f3fc6fc6073a71a5b7e348ef2a99c8",
+      "internal/guestprobe/provisioning_artifact_test.go": "3991a04f51a03419e88b46a501c86f345284637e212fe5fe0471bfcd6cea5848",
+      "internal/provisioning/fetch.go": "b79ca5cade5f085a2c3918cc50e69d40299b26dd30a335cbb385dea8a2810a35"
+    }
   }
 }

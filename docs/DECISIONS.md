@@ -1517,3 +1517,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§8, 12.2, 15.2; MV-005, MV-006.
 - **Verification:** `go test -race -count=1 ./internal/provisioning`, `gofmt`, and `git diff --check` passed. The full Cloud Go race/vet/Linux build/Darwin arm64 cross-build and supervisor test-binary compile suite passed. Exact logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pinned-provisioning-artifacts-2026-12-13-01.md` and `.log`.
 - **Boundary:** no Apple artifact source or digest has been selected, no Apple service was contacted, and no guest installer, public provisioning command, or image-seal handoff was implemented here. This work does not establish Apple artifact authorization, license applicability, macOS boot, or VMapple readiness.
+
+
+## D-151 · Transfer and verify provisioning artifacts in the guest
+
+- **Date:** 2026-12-13
+- **Status:** host-side SFTP staging and guest-side digest verification are implemented; installation and end-to-end provisioning remain open.
+- **Decision:** add a guest transfer operation that accepts only D-150 artifacts beneath the private run's plan directory, repeats file mode/size/SHA-256 checks, uploads over the deployed run's pinned SSH host-key session, applies guest mode 0600, and checks the guest copy with fixed `/usr/bin/shasum -a 256`. Generate a unique transfer identity, return its constrained remote paths and digests, and allow cleanup only for paths that validate against that transfer identity. Remove partial files after upload or guest-digest failure.
+- **Reason:** D-150 made deterministic host-side downloads available, but the guest had no safe path to receive these inputs or demonstrate that the transferred bytes matched the pinned digest.
+- **Affected contracts:** SPEC §§9.4, 12.2, 13.2, 15.1–15.2, 16.1; MV-005, MV-006.
+- **Verification:** focused race tests cover host digest preflight, SFTP upload with strict SSH settings, guest-side digest verification, remote mismatch cleanup, partial upload cleanup, remote path validation, and explicit cleanup. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/supervisor test-binary compile suite passed. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.md` and `.log`.
+- **Boundary:** tests use local SSH/SFTP shims and do not demonstrate a live macOS guest, package installation, toolchain availability, public provisioning workflow, or image seal. No Apple source was contacted and no license determination is made.

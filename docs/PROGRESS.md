@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning artifact acquisition (D-150; strict manifest and verified HTTPS fetcher)
+**Active work item:** MV-006 provisioning artifact transfer (D-151; pinned SFTP and guest digest verification)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -904,3 +904,12 @@ The private daemon config now supports `provisioning` with an exact source-host 
 **Verification:** `go test -race -count=1 ./internal/provisioning`, `gofmt`, `git diff --check`, and the full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Logs and source hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pinned-provisioning-artifacts-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this is artifact-ingestion plumbing only. No Apple source URL or digest was selected, no Apple service was contacted, and no guest installer, public provisioning command, or baseline-seal handoff exists yet. Artifact provenance/authorization and Cloud network policy must be established for any concrete source plan. The tests use a local TLS fixture, not macOS/VMapple. Apple software-license applicability remains undetermined.
+
+
+### MV-006 · Transfer and verify provisioning artifacts in the guest (D-151)
+
+`internal/guestprobe` accepts only D-150 artifact paths beneath the current private run and rechecks each file's mode, size, and SHA-256 before upload. It uses the deployed runner session's pinned SSH host key and SFTP credentials, writes artifacts under unique names in the guest's private runner directory, applies mode 0600, and invokes the fixed `/usr/bin/shasum` command to verify the guest copy. It returns plan/transfer IDs, remote paths, sizes, and digests without host source URLs or key paths. A bounded cleanup operation removes only paths tied to a validated transfer result; partial uploads are removed on transfer or digest failure.
+
+**Verification:** focused race tests cover successful upload and guest digest verification, local digest mismatch rejection before SFTP, remote digest mismatch cleanup, SFTP partial-upload cleanup, path/ID validation, and explicit staged-file cleanup. The full Cloud race/vet/Linux build/Darwin arm64 cross-build/test-binary compile suite passed. Commands and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-artifact-guest-transfer-2026-12-13-01.md` and `.log`.
+
+**Boundary:** test SSH/SFTP shims exercised host-side flow; no live guest was used. This uploads and verifies bytes but does not install a package or authorize its source, expose a public provisioning command, create a provisioning-mode `vm start`, or hand off to image sealing. Apple license applicability remains undetermined.
