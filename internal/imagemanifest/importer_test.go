@@ -255,7 +255,9 @@ func TestImportRestoreOutputConsumesFilesOnSameFilesystem(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(55, 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	monitor := newImporterStorageMonitor(t, storeDir, 128<<20)
+	// The root and original aux are moved without allocating duplicate disk data;
+	// the bound covers the new normalized aux output and manifest.
+	monitor := newImporterStorageMonitor(t, storeDir, 40<<20)
 	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
 		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "consumed-candidate",
 		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, StorageMonitor: monitor,

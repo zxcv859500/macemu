@@ -2023,3 +2023,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001, MV-003; T02.
 - **Verification:** focused `go test -race -count=1 ./cmd/macemu` passed, including a synthetic end-to-end restore-output import, unverified manifest checks, retained-space and allocation-bound handling, create-only metadata flow, and consume-mode behavior. Full Cloud validation, `go vet`, Linux build, and Darwin/arm64 cross-build are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-restore-image-import-cli-2026-12-13-01.md` and `.log`.
 - **Boundary:** the end-to-end fixture is synthetic and does not use an Apple IPSW, real reims-restore output, signed ticket, or macOS guest. No source digest-to-output relationship or qualified tuple is asserted. TSS proxy HTTP 503 and Cloud restore-space limits remain separate M0 technical blockers. Apple image-use status remains undetermined and does not gate this implementation.
+
+
+## D-200 · Avoid double-reserving consumed restore files
+
+- **Date:** 2026-12-13
+- **Status:** same-filesystem consume imports no longer charge moved root and original aux blocks as newly allocated image data.
+- **Decision:** when a successful rename transfers a restore root or original aux into the new tuple, exclude that file's pre-existing blocks from the import allocation monitor. Continue counting copied root/aux files, normalized aux output, metadata, and manifest. If import cleanup runs, clear the exclusions before measuring the remaining tuple so a failed rollback cannot release space for a file that remains in the image store.
+- **Reason:** the D-199 CLI reserved its maximum allocation bound against free bytes, but its monitor also charged same-filesystem moved root/AUX data as if the import had allocated it again. That made the space check unnecessarily reject the disk-saving consume path after a restore already occupied the filesystem.
+- **Affected contracts:** SPEC §§5.3, 6; MV-001, MV-003; T02.
+- **Verification:** focused race tests passed for `internal/imagemanifest` and `cmd/macemu`. The consume importer now passes with a 40 MiB cap for a 32 MiB normalized aux output and manifest, while the CLI end-to-end consume test uses the same cap; copy-mode overflow and cleanup tests remain passing. Full Cloud race, vet, Linux build, Darwin/arm64 cross-build, and test-binary compilation will be recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv003-consume-allocation-accounting-2026-12-13-01.md` and `.log`.
+- **Boundary:** the tests use synthetic restore files and the temporary filesystem; they do not measure an actual Apple restore or Mac filesystem allocation. The explicit bound and retained margin still need values appropriate for the actual output and destination filesystem. Apple image-use status remains undetermined and separate.

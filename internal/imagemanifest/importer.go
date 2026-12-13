@@ -147,6 +147,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	}
 	var rootHash string
 	if movedRoot {
+		allocationProgress.exclude(rootFilename)
 		rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
 		if err == nil {
 			err = os.Chmod(rootTarget, 0o400)
@@ -172,6 +173,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		return ImportResult{}, fmt.Errorf("image importer: move original aux image: %w", err)
 	}
 	if movedAux {
+		allocationProgress.exclude("aux.img")
 		if err := os.Chmod(auxTarget, 0o400); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: make original aux image read-only: %w", err)
 		}
@@ -288,8 +290,9 @@ type movedRestoreOutput struct {
 }
 
 type importAllocationProgress struct {
-	monitor *storage.Monitor
-	files   []string
+	monitor  *storage.Monitor
+	files    []string
+	excluded map[string]struct{}
 }
 
 func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *importAllocationProgress {
@@ -297,7 +300,8 @@ func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *imp
 		return nil
 	}
 	return &importAllocationProgress{
-		monitor: monitor,
+		monitor:  monitor,
+		excluded: make(map[string]struct{}),
 		files: []string{
 			filepath.Join(imageDir, "disk.raw"),
 			filepath.Join(imageDir, "disk.qcow2"),
@@ -307,6 +311,13 @@ func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *imp
 			filepath.Join(imageDir, "manifest.json"),
 		},
 	}
+}
+
+func (p *importAllocationProgress) exclude(name string) {
+	if p == nil || p.monitor == nil {
+		return
+	}
+	p.excluded[filepath.Base(name)] = struct{}{}
 }
 
 func (p *importAllocationProgress) callback() func() error {
@@ -351,6 +362,9 @@ func (p *importAllocationProgress) completeAfterCleanup() error {
 	if p == nil || p.monitor == nil {
 		return nil
 	}
+	// A failed rollback can leave a moved file in the partial tuple. Count every
+	// remaining target file after cleanup so its allocation is not released.
+	clear(p.excluded)
 	allocated, err := p.measure()
 	if err != nil {
 		return err
@@ -362,6 +376,9 @@ func (p *importAllocationProgress) completeAfterCleanup() error {
 func (p *importAllocationProgress) measure() (uint64, error) {
 	var total uint64
 	for _, path := range p.files {
+		if _, excluded := p.excluded[filepath.Base(path)]; excluded {
+			continue
+		}
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {

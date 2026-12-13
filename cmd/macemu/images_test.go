@@ -201,6 +201,7 @@ func TestRunImageImportCLICreatesUnverifiedTuple(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := imageImportTestArgs(restoreDir, storeDir)
+	args = replaceArg(args, "--max-image-data-bytes", "41943040")
 	args = append(args[:len(args)-1], "--guest-build", "23G93", "--source-uri", "file:///restore/14.6.1", "--usage-review-ref", "review-2026-12", "--consume", "--json")
 	var output bytes.Buffer
 	if status := runImageCLI(t.Context(), args, &output); status != 0 {
