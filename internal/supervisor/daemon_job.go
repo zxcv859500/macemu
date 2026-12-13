@@ -591,7 +591,7 @@ func (service *daemonGuestJobService) credentialsForJob(ctx context.Context, tim
 		return bootstrap, nil
 	}
 	credentials, cleanup, err := rotateAuth(ctx, guestprobe.AuthRotationRequest{
-		SSHProgram: config.SSHProgram, Port: service.config.Network.SSHHostPort,
+		SSHProgram: config.SSHProgram, RunID: service.config.RunID, Port: service.config.Network.SSHHostPort,
 		Bootstrap: bootstrap, RunDir: service.runDir, Timeout: timeout,
 	})
 	if err != nil {

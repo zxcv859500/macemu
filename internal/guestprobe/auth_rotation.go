@@ -28,6 +28,7 @@ const (
 type AuthRotationRequest struct {
 	SSHProgram       string
 	SSHKeygenProgram string
+	RunID            string
 	Port             int
 	Bootstrap        Credentials
 	RunDir           string
@@ -42,6 +43,8 @@ type PerRunAuthRotation struct {
 	BootstrapPublicKeySHA256 string
 	PerRunPublicKeySHA256    string
 	KnownHostsSHA256         string
+	evidence                 AuthRotationEvidence
+	evidencePath             string
 	privateDirectory         string
 	runDirectory             string
 	cleanupOnce              sync.Once
@@ -141,6 +144,18 @@ func RotateToPerRunCredentials(ctx context.Context, request AuthRotationRequest)
 	if err != nil || finalKnownHostsSHA != knownHostsSHA {
 		return nil, probeError("SSH_HOST_KEY_REJECTED", errors.New("guest host-key enrollment changed during authentication rotation"))
 	}
+	rotation.evidence = AuthRotationEvidence{
+		SchemaVersion: 1, RunID: request.RunID, GuestHostKeySHA256: knownHostsSHA,
+		BootstrapPublicKeySHA256: bootstrapSHA, PerRunPublicKeySHA256: rotation.PerRunPublicKeySHA256,
+		PerRunAuthorizationInstalled: true, PerRunAuthorizationVerified: true,
+		BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
+		KnownHostsUnchanged: true,
+	}
+	auditPath := filepath.Join(request.RunDir, "auth-rotation.json")
+	if err := writeAuthRotationEvidence(auditPath, rotation.evidence, false); err != nil {
+		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not persist private authentication-rotation evidence"))
+	}
+	rotation.evidencePath = auditPath
 	removeOnError = false
 	return rotation, nil
 }
@@ -171,6 +186,13 @@ func (rotation *PerRunAuthRotation) Cleanup() error {
 		}
 		if err := os.RemoveAll(rotation.privateDirectory); err != nil {
 			rotation.cleanupError = errors.New("could not remove the per-run private identity")
+			return
+		}
+		if rotation.evidencePath != "" {
+			rotation.evidence.PrivateIdentityRemoved = true
+			if err := writeAuthRotationEvidence(rotation.evidencePath, rotation.evidence, true); err != nil {
+				rotation.cleanupError = errors.New("could not persist per-run private identity cleanup evidence")
+			}
 		}
 	})
 	return rotation.cleanupError
@@ -182,6 +204,9 @@ func validateAuthRotationRequest(request AuthRotationRequest) error {
 	}
 	if request.Port < 1024 || request.Port > 65535 {
 		return errors.New("loopback SSH port must be between 1024 and 65535")
+	}
+	if !validAuthRotationRunID(request.RunID) {
+		return errors.New("authentication rotation requires a path-safe run ID")
 	}
 	if request.Timeout <= 0 || request.Timeout > maximumAuthRotationTimeout {
 		return fmt.Errorf("authentication rotation timeout must be between 1ns and %s", maximumAuthRotationTimeout)

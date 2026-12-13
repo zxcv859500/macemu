@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 qualified-manifest provenance (D-130; evidence verification and macOS guest shutdown remain open)
+**Active work item:** MV-006 per-run authentication evidence (D-131; baseline sealing and macOS guest shutdown remain open)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -742,3 +742,11 @@ Qualified manifests now require a strict `baseline-seal-v1` qualification object
 **Verification:** manifest regressions cover missing provenance, malformed digests, tuple/backend/guest mismatches, absent auth/rotation/flush/shutdown outcomes, qualification on unverified data, and unknown fields. T27 supervisor regressions cover successful, early-failing and signal-terminated command sequences under forced QMP shutdown; focused supervisor/runconfig/manifest tests pass.
 
 **Boundary:** qualification values are digest references and assertions; they are not signed and this change does not verify referenced evidence files. The D-130 work does not implement the evidence-verifying seal command or establish actual macOS root/AUX flush completion, supplier-auth removal, bootstrap rotation, T24, M2 or M4. Apple image-use status remains undetermined and separate.
+
+### MV-006 · Persist verified per-run authentication rotation evidence (D-131)
+
+The supervisor now binds the D-116 per-run SSH key rotation to the run ID and writes a private `auth-rotation.json` record after confirming the new key works, the baseline bootstrap key is rejected, and the pinned guest host key stayed unchanged. The record contains public-key fingerprints only. Run-auth cleanup updates it after deleting the temporary private key; persistence failures fail the run cleanup.
+
+**Verification:** focused race tests cover strict schema/run binding, failed or mismatched observations, create-only initial writes, mode-0600 persistence, cleanup update, and symlink rejection. The disposable SSH integration now also checks the persisted record when enabled.
+
+**Boundary:** current Cloud validation does not run an SSH macOS guest. This records per-run bootstrap-key revocation and temporary-key cleanup; it does not prove supplier authentication removal from an imported image or install a new baseline bootstrap identity. The evidence still needs to be checked by the future §16.1 seal operation. T23/T24/M2 and macOS guest evidence remain open.

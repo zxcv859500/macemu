@@ -36,7 +36,7 @@ func TestRotateToPerRunCredentialsRealSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	rotation, err := RotateToPerRunCredentials(context.Background(), AuthRotationRequest{
-		Port: port, Bootstrap: credentials, RunDir: runDir, Timeout: time.Minute,
+		RunID: "auth-rotation-integration", Port: port, Bootstrap: credentials, RunDir: runDir, Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("RotateToPerRunCredentials: %v", err)
@@ -57,5 +57,13 @@ func TestRotateToPerRunCredentialsRealSSH(t *testing.T) {
 	}
 	if _, err := secureFileSHA256(rotation.Credentials.IdentityFile); err != nil {
 		t.Fatalf("per-run identity permissions: %v", err)
+	}
+	auditPath := filepath.Join(runDir, "auth-rotation.json")
+	auditBytes, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatalf("read auth rotation audit: %v", err)
+	}
+	if _, err := ParseAuthRotationEvidence(auditBytes, "auth-rotation-integration"); err != nil {
+		t.Fatalf("parse auth rotation audit: %v", err)
 	}
 }

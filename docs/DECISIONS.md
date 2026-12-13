@@ -1315,3 +1315,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§6.3, 14.1, 16.1; MV-006; T24.
 - **Verification:** manifest tests cover required provenance, strict nested fields, digest/identity/backend bindings and required positive outcomes. Supervisor tests verify T27 multi-command outcomes remain in the job result while forced QMP shutdown changes the run outcome to infrastructure error. Focused manifest, runconfig, qcow2overlay, supervisor, vmapple and image-snapshot package tests pass. Source hashes and commands are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qualified-manifest-provenance-2026-12-13-01.md` and `.log`.
 - **Boundary:** the digests and positive fields are unsigned references, not attestations. This change does not open or validate the referenced evidence files and does not implement the §16.1 seal command. No actual macOS guest or root/AUX flush test ran; the existing D-127 profile still covers Linux and a synthetic disk. T24/M2/M4 and Apple image-use status remain open/undetermined.
+
+## D-131 · Persist per-run SSH authentication rotation evidence
+
+- **Date:** 2026-12-13
+- **Status:** implemented; guestprobe race tests pass.
+- **Decision:** bind per-run SSH rotation to the supervisor's run ID and persist a private, strict-schema record after the new public key has authenticated, the old bootstrap key has been rejected, and the pinned guest host key has remained unchanged. Record only public-key SHA-256 fingerprints. Update the record after the temporary per-run private key is removed; a cleanup-evidence write failure remains a cleanup error.
+- **Reason:** D-130 introduced evidence references, but the existing D-116 rotation results lived only in process memory and could not be inspected by a later seal operation.
+- **Affected contracts:** SPEC §§6.3, 9.3, 16.1; MV-006; T23.
+- **Verification:** strict parsing, run binding, rotation outcome checks, private mode, create-only writes, cleanup update, and symlink rejection pass under the race detector. The opt-in disposable SSH integration checks the record when run with a configured guest.
+- **Boundary:** the report documents per-run bootstrap-key revocation, not removal of supplier authentication from an imported image or installation of a new baseline bootstrap identity. No macOS guest ran. The future seal operation must validate the file against its run and image evidence.

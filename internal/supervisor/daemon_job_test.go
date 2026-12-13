@@ -93,7 +93,7 @@ func TestDaemonGuestJobUsesPerRunIdentityAndDeletesItAtFinalization(t *testing.T
 	}
 	cleanupCalled := &atomic.Bool{}
 	fixture.service.ops.rotateAuth = func(_ context.Context, request guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error) {
-		if request.Bootstrap.IdentityFile != bootstrapPath || request.RunDir != filepath.Dir(fixture.config.QEMU.QMPPath) {
+		if request.RunID != fixture.config.RunID || request.Bootstrap.IdentityFile != bootstrapPath || request.RunDir != filepath.Dir(fixture.config.QEMU.QMPPath) {
 			return guestprobe.Credentials{}, nil, errors.New("rotation did not receive the baseline bootstrap identity and run directory")
 		}
 		credentials := request.Bootstrap

@@ -9041,4 +9041,61 @@
       "macos-cloud-emulator-spec.en.md": "510477631a6b3530e6062bb332a327477655f4a0e30da387693e751588b780b6"
     }
   }
+,
+  "mv006_auth_rotation_evidence_d131": {
+    "run_id": "mv006-auth-rotation-evidence-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-131",
+    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 16.1; MV-006; T23",
+    "evidence": "implemented_and_host_validated",
+    "provider": "cloud",
+    "based_on_commit": "8c860b3",
+    "scope": "Persist a strict private run-scoped record of successful per-run SSH key replacement and temporary private identity cleanup.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "focused_guestprobe": "go test -race -count=1 -run TestAuthRotationEvidence|TestAuthRotationScripts|TestPerRunAuthRotationCleanup ./internal/guestprobe",
+      "focused_supervisor": "go test -race -count=1 -run TestDaemonGuestJobUsesPerRunIdentityAndDeletesItAtFinalization ./internal/supervisor",
+      "full_suite": "scripts/run-full-suite-cloud.sh",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt -d over changed Go files; git diff --check"
+    },
+    "result": {
+      "focused_guestprobe": "passed",
+      "focused_supervisor": "passed",
+      "cloud_validation_suite": "exit 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "pinned_qemu_profile": "set for the full suite; image snapshot integration passed",
+      "qualification_boundary": "host-side authentication workflow evidence only; no macOS guest or baseline sealing tested"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-auth-rotation-evidence-2026-12-13-01.md",
+    "private_evidence_sha256": "a3f9fc21001f280288fa8e34fe865e67aefc431ce11b1a7cdab3eb201f853245",
+    "private_log": "../macemu-private/evidence/mv006-auth-rotation-evidence-2026-12-13-01.log",
+    "private_log_sha256": "b16a988f024775fa834979a39f2d83404b5224c5527680ab1d644074c8cfd94a",
+    "qualification_boundary": "The record proves only that D-116 per-run key rotation completed its SSH checks and the temporary private key was removed. It does not prove supplier-authentication removal or installation of a fresh baseline bootstrap identity. The file is unsigned and seal-time verification remains open; no macOS guest ran.",
+    "source_sha256": {
+      "TODO.md": "2320d8bdbc0f3025f9ea90d6b18767d2005ea06fbf5e22a9dfecadd70bc1e0d6",
+      "docs/DECISIONS.md": "d7571542f9cced8568883fcbb0799c5c215809226565e3894e4389662a4ecb76",
+      "docs/PROGRESS.md": "e9a997fb4effbdbc255d242aca919749d7a5d008d434820b8ff14897df73d25a",
+      "internal/guestprobe/auth_rotation.go": "13733f2b93152b3538db421441df810aba1e68541ad4c7f428c5ec6ffc9a24d9",
+      "internal/guestprobe/auth_rotation_evidence.go": "5efcbe700548465f3d59568ad8b5b5fb859ef76b8637afd4e9e4f3dce6799d36",
+      "internal/guestprobe/auth_rotation_evidence_test.go": "c462f66ac0b7391d0a2c22cfd0452c740bae9855c7fd3dd1abbb8cd7da8bcf6c",
+      "internal/guestprobe/auth_rotation_integration_test.go": "ba61364c40fc5a6244cd88dc907c3eb4a682a7b2efae90a5c42abdd430be1453",
+      "internal/supervisor/daemon_job.go": "b9bc9c779e956829fc87c951e6878e1a48507a49a63ae4362d823985e927a76b",
+      "internal/supervisor/daemon_job_test.go": "0c7f6e1733131027131677b36c15b8b37935009879541c0cd24fe2691dcadc0a"
+    }
+  }
 }
