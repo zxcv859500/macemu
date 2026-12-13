@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
@@ -59,8 +61,10 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure initial run-overlay allocation: %w", err)
 	}
+	if _, err := monitor.CompletePhase(storage.ComponentRunRootAuxCopy, auxAllocated); err != nil {
+		return fmt.Errorf("supervisor storage: complete staged AUX accounting: %w", err)
+	}
 	if _, err := monitor.InitializeProgress(
-		storage.PhaseProgressUpdate{Component: storage.ComponentRunRootAuxCopy, AllocatedBytes: auxAllocated, Complete: true},
 		storage.PhaseProgressUpdate{Component: storage.ComponentRunWritableGrowth, Limit: &growthLimit, AllocatedBytes: overlayAllocated},
 	); err != nil {
 		return fmt.Errorf("supervisor storage: initialize staged vmapple disk accounting: %w", err)
@@ -133,19 +137,33 @@ func validateVMappleDiskArgs(args []string) error {
 	return nil
 }
 
-func prepareVMappleDisks(ctx context.Context, config DaemonConfig) (*qcow2overlay.Overlay, []string, error) {
+func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *storage.Monitor) (*qcow2overlay.Overlay, []string, error) {
 	if config.VMappleDisks == nil {
 		return nil, nil, nil
 	}
 	diskConfig := config.VMappleDisks
+	progressAttempted := false
+	var reportAuxProgress func(uint64) error
+	if monitor != nil {
+		reportAuxProgress = func(allocatedBytes uint64) error {
+			progressAttempted = true
+			_, err := monitor.ReportAllocated(storage.ComponentRunRootAuxCopy, allocatedBytes)
+			return err
+		}
+	}
 	overlay, err := qcow2overlay.Prepare(ctx, qcow2overlay.Request{
 		ImageStoreDir: diskConfig.ImageStoreDir,
 		ImageID:       diskConfig.ImageID,
 		BackendID:     diskConfig.BackendID,
 		RunDir:        filepath.Dir(config.QEMU.QMPPath),
 		QEMUImg:       diskConfig.QEMUImg,
+		LibraryPath:   qemuRuntimeLibraryPath(config.QEMU.Env),
+		Progress:      reportAuxProgress,
 	})
 	if err != nil {
+		if progressAttempted {
+			err = errors.Join(err, resetVMappleAuxProgressAfterCleanup(monitor, filepath.Dir(config.QEMU.QMPPath)))
+		}
 		return nil, nil, err
 	}
 	machineArgs, err := vmapple.BindMachineECID(config.QEMU.Args, overlay.ECIDDecimal)
@@ -162,4 +180,34 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig) (*qcow2overla
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
 	return &overlay, append(machineArgs, args...), nil
+}
+
+func qemuRuntimeLibraryPath(explicit []string) string {
+	name := "LD_LIBRARY_PATH"
+	if runtime.GOOS == "darwin" {
+		name = "DYLD_LIBRARY_PATH"
+	}
+	prefix := name + "="
+	for _, entry := range explicit {
+		if value, ok := strings.CutPrefix(entry, prefix); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+func resetVMappleAuxProgressAfterCleanup(monitor *storage.Monitor, runDir string) error {
+	if monitor == nil || runDir == "" {
+		return errors.New("supervisor storage: monitor and run directory are required to reset AUX progress")
+	}
+	path := filepath.Join(runDir, "aux.img.trimmed")
+	if _, err := os.Lstat(path); err == nil {
+		return errors.New("supervisor storage: partial AUX disk remains after failed preparation")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("supervisor storage: inspect AUX disk after failed preparation: %w", err)
+	}
+	if _, err := monitor.ResetPhaseAfterCleanup(storage.ComponentRunRootAuxCopy, 0); err != nil {
+		return fmt.Errorf("supervisor storage: reset AUX accounting after cleanup: %w", err)
+	}
+	return nil
 }

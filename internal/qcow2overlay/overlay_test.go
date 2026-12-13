@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,92 @@ func TestPreparePreservesQCOW2BackingFormat(t *testing.T) {
 	defer overlay.RemoveAfterQEMUExit()
 	if overlay.BasePath != rootPath || overlay.BaseFormat != "qcow2" || overlay.VirtualBytes != 64<<10 {
 		t.Fatalf("overlay metadata=%+v", overlay)
+	}
+}
+
+func TestPrepareReportsAUXAllocationAtBoundedIntervals(t *testing.T) {
+	request, _, _ := overlayFixture(t, "raw", true)
+	var reports []uint64
+	request.Progress = func(allocated uint64) error {
+		reports = append(reports, allocated)
+		return nil
+	}
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Prepare with progress: %v", err)
+	}
+	defer overlay.RemoveAfterQEMUExit()
+	if len(reports) != int(auxBytes/auxProgressBytes) {
+		t.Fatalf("AUX progress reports=%d, want one report per MiB for %d-byte copy", len(reports), auxBytes)
+	}
+	for index, allocated := range reports {
+		if allocated < uint64(index+1)*auxProgressBytes {
+			t.Fatalf("AUX allocation report %d=%d, want at least %d bytes written", index, allocated, uint64(index+1)*auxProgressBytes)
+		}
+		if index != 0 && allocated < reports[index-1] {
+			t.Fatalf("AUX allocation regressed: %v", reports)
+		}
+	}
+}
+
+func TestRunQEMUImgPassesOnlyTheExplicitRuntimeLibraryPath(t *testing.T) {
+	directory := t.TempDir()
+	program := filepath.Join(directory, "qemu-img-probe")
+	variable := "LD_LIBRARY_PATH"
+	if runtime.GOOS == "darwin" {
+		variable = "DYLD_LIBRARY_PATH"
+	}
+	script := "#!/bin/sh\n[ -n \"$" + variable + "\" ] || exit 41\n[ -z \"${MACEMU_TEST_INHERITED+x}\" ] || exit 42\nprintf 'ok\\n'\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MACEMU_TEST_INHERITED", "must-not-be-forwarded")
+	output, err := runQEMUImg(context.Background(), program, directory, "/reviewed/runtime/lib:/another/runtime/lib", "probe")
+	if err != nil {
+		t.Fatalf("runQEMUImg: %v", err)
+	}
+	if string(output) != "ok\n" {
+		t.Fatalf("qemu-img output=%q, want ok", output)
+	}
+}
+
+func TestValidateRuntimeLibraryPathRequiresCleanAbsoluteDirectories(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		valid bool
+	}{
+		{value: "", valid: true},
+		{value: "/usr/lib", valid: true},
+		{value: "/opt/qemu/lib:/opt/ambrosia/lib", valid: true},
+		{value: "relative/lib"},
+		{value: "/usr/lib:"},
+		{value: "/usr/../lib"},
+	} {
+		err := validateLibraryPath(test.value)
+		if test.valid && err != nil {
+			t.Errorf("validateLibraryPath(%q): %v, want valid", test.value, err)
+		} else if !test.valid && err == nil {
+			t.Errorf("validateLibraryPath(%q) succeeded, want invalid", test.value)
+		}
+	}
+}
+
+func TestPrepareStopsAndCleansAUXCopyWhenProgressIsRejected(t *testing.T) {
+	request, _, _ := overlayFixture(t, "raw", true)
+	monitorErr := errors.New("storage monitor rejected AUX allocation")
+	request.Progress = func(allocated uint64) error {
+		if allocated >= 2*auxProgressBytes {
+			return monitorErr
+		}
+		return nil
+	}
+	if _, err := Prepare(context.Background(), request); !errors.Is(err, monitorErr) {
+		t.Fatalf("Prepare progress rejection error=%v, want %v", err, monitorErr)
+	}
+	for _, name := range []string{"aux.img.trimmed", "root-overlay.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(request.RunDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("partial output %q remains after progress rejection: %v", name, err)
+		}
 	}
 }
 

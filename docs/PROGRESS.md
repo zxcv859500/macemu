@@ -1015,6 +1015,15 @@ Provisioning downloads now report a conservative allocation high-water through t
 **Boundary:** this observes the staged provisioning-artifact download only. Initial IPSW restore, image build, baseline clone, and their storage progress remain open. No Apple source was selected or contacted, no guest was booted, and Apple image-use authorization remains undetermined and separate.
 
 
+### MV-006 · Report live VMapple AUX-copy allocation (D-174)
+
+`qcow2overlay.Prepare` now samples the writable AUX destination's physical allocation every 1 MiB and reports at least the bytes written. The supervisor feeds those updates into the bounded `run_root_aux_copy` phase, completes it after the disk tuple is prepared, and releases the partial allocation after a failed stage only when cleanup confirms the file is gone. Its qemu-img helper receives only the explicit platform runtime library path needed by the pinned QEMU bundle, preserving the environment allowlist.
+
+**Verification:** race tests cover monotonic progress, storage-limit rejection during copying, cleanup of the partial AUX file, and supervisor phase accounting. The pinned QEMU disk-preparation integration also passed with its runtime library directory; the VM remained paused before guest instructions. The first full race-suite run exposed the unrelated QEMU-exit process-identity race recorded in D-175 and stopped before vet/build; outputs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv007-vmapple-aux-copy-progress-2026-12-13-01.md` and `.log`.
+
+**Boundary:** this covers run-private AUX staging only. Initial IPSW restore, guest toolchain installation, and a separate baseline root clone remain unmonitored. No macOS guest or Apple service was used; license applicability and actual boot behavior remain undetermined.
+
+
 ### MV-006 · Install pinned signed packages in provisioning runs (D-155)
 
 Provisioning manifests can now bind staged artifacts to exact macOS package receipt IDs, versions, and Developer ID Installer Team IDs. The host sends a bounded structured request through the pinned guest runner. The guest checks each staged file's private regular-file status, exact byte count, and SHA-256; requires Gatekeeper-trusted package signatures from the pinned Team ID; invokes only `/usr/sbin/installer -pkg … -target /`; and verifies each installed receipt's package ID and version. No arbitrary command or target is accepted. Results preserve package-by-package partial failure and are written to a private mode-0600 run record. Since an earlier root package script can alter later staged files, every package's bytes and signature are checked again immediately before its installation.

@@ -14,19 +14,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const (
-	DefaultTimeout = 2 * time.Minute
-	MaxTimeout     = 10 * time.Minute
-	outputLimit    = 1 << 20
-	clusterBytes   = 4096
-	auxBytes       = 32 << 20
+	DefaultTimeout   = 2 * time.Minute
+	MaxTimeout       = 10 * time.Minute
+	outputLimit      = 1 << 20
+	clusterBytes     = 4096
+	auxBytes         = 32 << 20
+	auxProgressBytes = 1 << 20
 )
 
 // Request identifies a verified base tuple, its pinned qemu-img utility, and
@@ -38,6 +41,9 @@ type Request struct {
 	RunDir        string
 	QEMUImg       string
 	Timeout       time.Duration
+	LibraryPath   string
+	// Progress reports the private AUX copy's conservative allocated-byte high-water.
+	Progress func(allocatedBytes uint64) error
 }
 
 // Overlay describes the run-private writable disk and immutable base disk.
@@ -67,6 +73,9 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 	if !filepath.IsAbs(request.ImageStoreDir) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.QEMUImg) {
 		return Overlay{}, errors.New("qcow2 overlay: image store, run directory, and qemu-img paths must be absolute")
+	}
+	if err := validateLibraryPath(request.LibraryPath); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 	if !validIdentifier(request.ImageID) || strings.TrimSpace(request.BackendID) == "" {
 		return Overlay{}, errors.New("qcow2 overlay: invalid image ID or empty backend ID")
@@ -122,7 +131,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if manifest.Root.Format == "qcow2" {
-		baseInfoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, "info", "--output=json", basePath)
+		baseInfoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "info", "--output=json", basePath)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect QCOW2 base: %w", err)
 		}
@@ -140,7 +149,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect run disk path: %w", err)
 		}
 	}
-	if err := copyMutableAux(commandCtx, imageDir, manifest.Aux.Path, auxPath, *manifest.Aux.SHA256, verification.AuxBytes); err != nil {
+	if err := copyMutableAux(commandCtx, imageDir, manifest.Aux.Path, auxPath, *manifest.Aux.SHA256, verification.AuxBytes, request.Progress); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: stage writable AUX disk: %w", err)
 	}
 	cleanupOnError := true
@@ -160,13 +169,13 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		"-o", "cluster_size=4096,compression_type=zstd", path,
 		strconv.FormatInt(verification.RootVirtualBytes, 10),
 	}
-	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, createArgs...); err != nil {
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, createArgs...); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: create run overlay: %w", err)
 	}
 	if err := makePrivateRegularFile(path); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: secure created overlay: %w", err)
 	}
-	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, "info", "--output=json", path)
+	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "info", "--output=json", path)
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect created overlay: %w", err)
 	}
@@ -210,7 +219,7 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 	return syncDirectory(o.runDir)
 }
 
-func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expectedSHA256 string, expectedBytes int64) (retErr error) {
+func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expectedSHA256 string, expectedBytes int64, progress func(uint64) error) (retErr error) {
 	root, err := os.OpenRoot(imageDir)
 	if err != nil {
 		return err
@@ -251,7 +260,13 @@ func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expe
 	}()
 	hasher := sha256.New()
 	reader := &contextReader{ctx: ctx, reader: io.LimitReader(source, expectedBytes+1)}
-	written, err := io.CopyBuffer(io.MultiWriter(destinationFile, hasher), reader, make([]byte, 1<<20))
+	var destinationWriter io.Writer = io.MultiWriter(destinationFile, hasher)
+	if progress != nil {
+		destinationWriter = &auxAllocationProgressWriter{
+			writer: destinationWriter, path: destination, progress: progress,
+		}
+	}
+	written, err := io.CopyBuffer(destinationWriter, reader, make([]byte, auxProgressBytes))
 	if err != nil {
 		return err
 	}
@@ -270,6 +285,35 @@ func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expe
 	}
 	closed = true
 	return nil
+}
+
+type auxAllocationProgressWriter struct {
+	writer           io.Writer
+	path             string
+	progress         func(uint64) error
+	bytesWritten     uint64
+	bytesSinceReport uint64
+}
+
+func (writer *auxAllocationProgressWriter) Write(data []byte) (int, error) {
+	written, writeErr := writer.writer.Write(data)
+	writer.bytesWritten += uint64(written)
+	writer.bytesSinceReport += uint64(written)
+	if writeErr != nil || written == 0 || writer.bytesSinceReport < auxProgressBytes {
+		return written, writeErr
+	}
+	allocated, err := storage.AllocatedBytes(writer.path)
+	if err != nil {
+		return written, fmt.Errorf("measure staged AUX allocation: %w", err)
+	}
+	if allocated < writer.bytesWritten {
+		allocated = writer.bytesWritten
+	}
+	if err := writer.progress(allocated); err != nil {
+		return written, fmt.Errorf("report staged AUX allocation: %w", err)
+	}
+	writer.bytesSinceReport = 0
+	return written, nil
 }
 
 type contextReader struct {
@@ -346,10 +390,17 @@ func validateRootBaseInfo(data []byte, path string, virtualBytes int64) error {
 	return nil
 }
 
-func runQEMUImg(ctx context.Context, program, directory string, args ...string) ([]byte, error) {
+func runQEMUImg(ctx context.Context, program, directory, libraryPath string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, program, args...)
 	command.Dir = directory
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + directory, "TMPDIR=" + directory, "LC_ALL=C"}
+	if libraryPath != "" {
+		libraryEnvironment := "LD_LIBRARY_PATH="
+		if runtime.GOOS == "darwin" {
+			libraryEnvironment = "DYLD_LIBRARY_PATH="
+		}
+		command.Env = append(command.Env, libraryEnvironment+libraryPath)
+	}
 	stdout, stderr := &boundedOutput{}, &boundedOutput{}
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -361,6 +412,18 @@ func runQEMUImg(ctx context.Context, program, directory string, args ...string) 
 		return nil, fmt.Errorf("qemu-img %v: %w: %s", args, err, strings.TrimSpace(string(output)))
 	}
 	return stdout.Bytes(), nil
+}
+
+func validateLibraryPath(value string) error {
+	if value == "" {
+		return nil
+	}
+	for _, path := range strings.Split(value, string(os.PathListSeparator)) {
+		if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, '\x00') {
+			return errors.New("runtime library path must contain only non-empty absolute clean directories")
+		}
+	}
+	return nil
 }
 
 type boundedOutput struct{ bytes.Buffer }

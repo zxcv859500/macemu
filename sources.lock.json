@@ -11436,6 +11436,49 @@
       "internal/vmstart/start_test.go": "4bcc89163eef2e930f1559cacbd0f54bb717ada96ffca01f8ca21b63b0dabd6f"
     },
     "qualification_boundary": "Provisioning artifact download only. Initial IPSW restore, image build, baseline clone, macOS/VMapple execution, Apple source use, TSS, and Apple image-use authorization remain unverified or undetermined."
+  },
+  "mv007_vmapple_aux_copy_progress_d174": {
+    "run_id": "mv007-vmapple-aux-copy-progress-2026-12-13-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-174",
+    "related_spec": "SPEC \u00a7\u00a75.3, 9.2, 18; MV-006/MV-007; T20",
+    "evidence": "bounded_vmapple_aux_copy_allocation_monitoring",
+    "provider": "cloud",
+    "based_on_commit": "e524ec952a1726842ec5684d14a8bb642a925956",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "focused_race": "go test -race -count=1 ./internal/qcow2overlay ./internal/supervisor ./internal/storage passed; 2.436s, 83.198s, 1.015s",
+      "pinned_qemu_integration": "TestRunDaemonWithPreparedVMappleDisks passed with QEMU paused at -S; no guest instructions executed",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "runtime_library_path": "The explicitly configured backend runtime-libs directory was passed as LD_LIBRARY_PATH; qemu-img did not inherit the full caller environment.",
+      "first_integration_attempt": "Failed because libaio.so.1 was not found when the qemu-img helper discarded the explicit library path; fixed by passing only the reviewed library path and the repeated pinned integration passed.",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 1 in TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption with a process-exit race while reading /proc/PID/cmdline; vet and builds were not reached. D-175 addresses the race.",
+      "full_cloud_suite_log_sha256": "05326938fe5c0ee2dee9475bf2333ece776d70e1acffe88609c88afb767f6702",
+      "gofmt": "gofmt applied; gofmt -d clean",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv007-vmapple-aux-copy-progress-2026-12-13-01.md",
+    "private_evidence_sha256": "639dc872b88a18188e2eee4b037aabeaa71b115ce2426aa8b67293fbe58e2599",
+    "private_log": "../macemu-private/evidence/mv007-vmapple-aux-copy-progress-2026-12-13-01.log",
+    "private_log_sha256": "764a332bd00d8461713c398ddd385ab0e6665c822125b4d7cc90d02b8003a642",
+    "source_sha256": {
+      "TODO.md": "3dd60110ed09a22648d33f96f604810c48189da230e37c8395291d12850e4b6d",
+      "docs/DECISIONS.md": "b8814f4a09ebf057f22bc795b695cc127eb4613ec07ca721b5fbad2192d14607",
+      "docs/PROGRESS.md": "4f929ca1d5ddac044449aaf08e96302497f9ecbdc8b2468b516b7a41f8a803eb",
+      "internal/qcow2overlay/overlay.go": "a434f7ad66bf6e4fce6088cc90a160e02f74585d536eb9f55d2fe059ca44a6d0",
+      "internal/qcow2overlay/overlay_test.go": "2b60637c73d11b3a20cb30485150b9a7d843ede7f3f3e42cd669edb0c2745ce6",
+      "internal/supervisor/daemon.go": "aed1184f908b67d2056c1eb780e6c4936c1d6320d21058dc6688d625bb2259ba",
+      "internal/supervisor/vmapple_disks.go": "02755b6af036157a5cb3e8d65977a3e821ce8401bc025183059640b1ab56ac70",
+      "internal/supervisor/vmapple_disks_test.go": "5039d1737711351902ba43aad30924e98818aa7a89c9f268471dfdd50e5c03cb",
+      "internal/supervisor/vmapple_disks_integration_test.go": "6e766f588e82c0436a711491a17d5a44a2a27d18612ad382b1e6e93721dfb07c"
+    },
+    "qualification_boundary": "Only the 32 MiB run-private AUX copy is monitored. Initial IPSW restore, guest toolchain installation, separate baseline root cloning, and macOS guest execution remain unverified. Apple image-use authorization is undetermined."
   }
 
 }

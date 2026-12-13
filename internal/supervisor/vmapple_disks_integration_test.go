@@ -157,6 +157,14 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	budget := emptyStorageBudget()
 	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: 32 << 20, Known: true}
 	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 64 << 20, Known: true}
+	var qemuEnv []string
+	if libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH"); libraryPath != "" {
+		key := "LD_LIBRARY_PATH"
+		if runtime.GOOS == "darwin" {
+			key = "DYLD_LIBRARY_PATH"
+		}
+		qemuEnv = append(qemuEnv, key+"="+libraryPath)
+	}
 	config := DaemonConfig{
 		Version:            daemonConfigVersion,
 		RunID:              fmt.Sprintf("run-vmapple-disks-%d", os.Getpid()),
@@ -174,6 +182,7 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		Storage: StoragePreflightConfig{Directory: runDir, Budget: budget},
 		QEMU: Config{
 			Program: qemu,
+			Env:     qemuEnv,
 			Args: []string{
 				"-L", dataDir,
 				"-machine", "vmapple,graphics=off",

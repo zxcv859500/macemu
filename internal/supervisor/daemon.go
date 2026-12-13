@@ -266,7 +266,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	qemuConfig := config.QEMU
 	if config.VMappleDisks != nil {
 		var preparedArgs []string
-		overlay, preparedArgs, err = prepareVMappleDisks(ctx, config)
+		overlay, preparedArgs, err = prepareVMappleDisks(ctx, config, storageMonitor)
 		if err != nil {
 			prepareErr := fmt.Errorf("supervisor daemon: prepare vmapple disks: %w", err)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})

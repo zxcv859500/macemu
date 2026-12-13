@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -46,9 +47,21 @@ func TestValidateVMappleDiskArgs(t *testing.T) {
 }
 
 func TestPrepareVMappleDisksWithoutOptInIsNoop(t *testing.T) {
-	overlay, args, err := prepareVMappleDisks(context.Background(), DaemonConfig{})
+	overlay, args, err := prepareVMappleDisks(context.Background(), DaemonConfig{}, nil)
 	if err != nil || overlay != nil || args != nil {
 		t.Fatalf("prepareVMappleDisks without disk config = (%v, %v, %v), want nil result", overlay, args, err)
+	}
+}
+
+func TestQEMURuntimeLibraryPathUsesOnlyThePlatformLibraryVariable(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		if got := qemuRuntimeLibraryPath([]string{"LD_LIBRARY_PATH=/linux/lib", "DYLD_LIBRARY_PATH=/mac/lib"}); got != "/mac/lib" {
+			t.Fatalf("Darwin runtime library path=%q, want /mac/lib", got)
+		}
+		return
+	}
+	if got := qemuRuntimeLibraryPath([]string{"DYLD_LIBRARY_PATH=/mac/lib", "LD_LIBRARY_PATH=/linux/lib"}); got != "/linux/lib" {
+		t.Fatalf("Linux runtime library path=%q, want /linux/lib", got)
 	}
 }
 
