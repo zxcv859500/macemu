@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-001 pinned Linux restore-chain validation (D-140; Apple restore inputs remain unavailable)
+**Active work item:** MV-001 range-backed restore space preflight (D-141; restore capacity remains insufficient)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -822,3 +822,11 @@ Added `scripts/run-restore-validation-linux.sh` to fetch the exact pinned `reims
 **Verification:** on Linux x86_64, Rust 1.101.0-nightly and QEMU 11.1.50, formatting passed; the restore library passed 146 tests with the two live Apple-service tests ignored; all three synthetic QEMU integrations passed; and `cargo check --all-targets` passed for both `reims-restore` and `reims-ctl`. The `reims-ctl` build script warned that the source archive omits its optional Ambrosia graphics-driver module. The executable script hash, patch/tool hashes, full output, and commands are recorded in D-140, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv001-restore-linux-validation-2026-12-13-01.md` and `.log`.
 
 **Boundary:** this verifies compilation, parsing, overflow arithmetic, and synthetic QCOW2 storage/EACS state handling only. It does not obtain TSS tickets, process Apple restore data, measure target compression, or produce a guest image. The 21,965,008,714-byte conservative raw preflight and current workspace shortfall remain; M0/M2/M3 and actual macOS execution remain open. Apple image-use status is undetermined and is not a technical blocker.
+
+### MV-001 · Run the pinned range-backed restore CLI through preflight (D-141)
+
+The current five-patch CLI was invoked against the exact 14.6.1 CDN URL with its pinned length and strong ETag, using `--disk-format qcow2` and a disposable `/dev/shm` destination. It identified macOS 14.6.1 (23G93), opened the System-image path, and stopped at its free-space check before TSS or disk writes. The target needed about 20.5 GiB free and had 4.4 GiB. An exact filesystem snapshot after cleanup showed 4,753,154,048 bytes available on `/dev/shm` against the 21,965,008,714-byte conservative minimum; the shortfall was 17,211,854,666 bytes. The output directory contained no files and was removed.
+
+**Verification:** process exited 1 with the expected `free some space, or restore onto another disk` preflight error. No IPSW archive was saved, no TSS request was sent, and no QEMU process was started. The actual command, CLI binary hash, output, storage snapshot, and private log are recorded in D-141, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv001-range-restore-space-preflight-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the preflight confirms range-backed target resolution and the environmental capacity gate only. It is not a restore or guest result, does not establish that compressed output fits, and does not determine Apple software-license status.

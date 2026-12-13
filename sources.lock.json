@@ -9571,5 +9571,62 @@
       "docs/m0-inputs.md": "f6c3145b044780b382691b06b736c2def90d5f95c2435a3467730067e53b3692",
       "scripts/run-restore-validation-linux.sh": "b0f8d780321378d88f018f415c2b65ecc9fa0860c0cb8e5c17eae758a826cb44"
     }
+  },
+  "mv001_range_restore_space_preflight_d141": {
+    "run_id": "mv001-range-restore-space-preflight-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-141",
+    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
+    "evidence": "live_range_backed_restore_capacity_gate",
+    "provider": "cloud",
+    "based_on_commit": "2c044d1",
+    "source": {
+      "repository": "steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch_set": "mv001_restore_linux_validation_d140",
+      "disk_format": "qcow2"
+    },
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "rustc": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "toolchain": "nightly-2026-11-03",
+      "scratch": "/dev/shm",
+      "tmpfs_free_bytes": 4753154048,
+      "workspace_overlay_free_bytes": 24035328
+    },
+    "input": {
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "selected_output": "/dev/shm/macemu-m0-space-probe-d141"
+    },
+    "binary_sha256": "5f85cfd138be9c15d502044308e5acd20c55ab109ee07f8af6ba2e310af0f580",
+    "checks": {
+      "command": "reims-restore restore <pinned Apple CDN URL> /dev/shm/macemu-m0-space-probe-d141 --ipsw-length 14790601661 --ipsw-etag '<pinned strong ETag>' --disk-format qcow2",
+      "storage_minimum_bytes": 21965008714,
+      "space_gate": "same-filesystem free space before restore/TSS/output writes"
+    },
+    "result": {
+      "exit_status": 1,
+      "restore_input_resolution": "passed; identified macOS 14.6.1 (23G93) and opened the System-image path",
+      "preflight": "stopped before TSS and disk writes; about 20.5 GiB required, 4.4 GiB free",
+      "shortfall_bytes": 17211854666,
+      "output_directory": "created empty, inspected, then removed",
+      "ipsw_archive": "not saved",
+      "qemu_started": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-range-restore-space-preflight-2026-12-13-01.md",
+    "private_evidence_sha256": "fe4b6eb10cda190b486ba48451313683e486cfe18ed6634a102fff373c7687c0",
+    "private_log": "../macemu-private/evidence/mv001-range-restore-space-preflight-2026-12-13-01.log",
+    "private_log_sha256": "334bb0f69661e9fee4064a84a62f9b94f04c2aa712269aab9a251939ed0d0b1a",
+    "qualification_boundary": "Range-backed input path reached the restore-space gate. This was not a restore or guest result. No IPSW body, TSS ticket, restore output, qualified tuple, or macOS boot was produced.",
+    "source_sha256": {
+      "TODO.md": "80daf8e1920efbcf323577c9c8f436f242a417bb689fef3d0df1f5be972802f6",
+      "docs/DECISIONS.md": "781116321a0c173e0685520ee94ebebca7c0786479d0e4d2cabac139c44825a9",
+      "docs/PROGRESS.md": "8d06c950cbc3eedb7333569bbb0dac8ae79bb2deadf2640e81225510c7da1a13",
+      "docs/m0-inputs.md": "c52fe9ef9657b9ba200b657551440082e52ef2b19e071601b4b74e0edc50bb5e"
+    }
   }
 }
