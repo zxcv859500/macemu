@@ -26,15 +26,21 @@ if [[ -n "${go_bin}" ]]; then
 fi
 if [[ -z "${MACEMU_GO_BIN:-}" && "${go_version}" != *"go1.26.5 "* ]]; then
   cached_go="${scratch_root}/macemu-go1.26.5/bin/go"
-  if [[ -x "${cached_go}" && ! -L "${cached_go}" ]]; then
+  if [[ -x "${cached_go}" ]]; then
     go_bin="${cached_go}"
     go_version="$("${go_bin}" version 2>/dev/null || true)"
   fi
 fi
-if [[ -z "${go_bin}" || "${go_bin}" != /* || ! -x "${go_bin}" || -L "${go_bin}" ]]; then
+if [[ -z "${go_bin}" || "${go_bin}" != /* || ! -x "${go_bin}" ]]; then
   echo "Set MACEMU_GO_BIN to the pinned Go 1.26.5 executable." >&2
   exit 2
 fi
+resolved_go_bin="$(readlink -f -- "${go_bin}")"
+if [[ -z "${resolved_go_bin}" || ! -x "${resolved_go_bin}" ]]; then
+  echo "Cannot resolve the selected Go 1.26.5 executable: ${go_bin}." >&2
+  exit 2
+fi
+go_bin="${resolved_go_bin}"
 case "${go_version}" in
   *"go1.26.5 "*) ;;
   *)

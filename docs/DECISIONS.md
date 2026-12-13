@@ -2109,3 +2109,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§14, 18; MV-006/MV-008; T19.
 - **Verification:** `bash -n scripts/run-full-suite-cloud.sh` passed. Running `scripts/run-full-suite-cloud.sh` with the environment's default `PATH` automatically selected Go 1.26.5 and exited 0 after the race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. The package tests used Go's cache; D-206 records the fresh uncached race run. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-go-toolchain-selection-2026-12-13-01.md` and `.log`.
 - **Boundary:** validation tooling only. No native Darwin test, Apple service request, restore, or guest boot occurred. Apple image-use status remains undetermined and separate.
+
+## D-208 · Resolve Go toolchain symlinks before updating PATH
+
+- **Date:** 2026-12-13
+- **Status:** the Cloud suite script now resolves an explicitly selected Go executable to its actual file before prepending its directory to `PATH`.
+- **Decision:** permit an executable Go symlink after its reported version passes the 1.26.5 check, resolve it with `readlink -f`, then use the resolved binary and directory for all remaining commands.
+- **Reason:** testing `MACEMU_GO_BIN` through a symlink exposed that the script prepended the symlink's directory. In the current environment that directory contains the unrelated board-game command named `go`, so the test step failed despite the selected binary being correct.
+- **Affected contracts:** SPEC §§14, 18; MV-006/MV-008; T19.
+- **Verification:** `bash -n scripts/run-full-suite-cloud.sh` passed. With `MACEMU_GO_BIN=/dev/shm/macemu-go1.26.5-link` pointing to the pinned Go binary, `scripts/run-full-suite-cloud.sh` resolved the target and exited 0 after the race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. The package tests used Go's cache; D-206 records the fresh uncached race run. The initial symlink invocation and corrected run are retained in private logs `../macemu-private/evidence/mv006-go-toolchain-symlink-2026-12-13-01.log` and `-02.log`.
+- **Boundary:** validation tooling only. No native Darwin test, Apple service request, restore, or guest boot occurred. Apple image-use status remains undetermined and separate.

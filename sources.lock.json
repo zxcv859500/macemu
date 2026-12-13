@@ -12854,5 +12854,43 @@
       "docs/PROGRESS.md": "d6297eb1c735548f631b0e484b806bb51fc91ae0bf60925099e58772356838c6"
     },
     "qualification_boundary": "Validation tool selection only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or guest boot. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_cloud_go_toolchain_symlink_d208": {
+    "run_id": "mv006-go-toolchain-symlink-2026-12-13-01",
+    "work_item": "MV-006/MV-008",
+    "decision": "D-208",
+    "related_spec": "SPEC §§14, 18; MV-006/MV-008; T19",
+    "evidence": "cloud_validation_resolves_selected_go_binary_symlinks",
+    "provider": "cloud",
+    "based_on_commit": "b650239d7da7",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain_selection": {
+      "override": "MACEMU_GO_BIN",
+      "selected_path": "/dev/shm/macemu-go1.26.5-link",
+      "resolved_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "version": "go1.26.5 linux/amd64"
+    },
+    "checks": {
+      "shell_syntax": "bash -n scripts/run-full-suite-cloud.sh passed",
+      "explicit_symlink_full_suite": "scripts/run-full-suite-cloud.sh exited 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "test_cache": "package tests used Go's test cache; D-206 records a separate full uncached race run",
+      "initial_symlink_run": "Failed because PATH used the symlink directory and resolved go to an unrelated board-game executable; fixed by resolving the symlink to its target before PATH setup"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-go-toolchain-symlink-2026-12-13-01.md",
+    "private_evidence_sha256": "9263766c1a1e42ac6934d8968ff47d5ba49645541799c2cecc4ed92c18a5076d",
+    "failed_initial_log": "../macemu-private/evidence/mv006-go-toolchain-symlink-2026-12-13-01.log",
+    "failed_initial_log_sha256": "02dee0d837b2d3f31016511276c08ce2b6bc6b242f4b29fb66d942af8b360333",
+    "private_log": "../macemu-private/evidence/mv006-go-toolchain-symlink-2026-12-13-02.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "scripts/run-full-suite-cloud.sh": "f42f10d75997bf755abd00dfbea17138ee1ca1d45f979b359ed50cc0fd665059",
+      "TODO.md": "e3de9b645c24603bac228070b0cd70771280e375c389993011bd569ba181f20f",
+      "docs/DECISIONS.md": "fa248a22f956fc93d6b941d3227ca53c225f9f6d929d66f5e481b2731748577f",
+      "docs/PROGRESS.md": "3465115112af0cfc8ef5d10e6143be7204a572e7251cd3bb6934fabf777640b8"
+    },
+    "qualification_boundary": "Validation tooling only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or macOS guest boot. Apple image-use status remains undetermined and separate."
   }
 }

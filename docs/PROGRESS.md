@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 pinned Go toolchain selection (D-207)
+**Active work item:** MV-006 Go toolchain symlink handling (D-208)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -19,6 +19,7 @@
 **D-205 adjustable restore storage monitor:** a synthetic regression now verifies that a floor larger than the default appears in `Event::Storage` and that the monitor aborts one byte below it. The pinned Linux restore chain passed 150 library tests, three QEMU integrations, and both crates' all-target checks. No live restore ran. See [D-205](DECISIONS.md#d-205--test-the-adjusted-restore-storage-floor).
 **D-206 full Linux Go revalidation:** the Cloud Go suite and a separate uncached race run passed with the pinned Go 1.26.5 binary. The suite includes vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. The system `go` command is an unrelated board-game application, so validation explicitly selected `/dev/shm/macemu-go1.26.5/bin`. No guest or Apple service was used. See [D-206](DECISIONS.md#d-206--revalidate-the-complete-linux-go-suite).
 **D-207 Cloud toolchain selection:** `scripts/run-full-suite-cloud.sh` now uses `MACEMU_GO_BIN` when set, accepts Go 1.26.5 from `PATH`, or falls back to the cached binary under the configured scratch root. It prepends the chosen binary directory so all subsequent Go commands use the pinned compiler. Shell syntax and a default-environment full-suite run passed. See [D-207](DECISIONS.md#d-207--select-the-pinned-go-toolchain-in-cloud-validation).
+**D-208 Go symlink handling:** the Cloud script resolves an explicitly selected executable symlink before prepending its directory to `PATH`. The explicit-symlink full suite passed, including vet and both platform build checks. See [D-208](DECISIONS.md#d-208--resolve-go-toolchain-symlinks-before-updating-path).
 **D-096 interruption result:** aligned the final result validator with SPEC §14.2; `HOST_INTERRUPTED` is now a valid run outcome, while ambiguous guest-job completion still resolves to `RESULT_UNKNOWN`.
 **D-097/D-103 process identity:** Linux QEMU starts persist a private, fsynced PID/start-time/boot-ID/executable/argv/QMP identity record. `/proc/PID/cmdline` reads retry the short exec/exit transition; malformed persistent state and PID reuse fail closed. Pinned QEMU active, orphan-exit, and resume probes pass.
 **D-098/D-100 scope wording:** removed Cloud host-authorization investigation as an implementation instruction and removed host-identity/terms verification from the M0 technical checklist. Image-use status remains undetermined and outside M0 technical acceptance.
