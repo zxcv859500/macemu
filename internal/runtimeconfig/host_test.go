@@ -1,6 +1,27 @@
 package runtimeconfig
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestValidateHostReportsExactMemoryShortfall(t *testing.T) {
+	err := ValidateHostResources(
+		Resources{VCPUs: 1, GuestMemoryMiB: 2048},
+		HostLimits{EffectiveVCPUs: 4, AvailableMemoryBytes: (6 << 30) - 1, Source: "fixture"},
+	)
+	if err == nil {
+		t.Fatal("ValidateHostResources accepted a one-byte memory shortfall")
+	}
+	for _, want := range []string{
+		"need 6442450944 bytes",
+		"host has 6442450943 bytes available, short by 1 byte",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("ValidateHostResources error=%q, want it to contain %q", err, want)
+		}
+	}
+}
 
 func TestValidateHostResources(t *testing.T) {
 	validLimits := HostLimits{EffectiveVCPUs: 4, AvailableMemoryBytes: 12 << 30, Source: "fixture"}

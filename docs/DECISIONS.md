@@ -1435,3 +1435,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14; MV-001; T02.
 - **Verification:** the repeatable Linux patch-chain script passed rustfmt, 146 library tests (2 live Apple-service tests ignored), all 3 pinned-QEMU synthetic QCOW2 integrations, and all-target checks for both restore crates. The live pinned-range invocation identified macOS 14.6.1 (23G93) and refused before TSS or writes, reporting 21,965,008,714 bytes required, 4,350,193,664 available, and an exact 17,614,815,050-byte shortfall. Its destination was empty and removed. The complete command, hashes, and result are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md` and `.log`.
 - **Boundary:** this improves the capacity diagnosis and T02 evidence only. It does not provide the missing 16.4 GiB, establish the QCOW2 compression ratio, proceed to TSS, produce an IPSW restore tuple, or boot macOS. Apple software-license status remains undetermined.
+
+## D-143 · Report exact VM host-memory shortfall
+
+- **Date:** 2026-12-13
+- **Status:** the VM startup resource gate now reports the exact host-memory deficit.
+- **Decision:** when guest memory plus the required 4 GiB host headroom exceeds measured available memory, include required, available, and missing byte counts in the preflight error. Preserve checked arithmetic and add a one-byte-short regression.
+- **Reason:** SPEC T02 applies before both download and boot. The disk preflight now reports exact missing space, while the VM memory gate previously exposed only required and available bytes.
+- **Affected contracts:** SPEC §§5.1, 5.2, 8; MV-006; T02.
+- **Verification:** the complete Cloud Go race suite passed, including the new one-byte-short case: 6,442,450,944 bytes required for a 2 GiB guest plus 4 GiB host headroom, 6,442,450,943 available, and exactly 1 byte missing. A focused production supervisor test confirms the error and durable termination reason keep those exact values while host-preflight evidence records measured memory and the reason code. `go vet ./...`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. The recorded run and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.md` and `.log`.
+- **Boundary:** this is host-side admission reporting verified with synthetic limits. No QEMU guest started and no Cloud resource capacity changed. macOS boot/native acceptance and Apple software-license status remain undetermined.

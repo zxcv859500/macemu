@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-001 range-backed restore preflight (D-142; exact capacity shortfall reported, storage remains insufficient)
+**Active work item:** MV-006 VM host-memory preflight (D-143; exact capacity shortfall reporting)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -838,3 +838,11 @@ The restore CLI now includes exact decimal byte totals for required capacity, cu
 **Verification:** the pinned Linux restore-chain script passed formatting, 146 library tests (2 live Apple-service tests ignored), all three synthetic pinned-QEMU QCOW2 integrations, and all-target checks for both crates. A live pinned CDN range invocation resolved macOS 14.6.1 (23G93), then stopped before TSS and disk writes: 21,965,008,714 bytes required, 4,350,193,664 bytes free, and 17,614,815,050 bytes short. The output directory was empty and removed. The exact log and source hashes are recorded in D-142 and private evidence `../macemu-private/evidence/mv001-exact-restore-space-shortfall-2026-12-13-01.md` and `.log`.
 
 **Boundary:** T02 now reports the required and missing capacity explicitly. This does not resolve the storage shortage, measure compressed target output, obtain an Apple ticket, create a restored tuple, or establish guest boot. Apple software-license status remains undetermined.
+
+### MV-006 · Report exact VM host-memory capacity (D-143)
+
+The VM startup host-resource gate now reports the exact required bytes for guest RAM plus the SPEC's 4 GiB headroom, the currently available bytes, and the missing-byte shortfall. Its existing overflow checks remain in place.
+
+**Verification:** a regression at the one-byte boundary asserts 6,442,450,944 bytes required, 6,442,450,943 available, and 1 byte short. A focused production supervisor race test verifies the error and durable termination reason retain these values, and the host-preflight record keeps measured memory and the reason code. The full Cloud Go race suite, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed. Results and source hashes are in D-143, `sources.lock.json`, and private evidence `../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.md` and `.log`.
+
+**Boundary:** capacity is a synthetic test fixture. This improves T02 reporting before VM startup; it does not change Cloud memory, start QEMU, or establish macOS execution.

@@ -9726,5 +9726,64 @@
       "patches/reims-restore-preflight-overflow.patch": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1",
       "scripts/run-restore-validation-linux.sh": "9ae489ed4fb20da6cb568f2ba8bd5f39973870c815e09eeb83dcea8b98d6b3fe"
     }
+  },
+  "mv006_host_memory_shortfall_d143": {
+    "run_id": "mv006-host-memory-shortfall-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-143",
+    "related_spec": "SPEC §§5.1, 5.2, 8; MV-006; T02",
+    "evidence": "synthetic_one_byte_host_memory_admission_shortfall",
+    "provider": "cloud",
+    "based_on_commit": "20cfe0f",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "go1.26.5 linux/amd64",
+      "scratch": "/dev/shm",
+      "synthetic_guest_memory_bytes": 2147483648,
+      "required_headroom_bytes": 4294967296,
+      "synthetic_available_memory_bytes": 6442450943
+    },
+    "script": {
+      "path": "scripts/run-full-suite-cloud.sh",
+      "sha256": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "checks": {
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh",
+      "focused_final_test": "go test -race ./internal/runtimeconfig",
+      "shortfall_regression": "TestValidateHostReportsExactMemoryShortfall",
+      "linux_build": "CGO_ENABLED=0 go build ./...",
+      "darwin_cross_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+      "darwin_supervisor_test_compile": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o <tmp> ./internal/supervisor",
+      "production_daemon_admission": "go test -race ./internal/runtimeconfig ./internal/supervisor -run 'TestValidateHostReportsExactMemoryShortfall|TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU' -count=1"
+    },
+    "result": {
+      "required_memory_bytes": 6442450944,
+      "available_memory_bytes": 6442450943,
+      "shortfall_bytes": 1,
+      "error_reports_required_available_and_shortfall": true,
+      "full_cloud_race_suite": "passed, including runtimeconfig and supervisor",
+      "go_vet": "passed",
+      "linux_build": "passed",
+      "darwin_arm64_build": "passed",
+      "darwin_arm64_supervisor_test_compile": "passed",
+      "focused_final_test": "passed after gofmt",
+      "guest_started": false,
+      "production_daemon_record": "focused test verifies exact values in the daemon error and durable termination reason, plus measured available memory and reason code in host-preflight.json"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.md",
+    "private_evidence_sha256": "10bbb4a0a6544d0873263c9f028b57de05201ef14f15cc2c40234ad1867f2cef",
+    "private_log": "../macemu-private/evidence/mv006-host-memory-shortfall-2026-12-13-01.log",
+    "private_log_sha256": "810860f163d1662cb1f8d3722abdecd00f5dffc9b4c6cdca76509f6ca381315d",
+    "qualification_boundary": "The capacity values are synthetic test inputs. No guest or QEMU execution occurred, and the host memory constraint was not changed. T02 error reporting is verified; macOS boot/native acceptance and Apple image-use status remain undetermined.",
+    "source_sha256": {
+      "internal/runtimeconfig/host.go": "145d6e8cfe679165dafd3951b6083c1531d08da1c58f870b5e1ab6bfde888219",
+      "internal/runtimeconfig/host_test.go": "46f56fdff45e19e753a59175e02c7fcfb28d071b0bc4abfdea014b618841c452",
+      "TODO.md": "597d07dffaae00c4670e90135d970786047d0a42b1882a1cde7e31dac567d77a",
+      "docs/DECISIONS.md": "e42f319f50feeeb1c8eb17c77b94342a3979a11fe6063bf82d28cabc9b410b5a",
+      "docs/PROGRESS.md": "1a6ed588dc50931dac6e019e61c6689183ac911c17cdc156e0e151927811a348",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357",
+      "internal/supervisor/daemon_test.go": "86a21f5ffa10e4a14df8b33f3e56ddd374c3649c830cfc38419b65bf627ece3d"
+    }
   }
 }

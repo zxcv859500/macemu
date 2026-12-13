@@ -64,7 +64,18 @@ func ValidateHostResources(resources Resources, limits HostLimits) error {
 	}
 	required := requested + minimumRuntimeHeadroomBytes
 	if limits.AvailableMemoryBytes < required {
-		return fmt.Errorf("runtime config: guest memory and 4 GiB runtime headroom need %d bytes, host currently has %d bytes available", required, limits.AvailableMemoryBytes)
+		shortfall := required - limits.AvailableMemoryBytes
+		unit := "bytes"
+		if shortfall == 1 {
+			unit = "byte"
+		}
+		return fmt.Errorf(
+			"runtime config: guest memory and 4 GiB runtime headroom need %d bytes; host has %d bytes available, short by %d %s",
+			required,
+			limits.AvailableMemoryBytes,
+			shortfall,
+			unit,
+		)
 	}
 	return nil
 }

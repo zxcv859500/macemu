@@ -138,6 +138,22 @@ func TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU(t *testing.T) {
 				blocked.Finalization != "complete" || blocked.Result == nil || blocked.Result.PrimaryReasonCode != test.wantCode {
 				t.Fatalf("host-capacity journal=%+v error=%v, want finalized BLOCKED result %s", blocked, journalErr, test.wantCode)
 			}
+			if test.name == "memory headroom shortfall" {
+				for _, want := range []string{
+					"need 6442450944 bytes",
+					"host has 6442450943 bytes available, short by 1 byte",
+				} {
+					if !strings.Contains(err.Error(), want) || !strings.Contains(blocked.Result.TerminationReason, want) {
+						t.Fatalf("memory shortfall missing from error/journal; want %q, error=%q, result=%q", want, err, blocked.Result.TerminationReason)
+					}
+				}
+				preflightBytes, readErr := os.ReadFile(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "host-preflight.json"))
+				preflight, parseErr := runevidence.ParseHostPreflight(preflightBytes)
+				if readErr != nil || parseErr != nil || preflight.Resources.AvailableMemoryBytes == nil ||
+					*preflight.Resources.AvailableMemoryBytes != (6<<30)-1 || preflight.Resources.ReasonCode != test.wantCode {
+					t.Fatalf("memory host-preflight=%+v read=%v parse=%v", preflight, readErr, parseErr)
+				}
+			}
 			if _, err := os.Lstat(config.QEMU.QMPPath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("QMP resource %q exists after host capacity block: %v", config.QEMU.QMPPath, err)
 			}
