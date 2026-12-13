@@ -45,15 +45,16 @@ type Manifest struct {
 // Lineage binds a derived, still-unverified disk snapshot to the immutable
 // source tuple and the finalized run that produced its writable disks.
 type Lineage struct {
-	Kind                 string `json:"kind"`
-	ParentImageID        string `json:"parent_image_id"`
-	ParentManifestSHA256 string `json:"parent_manifest_sha256"`
-	RunID                string `json:"run_id"`
-	RunResultSHA256      string `json:"run_result_sha256"`
-	BackendProfileSHA256 string `json:"backend_profile_sha256"`
-	AuthRotationSHA256   string `json:"auth_rotation_sha256"`
-	RunRootDiskSHA256    string `json:"run_root_disk_sha256"`
-	RunAuxDiskSHA256     string `json:"run_aux_disk_sha256"`
+	Kind                     string `json:"kind"`
+	ParentImageID            string `json:"parent_image_id"`
+	ParentManifestSHA256     string `json:"parent_manifest_sha256"`
+	RunID                    string `json:"run_id"`
+	RunResultSHA256          string `json:"run_result_sha256"`
+	BackendProfileSHA256     string `json:"backend_profile_sha256"`
+	BackendFlushReportSHA256 string `json:"backend_flush_report_sha256,omitempty"`
+	AuthRotationSHA256       string `json:"auth_rotation_sha256"`
+	RunRootDiskSHA256        string `json:"run_root_disk_sha256"`
+	RunAuxDiskSHA256         string `json:"run_aux_disk_sha256"`
 }
 
 // Qualification records the inputs and outcomes asserted by a baseline-seal
@@ -293,6 +294,9 @@ func (m Manifest) Validate() error {
 			if !validSHA256(digest) {
 				return errors.New("image manifest: lineage contains an invalid SHA-256 digest")
 			}
+		}
+		if lineage.BackendFlushReportSHA256 != "" && !validSHA256(lineage.BackendFlushReportSHA256) {
+			return errors.New("image manifest: lineage contains an invalid backend flush report SHA-256 digest")
 		}
 		if m.Status != "unverified" {
 			return errors.New("image manifest: retained-run snapshots must remain unverified")
@@ -607,9 +611,10 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 func (l *Lineage) UnmarshalJSON(data []byte) error {
 	type wire Lineage
 	var value wire
-	if err := decodeStrictObject(data, &value,
-		"kind", "parent_image_id", "parent_manifest_sha256", "run_id", "run_result_sha256",
-		"backend_profile_sha256", "auth_rotation_sha256", "run_root_disk_sha256", "run_aux_disk_sha256"); err != nil {
+	if err := decodeStrictObjectOptional(data, &value,
+		[]string{"kind", "parent_image_id", "parent_manifest_sha256", "run_id", "run_result_sha256",
+			"backend_profile_sha256", "auth_rotation_sha256", "run_root_disk_sha256", "run_aux_disk_sha256"},
+		[]string{"backend_flush_report_sha256"}); err != nil {
 		return err
 	}
 	*l = Lineage(value)

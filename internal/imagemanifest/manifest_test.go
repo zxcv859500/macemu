@@ -66,6 +66,7 @@ func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
     "run_id": "run-snapshot-001",
     "run_result_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "backend_profile_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "backend_flush_report_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "auth_rotation_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "run_root_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "run_aux_disk_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -81,6 +82,18 @@ func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
 	if _, err := Decode(encoded); err != nil {
 		t.Fatalf("lineage round trip: %v", err)
 	}
+	legacySnapshot := strings.Replace(data, "    \"backend_flush_report_sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n", "", 1)
+	legacyLineage, err := Decode([]byte(legacySnapshot))
+	if err != nil || legacyLineage.Lineage == nil || legacyLineage.Lineage.BackendFlushReportSHA256 != "" {
+		t.Fatalf("legacy snapshot lineage=%+v err=%v", legacyLineage.Lineage, err)
+	}
+	legacyEncoded, err := legacyLineage.Encode()
+	if err != nil || strings.Contains(string(legacyEncoded), "backend_flush_report_sha256") {
+		t.Fatalf("legacy lineage encoding=%s err=%v", legacyEncoded, err)
+	}
+	if _, err := Decode(legacyEncoded); err != nil {
+		t.Fatalf("legacy lineage round trip: %v", err)
+	}
 
 	unknown := strings.Replace(data, `"run_id": "run-snapshot-001",`, `"run_id": "run-snapshot-001", "unexpected": true,`, 1)
 	if _, err := Decode([]byte(unknown)); err == nil || !strings.Contains(err.Error(), "unknown field") {
@@ -92,6 +105,13 @@ func TestManifestRetainedRunLineageIsOptionalAndStrict(t *testing.T) {
 	badAuthDigest.Lineage = &badLineage
 	if err := badAuthDigest.Validate(); err == nil || !strings.Contains(err.Error(), "lineage contains an invalid SHA-256 digest") {
 		t.Fatalf("invalid auth-rotation lineage digest error=%v", err)
+	}
+	badFlushDigest := manifest
+	badFlushLineage := *manifest.Lineage
+	badFlushLineage.BackendFlushReportSHA256 = "not-a-digest"
+	badFlushDigest.Lineage = &badFlushLineage
+	if err := badFlushDigest.Validate(); err == nil || !strings.Contains(err.Error(), "backend flush report SHA-256") {
+		t.Fatalf("invalid backend-flush lineage digest error=%v", err)
 	}
 	qualified := manifest
 	qualified.Status = "qualified"

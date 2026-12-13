@@ -207,6 +207,8 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
+	qmpLog := "{\"observed_at\":\"2026-12-13T00:00:00Z\",\"kind\":\"event\",\"record\":{\"name\":\"SHUTDOWN\",\"data\":{\"guest\":true,\"reason\":\"guest-shutdown\"},\"timestamp\":{\"seconds\":1797120000,\"microseconds\":123456}}}\n"
+	writeFixtureFile(t, filepath.Join(runDir, "qmp.jsonl"), []byte(qmpLog), 0o600)
 	authRotation := guestprobe.AuthRotationEvidence{
 		SchemaVersion: 1, RunID: runID, GuestHostKeySHA256: ready.KnownHostsSHA256,
 		BootstrapPublicKeySHA256: manifest.Qualification.BootstrapIdentitySHA256,
@@ -229,8 +231,22 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	}
 	if result.QualificationStatus != "unverified" || result.Manifest.Status != "unverified" || result.Manifest.Lineage == nil ||
 		result.Manifest.Lineage.ParentImageID != sourceImageID || result.Manifest.Lineage.RunID != runID ||
-		result.Manifest.Lineage.AuthRotationSHA256 != hashFixture(append(authRotationBytes, '\n')) || result.Manifest.Root.Format != "raw" {
+		result.Manifest.Lineage.AuthRotationSHA256 != hashFixture(append(authRotationBytes, '\n')) ||
+		result.Manifest.Lineage.BackendFlushReportSHA256 != result.BackendFlushReportSHA256 || result.Manifest.Root.Format != "raw" {
 		t.Fatalf("snapshot result=%+v", result)
+	}
+	flushReportBytes, err := os.ReadFile(filepath.Join(result.ImageDir, sealEvidenceDirectory, "backend-flush-report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flushReport BackendFlushReport
+	if err := json.Unmarshal(flushReportBytes, &flushReport); err != nil {
+		t.Fatal(err)
+	}
+	if digestBytes(flushReportBytes) != result.BackendFlushReportSHA256 || flushReport.QMPLogSHA256 != hashFixture([]byte(qmpLog)) ||
+		flushReport.RootSHA256 != result.RootSHA256 || flushReport.AuxSHA256 != result.AuxSHA256 ||
+		!flushReport.RootFlushConfirmed || !flushReport.AuxFlushConfirmed {
+		t.Fatalf("published backend flush report=%+v digest=%s", flushReport, digestBytes(flushReportBytes))
 	}
 	if err := imagemanifest.CheckUsable(result.Manifest, backend.ID); err == nil {
 		t.Fatal("unverified snapshot was accepted as a runnable baseline")

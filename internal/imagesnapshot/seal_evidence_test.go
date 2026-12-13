@@ -48,23 +48,34 @@ func TestValidateSupplierAuthenticationAuditBindsQualifiedParent(t *testing.T) {
 func TestValidateBackendFlushReportRequiresExactGuestTupleAndShutdown(t *testing.T) {
 	guest := imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: stringPointer("23G93"), Arch: "arm64"}
 	backend := runconfig.Backend{ID: "qemu-test", QEMUProgramSHA256: strings.Repeat("a", 64)}
+	shutdown := supervisor.QMPShutdownEvidence{Event: "SHUTDOWN", Guest: true, Reason: "guest-shutdown", Timestamp: supervisor.QMPShutdownTimestamp{Seconds: 1, Microseconds: 2}}
 	report := BackendFlushReport{
 		SchemaVersion: sealEvidenceSchemaVersion, RunID: "seal-run-001", BackendID: backend.ID,
-		QEMUSHA256: backend.QEMUProgramSHA256, GuestOSVersion: guest.Version, GuestOSBuild: *guest.Build,
+		QEMUSHA256: backend.QEMUProgramSHA256, QMPLogSHA256: strings.Repeat("d", 64), GuestOSVersion: guest.Version, GuestOSBuild: *guest.Build,
 		GuestArchitecture: guest.Arch, RootSHA256: strings.Repeat("b", 64), AuxSHA256: strings.Repeat("c", 64),
 		RootFlushConfirmed: true, AuxFlushConfirmed: true, ShutdownEvent: "SHUTDOWN", ShutdownGuest: true,
-		ShutdownReason: "guest-shutdown", QEMUExitCode: 0,
+		ShutdownReason: "guest-shutdown", ShutdownTimestamp: shutdown.Timestamp, QEMUExitCode: 0,
 	}
 	data, err := json.Marshal(report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0); err != nil {
+	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0, shutdown, report.QMPLogSHA256); err != nil {
 		t.Fatalf("valid backend flush report rejected: %v", err)
+	}
+	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0,
+		shutdown, strings.Repeat("e", 64)); err == nil {
+		t.Fatal("backend flush report with a different QMP log digest accepted")
+	}
+	wrongTimestamp := shutdown
+	wrongTimestamp.Timestamp.Seconds++
+	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0,
+		wrongTimestamp, report.QMPLogSHA256); err == nil {
+		t.Fatal("backend flush report with a different QMP shutdown timestamp accepted")
 	}
 	report.ShutdownGuest = false
 	data, _ = json.Marshal(report)
-	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0); err == nil {
+	if _, err := validateBackendFlushReport(data, report.RunID, backend, guest, report.RootSHA256, report.AuxSHA256, 0, shutdown, report.QMPLogSHA256); err == nil {
 		t.Fatal("backend flush report without guest shutdown accepted")
 	}
 }
@@ -160,13 +171,6 @@ func TestParseSealEvidenceRejectsDuplicateAndTrailingJSON(t *testing.T) {
 		if _, err := parseSealEvidence[BaselineChangesAudit]([]byte(raw), "baseline-changes"); err == nil {
 			t.Fatalf("ambiguous JSON accepted: %s", raw)
 		}
-	}
-}
-
-func TestRequireMacOSBaselineFlushProfileRejectsLinuxSyntheticContract(t *testing.T) {
-	backend := runconfig.Backend{QEMUFlushContract: runconfig.QEMUFlushContract{ReportJSON: `{"guest":"Alpine Linux ARM64 test initramfs","qualification_boundary":"Linux guest poweroff and QEMU flush-error status only; no macOS guest, root/aux, or T24/M2 acceptance"}`}}
-	if err := requireMacOSBaselineFlushProfile(backend); err == nil || !strings.Contains(err.Error(), "macOS root/AUX") {
-		t.Fatalf("Linux-only backend flush contract error=%v", err)
 	}
 }
 

@@ -30,21 +30,23 @@ type SupplierAuthenticationAudit struct {
 }
 
 type BackendFlushReport struct {
-	SchemaVersion      int    `json:"schema_version"`
-	RunID              string `json:"run_id"`
-	BackendID          string `json:"backend_id"`
-	QEMUSHA256         string `json:"qemu_sha256"`
-	GuestOSVersion     string `json:"guest_os_version"`
-	GuestOSBuild       string `json:"guest_os_build"`
-	GuestArchitecture  string `json:"guest_architecture"`
-	RootSHA256         string `json:"root_sha256"`
-	AuxSHA256          string `json:"aux_sha256"`
-	RootFlushConfirmed bool   `json:"root_flush_confirmed"`
-	AuxFlushConfirmed  bool   `json:"aux_flush_confirmed"`
-	ShutdownEvent      string `json:"shutdown_event"`
-	ShutdownGuest      bool   `json:"shutdown_guest"`
-	ShutdownReason     string `json:"shutdown_reason"`
-	QEMUExitCode       int    `json:"qemu_exit_code"`
+	SchemaVersion      int                             `json:"schema_version"`
+	RunID              string                          `json:"run_id"`
+	BackendID          string                          `json:"backend_id"`
+	QEMUSHA256         string                          `json:"qemu_sha256"`
+	QMPLogSHA256       string                          `json:"qmp_log_sha256"`
+	GuestOSVersion     string                          `json:"guest_os_version"`
+	GuestOSBuild       string                          `json:"guest_os_build"`
+	GuestArchitecture  string                          `json:"guest_architecture"`
+	RootSHA256         string                          `json:"root_sha256"`
+	AuxSHA256          string                          `json:"aux_sha256"`
+	RootFlushConfirmed bool                            `json:"root_flush_confirmed"`
+	AuxFlushConfirmed  bool                            `json:"aux_flush_confirmed"`
+	ShutdownEvent      string                          `json:"shutdown_event"`
+	ShutdownGuest      bool                            `json:"shutdown_guest"`
+	ShutdownReason     string                          `json:"shutdown_reason"`
+	ShutdownTimestamp  supervisor.QMPShutdownTimestamp `json:"shutdown_timestamp"`
+	QEMUExitCode       int                             `json:"qemu_exit_code"`
 }
 
 type BootstrapIdentityAudit struct {
@@ -85,6 +87,14 @@ type GuestValidationEvidence struct {
 	BaselineChanges                   BaselineChangesAudit               `json:"baseline_changes"`
 }
 
+func encodeSealEvidence[T any](value T) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 func parseSealEvidence[T any](data []byte, label string) (T, error) {
 	var value T
 	if len(data) == 0 || int64(len(data)) > maxEvidence {
@@ -123,20 +133,25 @@ func validateSupplierAuthenticationAudit(data []byte, parent imagemanifest.Manif
 	return audit, nil
 }
 
-func validateBackendFlushReport(data []byte, runID string, backend runconfig.Backend, guest imagemanifest.Guest, rootSHA256, auxSHA256 string, qemuExitCode int) (BackendFlushReport, error) {
+func validateBackendFlushReport(data []byte, runID string, backend runconfig.Backend, guest imagemanifest.Guest,
+	rootSHA256, auxSHA256 string, qemuExitCode int, shutdown supervisor.QMPShutdownEvidence, qmpLogSHA256 string) (BackendFlushReport, error) {
 	report, err := parseSealEvidence[BackendFlushReport](data, "backend-flush")
 	if err != nil {
 		return report, err
 	}
 	if guest.Build == nil || report.SchemaVersion != sealEvidenceSchemaVersion || report.RunID != runID ||
 		report.BackendID != backend.ID || report.QEMUSHA256 != backend.QEMUProgramSHA256 ||
+		report.QMPLogSHA256 != qmpLogSHA256 ||
 		report.GuestOSVersion != guest.Version || report.GuestOSBuild != *guest.Build || report.GuestArchitecture != guest.Arch ||
 		report.RootSHA256 != rootSHA256 || report.AuxSHA256 != auxSHA256 || !report.RootFlushConfirmed || !report.AuxFlushConfirmed ||
-		report.ShutdownEvent != "SHUTDOWN" || !report.ShutdownGuest || report.ShutdownReason != "guest-shutdown" ||
+		report.ShutdownEvent != shutdown.Event || !report.ShutdownGuest || !shutdown.Guest ||
+		report.ShutdownReason != shutdown.Reason || report.ShutdownTimestamp != shutdown.Timestamp ||
+		report.ShutdownEvent != "SHUTDOWN" || report.ShutdownReason != "guest-shutdown" ||
 		report.QEMUExitCode != 0 || qemuExitCode != 0 {
 		return report, errors.New("backend-flush report does not prove the selected backend flushed this guest root/AUX tuple on guest shutdown")
 	}
-	if !validSHA256(report.QEMUSHA256) || !validSHA256(report.RootSHA256) || !validSHA256(report.AuxSHA256) {
+	if !validSHA256(report.QEMUSHA256) || !validSHA256(report.QMPLogSHA256) || !validSHA256(report.RootSHA256) || !validSHA256(report.AuxSHA256) ||
+		report.ShutdownTimestamp.Seconds <= 0 || report.ShutdownTimestamp.Microseconds < 0 || report.ShutdownTimestamp.Microseconds >= 1_000_000 {
 		return report, errors.New("backend-flush report contains an invalid SHA-256 digest")
 	}
 	return report, nil

@@ -8979,8 +8979,7 @@
       "internal/imagesnapshot/snapshot_test.go": "4306316252be0c425b4382e7519ada28cf62f5b2b805e162add22f865aded63c",
       "internal/imagesnapshot/snapshot_integration_test.go": "96ada72e7c2565ce2dae53fbf53b9af48c34de2e528df2390879bdd3a9c13be6"
     }
-  }
-,
+  },
   "mv006_qualified_manifest_provenance_d130": {
     "run_id": "mv006-qualified-manifest-provenance-2026-12-13-01",
     "work_item": "MV-006",
@@ -9040,8 +9039,7 @@
       "internal/vmapple/qcow2_overlay_integration_test.go": "7c52ebff674ea96e3ec792c75f40c821eb7c2f1d6cd6252ec7e60d52a71fb399",
       "macos-cloud-emulator-spec.en.md": "510477631a6b3530e6062bb332a327477655f4a0e30da387693e751588b780b6"
     }
-  }
-,
+  },
   "mv006_auth_rotation_evidence_d131": {
     "run_id": "mv006-auth-rotation-evidence-2026-12-13-01",
     "work_item": "MV-006",
@@ -9097,8 +9095,7 @@
       "internal/supervisor/daemon_job.go": "b9bc9c779e956829fc87c951e6878e1a48507a49a63ae4362d823985e927a76b",
       "internal/supervisor/daemon_job_test.go": "0c7f6e1733131027131677b36c15b8b37935009879541c0cd24fe2691dcadc0a"
     }
-  }
-,
+  },
   "mv006_snapshot_auth_provenance_d132": {
     "run_id": "mv006-snapshot-auth-provenance-2026-12-13-01",
     "work_item": "MV-006",
@@ -9155,13 +9152,12 @@
       "internal/imagesnapshot/snapshot_test.go": "df73e34a507f63a1103c3770beb2a6d0c9b985529c4ec2a77fc1b40bae252c57",
       "macos-cloud-emulator-spec.en.md": "1eeaf9905b9f4de985bd2ad5f3a1ffa401f6d9f10442e5abf65a873c57c7419d"
     }
-  }
-,
+  },
   "mv006_baseline_seal_d133_d134": {
     "run_id": "mv006-baseline-seal-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-133/D-134",
-    "related_spec": "SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
     "evidence": "seal_implemented_backend_profile_blocks_promotion",
     "provider": "cloud",
     "based_on_commit": "9ba0175cd7a10b524e0632f172268dd8dbbb1c4e",
@@ -9211,6 +9207,68 @@
       "internal/imagesnapshot/seal.go": "ea1d4f391e11ecb4e8b1d6e1d4403a0c60ad2987557d075cb63a6f59bfb107b8",
       "internal/imagesnapshot/seal_evidence.go": "48117d53f91dcbf32d401f4a1197a3442791c2ca0ddd8b30f4a066410d85f508",
       "internal/imagesnapshot/seal_evidence_test.go": "a1f082d507d81669802a42deb07c035ff4da88d9c645bdffe0878cc1ac5c8455"
+    }
+  },
+  "mv006_baseline_seal_d135": {
+    "run_id": "mv006-baseline-seal-2026-12-13-03",
+    "work_item": "MV-006",
+    "decision": "D-135",
+    "related_spec": "SPEC \u00a7\u00a76.3, 14.1, 14.3, 16.1; MV-006; T24",
+    "evidence": "run_bound_qmp_shutdown_and_root_aux_snapshot_report",
+    "provider": "cloud",
+    "based_on_commit": "5598bba",
+    "scope": "Parse the complete private QMP log, bind a sole guest-initiated shutdown and clean QEMU exit to post-exit root/AUX hashes, persist a candidate flush report and lineage digest, and revalidate it during sealing. Preserve readability of old unverified lineage while requiring the report to seal.",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go_version": "go1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "inputs": {
+      "pinned_qemu_backend_profile": "/dev/shm/macemu-d129-test/backend.json",
+      "pinned_qemu_backend_profile_sha256": "c2aad50372757d8612aea5dd53d5784e7f2b1be7bf0e0f9b4dc87f330985f98f"
+    },
+    "checks": {
+      "focused_tests": "go test -race ./internal/supervisor ./internal/imagesnapshot ./internal/imagemanifest",
+      "full_suite": "scripts/run-full-suite-cloud.sh (set -euo pipefail; pinned backend profile configured)",
+      "full_suite_contents": [
+        "go test -race -timeout=180s ./...",
+        "go vet ./...",
+        "CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+        "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/shm/macemu-supervisor-darwin.test ./internal/supervisor"
+      ],
+      "format_and_diff": "gofmt over changed Go files; git diff --check",
+      "pinned_qemu_snapshot_integration": "passed; synthetic QMP shutdown record, disk tuple, report digest, and lineage digest verified",
+      "seal_validator_binding_tests": "reject mismatched QMP log digest and shutdown timestamp"
+    },
+    "result": {
+      "focused_tests": "passed under race detector",
+      "cloud_validation_suite": "exit 0; full race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compile passed",
+      "snapshot_output": "private backend-flush-report.json binds exact run QMP log digest/timestamp, backend/QEMU, guest identity, post-exit root/AUX hashes, and QEMU exit status",
+      "seal_publication": "not run; no actual macOS guest qualification records were available",
+      "prior_failed_attempt": "attempt 02 exposed an intermediate malformed optional-field decoder call; corrected and revalidated by attempts 03/04"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-baseline-seal-2026-12-13-03.md",
+    "private_evidence_sha256": "8585a09d0fca8790d612f06cbcc35d2bb41fb56dbacf86616a7d5872a9108885",
+    "private_log": "../macemu-private/evidence/mv006-baseline-seal-2026-12-13-05.log",
+    "private_log_sha256": "03b5ff5ad9a82dcdfcc35b4c26f6061d8017d748fa875a37784b0ae270b333f1",
+    "prior_failed_log": "../macemu-private/evidence/mv006-baseline-seal-2026-12-13-02.log",
+    "prior_failed_log_sha256": "16ae623f167756abf0ef4c6b7c150423ad67189e22209cbc88c1fc515611915b",
+    "qualification_boundary": "Cloud evidence uses synthetic run, QMP, guest and disk fixtures. The D-127 profile validates Linux plus synthetic-disk QEMU behavior. No real macOS guest or root/AUX flush was tested; no baseline was qualified. Apple software-license status remains undetermined and separate.",
+    "source_sha256": {
+      "docs/DECISIONS.md": "55246696a78757c3f4ac254d92c19ae6ef83904de4c91f3500938c5ac4f1ac2d",
+      "docs/PROGRESS.md": "13f93096c3feb1a8c19d3c4b32f2a0cafc23c38917dc90776f39f4272f1d92b2",
+      "docs/image-snapshot.md": "958beb8efee53b742babc49ab12006a91db146b90b32fd75f544a1805fdd5577",
+      "internal/imagemanifest/manifest.go": "f9b8e6e822a22de4ee725217bc982d7b364daa5ff4573e73b2fde4e538cd8688",
+      "internal/imagemanifest/manifest_test.go": "afeeb372e58cb398f79a5b3a6cb3c3ffd94cf4bdcd329b1ea5c559e123a2f1ea",
+      "internal/imagesnapshot/seal.go": "b21c8bc5fa733385f42d946f33a0dc3312f2e7585c22769c12b240fef0952a41",
+      "internal/imagesnapshot/seal_evidence.go": "1eec05b0525c48b12590fd0dcdf7c5ed66b03fc23e4fd62b9f5a8bca9ec0e914",
+      "internal/imagesnapshot/seal_evidence_test.go": "a1be125851396fa3fd76ae18181fa42f185e64b5ac5163d5d7144d2bc3923ccb",
+      "internal/imagesnapshot/snapshot.go": "066c2a1c23dc8ac8ac8640d8531f67d284306e090378ad78a14ec07692416922",
+      "internal/imagesnapshot/snapshot_integration_test.go": "b4d6e2b50952ac1f44b7400a506ee5550851b6cb4b1efe0bef8f6b94a57bb275",
+      "internal/supervisor/qmp_shutdown_evidence.go": "560ea6a706dbf6358c5556dc741eff59215f762c78359dd6877f5ddea973640b",
+      "internal/supervisor/qmp_shutdown_evidence_test.go": "f214db7e480c575d44b4c967d7ae15dcaf8b3c072ffc434fb28289779a1a8c86"
     }
   }
 }

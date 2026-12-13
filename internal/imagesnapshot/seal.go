@@ -3,7 +3,6 @@ package imagesnapshot
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -52,6 +51,7 @@ type sealInputDigests struct {
 	ParentManifest     string
 	CandidateManifest  string
 	RunResult          string
+	QMPLog             string
 	BuildManifest      string
 	RuntimeResolved    string
 	BackendProfile     string
@@ -128,6 +128,10 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	if err := validateSnapshotRun(journal); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: %w", err)
 	}
+	shutdownEvidence, qmpLogDigest, err := supervisor.ReadGuestShutdownEvidence(runDir, *journal.Result.Cleanup.StopResult)
+	if err != nil {
+		return SealResult{}, fmt.Errorf("image seal: verify guest-initiated QMP shutdown event: %w", err)
+	}
 	buildBytes, err := readPrivateFile(runDir, "build-manifest.json", maxEvidence)
 	if err != nil {
 		return SealResult{}, fmt.Errorf("image seal: read backend build evidence: %w", err)
@@ -156,10 +160,6 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	if err := validateRunInputs(*journal.Result, build, runtimeEvidence, backend, backendDigest); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: %w", err)
 	}
-	if err := requireMacOSBaselineFlushProfile(backend); err != nil {
-		return SealResult{}, err
-	}
-
 	candidate, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.CandidateImageID)
 	if err != nil {
 		return SealResult{}, fmt.Errorf("image seal: load unverified candidate: %w", err)
@@ -174,7 +174,7 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	}
 	if candidate.Lineage.RunID != request.RunID || candidate.Lineage.BackendProfileSHA256 != backendDigest ||
 		candidate.Lineage.ParentImageID != runtimeEvidence.ImageID ||
-		candidate.Lineage.RunResultSHA256 == "" || candidate.Lineage.AuthRotationSHA256 == "" {
+		candidate.Lineage.RunResultSHA256 == "" || candidate.Lineage.BackendFlushReportSHA256 == "" || candidate.Lineage.AuthRotationSHA256 == "" {
 		return SealResult{}, errors.New("image seal: candidate lineage does not match the requested finalized run and backend")
 	}
 	parent, err := imagemanifest.LoadPrivate(request.ImageStoreDir, candidate.Lineage.ParentImageID)
@@ -278,12 +278,17 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	if _, err := validateSupplierAuthenticationAudit(supplierAuditBytes, parent); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: %w", err)
 	}
-	backendFlushBytes, err := readPrivateFile(runEvidenceDir, "backend-flush-report.json", maxEvidence)
+	candidateEvidenceDir := filepath.Join(candidateDir, sealEvidenceDirectory)
+	backendFlushBytes, err := readPrivateFile(candidateEvidenceDir, "backend-flush-report.json", maxEvidence)
 	if err != nil {
-		return SealResult{}, fmt.Errorf("image seal: read backend flush report: %w", err)
+		return SealResult{}, fmt.Errorf("image seal: read candidate backend flush report: %w", err)
+	}
+	if digestBytes(backendFlushBytes) != candidate.Lineage.BackendFlushReportSHA256 {
+		return SealResult{}, errors.New("image seal: candidate backend flush report does not match its lineage digest")
 	}
 	if _, err := validateBackendFlushReport(backendFlushBytes, request.RunID, backend,
-		candidate.Guest, candidateFiles.RootSHA256, candidateFiles.AuxSHA256, *journal.Result.Cleanup.QEMUExitCode); err != nil {
+		candidate.Guest, candidateFiles.RootSHA256, candidateFiles.AuxSHA256, *journal.Result.Cleanup.QEMUExitCode,
+		shutdownEvidence, qmpLogDigest); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: %w", err)
 	}
 	bootstrapAuditBytes, err := readPrivateFile(runEvidenceDir, "bootstrap-identity.json", maxEvidence)
@@ -436,7 +441,7 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	}
 	expectedDigests := sealInputDigests{
 		ParentManifest: digestBytes(parentManifestBytes), CandidateManifest: digestBytes(candidateManifestBytes),
-		RunResult: resultDigest, BuildManifest: digestBytes(buildBytes), RuntimeResolved: digestBytes(runtimeBytes),
+		RunResult: resultDigest, QMPLog: qmpLogDigest, BuildManifest: digestBytes(buildBytes), RuntimeResolved: digestBytes(runtimeBytes),
 		BackendProfile: backendDigest, AuthRotation: authRotationDigest, SupplierAudit: digestBytes(supplierAuditBytes),
 		BackendFlush: digestBytes(backendFlushBytes), BootstrapAudit: digestBytes(bootstrapAuditBytes),
 		BaselineChanges: digestBytes(baselineChangesBytes), RunRootDisk: runRootDiskDigest, RunAuxDisk: runAuxDiskDigest,
@@ -471,7 +476,7 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	if _, err := imagemanifest.VerifyFiles(operationCtx, imageDir, manifestForSeal); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: verify published qualified tuple: %w", err)
 	}
-	if err := verifyPublishedSealEvidence(imageDir, parent, backend, qualification, *journal.Result, journal.OSReady); err != nil {
+	if err := verifyPublishedSealEvidence(imageDir, runDir, parent, backend, qualification, *journal.Result, journal.OSReady); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: verify published qualification evidence: %w", err)
 	}
 	if err := syncDirectory(imageDir); err != nil {
@@ -497,10 +502,14 @@ func validateCandidateGuest(candidate imagemanifest.Manifest, result supervisor.
 	return nil
 }
 
-func verifyPublishedSealEvidence(imageDir string, parent imagemanifest.Manifest, backend runconfig.Backend,
+func verifyPublishedSealEvidence(imageDir, runDir string, parent imagemanifest.Manifest, backend runconfig.Backend,
 	qualification *imagemanifest.Qualification, result supervisor.FinalRunResult, ready *supervisor.OSReadyEvidence) error {
-	if qualification == nil || ready == nil || result.Cleanup.QEMUExitCode == nil {
+	if qualification == nil || ready == nil || result.Cleanup.QEMUExitCode == nil || result.Cleanup.StopResult == nil {
 		return errors.New("qualification is missing its run or shutdown evidence")
+	}
+	shutdownEvidence, qmpLogDigest, err := supervisor.ReadGuestShutdownEvidence(runDir, *result.Cleanup.StopResult)
+	if err != nil {
+		return fmt.Errorf("read guest shutdown evidence: %w", err)
 	}
 	directory := filepath.Join(imageDir, sealEvidenceDirectory)
 	read := func(name string) ([]byte, error) {
@@ -540,7 +549,7 @@ func verifyPublishedSealEvidence(imageDir string, parent imagemanifest.Manifest,
 	if _, err := validateBackendFlushReport(flushBytes, qualification.RunID, backend,
 		imagemanifest.Guest{OS: "macos", Version: qualification.GuestOSVersion,
 			Build: stringPointer(qualification.GuestOSBuild), Arch: qualification.GuestArchitecture},
-		qualification.RootSHA256, qualification.AuxSHA256, *result.Cleanup.QEMUExitCode); err != nil {
+		qualification.RootSHA256, qualification.AuxSHA256, *result.Cleanup.QEMUExitCode, shutdownEvidence, qmpLogDigest); err != nil {
 		return fmt.Errorf("published backend flush report: %w", err)
 	}
 	bootstrap, err := validateBootstrapIdentityAudit(bootstrapBytes, qualification.RunID, parent, auth, ready)
@@ -575,22 +584,6 @@ func validateAuthRotationMatchesParent(auth guestprobe.AuthRotationEvidence, par
 	if ready == nil || auth.GuestHostKeySHA256 != ready.KnownHostsSHA256 || parent.Qualification == nil ||
 		auth.BootstrapPublicKeySHA256 != parent.Qualification.BootstrapIdentitySHA256 || !auth.PrivateIdentityRemoved {
 		return errors.New("authentication rotation does not match the qualified parent or OS_READY")
-	}
-	return nil
-}
-
-func requireMacOSBaselineFlushProfile(backend runconfig.Backend) error {
-	var report struct {
-		Guest                 string `json:"guest"`
-		QualificationBoundary string `json:"qualification_boundary"`
-	}
-	if err := json.Unmarshal([]byte(backend.QEMUFlushContract.ReportJSON), &report); err != nil {
-		return errors.New("image seal: backend flush contract is not valid JSON")
-	}
-	if strings.Contains(strings.ToLower(report.QualificationBoundary), "no macos guest") ||
-		!strings.Contains(strings.ToLower(report.Guest), "macos") ||
-		!strings.Contains(strings.ToLower(report.QualificationBoundary), "root/aux") {
-		return errors.New("image seal: backend flush qualification covers only a Linux synthetic guest; macOS root/AUX sealing remains unsupported by this backend profile")
 	}
 	return nil
 }
@@ -662,7 +655,7 @@ func verifySealInputsUnchanged(ctx context.Context, request SealRequest, parentD
 		{directory: filepath.Join(runDir, "journal", request.RunID), name: "result.json", digest: expected.RunResult},
 		{directory: runDir, name: "build-manifest.json", digest: expected.BuildManifest},
 		{directory: runDir, name: "runtime-resolved.json", digest: expected.RuntimeResolved},
-		{directory: runEvidenceDir, name: "backend-flush-report.json", digest: expected.BackendFlush},
+		{directory: filepath.Join(candidateDir, sealEvidenceDirectory), name: "backend-flush-report.json", digest: expected.BackendFlush},
 		{directory: runEvidenceDir, name: "bootstrap-identity.json", digest: expected.BootstrapAudit},
 		{directory: runEvidenceDir, name: "baseline-changes.json", digest: expected.BaselineChanges},
 	}
@@ -695,6 +688,12 @@ func verifySealInputsUnchanged(ctx context.Context, request SealRequest, parentD
 	journ, err := supervisor.ReadJournal(filepath.Join(runDir, "journal"), request.RunID)
 	if err != nil || journ.State != supervisor.StateFinished || journ.Finalization != "complete" || validateSnapshotRun(journ) != nil {
 		return errors.New("image seal: finalized run journal changed during sealing")
+	}
+	if journ.Result.Cleanup.StopResult == nil {
+		return errors.New("image seal: finalized run lost its guest shutdown result")
+	}
+	if _, qmpDigest, err := supervisor.ReadGuestShutdownEvidence(runDir, *journ.Result.Cleanup.StopResult); err != nil || qmpDigest != expected.QMPLog {
+		return errors.New("image seal: guest-shutdown QMP evidence changed during sealing")
 	}
 	if err := runconfig.VerifyQEMUFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256); err != nil {
 		return errors.New("image seal: backend flush contract changed during sealing")

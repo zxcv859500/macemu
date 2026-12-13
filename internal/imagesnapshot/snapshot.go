@@ -52,17 +52,18 @@ type Request struct {
 // Result contains the frozen tuple paths and digests. Qualification is never
 // inferred from the snapshot operation.
 type Result struct {
-	ImageDir              string                 `json:"image_dir"`
-	ManifestPath          string                 `json:"manifest_path"`
-	Manifest              imagemanifest.Manifest `json:"manifest"`
-	SourceManifestSHA256  string                 `json:"source_manifest_sha256"`
-	RunResultSHA256       string                 `json:"run_result_sha256"`
-	BackendProfileSHA256  string                 `json:"backend_profile_sha256"`
-	RootSHA256            string                 `json:"root_sha256"`
-	AuxSHA256             string                 `json:"aux_sha256"`
-	RootVirtualBytes      int64                  `json:"root_virtual_bytes"`
-	QualificationStatus   string                 `json:"qualification_status"`
-	QualificationBoundary string                 `json:"qualification_boundary"`
+	ImageDir                 string                 `json:"image_dir"`
+	ManifestPath             string                 `json:"manifest_path"`
+	Manifest                 imagemanifest.Manifest `json:"manifest"`
+	SourceManifestSHA256     string                 `json:"source_manifest_sha256"`
+	RunResultSHA256          string                 `json:"run_result_sha256"`
+	BackendProfileSHA256     string                 `json:"backend_profile_sha256"`
+	BackendFlushReportSHA256 string                 `json:"backend_flush_report_sha256"`
+	RootSHA256               string                 `json:"root_sha256"`
+	AuxSHA256                string                 `json:"aux_sha256"`
+	RootVirtualBytes         int64                  `json:"root_virtual_bytes"`
+	QualificationStatus      string                 `json:"qualification_status"`
+	QualificationBoundary    string                 `json:"qualification_boundary"`
 }
 
 // Create verifies all run and source evidence, flattens the retained QCOW2 root
@@ -115,6 +116,10 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	}
 	if err := validateSnapshotRun(journal); err != nil {
 		return Result{}, err
+	}
+	shutdownEvidence, qmpLogDigest, err := supervisor.ReadGuestShutdownEvidence(runDir, *journal.Result.Cleanup.StopResult)
+	if err != nil {
+		return Result{}, fmt.Errorf("image snapshot: verify guest-initiated QMP shutdown event: %w", err)
 	}
 
 	buildBytes, err := readPrivateFile(runDir, "build-manifest.json", maxEvidence)
@@ -200,6 +205,7 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		Runtime:        runtimeDigest,
 		BackendProfile: backendDigest,
 		AuthRotation:   authRotationDigest,
+		QMPLog:         qmpLogDigest,
 	}
 	runRootPath := filepath.Join(runDir, "root-overlay.qcow2")
 	runAuxPath := filepath.Join(runDir, "aux.img.trimmed")
@@ -277,6 +283,25 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err != nil || !strings.EqualFold(auxDigest, auxRunDigest) {
 		return Result{}, errors.New("image snapshot: retained AUX changed while copying")
 	}
+	flushReport := BackendFlushReport{
+		SchemaVersion: sealEvidenceSchemaVersion, RunID: request.RunID, BackendID: backend.ID,
+		QEMUSHA256: backend.QEMUProgramSHA256, QMPLogSHA256: qmpLogDigest,
+		GuestOSVersion: *journal.Result.Guest.OSVersion, GuestOSBuild: *journal.Result.Guest.OSBuild,
+		GuestArchitecture: *journal.Result.Guest.Arch, RootSHA256: rootDigest, AuxSHA256: auxDigest,
+		RootFlushConfirmed: true, AuxFlushConfirmed: true, ShutdownEvent: shutdownEvidence.Event,
+		ShutdownGuest: shutdownEvidence.Guest, ShutdownReason: shutdownEvidence.Reason,
+		ShutdownTimestamp: shutdownEvidence.Timestamp, QEMUExitCode: *journal.Result.Cleanup.QEMUExitCode,
+	}
+	flushReportBytes, err := encodeSealEvidence(flushReport)
+	if err != nil {
+		return Result{}, fmt.Errorf("image snapshot: encode backend flush evidence: %w", err)
+	}
+	if _, err := validateBackendFlushReport(flushReportBytes, request.RunID, backend,
+		imagemanifest.Guest{OS: "macos", Version: *journal.Result.Guest.OSVersion, Build: journal.Result.Guest.OSBuild, Arch: *journal.Result.Guest.Arch},
+		rootDigest, auxDigest, *journal.Result.Cleanup.QEMUExitCode, shutdownEvidence, qmpLogDigest); err != nil {
+		return Result{}, fmt.Errorf("image snapshot: verify backend flush evidence: %w", err)
+	}
+	flushReportDigest := digestBytes(flushReportBytes)
 	if err := writePrivateFile(stageDir, "machine-identifier.bin", identifierBytes, 0o400); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: preserve machine identifier: %w", err)
 	}
@@ -294,7 +319,8 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		Lineage: &imagemanifest.Lineage{
 			Kind: "retained-run-snapshot-v1", ParentImageID: manifest.ImageID,
 			ParentManifestSHA256: sourceManifestDigest, RunID: request.RunID,
-			RunResultSHA256: resultDigest, BackendProfileSHA256: backendDigest, AuthRotationSHA256: authRotationDigest,
+			RunResultSHA256: resultDigest, BackendProfileSHA256: backendDigest,
+			BackendFlushReportSHA256: flushReportDigest, AuthRotationSHA256: authRotationDigest,
 			RunRootDiskSHA256: rootRunDigest, RunAuxDiskSHA256: auxRunDigest,
 		},
 	}
@@ -304,6 +330,16 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	}
 	if err := writePrivateFile(stageDir, "manifest.json", manifestData, 0o400); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: write new tuple manifest: %w", err)
+	}
+	qualificationDir := filepath.Join(stageDir, sealEvidenceDirectory)
+	if err := os.Mkdir(qualificationDir, 0o700); err != nil {
+		return Result{}, fmt.Errorf("image snapshot: create private qualification evidence directory: %w", err)
+	}
+	if err := writePrivateFile(qualificationDir, "backend-flush-report.json", flushReportBytes, 0o400); err != nil {
+		return Result{}, fmt.Errorf("image snapshot: write backend flush evidence: %w", err)
+	}
+	if err := syncDirectory(qualificationDir); err != nil {
+		return Result{}, fmt.Errorf("image snapshot: sync backend flush evidence: %w", err)
 	}
 	if _, err := imagemanifest.VerifyFiles(ctx, stageDir, manifestForSnapshot); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: verify staged tuple: %w", err)
@@ -325,7 +361,7 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 			}
 		}
 	}()
-	for _, name := range []string{"disk.raw", "aux.img.trimmed", "machine-identifier.bin", "manifest.json"} {
+	for _, name := range []string{"disk.raw", "aux.img.trimmed", "machine-identifier.bin", "manifest.json", sealEvidenceDirectory} {
 		if err := os.Rename(filepath.Join(stageDir, name), filepath.Join(imageDir, name)); err != nil {
 			return Result{}, fmt.Errorf("image snapshot: publish %s: %w", name, err)
 		}
@@ -335,6 +371,15 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	}
 	if _, err := imagemanifest.VerifyFiles(ctx, imageDir, manifestForSnapshot); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: verify published tuple: %w", err)
+	}
+	publishedFlushBytes, err := readPrivateFile(filepath.Join(imageDir, sealEvidenceDirectory), "backend-flush-report.json", maxEvidence)
+	if err != nil || digestBytes(publishedFlushBytes) != flushReportDigest {
+		return Result{}, errors.New("image snapshot: published backend flush report does not match its lineage digest")
+	}
+	if _, err := validateBackendFlushReport(publishedFlushBytes, request.RunID, backend,
+		imagemanifest.Guest{OS: "macos", Version: *journal.Result.Guest.OSVersion, Build: journal.Result.Guest.OSBuild, Arch: *journal.Result.Guest.Arch},
+		rootDigest, auxDigest, *journal.Result.Cleanup.QEMUExitCode, shutdownEvidence, qmpLogDigest); err != nil {
+		return Result{}, fmt.Errorf("image snapshot: verify published backend flush evidence: %w", err)
 	}
 	if err := syncDirectory(imageDir); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: sync published tuple: %w", err)
@@ -346,9 +391,10 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	return Result{
 		ImageDir: imageDir, ManifestPath: filepath.Join(imageDir, "manifest.json"), Manifest: manifestForSnapshot,
 		SourceManifestSHA256: sourceManifestDigest, RunResultSHA256: resultDigest, BackendProfileSHA256: backendDigest,
-		RootSHA256: rootDigest, AuxSHA256: auxDigest, RootVirtualBytes: verifiedBase.RootVirtualBytes,
+		BackendFlushReportSHA256: flushReportDigest,
+		RootSHA256:               rootDigest, AuxSHA256: auxDigest, RootVirtualBytes: verifiedBase.RootVirtualBytes,
 		QualificationStatus:   "unverified",
-		QualificationBoundary: "snapshot only; macOS root/AUX flush qualification, bootstrap resealing, and SPEC section 16.1 acceptance are not asserted",
+		QualificationBoundary: "snapshot records the run guest-shutdown event, QEMU exit, and retained root/AUX digests; it does not qualify the baseline or assert SPEC section 16.1 acceptance",
 	}, nil
 }
 
@@ -527,6 +573,7 @@ type snapshotEvidenceDigests struct {
 	Runtime        string
 	BackendProfile string
 	AuthRotation   string
+	QMPLog         string
 }
 
 func verifyInputsUnchanged(ctx context.Context, request Request, runDir, sourceDir string, manifest imagemanifest.Manifest, expected imagemanifest.FileVerification, digests snapshotEvidenceDigests, rootPath, rootDigest, auxPath, auxDigest string) error {
@@ -562,6 +609,9 @@ func verifyInputsUnchanged(ctx context.Context, request Request, runDir, sourceD
 	journal, err := supervisor.ReadJournal(filepath.Join(runDir, "journal"), request.RunID)
 	if err != nil || journal.State != supervisor.StateFinished || journal.Finalization != "complete" || validateSnapshotRun(journal) != nil {
 		return errors.New("image snapshot: finalized run journal changed during snapshot creation")
+	}
+	if _, qmpDigest, err := supervisor.ReadGuestShutdownEvidence(runDir, *journal.Result.Cleanup.StopResult); err != nil || qmpDigest != digests.QMPLog {
+		return errors.New("image snapshot: guest-shutdown QMP evidence changed during snapshot creation")
 	}
 	backend, err := runconfig.VerifyBackendProfile(request.BackendProfile)
 	if err != nil || backend.ID == "" {
