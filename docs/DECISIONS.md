@@ -2078,3 +2078,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001/MV-003; T02.
 - **Verification:** `df -Pk` reported 3,015,675,904 bytes available on the overlay and 2,512,723,968 bytes on `/dev/shm`. With the default 64 MiB import reserve, the local QCOW2 lower-bound check is 3,355,443,200 bytes and the RAW check is 23,105,859,402 bytes. Neither mount meets even the QCOW2 lower bound. The Cloud environment status exposes networking, repository, and environment-variable configuration; its change tool has no disk-size setting. Details and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-restore-capacity-2026-12-13-01.md` and `.log`.
 - **Boundary:** this is a capacity snapshot, not an IPSW restore or storage resize. It does not diagnose Apple TSS reachability; the two constraints remain separate. Apple image-use status remains undetermined.
+
+
+## D-205 · Test the adjusted restore storage floor
+
+- **Date:** 2026-12-13
+- **Status:** the restore storage monitor now has a synthetic regression proving that an adjusted retained-space floor is emitted and enforced.
+- **Decision:** factor the progress monitor's floor-dependent reporting into a testable helper and verify both its `Event::Storage` value and its below-floor error at the exact one-byte boundary.
+- **Reason:** D-203 tested the checked reserve arithmetic and the default monitoring floor, but did not exercise a larger runtime floor through event reporting and abort logic.
+- **Affected contracts:** SPEC §§5.3, 14, 18; MV-001; T02.
+- **Verification:** the pinned Linux restore chain exited 0. Rust formatting passed; 150 restore library tests passed, 2 live Apple-service tests were ignored; all three pinned-QEMU synthetic integrations and both crates' all-target checks passed. Restore/probe script syntax and current patch-digest pins passed. Exact output and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-adjusted-restore-storage-floor-2026-12-13-01.md` and `.log`.
+- **Boundary:** synthetic Linux monitoring only. No Apple TSS response or ticket, IPSW body, restore output, tuple, native Apple Silicon run, or guest boot was produced. Apple image-use status remains undetermined and separate.

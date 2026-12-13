@@ -202,7 +202,7 @@ index fc507f1..a238bb2 100644
      /// A line for the log.
      Note(String),
  }
-@@ -102,6 +111,138 @@ pub const EACS_AGAIN: &str = "eacs-again";
+@@ -102,6 +111,141 @@ pub const EACS_AGAIN: &str = "eacs-again";
  /// The auxiliary storage's size as QEMU attaches it.
  const AUX_SIZE: u64 = aux::SIZE as u64;
  
@@ -268,7 +268,10 @@ index fc507f1..a238bb2 100644
 +    }
 +
 +    fn report_with_free(&mut self, free_bytes: u64) -> Result<()> {
-+        let retained_floor = retained_free_space_bytes()?;
++        self.report_with_retained_floor(free_bytes, retained_free_space_bytes()?)
++    }
++
++    fn report_with_retained_floor(&mut self, free_bytes: u64, retained_floor: u64) -> Result<()> {
 +        let allocated_bytes = output_allocated_bytes(self.dir)?.max(self.high_water);
 +        let first = self.last_event_allocated == 0 && self.last_event_free == 0;
 +        let allocation_advanced = allocated_bytes
@@ -616,7 +619,7 @@ index fc507f1..a238bb2 100644
  /// Makes a VM whose restore left its Data volume to EACS bootable, after
  /// its first boot made the Data volume and reset: puts the iBoot system container back as the
  /// restore wrote it (EACS deleted the macOS LocalPolicy, which only the restore can sign) and the
-@@ -1570,6 +1797,59 @@ mod tests {
+@@ -1570,6 +1797,95 @@ mod tests {
          std::fs::remove_dir_all(&d).unwrap();
      }
  
@@ -629,6 +632,42 @@ index fc507f1..a238bb2 100644
 +        );
 +        assert!(retained_free_space_bytes_with_extra(Some("64 MiB")).is_err());
 +        assert!(retained_free_space_bytes_with_extra(Some(&u64::MAX.to_string())).is_err());
++    }
++
++    #[test]
++    fn storage_monitor_reports_and_enforces_an_adjusted_retained_floor() {
++        let d = temp_dir();
++        std::fs::write(d.join(format!("{DISK}.part")), vec![0x5a; 2 << 20]).unwrap();
++        let retained_floor = RETAINED_FREE_SPACE_BYTES + (64 << 20);
++        let mut events = Vec::new();
++        {
++            let mut emit = |event| events.push(event);
++            let mut progress = StorageProgress::new(&d, &mut emit);
++            progress
++                .report_with_retained_floor(2 << 30, retained_floor)
++                .unwrap();
++            let error = progress
++                .report_with_retained_floor(retained_floor - 1, retained_floor)
++                .unwrap_err()
++                .to_string();
++            assert!(error.contains(&retained_floor.to_string()), "{error}");
++        }
++        assert!(matches!(
++            events.first(),
++            Some(Event::Storage {
++                retained_free_space_bytes,
++                ..
++            }) if *retained_free_space_bytes == retained_floor
++        ));
++        assert!(matches!(
++            events.last(),
++            Some(Event::Storage {
++                free_bytes,
++                retained_free_space_bytes,
++                ..
++            }) if *free_bytes == retained_floor - 1 && *retained_free_space_bytes == retained_floor
++        ));
++        std::fs::remove_dir_all(d).unwrap();
 +    }
 +
 +    #[test]

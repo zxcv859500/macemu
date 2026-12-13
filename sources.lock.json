@@ -12741,5 +12741,41 @@
       "docs/PROGRESS.md": "db23de0537beb7721714776eaffcd220eebc2a1d574e34325390f5c21d5d39a4"
     },
     "qualification_boundary": "Capacity observation only. No disk change, restore, Apple service request, output tuple, or guest was produced. This does not diagnose the separate Apple TSS reachability constraint or determine Apple image-use status."
+  },
+  "mv001_adjusted_restore_storage_floor_d205": {
+    "run_id": "mv001-adjusted-restore-storage-floor-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-205",
+    "related_spec": "SPEC §§5.3, 14, 18; MV-001; T02",
+    "evidence": "adjusted_retained_space_floor_event_and_abort_regression",
+    "provider": "cloud",
+    "based_on_commit": "3754fcb2f8e0",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "rust": "1.101.0-nightly (1c3a65069 2026-11-02)"
+    },
+    "checks": {
+      "pinned_linux_restore_validation": "scripts/run-restore-validation-linux.sh exited 0; Rust formatting passed; 150 restore library tests passed, 2 live Apple-service tests ignored; 3 pinned-QEMU synthetic integrations passed; all-target checks passed for reims-restore and reims-ctl",
+      "adjusted_storage_floor_regression": "passed; a 64 MiB higher floor appeared in Event::Storage and one byte below it failed with the measured retained floor",
+      "script_validation": "bash -n passed for restore, probe, and Linux validation scripts; all three pin the current storage patch digest",
+      "restore_attempted": false,
+      "ipsw_requested": false,
+      "apple_tss_requested": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-adjusted-restore-storage-floor-2026-12-13-01.md",
+    "private_evidence_sha256": "0e08ea2bb36989d27b4dfbc6f14f69797af03b22f57b6f6a2a92a14df2d63351",
+    "private_log": "../macemu-private/evidence/mv001-adjusted-restore-storage-floor-2026-12-13-01.log",
+    "private_log_sha256": "bcbc39838c939958c2c90a73654f336c32a6f3a7d50ce64eb40a648e24cff461",
+    "source_sha256": {
+      "TODO.md": "d09f421b2ddb11644558eb0e8f28184f225e6e8c605c00d4d769e7d51200335f",
+      "docs/DECISIONS.md": "923c339474cac594ed4c23e5111949d6b16780f1bfb3274eda898d60b8fbaf03",
+      "docs/PROGRESS.md": "37bf8a2fd70ca0539448588793c13697a740693d6f2b05de675c1ac5ff77a980",
+      "patches/reims-restore-storage-progress.patch": "a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74",
+      "scripts/run-live-restore-macos.sh": "a179bf178f81f7e254ef420a575a1cf90ae451354951dbf4940222d254273923",
+      "scripts/run-live-restore-probes-macos.sh": "4fe54ff760ed92e99a42227bbec8d7d5b327132ce498c6431bb981e52baf5a0f",
+      "scripts/run-restore-validation-linux.sh": "4663ad97fdee84b54496967e6209de6191a733827aa832b01ca3de1f19dc524b"
+    },
+    "qualification_boundary": "Synthetic Linux regression only. No Apple service request, IPSW body, restore output, image tuple, native Apple Silicon execution, or guest boot. Apple image-use status remains undetermined and separate."
   }
 }
