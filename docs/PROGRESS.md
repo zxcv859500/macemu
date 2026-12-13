@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-001 current Apple range and restore-capacity recheck (D-162)
+**Active work item:** MV-005 structured native-smoke capability failures (D-163)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -1003,3 +1003,12 @@ Provisioning manifests can now bind staged artifacts to exact macOS package rece
 The current Cloud executor still reaches the pinned Apple CDN. The metadata probe matched the 14,790,601,661-byte length, ETag, and CDN-published digest metadata; it read only three one-byte ranges. The range-backed restore CLI identified macOS 14.6.1 (23G93), opened the System-image path, and stopped before TSS or output writes. At the contemporaneous filesystem snapshot, /dev/shm had 8,272,969,728 bytes free against the 21,965,008,714-byte preflight minimum, leaving 13,692,038,986 bytes missing. The IPSW was not saved.
 
 **Boundary:** this recheck does not independently hash the full IPSW, retrieve TSS tickets, measure QCOW2 compression on Apple data, restore an image, create a tuple, or boot a guest. The measured capacity remains a technical blocker; Apple image-use authorization remains undetermined and separate.
+
+
+### MV-005 · Preserve structured missing-toolchain and SDK evidence (D-163)
+
+The guest native-smoke script now treats compiler-version lookup and SDK metadata lookup as checked capability probes. If Swift or the pinned SDK is unavailable, it skips compilation and returns the bounded result envelope with failed compiler/SDK evidence and no executable. This lets the existing readiness evaluator retain the specific failed assertions and the supervisor classify the run as blocked instead of losing the evidence to an early remote-shell exit.
+
+**Verification:** focused race-independent guestprobe, readiness, and supervisor tests passed; the generated shell script passed syntax validation. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compile passed. Logs and hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md and .log.
+
+**Boundary:** the missing-capability response is synthetic. Cloud Linux cannot run the macOS toolchain, SDK, xcrun, PlistBuddy, or a guest. This improves T11 evidence handling but does not claim M3.

@@ -112,13 +112,22 @@ func nativeSmokeScript(nonce string) string {
 		"  selected_toolchain='default'\n" +
 		"  xcrun_toolchain() { /usr/bin/xcrun \"$@\"; }\n" +
 		"fi\n" +
-		"compiler_version=$(xcrun_toolchain swiftc --version 2>&1)\n" +
+		"compiler_status=0\n" +
+		"compiler_error=''\n" +
+		"if compiler_version=$(xcrun_toolchain swiftc --version 2>&1); then :; else compiler_status=$?; compiler_error=$compiler_version; compiler_version=''; fi\n" +
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'\n" +
-		"sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\")\n" +
-		"if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then printf '%s\\n' 'pinned macOS SDK version mismatch' >&2; exit 1; fi\n" +
+		"sdk_status=0\n" +
+		"sdk_error=''\n" +
+		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then\n" +
+		"  if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then sdk_status=1; sdk_error='pinned macOS SDK version mismatch'; fi\n" +
+		"else sdk_status=$?; sdk_error=$sdk_identity; sdk_identity=''; fi\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
 		"compile_status=0\n" +
-		"if xcrun_toolchain swiftc -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		": > \"$run_dir/compile.stdout\"\n" +
+		": > \"$run_dir/compile.stderr\"\n" +
+		"if [ \"$compiler_status\" -ne 0 ]; then compile_status=$compiler_status; printf '%s\\n' \"$compiler_error\" >> \"$run_dir/compile.stderr\"\n" +
+		"elif [ \"$sdk_status\" -ne 0 ]; then compile_status=$sdk_status; printf '%s\\n' \"$sdk_error\" >> \"$run_dir/compile.stderr\"\n" +
+		"elif xcrun_toolchain swiftc -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
 		"/bin/cat \"$run_dir/compile.stdout\" \"$run_dir/compile.stderr\" > \"$run_dir/compile.output\"\n" +
 		"executable_architecture=''\n" +
 		"executable_sha256=''\n" +

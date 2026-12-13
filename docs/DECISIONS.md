@@ -1644,3 +1644,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§5.3, 6, 14, 18; MV-001; T02.
 - **Verification:** the metadata script returned HTTP 200 for HEAD and HTTP 206 for each of three one-byte ranges. The range-backed CLI identified macOS 14.6.1 (23G93), opened the System-image path, then exited at preflight before TSS or writes. A contemporaneous filesystem snapshot recorded 8,272,969,728 free bytes; subtracting this from the pinned 21,965,008,714-byte minimum gives a 13,692,038,986-byte shortfall. Full command output and hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md and .log.
 - **Boundary:** the live CLI binary printed rounded GiB values; the exact shortfall is calculated from the pinned D-142 minimum and filesystem snapshot. No full IPSW digest, Apple ticket, restore output, tuple, or guest boot was produced. Apple image-use authorization remains undetermined and separate.
+
+
+## D-163 · Preserve structured native-smoke capability failures
+
+- **Date:** 2026-12-13
+- **Status:** missing compiler and SDK paths now produce a valid, failing native-smoke observation that the supervisor can classify as blocked.
+- **Decision:** guard compiler-version and SDK-version probes in the guest script. When either capability is unavailable or the SDK identity differs from the pin, skip compilation, preserve the diagnostic in bounded compiler output, report a nonzero compile status and empty executable evidence, then emit the normal strict response envelope.
+- **Reason:** set -e previously terminated the remote script before it emitted readiness evidence when xcrun or PlistBuddy failed. That obscured the specific missing capability behind a generic remote-command failure.
+- **Affected contracts:** SPEC §§9.4, 12.1–12.2, 13.2, 18; MV-005; T11.
+- **Verification:** focused guest-probe tests feed missing-compiler and missing-SDK observations through the actual response parser and evaluator; both retain their explicit failed capability assertion without an executable. The generated shell passes syntax validation. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build and supervisor test-binary compilation passed; logs and source hashes are in sources.lock.json and private evidence ../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md and .log.
+- **Boundary:** tests use synthetic guest responses. No macOS command, SDK, compiler, guest installation, compile, native smoke, or M3 was run. Apple image-use authorization remains undetermined and separate.

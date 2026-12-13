@@ -10985,5 +10985,44 @@
         "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
       },
       "qualification_boundary": "This is a live metadata/range and capacity-gate recheck only. It did not recompute the full IPSW digest, fetch Apple TSS tickets, produce restore output, qualify an image tuple, or boot macOS. Apple image-use authorization remains undetermined and separate."
+    },
+    "mv005_native_smoke_capability_blocked_d163": {
+      "run_id": "mv005-native-smoke-capability-blocked-2026-12-13-01",
+      "work_item": "MV-005",
+      "decision": "D-163",
+      "related_spec": "SPEC §§9.4, 12.1–12.2, 13.2, 18; MV-005; T11",
+      "evidence": "missing_compiler_or_sdk_returns_blocked_native_readiness_evidence",
+      "provider": "cloud",
+      "based_on_commit": "bc69450",
+      "host": {
+        "os": "Linux",
+        "architecture": "amd64",
+        "go": "1.26.5",
+        "scratch": "/dev/shm"
+      },
+      "checks": {
+        "focused_tests": "go test -count=1 ./internal/guestprobe ./internal/readiness ./internal/supervisor passed",
+        "guest_script_syntax": "generated native-smoke script passed /bin/sh -n in its Go test",
+        "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+        "full_suite_log_sha256": "5a617940e985c84396cd50edaf47e62651783e86a8bbde40699697c1ee0f04f3",
+        "git_diff_check": "passed"
+      },
+      "failure_handling": {
+        "missing_compiler": "returns empty compiler version, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
+        "missing_sdk": "returns empty SDK identity, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
+        "supervisor_outcome": "blocked through the existing failed native-readiness assertion path"
+      },
+      "private_evidence": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md",
+      "private_evidence_sha256": "9366ec3f7c3e676e4944ad22da5eb9fbebd7b6ac44fdce7226e17859b51dfec9",
+      "private_log": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.log",
+      "private_log_sha256": "ea7379dd931a023552cf2d67f9fabfcbe0f58f606c6e452c6d68bfad48f6cf0a",
+      "source_sha256": {
+        "TODO.md": "e8a8d9efff35ef92ebc2888394a54e1bae97d74825eae89f13e6885057f99c3b",
+        "docs/DECISIONS.md": "4401466c9f7b95515bfb80db08e1d2af47d7f7854b983eb58e02beb83645f466",
+        "docs/PROGRESS.md": "f3aa09f5d72b74b3fd770efe6737ce29e251dac4b4740c498898f8aef5a15143",
+        "internal/guestprobe/native_smoke.go": "78020bfb712ed2168d8e827de2a0686746ce43f925ecd3d1e82ea6b50f0d56d3",
+        "internal/guestprobe/native_smoke_test.go": "b7176b4ecf0fac2b5e4024d4415bea34e3dd3fec6d6c4a99e0e25a5059cb67ba"
+      },
+      "qualification_boundary": "Synthetic guest responses and Linux controller tests only. No macOS xcrun, PlistBuddy, SDK, compiler, guest install, compile/run, or M3. Apple image-use authorization remains undetermined and separate."
     }
 }

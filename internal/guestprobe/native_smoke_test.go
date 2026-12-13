@@ -114,6 +114,44 @@ func TestProbeNativeSmokeRecordsDefaultToolchainFallback(t *testing.T) {
 	}
 }
 
+func TestProbeNativeSmokeReturnsStructuredCapabilityFailures(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		compiler      string
+		sdk           string
+		compileStatus string
+		failedAssert  string
+	}{
+		{name: "missing compiler", sdk: readiness.NativeSmokeV1SDKVersion, compileStatus: "127", failedAssert: "compiler_version_recorded"},
+		{name: "missing SDK", compiler: "Apple Swift version fixture", compileStatus: "127", failedAssert: "sdk_identity_pinned"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := newProbeFixture(t, "")
+			response := nativeSmokeCapabilityFailureResponse(test.compiler, test.sdk, test.compileStatus)
+			shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + response + "'\n"
+			if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			result, err := ProbeNativeSmoke(context.Background(), request)
+			if err != nil {
+				t.Fatalf("ProbeNativeSmoke() error=%v, want structured blocked capability evidence", err)
+			}
+			if result.Evaluation.Passed || len(result.Executable) != 0 || result.Observation.Compile.ExitCode == nil || *result.Observation.Compile.ExitCode != 127 {
+				t.Fatalf("missing capability result=%+v, executable_bytes=%d", result, len(result.Executable))
+			}
+			for _, assertion := range result.Evaluation.Assertions {
+				if assertion.Name == test.failedAssert {
+					if assertion.Passed || assertion.Reason == "" {
+						t.Fatalf("assertion=%+v, want an explicit capability failure", assertion)
+					}
+					return
+				}
+			}
+			t.Fatalf("evaluation omitted failed capability assertion %q", test.failedAssert)
+		})
+	}
+}
+
 func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testing.T) {
 	script := nativeSmokeScript(strings.Repeat("a", 24))
 	for _, required := range []string{
@@ -122,6 +160,11 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"selected_toolchain='default'",
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
 		"xcrun_toolchain swiftc -sdk \"$sdk_path\"",
+		"if compiler_version=$(xcrun_toolchain swiftc --version 2>&1); then",
+		"compiler_error=$compiler_version; compiler_version=''",
+		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then",
+		"compile_status=$compiler_status",
+		"compile_status=$sdk_status",
 		"/usr/libexec/PlistBuddy", "pinned macOS SDK version mismatch",
 		"toolchain_id=%s",
 	} {
@@ -155,6 +198,28 @@ func TestProbeNativeSmokeRejectsTimeoutAndInsecureInputs(t *testing.T) {
 			t.Fatalf("ProbeNativeSmoke error=%v, want SSH_CREDENTIAL_UNAVAILABLE", err)
 		}
 	})
+}
+
+func nativeSmokeCapabilityFailureResponse(compilerVersion, sdkIdentity, compileStatus string) string {
+	encode := func(value []byte) string { return base64.StdEncoding.EncodeToString(value) }
+	return strings.Join([]string{
+		"MACEMU_NATIVE_SMOKE_V1_RESULT",
+		"source_sha256=" + readiness.NativeSmokeV1().SourceSHA256,
+		"toolchain_id=default",
+		"compiler_version_b64=" + encode([]byte(compilerVersion)),
+		"sdk_identity_b64=" + encode([]byte(sdkIdentity)),
+		"sdk_path_b64=" + encode([]byte(readiness.NativeSmokeV1SDKPath)),
+		"compile_target=" + readiness.NativeSmokeV1Target,
+		"compiler_output_b64=" + encode([]byte("toolchain or SDK unavailable\n")),
+		"compile_exit_code=" + compileStatus,
+		"executable_architecture=",
+		"executable_sha256=",
+		"executable_base64=",
+		"execution_exit_code=-1",
+		"execution_stdout_b64=",
+		"execution_stderr_b64=",
+		"",
+	}, "\n")
 }
 
 func nativeSmokeTestResponse(executable []byte, sourceDigest string) string {
