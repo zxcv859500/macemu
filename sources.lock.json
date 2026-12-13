@@ -12892,5 +12892,49 @@
       "docs/PROGRESS.md": "3465115112af0cfc8ef5d10e6143be7204a572e7251cd3bb6934fabf777640b8"
     },
     "qualification_boundary": "Validation tooling only. No native Darwin execution, Apple service request, IPSW body, restore output, imported tuple, or macOS guest boot. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_run_evidence_availability_d209": {
+    "run_id": "mv006-run-evidence-availability-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-209",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "provider": "cloud",
+    "based_on_commit": "1313c49a8fe8b31c52bd4ddc17374955e63a0413",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm"
+    },
+    "checks": {
+      "focused_cli": "cmd/macemu ran uncached in the full Cloud suite",
+      "focused_cli_race": "go test -race -count=1 ./cmd/macemu passed",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed; cmd/macemu ran uncached and unchanged package results were cached; D-206 records an uncached full race run",
+      "error_classification_cases": [
+        "unconfigured root",
+        "insecure root",
+        "absent configured root",
+        "missing run directory under accessible root",
+        "missing daemon config with unfinished journal",
+        "finalized journal status and stop without daemon config",
+        "unsafe run ID"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-run-evidence-availability-2026-12-13-01.md",
+    "private_evidence_sha256": "a0c7c94854cc50c14b442c45f506ece8821eb42fa35f09d7834640dbdd7b4263",
+    "private_log": "../macemu-private/evidence/mv006-run-evidence-availability-2026-12-13-01.log",
+    "private_log_sha256": "458ccfeb8ca309f23783cc1ef5a06f2f9f3987e1e46f29b53252d0bba58f20f9",
+    "source_sha256": {
+      "cmd/macemu/main.go": "c64c574ffa64b918e6e8a9a52bc47cb7d31ab1294a41d4a82cb9c3c10e6656d4",
+      "cmd/macemu/main_test.go": "b7d64b344e1a2169a12c6f2f2bcbdb7439d6ced3bee19af5be24cf51e536fbe9",
+      "TODO.md": "aae522eddbb3d8e8864a10fd5b7ea45e5b842898db4069f0d735cf367c34a79f",
+      "docs/DECISIONS.md": "edee3f45ec1cc14c4fedef9e74eec31e66bd6ab5dad0b7a93d7cb21e4635d945",
+      "docs/PROGRESS.md": "8b6928b8c184faaf4e472d9cc399e85ef778f8e22bc42f12f770002c3663cc0a"
+    },
+    "qualification_boundary": "Filesystem observations from the current executor only. This does not identify Cloud workspace continuity across reconnects, prove that missing paths mean data loss, or establish process survival across executor restart. No macOS guest or Apple service was used. Apple image-use status remains undetermined and separate."
   }
 }

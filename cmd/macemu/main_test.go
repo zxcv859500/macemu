@@ -1033,9 +1033,10 @@ func TestRunRejectsMissingOrNonPrivateRunRoot(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		root string
+		code string
 	}{
-		{name: "missing root"},
-		{name: "shared root", root: filepath.Dir(filepath.Dir(path))},
+		{name: "unconfigured root", code: "RUN_ROOT_UNCONFIGURED"},
+		{name: "shared root", root: filepath.Dir(filepath.Dir(path)), code: "RUN_ROOT_INVALID"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.name == "shared root" {
@@ -1055,7 +1056,7 @@ func TestRunRejectsMissingOrNonPrivateRunRoot(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
 				t.Fatalf("decode CLI JSON: %v", err)
 			}
-			if response.Error == "" || response.OperationStatus != "failed" {
+			if response.Error == "" || response.OperationStatus != "failed" || response.ErrorCode != test.code || response.RunID != config.RunID {
 				t.Fatalf("response=%+v, want structured prerequisite error", response)
 			}
 		})
@@ -1065,14 +1066,75 @@ func TestRunRejectsMissingOrNonPrivateRunRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MACEMU_RUN_ROOT", privateRoot)
+	missingRoot := filepath.Join(t.TempDir(), "unmounted-run-root")
+	t.Setenv("MACEMU_RUN_ROOT", missingRoot)
+	var missingRootOutput strings.Builder
+	if code := run(context.Background(), []string{"vm", "status", "--run", config.RunID, "--json"}, &missingRootOutput); code != 3 {
+		t.Fatalf("unavailable run root exit=%d, want prerequisite code 3: %s", code, missingRootOutput.String())
+	}
+	var missingRootResponse cliResponse
+	if err := json.Unmarshal([]byte(missingRootOutput.String()), &missingRootResponse); err != nil {
+		t.Fatal(err)
+	}
+	if missingRootResponse.ErrorCode != "RUN_ROOT_UNAVAILABLE" || !strings.Contains(missingRootResponse.Error, "does not establish whether the workspace was lost") {
+		t.Fatalf("unavailable-root response=%+v, want explicit uncertainty without asserting workspace loss", missingRootResponse)
+	}
+	t.Setenv("MACEMU_RUN_ROOT", privateRoot)
 	var missingRunOutput strings.Builder
 	if code := run(context.Background(), []string{"vm", "status", "--run", "missing-run-001", "--json"}, &missingRunOutput); code != 3 {
 		t.Fatalf("missing run exit=%d, want prerequisite code 3: %s", code, missingRunOutput.String())
+	}
+	var missingRunResponse cliResponse
+	if err := json.Unmarshal([]byte(missingRunOutput.String()), &missingRunResponse); err != nil {
+		t.Fatal(err)
+	}
+	if missingRunResponse.ErrorCode != "RUN_DIRECTORY_MISSING" {
+		t.Fatalf("missing-run response=%+v, want accessible-root/missing-run distinction", missingRunResponse)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	var missingConfigOutput strings.Builder
+	if code := run(context.Background(), []string{"vm", "status", "--run", config.RunID, "--json"}, &missingConfigOutput); code != 3 {
+		t.Fatalf("missing daemon config exit=%d, want prerequisite code 3: %s", code, missingConfigOutput.String())
+	}
+	var missingConfigResponse cliResponse
+	if err := json.Unmarshal([]byte(missingConfigOutput.String()), &missingConfigResponse); err != nil {
+		t.Fatal(err)
+	}
+	if missingConfigResponse.ErrorCode != "RUN_CONFIG_MISSING" {
+		t.Fatalf("missing-config response=%+v, want run config distinction", missingConfigResponse)
 	}
 
 	var stdout strings.Builder
 	if code := run(context.Background(), []string{"vm", "status", "--run", "../escape", "--json"}, &stdout); code != 2 {
 		t.Fatalf("unsafe run ID exit=%d, want input error 2: %s", code, stdout.String())
+	}
+}
+
+func TestRunStatusAndStopCanReadFinalJournalWithoutDaemonConfig(t *testing.T) {
+	for _, operation := range []string{"status", "stop"} {
+		t.Run(operation, func(t *testing.T) {
+			config, path, journal := testCLIState(t, true)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MACEMU_RUN_ROOT", filepath.Dir(filepath.Dir(path)))
+			var stdout strings.Builder
+			if code := run(context.Background(), []string{"vm", operation, "--run", config.RunID, "--json"}, &stdout); code != 0 {
+				t.Fatalf("%s exit=%d, want recovered finalized journal: %s", operation, code, stdout.String())
+			}
+			var response cliResponse
+			if err := json.Unmarshal([]byte(stdout.String()), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.OperationStatus != "succeeded" || response.ErrorCode != "" || response.ProcessRunning == nil || *response.ProcessRunning || response.RunID != config.RunID {
+				t.Fatalf("response=%+v, want successful journal-only finalized %s", response, operation)
+			}
+			if response.RunState == nil || *response.RunState != journal.State || response.Finalization != journal.Finalization || response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeCancelled {
+				t.Fatalf("response=%+v, want final state, outcome, and finalization from durable journal", response)
+			}
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ type cliResponse struct {
 	SchemaVersion     int                                 `json:"schema_version"`
 	Operation         string                              `json:"operation"`
 	OperationStatus   string                              `json:"operation_status"`
+	ErrorCode         string                              `json:"error_code,omitempty"`
 	RunID             string                              `json:"run_id,omitempty"`
 	ProcessRunning    *bool                               `json:"process_running,omitempty"`
 	SupervisorPID     int                                 `json:"supervisor_pid,omitempty"`
@@ -91,9 +92,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 
 	configPath := parsed.config
 	if parsed.runID != "" {
+		response.RunID = parsed.runID
 		configPath, err = configPathForRun(parsed.runID, os.Getenv("MACEMU_RUN_ROOT"))
 		if err != nil {
 			response.Error = err.Error()
+			response.ErrorCode = runLookupErrorCode(err)
 			return encodeResponse(stdout, response, 3)
 		}
 	}
@@ -101,6 +104,20 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	if err != nil {
 		response.Error = err.Error()
 		if parsed.runID != "" && errors.Is(err, os.ErrNotExist) {
+			response.RunID = parsed.runID
+			response.ErrorCode = "RUN_CONFIG_MISSING"
+			if recovered, journalErr := supervisor.ReadJournal(filepath.Join(filepath.Dir(configPath), "journal"), parsed.runID); journalErr == nil {
+				applyRecoveredRun(&response, recovered)
+				if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" &&
+					(parsed.operation == "status" || parsed.operation == "stop") {
+					response.OperationStatus = "succeeded"
+					response.Error = ""
+					response.ErrorCode = ""
+					response.ProcessRunning = boolPointer(false)
+					return encodeResponse(stdout, response, 0)
+				}
+			}
+			response.Error = "RUN_CONFIG_MISSING: the run directory exists, but its daemon config is unavailable; a finalized journal may still provide the last recorded result"
 			return encodeResponse(stdout, response, 3)
 		}
 		return encodeResponse(stdout, response, 2)
@@ -335,19 +352,44 @@ func configPathForRun(runID, runRoot string) (string, error) {
 		return "", errors.New("run ID is not path-safe")
 	}
 	if runRoot == "" {
-		return "", errors.New("MACEMU_RUN_ROOT must name the private run directory root")
+		return "", errors.New("RUN_ROOT_UNCONFIGURED: MACEMU_RUN_ROOT must name the private run directory root")
 	}
 	if !filepath.IsAbs(runRoot) {
-		return "", errors.New("MACEMU_RUN_ROOT must be an absolute path")
+		return "", errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be an absolute path")
 	}
 	info, err := os.Lstat(runRoot)
 	if err != nil {
-		return "", fmt.Errorf("inspect MACEMU_RUN_ROOT: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", errors.New("RUN_ROOT_UNAVAILABLE: the configured run root is absent; this does not establish whether the workspace was lost")
+		}
+		return "", fmt.Errorf("RUN_ROOT_UNAVAILABLE: the configured run root cannot be accessed: %w", err)
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return "", errors.New("MACEMU_RUN_ROOT must be a non-symlink private directory")
+		return "", errors.New("RUN_ROOT_INVALID: MACEMU_RUN_ROOT must be a non-symlink private directory")
 	}
-	return filepath.Join(runRoot, runID, "daemon.json"), nil
+	runDir := filepath.Join(runRoot, runID)
+	runInfo, err := os.Lstat(runDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", errors.New("RUN_DIRECTORY_MISSING: the run root is accessible, but this run directory is absent")
+		}
+		return "", fmt.Errorf("RUN_DIRECTORY_UNAVAILABLE: inspect run directory: %w", err)
+	}
+	if !runInfo.IsDir() || runInfo.Mode()&os.ModeSymlink != 0 || runInfo.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("RUN_DIRECTORY_INVALID: run directory must be a non-symlink private directory")
+	}
+	return filepath.Join(runDir, "daemon.json"), nil
+}
+
+func runLookupErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	if colon := strings.IndexByte(message, ':'); colon > 0 {
+		return message[:colon]
+	}
+	return "RUN_LOOKUP_FAILED"
 }
 
 func validRunID(runID string) bool {
