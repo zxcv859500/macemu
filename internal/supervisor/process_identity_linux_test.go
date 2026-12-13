@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -27,6 +28,32 @@ func TestReadLinuxProcessCommandLineRetriesIncompleteExecState(t *testing.T) {
 	})
 	if err != nil || fmt.Sprint(args) != "[qemu -S]" || attempts < 2 {
 		t.Fatalf("command-line args=%v error=%v attempts=%d; want bounded retry through exec transition", args, err, attempts)
+	}
+}
+
+func TestParseLinuxProcessStatAllowsUnassignedProcessGroup(t *testing.T) {
+	fields := []string{"S", "1", "0"}
+	for len(fields) < 19 {
+		fields = append(fields, "0")
+	}
+	fields = append(fields, "42")
+	stat, err := parseLinuxProcessStat([]byte("123 (kernel task) " + strings.Join(fields, " ")))
+	if err != nil {
+		t.Fatalf("parse process with unassigned group: %v", err)
+	}
+	if stat.parentPID != 1 || stat.processGroup != 0 || stat.startTimeTicks != 42 {
+		t.Fatalf("parsed stat=%+v; want parent 1, process group 0, start time 42", stat)
+	}
+}
+
+func TestParseLinuxProcessStatRejectsNegativeProcessGroup(t *testing.T) {
+	fields := []string{"S", "1", "-1"}
+	for len(fields) < 19 {
+		fields = append(fields, "0")
+	}
+	fields = append(fields, "42")
+	if _, err := parseLinuxProcessStat([]byte("123 (invalid task) " + strings.Join(fields, " "))); err == nil {
+		t.Fatal("negative process group was accepted")
 	}
 }
 

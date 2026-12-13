@@ -1665,3 +1665,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006, T19.
 - **Verification:** the reparented-child fixture reproduced the `/proc/PID/environ: permission denied` failure. The marker-scanning prototype and its tests were removed. A subsequent full race-suite run also exposed a separate existing `/proc/PID/stat` parser rejection for process-group ID zero; that host-scan defect is tracked independently. No recovery behavior change is claimed by this record.
 - **Boundary:** T19 remains incomplete: reparented descendants cannot be enumerated with current Cloud privileges, cgroup containment is unavailable, and no Cloud machine restart or Darwin runtime recovery test ran. Apple image-use authorization remains undetermined and separate.
+
+## D-165 · Accept Linux processes without a process group
+
+- **Date:** 2026-12-13
+- **Status:** the `/proc/PID/stat` parser accepts process-group ID zero while retaining PID, parent, and start-time validation.
+- **Decision:** treat a nonnegative `pgrp` value as valid in the generic Linux process-stat parser. Recovery still compares only against positive, previously verified process-group IDs, so an unassigned group cannot match the QEMU group being drained.
+- **Reason:** the full race suite observed `/proc` entries with process-group ID zero while scanning unrelated processes. Rejecting such an entry aborted the whole recovery scan before it could evaluate the owned group.
+- **Affected contracts:** SPEC §14.2; MV-006, T19.
+- **Verification:** parser regression tests accept group zero and reject negative values. The uncached Cloud race suite passed, including supervisor tests (79.165s); vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation also passed. A subsequent recorded suite run exited 0. The log and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-linux-proc-stat-pgrp-zero-2026-12-13-01.md` and `.log`.
+- **Boundary:** this only avoids rejecting an unrelated `/proc` entry. It does not discover reparented descendants, establish Cloud restart survival, or complete T19. Apple image-use authorization remains undetermined and separate.

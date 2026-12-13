@@ -11024,5 +11024,67 @@
         "internal/guestprobe/native_smoke_test.go": "b7176b4ecf0fac2b5e4024d4415bea34e3dd3fec6d6c4a99e0e25a5059cb67ba"
       },
       "qualification_boundary": "Synthetic guest responses and Linux controller tests only. No macOS xcrun, PlistBuddy, SDK, compiler, guest install, compile/run, or M3. Apple image-use authorization remains undetermined and separate."
-    }
+    },
+  "mv006_recovery_discovery_boundary_d164": {
+    "run_id": "mv006-recovery-discovery-boundary-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-164",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "reparented_process_environment_access_denied_and_cgroup_not_delegated",
+    "provider": "cloud",
+    "based_on_commit": "2b9153d",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "uid": 1000
+    },
+    "checks": {
+      "reparented_process_environment": "Reading /proc/PID/environ after reparent returned permission denied; CAP_SYS_PTRACE is absent.",
+      "cgroup": "cgroup v2 is mounted, but /sys/fs/cgroup is not writable by the executor UID.",
+      "prototype": "Marker-scan implementation and tests removed; no recovery behavior change claimed."
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-recovery-discovery-boundary-2026-12-13-01.md",
+    "private_evidence_sha256": "666de7519c0df863aeed8d58fdd6dae0e81e59a3ad9bd7ab4fe8831ad36979cc",
+    "private_log": "../macemu-private/evidence/mv006-recovery-discovery-boundary-2026-12-13-01.log",
+    "private_log_sha256": "79ebe47190f48cbfe1d43c4be4e1fa66dbd25f2dad52f0cb3c1db78f5c7e7d4d",
+    "source_sha256": {
+      "docs/DECISIONS.md": "0ce7fa0b8e020d704db09e1aec8e0f2373516a3e429ba718fbb10f253a130726",
+      "docs/PROGRESS.md": "a806108a58cac3f6f9a2c047b4490b17efca95d94c9fef528fb1df2086e1b88c"
+    },
+    "qualification_boundary": "T19 remains incomplete. Current Cloud permissions prevent reliable environment scans for reparented children; cgroup containment is unavailable. No Cloud restart or Darwin runtime recovery test ran."
+  },
+  "mv006_linux_proc_stat_pgrp_zero_d165": {
+    "run_id": "mv006-linux-proc-stat-pgrp-zero-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-165",
+    "related_spec": "SPEC §14.2; MV-006; T19",
+    "evidence": "linux_proc_stat_accepts_zero_process_group_without_aborting_recovery_scan",
+    "provider": "cloud",
+    "based_on_commit": "2b9153d",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "checks": {
+      "parser_tests": "Synthetic /proc stat regression accepts pgrp 0 and rejects negative pgrp.",
+      "focused_tests": "go test -count=1 ./internal/supervisor -run Test(ParseLinuxProcessStat|RecoveryBlocksWhenOwnedProcessGroupStillHasLiveMembers|RecoveryBlocksWhenDetachedQEMUDescendantSurvives) passed.",
+      "full_suite": "Uncached scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin/arm64 supervisor test-binary compilation.",
+      "supervisor_race_duration": "78.754s",
+      "full_suite_log_sha256": "c6b8ebad723d06983f928809c1a7703b27905e4fc28792c1bb31712fd4f0b832",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-linux-proc-stat-pgrp-zero-2026-12-13-01.md",
+    "private_evidence_sha256": "d99ebd96cc231a2c5c2ab35a68b3bf07870f12d1e9dc3a90bcaa82aa3e072f6d",
+    "private_log": "../macemu-private/evidence/mv006-linux-proc-stat-pgrp-zero-2026-12-13-01.log",
+    "private_log_sha256": "c6b8ebad723d06983f928809c1a7703b27905e4fc28792c1bb31712fd4f0b832",
+    "source_sha256": {
+      "internal/supervisor/process_identity_linux.go": "7022a3857488bd5b0d836495df8bb9276d83d8386508fd2df200a82abc417975",
+      "internal/supervisor/process_identity_linux_test.go": "0b7fd4be41aa812a22110d718003eb8122eb97cd6f1dfc27a56bd44f20eae5c9",
+      "docs/DECISIONS.md": "b501e09e6e4b11d3a84eb1c53c2f76f5fa946a5a3b20b8e2b480628b29699855",
+      "docs/PROGRESS.md": "793d462f13e2a4124109850f336c9231ea310091d4dc0d0462497bd9f246727a"
+    },
+    "qualification_boundary": "This fixes generic Linux /proc scanning only. It does not detect reparented descendants or complete T19. No Cloud restart or macOS guest was run; Apple image-use authorization remains undetermined and separate."
+  }
 }

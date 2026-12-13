@@ -283,6 +283,10 @@ func readLinuxProcessStat(pid int) (linuxProcessStat, error) {
 	if err != nil {
 		return linuxProcessStat{}, err
 	}
+	return parseLinuxProcessStat(data)
+}
+
+func parseLinuxProcessStat(data []byte) (linuxProcessStat, error) {
 	closeParen := bytes.LastIndexByte(data, ')')
 	if closeParen < 0 || closeParen+1 >= len(data) {
 		return linuxProcessStat{}, errors.New("supervisor: malformed Linux process stat")
@@ -296,7 +300,7 @@ func readLinuxProcessStat(pid int) (linuxProcessStat, error) {
 		return linuxProcessStat{}, errors.New("supervisor: invalid Linux parent process ID")
 	}
 	processGroup, err := strconv.Atoi(fields[2])
-	if err != nil || processGroup <= 0 {
+	if err != nil || processGroup < 0 {
 		return linuxProcessStat{}, errors.New("supervisor: invalid Linux process group")
 	}
 	startTime, err := strconv.ParseUint(fields[19], 10, 64)
