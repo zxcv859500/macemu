@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "profile_id": "apple-clt-sdk-macos-15.5",
+  "source_hosts": [
+    "swscan.apple.com",
+    "swdist.apple.com",
+    "swcdn.apple.com",
+    "www.apple.com"
+  ],
+  "catalog": {
+    "url": "https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
+    "etag": "\"2EC29BCB4C27BA66DF76838E5853C1BF\"",
+    "last_modified": "2026-12-11T19:04:04Z",
+    "size_bytes": 7080229,
+    "sha256": "d681df36645926a88edc565d1b7da87cd4d69c90d1b5cde85d307d97c2743e90",
+    "product_id": "082-41241",
+    "post_date": "2025-05-28 17:21:50"
+  },
+  "distribution": {
+    "url": "https://swdist.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/082-41241.English.dist",
+    "etag": "\"A04B3A8BFEEA4997ABB7BF49D0E1B783-1\"",
+    "size_bytes": 31753,
+    "sha256": "cff525eb86adc0b97d5a8dfab7436d1efc4c5ccff6f7b720de0b2a8eb29295b4",
+    "host_architectures": [
+      "x86_64",
+      "arm64"
+    ]
+  },
+  "package": {
+    "artifact_id": "apple-cltools-macos15.5-sdk.pkg",
+    "url": "https://swcdn.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_macOSNMOS_SDK.pkg",
+    "etag": "\"6D900271FDF9E1B83F7F6D343DA89C34-1\"",
+    "size_bytes": 58513026,
+    "sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
+    "catalog_xar_toc_sha1": "c6b24ec30264caa426cb9e27c48ce22ebcc38aa6",
+    "metadata_url": "https://swdist.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_macOSNMOS_SDK.pkm",
+    "metadata_etag": "\"7B6D3384BC11D353C0D1F2D8E6869A1B-1\"",
+    "metadata_size_bytes": 347,
+    "metadata_sha256": "632205224de94565bce34e501e188a9b26c6d2f686a640208643f0ff68693e52",
+    "package_id": "com.apple.pkg.CLTools_SDK_macOS_NMOS",
+    "version": "16.4.0.0.1.1747106510",
+    "install_kbytes": 663132,
+    "number_of_files": 37456
+  },
+  "sdk": {
+    "path": "Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+    "version": "15.5",
+    "minimum_deployment_target": "10.13",
+    "valid_macos_deployment_targets_include": "14.6",
+    "architectures": [
+      "x86_64",
+      "x86_64h",
+      "arm64",
+      "arm64e"
+    ],
+    "cpio_entry_count": 46246,
+    "entry_count": 46240,
+    "payload_entry_bytes": 657012279
+  },
+  "xar_signature": {
+    "style": "RSA-SHA1",
+    "leaf_subject": "CN=Software Update, O=Apple Inc., C=US",
+    "leaf_sha1": "758600b279b3ed1db552465b1763e5898785d573",
+    "leaf_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+    "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
+    "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+    "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  }
+}

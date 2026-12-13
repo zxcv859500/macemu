@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-005 Swift toolchain SDK audit (D-158)
+**Active work item:** MV-005 Apple macOS 15.5 SDK source pin (D-159)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -76,6 +76,14 @@ The fixed native-smoke SSH probe now checks whether `xcrun` can find Swift.org's
 **Verification:** the live audit streamed the exact pinned payload range and returned no SDK entries; its URL/object is the same one whose complete 1,727,023,063-byte body and SHA-256 were verified in D-156. The script self-test checks synthetic bundle identity, SDK-path detection, and trailer parsing; Python byte-compilation passed. The repository-wide Cloud suite is recorded with D-158 before commit.
 
 **Boundary:** this confirms only that the Swift.org compiler package itself does not include a macOS SDK. It does not establish SDK availability after installation, guest `xcrun`, compiler behavior, package installation, or M3. An Apple Software Update catalog package is a promising separate source, but its catalog metadata, signature, target compatibility, and reproducible extraction are not yet verified. Apple image-use status remains undetermined and separate.
+
+### MV-005 · Pin and verify the Apple macOS 15.5 SDK source (D-159)
+
+[`profiles/toolchains/apple-macos15.5-sdk.json`](../profiles/toolchains/apple-macos15.5-sdk.json) pins Apple Software Update catalog product `082-41241`, its distribution metadata, the 58,513,026-byte `CLTools_macOSNMOS_SDK.pkg`, its receipt, and the macOS 15.5 SDK settings. [`scripts/verify-apple-sdk-package.py`](../scripts/verify-apple-sdk-package.py) checks exact catalog/distribution/package metadata, full package SHA-256, the catalog's XAR TOC digest, RSA signature and Apple certificate chain, PackageInfo, and streamed PBZX/odc CPIO contents in temporary scratch storage without installing the package.
+
+**Verification:** the pinned catalog body was 7,080,229 bytes with SHA-256 `d681df36645926a88edc565d1b7da87cd4d69c90d1b5cde85d307d97c2743e90`. The package was 58,513,026 bytes with SHA-256 `ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a`; its Apple Software Update signer chain and the catalog's XAR TOC SHA-1 were verified. The streamed SDK archive contains 46,240 SDK entries (46,246 CPIO records), 657,012,279 bytes of entries, and SDKSettings version 15.5; arm64 is supported and macOS 14.6 is a valid deployment target. Self-test, Python syntax check, live verification, and full Cloud Go suite are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv005-apple-macos15.5-sdk-source-2026-12-13-01.md` and `.log`.
+
+**Boundary:** the package was downloaded only to temporary scratch storage and was not installed. The guest installer currently pins Developer ID Team IDs, while this package uses Apple's Software Update certificate; signer-mode integration is D-160 follow-up. No guest `xcrun`, compiler invocation, native smoke, or M3 evidence exists. The Cloud runtime is Linux; Apple image-use authorization remains undetermined and is not inferred from these technical checks.
 
 ### D-065 · Native-smoke `VALIDATION_READY` path — implementation complete, runtime verification pending
 

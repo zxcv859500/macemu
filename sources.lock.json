@@ -10703,5 +10703,97 @@
       "scripts/inspect-swift-toolchain-sdk.py": "81ce95c37dec3585ad9d5bbded026c6b5217c40175a702c9fc404c26adaecedf"
     },
     "qualification_boundary": "Confirms only that the pinned Swift.org compiler package payload has no macOS SDK path. No SDK source/install, macOS xcrun/compiler, guest, native smoke, or M3 was exercised. Apple image-use status remains undetermined."
+  },
+  "mv005_apple_macos15_5_sdk_source_d159": {
+    "run_id": "mv005-apple-macos15.5-sdk-source-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-159",
+    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 16.1; MV-005, MV-006; T11",
+    "evidence": "pinned_apple_catalog_package_signature_and_sdk_payload_verified",
+    "provider": "cloud",
+    "based_on_commit": "65a911d",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "python": "3.12",
+      "scratch": "/dev/shm"
+    },
+    "catalog": {
+      "url": "https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
+      "product_id": "082-41241",
+      "etag": "\"2EC29BCB4C27BA66DF76838E5853C1BF\"",
+      "size_bytes": 7080229,
+      "sha256": "d681df36645926a88edc565d1b7da87cd4d69c90d1b5cde85d307d97c2743e90",
+      "post_date": "2025-05-28 17:21:50"
+    },
+    "distribution": {
+      "url": "https://swdist.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/082-41241.English.dist",
+      "etag": "\"A04B3A8BFEEA4997ABB7BF49D0E1B783-1\"",
+      "size_bytes": 31753,
+      "sha256": "cff525eb86adc0b97d5a8dfab7436d1efc4c5ccff6f7b720de0b2a8eb29295b4",
+      "host_architectures": [
+        "x86_64",
+        "arm64"
+      ]
+    },
+    "artifact": {
+      "url": "https://swcdn.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_macOSNMOS_SDK.pkg",
+      "etag": "\"6D900271FDF9E1B83F7F6D343DA89C34-1\"",
+      "size_bytes": 58513026,
+      "sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
+      "catalog_xar_toc_sha1": "c6b24ec30264caa426cb9e27c48ce22ebcc38aa6",
+      "receipt_id": "com.apple.pkg.CLTools_SDK_macOS_NMOS",
+      "version": "16.4.0.0.1.1747106510",
+      "install_kbytes": 663132,
+      "number_of_files": 37456
+    },
+    "signature": {
+      "algorithm": "XAR RSA-SHA1",
+      "signer": "CN=Software Update, O=Apple Inc., C=US",
+      "leaf_sha1": "758600b279b3ed1db552465b1763e5898785d573",
+      "leaf_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+      "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
+      "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+      "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+    },
+    "sdk": {
+      "path": "Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+      "version": "15.5",
+      "minimum_deployment_target": "10.13",
+      "valid_target_tested": "14.6",
+      "architectures": [
+        "x86_64",
+        "x86_64h",
+        "arm64",
+        "arm64e"
+      ],
+      "cpio_records": 46246,
+      "sdk_entries": 46240,
+      "entry_bytes": 657012279,
+      "zero_padding_bytes": 58
+    },
+    "checks": {
+      "self_test": "scripts/verify-apple-sdk-package.py --self-test passed odc CPIO and SDK settings fixture",
+      "live_verifier": "scripts/verify-apple-sdk-package.py --scratch-dir /dev/shm exited 0; catalog, package digest, XAR signature/certificate chain, receipt and SDK payload verified",
+      "python_syntax_and_profile_json": "passed",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compile",
+      "verification_log_sha256": "67f3d7b9944554dab9155256635cd82f0e8c4d03db563277a4f77db742accb04",
+      "full_suite_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+      "format_and_diff": "git diff --check and sources.lock JSON parse passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-apple-macos15.5-sdk-source-2026-12-13-01.md",
+    "private_evidence_sha256": "056efb2e8bea1c2b2f5c565e65338021479df6b3e65209479ead0a56c74befc3",
+    "private_log": "../macemu-private/evidence/mv005-apple-macos15.5-sdk-source-2026-12-13-01.log",
+    "private_log_sha256": "c59bea40871158093687c7e9fae9e6522e3b767f6f36a1036e29115d6a15f672",
+    "source_sha256": {
+      "TODO.md": "a7cf04e4f2bc56520c91f12318ee09b4ee90f2330c071309361dc1ade8924db8",
+      "docs/DECISIONS.md": "6f2438c3e8fefd5a1fdff7ce6d05c464f40fc1e0e9a0cfbb2245c2715a772308",
+      "docs/PROGRESS.md": "d8d668327990689c593c7554b0be53f9515d95ff1d4d75f587060537c22cf7b9",
+      "profiles/toolchains/README.md": "a17d545d4ac1f2bc8402dbf8b5225174ee99c00f0bf904761633334d8d3498b6",
+      "profiles/toolchains/apple-macos15.5-sdk.json": "e78d6cfdc75d085c648b5d7d9cb0f71950cfea362dcacfb97f2280133e92c70f",
+      "scripts/verify-apple-sdk-package.py": "8bafa3e327e33efd54be540f5f33a9c0ee8677ce3963ba20b484e4a0c67a8f12"
+    },
+    "qualification_boundary": "Apple SDK source and package signature/content were verified in temporary scratch storage. No install, macOS guest, xcrun, native compile/smoke or M3 result; Cloud is Linux. Apple image-use authorization remains undetermined and separate."
   }
 }

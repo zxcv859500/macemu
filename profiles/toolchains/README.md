@@ -13,3 +13,17 @@ python3 scripts/verify-swift-toolchain-pin.py
 ```
 
 The Swift compiler package does not establish that a matching macOS SDK or Xcode Command Line Tools are present. Native smoke still records and checks the SDK through `xcrun`; no compiler, SDK, or package installation has been run in this Cloud Linux environment. The 6.38 GB installed footprint also needs to fit the guest's writable root and the host's full restore/storage budget. This input profile makes no claim about Apple image-use authorization.
+
+## Apple macOS 15.5 SDK
+
+[`apple-macos15.5-sdk.json`](apple-macos15.5-sdk.json) pins the SDK package from Apple Software Update catalog product `082-41241`, alongside the exact catalog, distribution, package metadata, package digest, receipt ID/version, and signing certificate fingerprints. The package URL is directly reachable over HTTPS without an Apple Account. It is a 58,513,026-byte compressed package with a declared install footprint of 663,132 KB.
+
+The package contains `MacOSX15.5.sdk`, supports arm64, and lists macOS 14.6 as a valid deployment target (minimum 10.13). The package is signed by Apple's Software Update certificate rather than a Developer ID Installer Team ID. The verifier validates the catalog's XAR TOC digest, RSA signature and Apple certificate chain, the package receipt metadata, and SDK archive settings before the installer integration may use it.
+
+Verify the pinned source and package using temporary scratch storage (the package is not installed):
+
+```sh
+python3 scripts/verify-apple-sdk-package.py --scratch-dir /dev/shm
+```
+
+`--self-test` runs only local parser fixtures. The full verifier needs `openssl` and network access to the four pinned Apple hosts. Successful source verification does not establish guest installation, `xcrun` discovery, compilation, or Apple image-use authorization.
