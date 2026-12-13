@@ -201,14 +201,36 @@ func TestPinnedQEMUParentDeathSignal(t *testing.T) {
 	for time.Now().Before(deadline) {
 		_, status, err := inspectQEMUProcessIdentity(runDir, config.QEMU.QMPPath)
 		if err == nil && status == qemuProcessGone {
-			return
+			break
 		}
 		if err != nil {
 			t.Fatalf("inspect pinned QEMU after supervisor exit: %v", err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("pinned QEMU remained active after supervisor death: stdout=%s stderr=%s", readFile(filepath.Join(runDir, "qemu.stdout")), readFile(filepath.Join(runDir, "qemu.stderr")))
+	_, status, err = inspectQEMUProcessIdentity(runDir, config.QEMU.QMPPath)
+	if err != nil || status != qemuProcessGone {
+		t.Fatalf("pinned QEMU remained active after supervisor death: status=%q error=%v stdout=%s stderr=%s", status, err, readFile(filepath.Join(runDir, "qemu.stdout")), readFile(filepath.Join(runDir, "qemu.stderr")))
+	}
+
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover run after pinned QEMU parent death: %v", err)
+	}
+	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
+		t.Fatalf("parent-death recovery result=%+v; want finalized HOST_INTERRUPTED", recovered)
+	}
+	if recovered.Result.Cleanup.GuestShutdown != nil && *recovered.Result.Cleanup.GuestShutdown {
+		t.Fatalf("parent-death recovery inferred clean guest shutdown: %+v", recovered.Result.Cleanup)
+	}
+	if recovered.Result.Cleanup.PortCleanupVerified == nil || !*recovered.Result.Cleanup.PortCleanupVerified {
+		t.Fatalf("parent-death recovery did not verify stale socket cleanup: %+v", recovered.Result.Cleanup)
+	}
+	for _, path := range []string{config.QEMU.QMPPath, config.ControlSocketPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stale run socket %q remains after parent-death recovery: %v", filepath.Base(path), err)
+		}
+	}
 }
 
 func TestPinnedQEMUParentDeathHelper(t *testing.T) {

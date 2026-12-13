@@ -1706,6 +1706,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** a Linux process fixture starts a child with the production QEMU attributes, keeps the parent alive while the dedicated thread is pinned, then kills the parent and confirms the child exits from `SIGTERM`. A second probe starts pinned QEMU 11.1.50 (`-S`, blank pflash) under a separate supervisor process, kills the supervisor, and confirms QEMU exits; no macOS or guest instructions run. The focused parent-death and descendant-recovery race tests pass. The full race suite (including `internal/supervisor`, 80.146s), vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, and pinned QEMU orphan-recovery and prelaunch-resume probes pass. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-qemu-parent-death-signal-2026-12-13-01.md` and `.log`.
 - **Boundary:** this prevents the Linux QEMU root from surviving its supervisor; it does not terminate every detached descendant, establish clean guest shutdown, guarantee Cloud-wide process survival or restart behavior, or complete T19. Darwin remains compile-only. Apple image-use authorization remains undetermined and separate.
 
+## D-170 · Recover the run after pinned QEMU parent death
+
+- **Date:** 2026-12-13
+- **Status:** the pinned QEMU parent-death probe now continues through run recovery and finalization.
+- **Decision:** after killing the separate supervisor of pinned QEMU 11.1.50 and verifying QEMU exited, call the production `recoverExistingRun` path for the unfinished journal. Require `HOST_INTERRUPTED`, verified stale-socket cleanup, and no evidence that guest shutdown succeeded.
+- **Reason:** proving the QEMU process exits is only one part of SPEC §14.2. The next supervisor must also recover durable state without inferring guest success and remove only verified stale run sockets.
+- **Affected contracts:** SPEC §§14.2, 18; MV-006, T19.
+- **Verification:** the optional Linux integration uses the pinned QEMU and Ambrosia SHA-256 values, blank pflash, and `-S`; after supervisor `SIGKILL`, QEMU exits, recovery finalizes the journal as `HOST_INTERRUPTED`, the guest-shutdown field is not true, and stale QMP/control paths are absent. The full Go race suite, pinned QEMU orphan-recovery/parent-death/prelaunch-resume probes, vet, Linux/Darwin/arm64 builds, Darwin supervisor test compilation, formatting, and source/evidence hash checks pass. No macOS guest instructions ran. Exact logs and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pinned-qemu-crash-recovery-2026-12-13-01.md` and `.log`.
+- **Boundary:** this Linux process probe verifies one current-boot forced supervisor exit and its durable recovery result. It does not establish Cloud-wide machine restart survival, cover descendants missed by sampling, qualify Darwin runtime recovery, or complete T19. Apple image-use authorization remains undetermined and separate.
+
 ## D-166 · Recheck ranged restore in the current Cloud environment
 
 - **Date:** 2026-12-13

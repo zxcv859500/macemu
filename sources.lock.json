@@ -11265,5 +11265,45 @@
       "internal/supervisor/pinned_qemu_recovery_linux_test.go": "17b1587813fb27b00e91b029d68c23bdb5c2d4daf6ea92f0b08468bdde434933"
     },
     "qualification_boundary": "Parent-death handling prevents the Linux QEMU root from surviving its supervisor but does not guarantee detached descendants exit, clean guest shutdown, or Cloud-wide restart behavior. Darwin is compile-only and T19 remains open. Apple image-use authorization remains undetermined."
+  },
+  "mv006_pinned_qemu_crash_recovery_d170": {
+    "run_id": "mv006-pinned-qemu-crash-recovery-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-170",
+    "related_spec": "SPEC \u00a7\u00a714.2, 18; MV-006; T19",
+    "evidence": "pinned_qemu_parent_death_followed_by_interrupted_run_recovery",
+    "provider": "cloud",
+    "based_on_commit": "6c99a33",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5"
+    },
+    "checks": {
+      "pinned_parent_death_recovery": "The test killed the separate supervisor of pinned QEMU 11.1.50, observed QEMU exit, and ran production recoverExistingRun against the unfinished journal.",
+      "recovered_result": "Recovery finalized HOST_INTERRUPTED, did not infer guest shutdown, verified stale socket cleanup, and removed the QMP/control socket paths.",
+      "full_race_suite": "go test -race -count=1 ./... passed; internal/supervisor 80.126s",
+      "full_race_log_sha256": "2721b907e1963e2d029bd70dce0f941ef8437f0d42b698c76c3b40cd6c638fa5",
+      "pinned_qemu_tests": "TestPinnedQEMUOrphanRecovery, TestPinnedQEMUParentDeathSignal, and TestPinnedQEMUControlResumeFromPrelaunch passed.",
+      "pinned_qemu_log_sha256": "fe1df3482648a3590d3911efe5648383f04435a27ef184c5ae6c9b09cf992e71",
+      "pinned_qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "ambrosia_firmware_sha256": "247af2a0ee079325c749146f15f958973aa97620365ba9457c2aee8dda07a6ef",
+      "vet": "go vet ./... passed",
+      "linux_build": "go build ./... passed",
+      "darwin_arm64_build": "GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./... passed; compile-only",
+      "darwin_supervisor_test_compile": "Darwin/arm64 supervisor test binary compiled; compile-only",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-pinned-qemu-crash-recovery-2026-12-13-01.md",
+    "private_evidence_sha256": "2005dbfe747f5ce3de0dbd0255631d547f5910c606d01b247d1ad6385fe6753e",
+    "private_log": "../macemu-private/evidence/mv006-pinned-qemu-crash-recovery-2026-12-13-01.log",
+    "private_log_sha256": "c7301afe30278351c8eec42d77fe8bfc69595885f4198485ca440278dcde9d5d",
+    "source_sha256": {
+      "internal/supervisor/pinned_qemu_recovery_linux_test.go": "c7515e37937ab8a1dfaf7b4579808858a5189ae1b2b3e995c0a6dc9de86c3fa5",
+      "TODO.md": "7069baf6df1d50876a89ef542e67205767460e15ce3494a316138413322dab55",
+      "docs/DECISIONS.md": "7e0f84743ccacc7b209ff9aead0272c1ca6fe6ca45a1565d9447dbd601db190b",
+      "docs/PROGRESS.md": "33c59a793e80ec66e94226ca8258c7aa955914d4a69f35e1779a51c9f2cbcc2a"
+    },
+    "qualification_boundary": "One Linux forced supervisor exit and subsequent current-boot recovery only. Cloud machine restart, descendants missed by sampling, Darwin runtime, and macOS guest execution remain unverified. Apple image-use authorization is undetermined and separate."
   }
 }
