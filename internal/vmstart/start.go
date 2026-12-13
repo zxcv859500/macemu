@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/runconfig"
@@ -64,6 +65,8 @@ type ProvisioningStage struct {
 	PlanSHA256 string                                        `json:"plan_sha256"`
 	Downloads  []provisioning.ArtifactResult                 `json:"downloads"`
 	Transfer   guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
+	Packages   []provisioning.Package                        `json:"packages,omitempty"`
+	Install    *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
 }
 
 // StartError carries the SPEC CLI exit code separately from its safe reason.
@@ -225,10 +228,10 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		result.ProcessRunning = recovered.State != supervisor.StateFinished
 		if provisioningManifest != nil {
 			stage, stageErr := stageProvisioningArtifacts(ctx, inputs, resolution.DaemonConfig, *provisioningManifest)
+			result.Provisioning = stage
 			if stageErr != nil {
 				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, stageErr, runID, inputs.RunRoot)
 			}
-			result.Provisioning = stage
 		}
 		return result, nil
 	}
@@ -408,6 +411,14 @@ type provisioningStageRecord struct {
 	GuestRunner   guestprobe.RunnerDeployment `json:"guest_runner"`
 }
 
+type provisioningInstallRecord struct {
+	SchemaVersion int                                     `json:"schema_version"`
+	RunID         string                                  `json:"run_id"`
+	PlanID        string                                  `json:"plan_id"`
+	PlanSHA256    string                                  `json:"plan_sha256"`
+	Result        guestprotocol.ProvisioningInstallResult `json:"result"`
+}
+
 func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return provisioning.Manifest{}, errors.New("provisioning manifest path must be absolute and clean")
@@ -472,12 +483,35 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 		_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
 		return nil, fmt.Errorf("transfer pinned provisioning artifacts: %w", err)
 	}
-	stage := &ProvisioningStage{PlanID: fetched.PlanID, PlanSHA256: fetched.PlanSHA256, Downloads: fetched.Artifacts, Transfer: transfer}
+	stage := &ProvisioningStage{
+		PlanID: fetched.PlanID, PlanSHA256: fetched.PlanSHA256, Downloads: fetched.Artifacts,
+		Transfer: transfer, Packages: append([]provisioning.Package(nil), manifest.Packages...),
+	}
 	record := provisioningStageRecord{SchemaVersion: 1, RunID: config.RunID, Stage: *stage, GuestRunner: deployment}
 	if err := writeProvisioningStageRecord(runDir, record); err != nil {
 		_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 		_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
 		return nil, fmt.Errorf("persist provisioning stage evidence: %w", err)
+	}
+	if len(manifest.Packages) != 0 {
+		installation, installErr := guestprobe.InstallProvisioningPackages(ctx, session, config.RunID, manifest, transfer)
+		if len(installation.Packages) != 0 {
+			stage.Install = &installation
+			installRecord := provisioningInstallRecord{
+				SchemaVersion: 1, RunID: config.RunID, PlanID: fetched.PlanID,
+				PlanSHA256: fetched.PlanSHA256, Result: installation,
+			}
+			if err := writeProvisioningInstallRecord(runDir, installRecord); err != nil {
+				_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+				_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+				return stage, fmt.Errorf("persist provisioning installation evidence: %w", err)
+			}
+		}
+		if installErr != nil {
+			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+			return stage, fmt.Errorf("install pinned guest packages: %w", installErr)
+		}
 	}
 	return stage, nil
 }
@@ -528,6 +562,49 @@ func writeProvisioningStageRecord(runDir string, record provisioningStageRecord)
 	}
 	data = append(data, '\n')
 	path := filepath.Join(privateDir, "provisioning-stage.json")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	dir, err := os.Open(privateDir)
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func writeProvisioningInstallRecord(runDir string, record provisioningInstallRecord) error {
+	privateDir := filepath.Join(runDir, "private")
+	if err := requirePrivateRunDirectory(privateDir); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(privateDir, "provisioning-install.json")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

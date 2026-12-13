@@ -19,6 +19,7 @@ const (
 	ManifestVersion    = 1
 	maxManifestBytes   = 256 << 10
 	maxArtifactCount   = 64
+	maxPackageCount    = 64
 	maxArtifactBytes   = uint64(8) << 30
 	maxTotalBytes      = uint64(16) << 30
 	maxSourceURLLength = 4096
@@ -31,6 +32,7 @@ type Manifest struct {
 	PlanID        string     `json:"plan_id"`
 	SourceHosts   []string   `json:"source_hosts"`
 	Artifacts     []Artifact `json:"artifacts"`
+	Packages      []Package  `json:"packages,omitempty"`
 }
 
 // Artifact identifies one create-only file to download into the private run
@@ -40,6 +42,15 @@ type Artifact struct {
 	URL       string `json:"url"`
 	SizeBytes uint64 `json:"size_bytes"`
 	SHA256    string `json:"sha256"`
+}
+
+// Package binds one downloaded artifact to a single signed macOS installer
+// receipt. Installation always targets / through the fixed system installer.
+type Package struct {
+	ArtifactID string `json:"artifact_id"`
+	PackageID  string `json:"package_id"`
+	Version    string `json:"version"`
+	TeamID     string `json:"team_id"`
 }
 
 // Parse strictly decodes and validates a bounded provisioning manifest.
@@ -92,6 +103,7 @@ func (manifest Manifest) Validate() error {
 		hosts[strings.ToLower(strings.TrimSuffix(value, "."))] = struct{}{}
 	}
 	seenIDs := make(map[string]struct{}, len(manifest.Artifacts))
+	artifactIDs := make(map[string]struct{}, len(manifest.Artifacts))
 	seenURLs := make(map[string]struct{}, len(manifest.Artifacts))
 	var total uint64
 	for _, artifact := range manifest.Artifacts {
@@ -102,6 +114,7 @@ func (manifest Manifest) Validate() error {
 			return fmt.Errorf("provisioning manifest: duplicate artifact id %q", artifact.ID)
 		}
 		seenIDs[artifact.ID] = struct{}{}
+		artifactIDs[artifact.ID] = struct{}{}
 		if len(artifact.URL) == 0 || len(artifact.URL) > maxSourceURLLength || strings.TrimSpace(artifact.URL) != artifact.URL {
 			return fmt.Errorf("provisioning manifest: artifact %q URL is empty, oversized, or has surrounding whitespace", artifact.ID)
 		}
@@ -131,7 +144,72 @@ func (manifest Manifest) Validate() error {
 			return fmt.Errorf("provisioning manifest: artifact %q SHA-256 is not hexadecimal", artifact.ID)
 		}
 	}
+	if len(manifest.Packages) > maxPackageCount {
+		return fmt.Errorf("provisioning manifest: packages count exceeds %d", maxPackageCount)
+	}
+	seenPackageArtifacts := make(map[string]struct{}, len(manifest.Packages))
+	seenPackageIDs := make(map[string]struct{}, len(manifest.Packages))
+	for _, pkg := range manifest.Packages {
+		if _, ok := artifactIDs[pkg.ArtifactID]; !ok {
+			return fmt.Errorf("provisioning manifest: package references unknown artifact %q", pkg.ArtifactID)
+		}
+		if _, exists := seenPackageArtifacts[pkg.ArtifactID]; exists {
+			return fmt.Errorf("provisioning manifest: artifact %q has more than one package action", pkg.ArtifactID)
+		}
+		seenPackageArtifacts[pkg.ArtifactID] = struct{}{}
+		if !validPackageIdentifier(pkg.PackageID) {
+			return errors.New("provisioning manifest: package_id must be a bounded dotted installer identifier")
+		}
+		if _, exists := seenPackageIDs[pkg.PackageID]; exists {
+			return fmt.Errorf("provisioning manifest: duplicate package_id %q", pkg.PackageID)
+		}
+		seenPackageIDs[pkg.PackageID] = struct{}{}
+		if !validPackageVersion(pkg.Version) {
+			return errors.New("provisioning manifest: package version is empty, oversized, or contains unsafe characters")
+		}
+		if len(pkg.TeamID) != 10 || strings.ToUpper(pkg.TeamID) != pkg.TeamID {
+			return errors.New("provisioning manifest: team_id must be a 10-character uppercase signing team identifier")
+		}
+		for _, char := range pkg.TeamID {
+			if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9') {
+				return errors.New("provisioning manifest: team_id must be a 10-character uppercase signing team identifier")
+			}
+		}
+	}
 	return nil
+}
+
+func validPackageIdentifier(value string) bool {
+	if len(value) < 3 || len(value) > 255 || strings.TrimSpace(value) != value {
+		return false
+	}
+	segments := strings.Split(value, ".")
+	if len(segments) < 2 {
+		return false
+	}
+	for _, segment := range segments {
+		if segment == "" {
+			return false
+		}
+		for _, char := range segment {
+			if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_' || char == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validPackageVersion(value string) bool {
+	if value == "" || len(value) > 128 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, char := range value {
+		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || strings.ContainsRune("._+-", char)) {
+			return false
+		}
+	}
+	return true
 }
 
 func validID(value string) bool {

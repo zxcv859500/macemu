@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006 provisioning start and verified artifact staging (D-154)
+**Active work item:** MV-006 signed package provisioning (D-155)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -940,3 +940,12 @@ Provisioning run resolution now accepts an exact manifest download-byte total, c
 **Verification:** focused race tests cover CLI flag scope/duplicates/path cleanliness, manifest file bounds and symlink rejection, executable runner hashing, private stage-record mode and create-only behavior, plus existing guest-transfer cleanup. The full Cloud race suite, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed. Logs and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-start-stage-2026-12-13-01.md` and `.log`.
 
 **Boundary:** tests do not start a real VMapple/macOS guest or fetch Apple artifacts. This work stops after transfer and integrity verification; package installation, bootstrapping, and image-seal handoff remain open. No Apple service or license status is asserted.
+
+
+### MV-006 · Install pinned signed packages in provisioning runs (D-155)
+
+Provisioning manifests can now bind staged artifacts to exact macOS package receipt IDs, versions, and Developer ID Installer Team IDs. The host sends a bounded structured request through the pinned guest runner. The guest checks each staged file's private regular-file status, exact byte count, and SHA-256; requires Gatekeeper-trusted package signatures from the pinned Team ID; invokes only `/usr/sbin/installer -pkg … -target /`; and verifies each installed receipt's package ID and version. No arbitrary command or target is accepted. Results preserve package-by-package partial failure and are written to a private mode-0600 run record. Since an earlier root package script can alter later staged files, every package's bytes and signature are checked again immediately before its installation.
+
+**Verification:** race tests use a fake macOS tool runner and cover fixed argv order, signature preflight before any installation, hash and symlink rejection, receipt mismatch, partial installation, and mutation of a later package by an earlier root installer. A host integration shim covers transfer-to-install request correlation and partial outcomes. Full Cloud tests, vet, Linux build, Darwin/arm64 cross-build, formatting, and diff checks are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-provisioning-signed-package-install-2026-12-13-01.md` and `.log`.
+
+**Boundary:** no production package manifest, package artifact, macOS guest, or actual `pkgutil`/`installer` invocation was available. This implements a bounded installer engine, not the SPEC toolchain package set, bootstrap, native smoke, image sealing, or baseline promotion. Interrupted SSH after an install request may leave the guest outcome unknown; no success is inferred without a correlated receipt result. Cloud storage remains too small for the full raw restore preflight. Apple image-use status remains undetermined and is separate from these technical results.

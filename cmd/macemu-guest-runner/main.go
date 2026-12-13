@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
+	"github.com/zxcv859500/macemu/internal/guestprovision"
 	"github.com/zxcv859500/macemu/internal/job"
 )
 
@@ -44,8 +45,11 @@ func run(args []string) int {
 	if len(args) == 2 && args[0] == "--read-artifact" {
 		return readArtifact(args[1])
 	}
+	if len(args) == 2 && args[0] == "--install-packages" {
+		return installProvisioningPackages(args[1])
+	}
 	if len(args) != 2 || args[0] != "--run" || args[1] == "" {
-		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --cleanup-job-tree RUN_ROOT | --inspect-artifacts JOB_ROOT | --read-artifact JOB_ROOT | --run JOB_ROOT")
+		fmt.Fprintln(os.Stderr, "usage: macemu-guest-runner --handshake NONCE | --extract RUN_ROOT | --cleanup-job-tree RUN_ROOT | --inspect-artifacts JOB_ROOT | --read-artifact JOB_ROOT | --install-packages RUN_ROOT | --run JOB_ROOT")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -54,6 +58,47 @@ func run(args []string) int {
 		if !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "guest runner protocol failed")
 		}
+		return 4
+	}
+	return 0
+}
+
+func installProvisioningPackages(runRoot string) int {
+	return installProvisioningPackagesWithStreams(runRoot, os.Stdin, os.Stdout, os.Stderr, guestprovision.ExecCommandRunner{})
+}
+
+func installProvisioningPackagesWithStreams(runRoot string, input io.Reader, output, diagnostics io.Writer, runner guestprovision.CommandRunner) int {
+	if !guestprotocol.ValidCleanupRunRoot(runRoot) {
+		fmt.Fprintln(diagnostics, "guest runner provisioning rejected an invalid private run root")
+		return 2
+	}
+	data, err := io.ReadAll(io.LimitReader(input, guestprotocol.MaxProvisioningInstallRequestBytes+1))
+	if err != nil || len(data) == 0 || len(data) > guestprotocol.MaxProvisioningInstallRequestBytes {
+		fmt.Fprintln(diagnostics, "guest runner provisioning rejected an empty or oversized request")
+		return 2
+	}
+	request, err := guestprotocol.DecodeProvisioningInstallRequest(data)
+	if err != nil || request.RunRoot != runRoot {
+		fmt.Fprintln(diagnostics, "guest runner provisioning rejected an invalid or mismatched request")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, installErr := guestprovision.InstallPackages(ctx, request, runner)
+	if len(result.Packages) != 0 {
+		encoded, encodeErr := guestprotocol.EncodeProvisioningInstallResult(result)
+		if encodeErr != nil {
+			fmt.Fprintln(diagnostics, "guest runner provisioning could not encode its result")
+			return 4
+		}
+		written, writeErr := output.Write(encoded)
+		if writeErr != nil || written != len(encoded) {
+			fmt.Fprintln(diagnostics, "guest runner provisioning could not return its result")
+			return 4
+		}
+	}
+	if installErr != nil {
+		fmt.Fprintln(diagnostics, "guest runner provisioning failed:", result.FailureCode)
 		return 4
 	}
 	return 0

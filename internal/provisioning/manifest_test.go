@@ -68,6 +68,43 @@ func TestManifestRejectsMalformedAndUnpinnedInputs(t *testing.T) {
 	}
 }
 
+func TestManifestValidatesPinnedPackageInstallActions(t *testing.T) {
+	base := Manifest{
+		SchemaVersion: ManifestVersion, PlanID: "toolchain-001", SourceHosts: []string{"packages.example"},
+		Artifacts: []Artifact{{ID: "swift-tools.pkg", URL: "https://packages.example/swift-tools.pkg", SizeBytes: 1, SHA256: strings.Repeat("a", 64)}},
+		Packages:  []Package{{ArtifactID: "swift-tools.pkg", PackageID: "org.swift.toolchain", Version: "6.2.1", TeamID: "A1B2C3D4E5"}},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid pinned package action rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Manifest)
+		want   string
+	}{
+		{name: "unknown artifact", mutate: func(m *Manifest) { m.Packages[0].ArtifactID = "missing.pkg" }, want: "unknown artifact"},
+		{name: "unsafe package identifier", mutate: func(m *Manifest) { m.Packages[0].PackageID = "org.swift;touch" }, want: "package_id"},
+		{name: "invalid package version", mutate: func(m *Manifest) { m.Packages[0].Version = "6.2.1;touch" }, want: "package version"},
+		{name: "invalid team id", mutate: func(m *Manifest) { m.Packages[0].TeamID = "a1b2c3d4e5" }, want: "team_id"},
+		{name: "duplicate artifact action", mutate: func(m *Manifest) { m.Packages = append(m.Packages, m.Packages[0]) }, want: "more than one package action"},
+		{name: "duplicate package receipt", mutate: func(m *Manifest) {
+			m.Artifacts = append(m.Artifacts, Artifact{ID: "other.pkg", URL: "https://packages.example/other.pkg", SizeBytes: 1, SHA256: strings.Repeat("b", 64)})
+			m.Packages = append(m.Packages, Package{ArtifactID: "other.pkg", PackageID: m.Packages[0].PackageID, Version: "6.2.1", TeamID: "A1B2C3D4E5"})
+		}, want: "duplicate package_id"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := base
+			manifest.Artifacts = append([]Artifact(nil), base.Artifacts...)
+			manifest.Packages = append([]Package(nil), base.Packages...)
+			test.mutate(&manifest)
+			if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Validate error=%v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestParseRejectsDuplicateAndUnknownJSONFields(t *testing.T) {
 	for name, data := range map[string]string{
 		"duplicate": `{"schema_version":1,"schema_version":1}`,

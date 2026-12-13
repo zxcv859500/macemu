@@ -10500,5 +10500,55 @@
       "internal/vmstart/start.go": "772145c276c5581d3ca2c856d9554eac25c36d268753aee317caf1e44440018f",
       "internal/vmstart/start_test.go": "a8b96d319032f4710879a9113a1513516650a7ab99b25c53bdb46cee07405b8f"
     }
+  },
+  "mv006_provisioning_signed_package_install_d155": {
+    "run_id": "mv006-provisioning-signed-package-install-2026-12-13-01",
+    "work_item": "MV-006",
+    "decision": "D-155",
+    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 16.1; MV-005, MV-006; T02, T20",
+    "evidence": "manifest_bound_signed_macos_package_install_and_receipt_verification",
+    "provider": "cloud",
+    "based_on_commit": "4e42993",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "workflow": {
+      "authorization": "manifest-bound artifact ID, package receipt ID, exact version, Team ID, size, SHA-256",
+      "signature": "pkgutil Gatekeeper trust and exact Developer ID Installer Team ID; rechecked before each install",
+      "action": "fixed /usr/sbin/installer -pkg PATH -target /; no arbitrary command or target",
+      "receipt": "pkgutil --pkg-info must match exact package ID and version",
+      "record": "correlated per-package outcome in mode-0600 run/private record"
+    },
+    "checks": {
+      "focused_test": "go test -race -count=1 ./internal/provisioning ./internal/guestprotocol ./internal/guestprovision ./internal/guestprobe ./internal/vmstart ./cmd/macemu-guest-runner",
+      "focused_output": "all six packages passed; includes integrity, signature, fixed argv, partial outcome, mutation-before-install, host correlation, and private record tests",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: race suite, vet, Linux build, Darwin/arm64 build, Darwin/arm64 supervisor test-binary compilation",
+      "full_suite_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+      "format_and_diff": "gofmt and git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-provisioning-signed-package-install-2026-12-13-01.md",
+    "private_evidence_sha256": "58cc5cf2a16ee5c00077750f1a1ead4ade21afc6ca945a29659dff36ccbe18c9",
+    "private_log": "../macemu-private/evidence/mv006-provisioning-signed-package-install-2026-12-13-01.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "qualification_boundary": "Fake macOS tools and host shims only. No production package set, actual macOS install, guest bootstrap/native smoke, or image seal. Interrupted SSH may leave installation outcome unknown; no success is inferred without a correlated receipt result. Cloud restore storage remains insufficient. Apple image-use status remains undetermined.",
+    "source_sha256": {
+      "TODO.md": "aed9c41ce1b37dc9957a18022790cec6e4b02598df1dde7c85dd689cffe2de7a",
+      "docs/DECISIONS.md": "bb6d156aca03fc1e3b853f95ee6945c5e5f9412e8ceb63840f745a2a2a7ba910",
+      "docs/PROGRESS.md": "9f01d535d9aab2d6836296017b1a1abdcd0b89150faa1445e46d181f6ae2ee5b",
+      "cmd/macemu-guest-runner/main.go": "62d7c8d50eff756de32f6b531b5f7cc18f131309eca1523b735e178adc172fc4",
+      "internal/provisioning/manifest.go": "30c69ba2f8ff4b4370e2ddfa2b89e33fa2ae399ca5836103e14b1a822fd57435",
+      "internal/provisioning/manifest_test.go": "4826a4b60f4cc3804be642297ec482f8262df5e8ef31f4cc728ec8d0217945cf",
+      "internal/guestprotocol/provisioning_install.go": "4f3a77c5b428a204ca99401943201e66f15b69c1543b8b160a18fca3022e02f4",
+      "internal/guestprotocol/provisioning_install_test.go": "519489ab6052a4531469b0910245a858b58147a52cd57a4c88fcfb12be02ee2c",
+      "internal/guestprovision/install.go": "40a1dc5111c04e26b24427e7273f6532ec9f1231cf05970de348a07cbb3e6124",
+      "internal/guestprovision/install_test.go": "f1fb3e59f2ff119dd5cfffc7ba78928651de2d4237a6dee55afe6007a2bd0b78",
+      "internal/guestprobe/provisioning_install.go": "7f7067ef5c227a6dc72f963d275b75bc84016961e031cbc694e2ba9dc6e3dcd5",
+      "internal/guestprobe/provisioning_install_test.go": "4f2440422d14bbc8d4e5fadc6727bc91264a658036f619822a57dc67e3233fe1",
+      "internal/vmstart/start.go": "f7745e76dfc17a90ef29b645077dd962620a93244c6c0b9f576dc8278541cba9",
+      "internal/vmstart/start_test.go": "5ce3c4b86ec6c50dd84756f85f66146228aa41b3e299d04edefa52d561903c81"
+    }
   }
 }

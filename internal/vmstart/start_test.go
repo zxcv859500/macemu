@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
@@ -161,6 +162,52 @@ func TestWriteProvisioningStageRecordUsesPrivateDurableShape(t *testing.T) {
 	}
 	if err := writeProvisioningStageRecord(root, record); err == nil {
 		t.Fatal("stage record writer overwrote an existing record")
+	}
+}
+
+func TestWriteProvisioningInstallRecordUsesPrivateDurableShape(t *testing.T) {
+	root := t.TempDir()
+	privateDir := filepath.Join(root, "private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result := guestprotocol.ProvisioningInstallResult{
+		Version: guestprotocol.Version, RunID: "run-install-001", PlanID: "plan-install-001",
+		TransferID: strings.Repeat("a", 24), Status: "failed", FailureCode: "PROVISIONING_INSTALL_FAILED",
+		Packages: []guestprotocol.ProvisioningPackageResult{{
+			ArtifactID: "tool.pkg", PackageID: "org.example.tool", ExpectedVersion: "1.2.3",
+			TeamID: "A1B2C3D4E5", Status: "failed",
+		}},
+	}
+	if _, err := guestprotocol.EncodeProvisioningInstallResult(result); err != nil {
+		t.Fatal(err)
+	}
+	record := provisioningInstallRecord{
+		SchemaVersion: 1, RunID: result.RunID, PlanID: result.PlanID,
+		PlanSHA256: strings.Repeat("b", 64), Result: result,
+	}
+	if err := writeProvisioningInstallRecord(root, record); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(privateDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private dir info=%v err=%v", info, err)
+	}
+	path := filepath.Join(privateDir, "provisioning-install.json")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("install record info=%v err=%v", info, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded provisioningInstallRecord
+	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != record.RunID ||
+		decoded.Result.FailureCode != result.FailureCode || decoded.Result.Packages[0].Status != "failed" {
+		t.Fatalf("decoded install record=%+v err=%v", decoded, err)
+	}
+	if err := writeProvisioningInstallRecord(root, record); err == nil {
+		t.Fatal("install record writer overwrote an existing record")
 	}
 }
 
