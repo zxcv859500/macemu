@@ -646,6 +646,11 @@ func TestQEMUDescendantRecorderRetainsReparentedProcess(t *testing.T) {
 	runDir := newRecoveryRunDir(t)
 	qmpPath := filepath.Join(runDir, "qmp.sock")
 	pidPath := filepath.Join(runDir, "descendant.pid")
+	config := DaemonConfig{
+		RunID: "run-recover-persisted-descendants-001", ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU: Config{QMPPath: qmpPath, QMPQuitTimeout: 100 * time.Millisecond},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StateBooting)
 	executable, err := filepath.Abs(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
@@ -730,16 +735,20 @@ func TestQEMUDescendantRecorderRetainsReparentedProcess(t *testing.T) {
 	if err != nil || stat.parentPID == command.Process.Pid {
 		t.Fatalf("child parent PID=%d error=%v; want child reparented from QEMU root %d", stat.parentPID, err, command.Process.Pid)
 	}
-	if err := waitForLinuxProcessGroupAndDescendantsExit(command.Process.Pid, []linuxProcessInstance{child}, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
-		t.Fatalf("reparented descendant wait error=%v; want fail-closed live-descendant result", err)
+	if _, err := recoverExistingRun(context.Background(), config); err == nil || !strings.Contains(err.Error(), "live detached descendants") {
+		t.Fatalf("recovery error=%v; want fail-closed live-descendant result", err)
 	}
 	if stat, statErr := readLinuxProcessStat(child.pid); statErr == nil && stat.startTimeTicks == child.startTimeTicks && stat.state != "Z" && stat.state != "X" {
 		if err := syscall.Kill(child.pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Fatalf("kill reparented child: %v", err)
 		}
 	}
-	if err := waitForLinuxProcessGroupAndDescendantsExit(command.Process.Pid, []linuxProcessInstance{child}, 2*time.Second); err != nil {
-		t.Fatalf("reparented child remained live after cleanup: %v", err)
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recovery after reparented child cleanup: %v", err)
+	}
+	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("recovered run=%+v; want finalized HOST_INTERRUPTED after owned descendant exited", recovered)
 	}
 
 	if err := os.WriteFile(filepath.Join(runDir, linuxDescendantRecordFilename), []byte(`{"version":1}`), 0o600); err != nil {
