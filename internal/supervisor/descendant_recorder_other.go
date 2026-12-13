@@ -4,7 +4,10 @@ package supervisor
 
 import "time"
 
-func startQEMUDescendantRecorder(string, string, <-chan struct{}) <-chan struct{} { return nil }
+func startQEMUDescendantRecorder(_ string, _ string, _ <-chan struct{}, recorderDone ...chan<- struct{}) <-chan struct{} {
+	closeQEMUDescendantRecorder(recorderDone)
+	return nil
+}
 
 func recordLinuxDescendantSnapshot(string, string) {}
 

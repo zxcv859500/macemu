@@ -116,9 +116,12 @@ func stopVerifiedDarwinOrphan(ctx context.Context, config Config, runDir, qmpPat
 		}
 		captured, captureErr := refreshDarwinProcessDescendants(runDir, qmpPath, identity, descendants)
 		if captureErr != nil {
-			return StopResult{}, fmt.Errorf("supervisor recovery: snapshot Darwin descendants before QMP stop: %w", captureErr)
+			_ = recordDarwinDescendantCaptureFailure(runDir, identity, captureErr)
+			if verifyErr := verifyDarwinOrphanStillActive(runDir, qmpPath, identity); verifyErr != nil {
+				return StopResult{}, errors.Join(fmt.Errorf("supervisor recovery: snapshot Darwin descendants before QMP stop: %w", captureErr), verifyErr)
+			}
 		}
-		if !captured {
+		if !captured && captureErr == nil {
 			return StopResult{PID: identity.PID, ProcessGroup: identity.ProcessGroup, ExitCode: -1, ProcessExited: true, Method: "already-exited"}, nil
 		}
 		if socketInfo, socketErr := os.Lstat(qmpPath); socketErr == nil {
@@ -177,7 +180,10 @@ func stopVerifiedDarwinOrphan(ctx context.Context, config Config, runDir, qmpPat
 				return StopResult{}, errors.New("supervisor recovery: Darwin orphan identity changed while waiting; no further process action was taken")
 			}
 			if _, captureErr := refreshDarwinProcessDescendants(runDir, qmpPath, identity, descendants); captureErr != nil {
-				return StopResult{}, fmt.Errorf("supervisor recovery: refresh Darwin descendants while stopping: %w", captureErr)
+				_ = recordDarwinDescendantCaptureFailure(runDir, identity, captureErr)
+				if verifyErr := verifyDarwinOrphanStillActive(runDir, qmpPath, identity); verifyErr != nil {
+					return StopResult{}, errors.Join(fmt.Errorf("supervisor recovery: refresh Darwin descendants while stopping: %w", captureErr), verifyErr)
+				}
 			}
 		default:
 			return StopResult{}, fmt.Errorf("supervisor recovery: unexpected Darwin process identity status %q", status)
@@ -194,6 +200,17 @@ func stopVerifiedDarwinOrphan(ctx context.Context, config Config, runDir, qmpPat
 		case <-ticker.C:
 		}
 	}
+}
+
+func verifyDarwinOrphanStillActive(runDir, qmpPath string, identity qemuProcessIdentity) error {
+	current, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
+	if err != nil {
+		return fmt.Errorf("supervisor recovery: recheck Darwin orphan after descendant capture failure: %w", err)
+	}
+	if status != qemuProcessActive || current.PID != identity.PID || current.StartTimeTicks != identity.StartTimeTicks || current.ProcessGroup != identity.ProcessGroup {
+		return fmt.Errorf("supervisor recovery: Darwin orphan identity is %q after descendant capture failure; no further process action was taken", status)
+	}
+	return nil
 }
 
 func waitForDarwinProcessGroupExit(ctx context.Context, processGroupID int, timeout time.Duration) error {

@@ -41,18 +41,21 @@ type recordedLinuxProcessInstance struct {
 
 var linuxDescendantRecordMu sync.Mutex
 
-func startLinuxDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <-chan struct{} {
+func startLinuxDescendantRecorder(runDir, qmpPath string, done <-chan struct{}, recorderDone ...chan<- struct{}) <-chan struct{} {
 	ready := make(chan struct{})
 	if done == nil {
 		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
 		return ready
 	}
 	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
 	if err != nil || status != qemuProcessActive {
 		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
 		return ready
 	}
 	go func() {
+		defer closeQEMUDescendantRecorder(recorderDone)
 		capture := func() {
 			captured, treeErr := snapshotLinuxProcessDescendantsForIdentity(identity)
 			adopted, adoptedErr := snapshotLinuxAdoptedQEMUDescendants(identity)
@@ -80,8 +83,8 @@ func startLinuxDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) 
 	return ready
 }
 
-func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <-chan struct{} {
-	return startLinuxDescendantRecorder(runDir, qmpPath, done)
+func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}, recorderDone ...chan<- struct{}) <-chan struct{} {
+	return startLinuxDescendantRecorder(runDir, qmpPath, done, recorderDone...)
 }
 
 // snapshotLinuxAdoptedQEMUDescendants finds live detached children adopted by

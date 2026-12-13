@@ -1906,3 +1906,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006; T19.
 - **Verification:** Darwin-only regressions create a helper child in a separate process group, verify the tree scan and record, then simulate QMP stop. Recovery must leave the child alive and the journal unfinished; after the child exits, a second recovery finalizes `HOST_INTERRUPTED`. Tests compile into the Darwin/arm64 supervisor binary. The full Cloud race/vet/build/Darwin-cross-build suite passed on Linux.
 - **Boundary:** the process-table sampler can miss a child that is created and reparented between samples before the supervisor records it. The selected Cloud executor cannot execute Darwin `ps`, `kern.proc.pid`, or QMP behavior; native Apple Silicon verification remains required. No macOS guest was booted; Apple image-use authorization remains undetermined and separate.
+
+## D-189 · Fail closed on Darwin descendant capture errors
+
+- **Date:** 2026-12-14
+- **Status:** Darwin descendant capture failures are persisted in the run-bound record; normal shutdown and recovery keep the run unfinished if any capture failure occurred.
+- **Decision:** take the initial descendant snapshot synchronously before QEMU startup continues. Retain the first process-table, identity-recheck, or durable-record error in the private descendant record; later successful snapshots cannot clear it. If a record write fails, remove the stale record when possible so recovery cannot mistake it for a complete snapshot. Continue attempting QMP stop for a verified orphan after the error is durably retained, but block journal finalization. Synchronize QEMU cleanup with recorder completion so the final sample cannot race the process-group/descendant check.
+- **Reason:** D-188's best-effort sampler could silently discard process-table or persistence errors and then treat an incomplete descendant set as complete. A durable failure marker lets recovery distinguish a successful empty snapshot from failed observation.
+- **Affected contracts:** SPEC §14.2; MV-006; T19.
+- **Verification:** a Darwin-only regression verifies the capture-error marker survives a later successful empty snapshot and prevents cleanup health from passing. The full Cloud race/vet/build/Darwin-cross-build suite and an additional FreeBSD/arm64 cross-build passed. Darwin tests were compiled but not run on this Linux executor.
+- **Boundary:** the 250 ms sampling gap before durable capture remains; a recorded error deliberately blocks that run and can require investigation. Native macOS process/QMP behavior and guest boot remain unverified. Apple image-use authorization remains undetermined and separate.

@@ -94,14 +94,15 @@ type Process struct {
 	qmpLogDiscarded int64
 	qmpLogTruncated bool
 
-	done                 chan struct{}
-	eventDone            chan struct{}
-	waitMu               sync.Mutex
-	waitErr              error
-	logMu                sync.Mutex
-	logErr               error
-	commandMu            sync.Mutex
-	releaseProcessThread func()
+	done                   chan struct{}
+	eventDone              chan struct{}
+	descendantRecorderDone <-chan struct{}
+	waitMu                 sync.Mutex
+	waitErr                error
+	logMu                  sync.Mutex
+	logErr                 error
+	commandMu              sync.Mutex
+	releaseProcessThread   func()
 
 	eventMu       sync.Mutex
 	guestShutdown bool
@@ -239,23 +240,28 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 		return nil, errors.Join(fmt.Errorf("record QEMU process identity: %w", err), killErr, waitErr)
 	}
 
+	var descendantRecorderDone chan struct{}
+	if identitySupported {
+		descendantRecorderDone = make(chan struct{})
+	}
 	p := &Process{
-		cmd:                  cmd,
-		releaseProcessThread: releaseProcessThread,
-		conf:                 conf,
-		qmpLog:               qmpLog,
-		output:               output,
-		serial:               serial,
-		qmpLogLimit:          conf.QMPLogMaxBytes,
-		pgid:                 cmd.Process.Pid,
-		done:                 make(chan struct{}),
-		eventDone:            make(chan struct{}),
-		phaseObserver:        observe,
+		cmd:                    cmd,
+		releaseProcessThread:   releaseProcessThread,
+		conf:                   conf,
+		qmpLog:                 qmpLog,
+		output:                 output,
+		serial:                 serial,
+		qmpLogLimit:            conf.QMPLogMaxBytes,
+		pgid:                   cmd.Process.Pid,
+		done:                   make(chan struct{}),
+		eventDone:              make(chan struct{}),
+		descendantRecorderDone: descendantRecorderDone,
+		phaseObserver:          observe,
+	}
+	if identitySupported {
+		startQEMUDescendantRecorder(privateRunDir, conf.QMPPath, p.done, descendantRecorderDone)
 	}
 	go p.wait()
-	if identitySupported {
-		startQEMUDescendantRecorder(privateRunDir, conf.QMPPath, p.done)
-	}
 	if observe != nil {
 		started := time.Now()
 		effectiveTimeout := conf.ConnectTimeout
@@ -412,6 +418,12 @@ func (p *Process) waitError() error {
 
 // PID is the owned QEMU process ID.
 func (p *Process) PID() int { return p.cmd.Process.Pid }
+
+func closeQEMUDescendantRecorder(done []chan<- struct{}) {
+	if len(done) > 0 && done[0] != nil {
+		close(done[0])
+	}
+}
 
 // ProcessGroupID is the dedicated process-group ID created for this QEMU run.
 func (p *Process) ProcessGroupID() int { return p.pgid }
@@ -627,6 +639,9 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	result.ProcessExited = p.exited()
 	if result.ProcessExited && result.ExitCode != 0 {
 		result.Reason = joinReason(result.Reason, fmt.Sprintf("QEMU process exited with status %d", result.ExitCode))
+	}
+	if result.ProcessExited && p.descendantRecorderDone != nil {
+		<-p.descendantRecorderDone
 	}
 	outputStats := p.output.stats()
 	result.OutputStdoutBytes = outputStats.StdoutBytes
@@ -849,5 +864,8 @@ func (p *Process) terminateOwned() {
 			_ = p.cmd.Process.Kill()
 		}
 		_ = p.waitFor(context.Background(), p.conf.KILLTimeout)
+	}
+	if p.exited() && p.descendantRecorderDone != nil {
+		<-p.descendantRecorderDone
 	}
 }

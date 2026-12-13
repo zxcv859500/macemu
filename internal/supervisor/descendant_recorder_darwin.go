@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	darwinDescendantRecordVersion  = 1
-	darwinDescendantRecordFilename = "qemu-descendants.json"
-	maxRecordedDarwinDescendants   = 16384
-	maxDarwinDescendantRecordSize  = 1 << 20
+	darwinDescendantRecordVersion   = 1
+	darwinDescendantRecordFilename  = "qemu-descendants.json"
+	maxRecordedDarwinDescendants    = 16384
+	maxDarwinDescendantRecordSize   = 1 << 20
+	maxDarwinDescendantCaptureError = 4096
 )
 
 type darwinDescendantRecord struct {
@@ -36,6 +37,7 @@ type darwinDescendantRecord struct {
 	BootID             string                          `json:"boot_id"`
 	QMPPath            string                          `json:"qmp_path"`
 	Descendants        []recordedDarwinProcessInstance `json:"descendants"`
+	CaptureError       string                          `json:"capture_error,omitempty"`
 }
 
 type recordedDarwinProcessInstance struct {
@@ -57,22 +59,41 @@ type darwinProcessTableEntry struct {
 
 var darwinDescendantRecordMu sync.Mutex
 
-func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <-chan struct{} {
+func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}, recorderDone ...chan<- struct{}) <-chan struct{} {
 	ready := make(chan struct{})
 	if done == nil {
 		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
 		return ready
 	}
 	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
-	if err != nil || status != qemuProcessActive {
+	if err != nil {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, err)
 		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
 		return ready
 	}
+	if status == qemuProcessGone {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, errors.New("QEMU exited before its initial Darwin descendant snapshot"))
+		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
+		return ready
+	}
+	if status != qemuProcessActive {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, fmt.Errorf("unexpected QEMU process identity status %q", status))
+		close(ready)
+		closeQEMUDescendantRecorder(recorderDone)
+		return ready
+	}
+	_, rootActive, captureErr := captureAndRecordDarwinDescendants(runDir, qmpPath, identity)
+	if captureErr == nil && !rootActive {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, errors.New("QEMU exited before its initial Darwin descendant snapshot"))
+	}
 	go func() {
+		defer closeQEMUDescendantRecorder(recorderDone)
 		capture := func() {
 			_, _, _ = captureAndRecordDarwinDescendants(runDir, qmpPath, identity)
 		}
-		capture()
 		close(ready)
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
@@ -91,7 +112,15 @@ func startQEMUDescendantRecorder(runDir, qmpPath string, done <-chan struct{}) <
 
 func recordLinuxDescendantSnapshot(runDir, qmpPath string) {
 	identity, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
-	if err != nil || status != qemuProcessActive {
+	if err != nil {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, err)
+		return
+	}
+	if status == qemuProcessMismatch {
+		_ = recordDarwinDescendantCaptureFailure(runDir, identity, errors.New("Darwin QEMU identity changed before descendant snapshot"))
+		return
+	}
+	if status != qemuProcessActive {
 		return
 	}
 	_, _, _ = captureAndRecordDarwinDescendants(runDir, qmpPath, identity)
@@ -99,24 +128,37 @@ func recordLinuxDescendantSnapshot(runDir, qmpPath string) {
 
 func captureAndRecordDarwinDescendants(runDir, qmpPath string, identity qemuProcessIdentity) ([]darwinProcessInstance, bool, error) {
 	captured, rootActive, err := snapshotDarwinProcessDescendants(identity)
-	if err != nil || !rootActive {
-		return nil, rootActive, err
+	if err != nil {
+		return nil, false, darwinDescendantCaptureError(runDir, identity, err)
+	}
+	if !rootActive {
+		_, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath)
+		if inspectErr != nil {
+			return nil, false, darwinDescendantCaptureError(runDir, identity, inspectErr)
+		}
+		if status == qemuProcessGone {
+			return nil, false, nil
+		}
+		if status != qemuProcessActive {
+			return nil, false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("QEMU identity status is %q while its process is absent from the Darwin process table", status))
+		}
+		return nil, false, darwinDescendantCaptureError(runDir, identity, errors.New("QEMU process remained active but was absent from the Darwin process table"))
 	}
 	if err := recordDarwinDescendantIdentities(runDir, identity, captured); err != nil {
-		return nil, false, err
+		return nil, false, errors.Join(err, recordDarwinDescendantCaptureFailure(runDir, identity, err))
 	}
 	_, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
 	if err != nil {
-		return nil, false, err
+		return nil, false, darwinDescendantCaptureError(runDir, identity, err)
 	}
 	if status == qemuProcessMismatch {
-		return nil, false, errors.New("Darwin QEMU identity changed while recording descendants")
+		return nil, false, darwinDescendantCaptureError(runDir, identity, errors.New("Darwin QEMU identity changed while recording descendants"))
 	}
 	if status == qemuProcessGone {
 		return captured, false, nil
 	}
 	if status != qemuProcessActive {
-		return nil, false, fmt.Errorf("unexpected Darwin QEMU identity status %q while recording descendants", status)
+		return nil, false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("unexpected Darwin QEMU identity status %q while recording descendants", status))
 	}
 	return captured, true, nil
 }
@@ -130,31 +172,36 @@ func refreshDarwinProcessDescendants(runDir, qmpPath string, identity qemuProces
 		_, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath)
 		if inspectErr != nil {
 			if snapshotErr != nil {
-				return false, fmt.Errorf("snapshot Darwin QEMU descendants: %v; recheck QEMU identity: %w", snapshotErr, inspectErr)
+				cause := fmt.Errorf("snapshot Darwin QEMU descendants: %v; recheck QEMU identity: %w", snapshotErr, inspectErr)
+				return false, darwinDescendantCaptureError(runDir, identity, cause)
 			}
-			return false, fmt.Errorf("recheck QEMU identity after empty Darwin descendant snapshot: %w", inspectErr)
+			return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("recheck QEMU identity after empty Darwin descendant snapshot: %w", inspectErr))
 		}
 		if status == qemuProcessGone {
+			if snapshotErr != nil {
+				return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("QEMU exited after Darwin descendant snapshot failed: %w", snapshotErr))
+			}
 			return false, nil
 		}
 		if status == qemuProcessMismatch {
-			return false, errors.New("Darwin QEMU identity changed while refreshing descendant snapshot")
+			return false, darwinDescendantCaptureError(runDir, identity, errors.New("Darwin QEMU identity changed while refreshing descendant snapshot"))
 		}
 		if status != qemuProcessActive {
-			return false, fmt.Errorf("unexpected Darwin QEMU identity status %q while refreshing descendants", status)
+			return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("unexpected Darwin QEMU identity status %q while refreshing descendants", status))
 		}
 		if snapshotErr != nil {
-			return false, fmt.Errorf("QEMU process remained active but Darwin descendant snapshot failed: %w", snapshotErr)
+			return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("QEMU process remained active but Darwin descendant snapshot failed: %w", snapshotErr))
 		}
-		return false, errors.New("QEMU process remained active but was absent from the Darwin process table")
+		return false, darwinDescendantCaptureError(runDir, identity, errors.New("QEMU process remained active but was absent from the Darwin process table"))
 	}
 	*descendants = mergeDarwinProcessInstances(*descendants, captured)
 	if err := recordDarwinDescendantIdentities(runDir, identity, *descendants); err != nil {
-		return false, fmt.Errorf("persist Darwin QEMU descendant identities: %w", err)
+		cause := fmt.Errorf("persist Darwin QEMU descendant identities: %w", err)
+		return false, errors.Join(cause, recordDarwinDescendantCaptureFailure(runDir, identity, cause))
 	}
 	_, status, err := inspectQEMUProcessIdentity(runDir, qmpPath)
 	if err != nil {
-		return false, fmt.Errorf("recheck QEMU identity after Darwin descendant snapshot: %w", err)
+		return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("recheck QEMU identity after Darwin descendant snapshot: %w", err))
 	}
 	switch status {
 	case qemuProcessActive:
@@ -162,9 +209,9 @@ func refreshDarwinProcessDescendants(runDir, qmpPath string, identity qemuProces
 	case qemuProcessGone:
 		return false, nil
 	case qemuProcessMismatch:
-		return false, errors.New("Darwin QEMU identity changed while refreshing descendant snapshot")
+		return false, darwinDescendantCaptureError(runDir, identity, errors.New("Darwin QEMU identity changed while refreshing descendant snapshot"))
 	default:
-		return false, fmt.Errorf("unexpected Darwin QEMU identity status %q after descendant snapshot", status)
+		return false, darwinDescendantCaptureError(runDir, identity, fmt.Errorf("unexpected Darwin QEMU identity status %q after descendant snapshot", status))
 	}
 }
 
@@ -288,45 +335,98 @@ func loadDarwinRecordedDescendants(runDir string, identity qemuProcessIdentity) 
 	if err != nil {
 		return nil, err
 	}
-	instances := make([]darwinProcessInstance, len(record.Descendants))
-	for index, descendant := range record.Descendants {
-		instances[index] = darwinProcessInstance{pid: descendant.PID, startTimeTicks: descendant.StartTimeTicks}
-	}
-	return instances, nil
+	return darwinInstancesFromRecord(record), nil
 }
 
 func recordDarwinDescendantIdentities(runDir string, identity qemuProcessIdentity, captured []darwinProcessInstance) error {
 	darwinDescendantRecordMu.Lock()
 	defer darwinDescendantRecordMu.Unlock()
-	prior, err := loadDarwinRecordedDescendants(runDir, identity)
+	path := filepath.Join(runDir, darwinDescendantRecordFilename)
+	priorRecord, err := readDarwinDescendantRecord(path, identity)
+	hasPriorRecord := true
 	if errors.Is(err, os.ErrNotExist) {
-		prior = nil
+		priorRecord = darwinDescendantRecord{}
+		hasPriorRecord = false
 	} else if err != nil {
 		return err
 	}
+	prior := darwinInstancesFromRecord(priorRecord)
 	merged := mergeDarwinProcessInstances(prior, captured)
 	if len(merged) > maxRecordedDarwinDescendants {
 		return errors.New("supervisor: too many Darwin QEMU descendants to record")
 	}
-	if reflect.DeepEqual(prior, merged) {
+	if hasPriorRecord && reflect.DeepEqual(prior, merged) {
 		return nil
 	}
 	record := darwinDescendantRecord{
 		Version: darwinDescendantRecordVersion, QEMUPID: identity.PID,
 		QEMUStartTimeTicks: identity.StartTimeTicks, BootID: identity.BootID,
 		QMPPath: identity.QMPPath, Descendants: make([]recordedDarwinProcessInstance, len(merged)),
+		CaptureError: priorRecord.CaptureError,
 	}
 	for index, descendant := range merged {
 		record.Descendants[index] = recordedDarwinProcessInstance{PID: descendant.pid, StartTimeTicks: descendant.startTimeTicks}
 	}
-	encoded, err := json.Marshal(record)
+	return writeDarwinDescendantRecordOrInvalidate(runDir, path, record)
+}
+
+func recordDarwinDescendantCaptureFailure(runDir string, identity qemuProcessIdentity, captureErr error) error {
+	if captureErr == nil {
+		return nil
+	}
+	darwinDescendantRecordMu.Lock()
+	defer darwinDescendantRecordMu.Unlock()
+	path := filepath.Join(runDir, darwinDescendantRecordFilename)
+	record, err := readDarwinDescendantRecord(path, identity)
 	if err != nil {
-		return fmt.Errorf("encode Darwin descendant record: %w", err)
+		return fmt.Errorf("supervisor: load Darwin descendant record to persist capture failure: %w", err)
 	}
-	if len(encoded) > maxDarwinDescendantRecordSize {
-		return errors.New("supervisor: Darwin descendant record exceeds its size limit")
+	if record.CaptureError != "" {
+		return nil
 	}
-	return writeDarwinDescendantRecord(runDir, filepath.Join(runDir, darwinDescendantRecordFilename), encoded)
+	message := captureErr.Error()
+	if len(message) > maxDarwinDescendantCaptureError {
+		message = message[:maxDarwinDescendantCaptureError]
+	}
+	record.CaptureError = message
+	return writeDarwinDescendantRecordOrInvalidate(runDir, path, record)
+}
+
+func darwinDescendantCaptureError(runDir string, identity qemuProcessIdentity, captureErr error) error {
+	return errors.Join(captureErr, recordDarwinDescendantCaptureFailure(runDir, identity, captureErr))
+}
+
+func writeDarwinDescendantRecordOrInvalidate(runDir, path string, record darwinDescendantRecord) error {
+	if err := writeDarwinDescendantRecordValue(runDir, path, record); err != nil {
+		removeErr := os.Remove(path)
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
+		}
+		if removeErr == nil {
+			removeErr = syncDirectory(runDir)
+		}
+		return errors.Join(err, removeErr)
+	}
+	return nil
+}
+
+func requireDarwinDescendantCaptureHealthy(runDir string, identity qemuProcessIdentity) error {
+	record, err := readDarwinDescendantRecord(filepath.Join(runDir, darwinDescendantRecordFilename), identity)
+	if err != nil {
+		return err
+	}
+	if record.CaptureError != "" {
+		return fmt.Errorf("supervisor recovery: Darwin descendant capture previously failed: %s", record.CaptureError)
+	}
+	return nil
+}
+
+func darwinInstancesFromRecord(record darwinDescendantRecord) []darwinProcessInstance {
+	instances := make([]darwinProcessInstance, len(record.Descendants))
+	for index, descendant := range record.Descendants {
+		instances[index] = darwinProcessInstance{pid: descendant.PID, startTimeTicks: descendant.StartTimeTicks}
+	}
+	return instances
 }
 
 func mergeDarwinProcessInstances(current, additional []darwinProcessInstance) []darwinProcessInstance {
@@ -393,7 +493,8 @@ func readDarwinDescendantRecord(path string, identity qemuProcessIdentity) (darw
 	}
 	if record.Version != darwinDescendantRecordVersion || record.QEMUPID != identity.PID ||
 		record.QEMUStartTimeTicks != identity.StartTimeTicks || record.BootID != identity.BootID ||
-		record.QMPPath != identity.QMPPath || len(record.Descendants) > maxRecordedDarwinDescendants {
+		record.QMPPath != identity.QMPPath || len(record.Descendants) > maxRecordedDarwinDescendants ||
+		len(record.CaptureError) > maxDarwinDescendantCaptureError {
 		return darwinDescendantRecord{}, errors.New("supervisor: Darwin descendant record belongs to a different QEMU run")
 	}
 	seen := make(map[recordedDarwinProcessInstance]struct{}, len(record.Descendants))
@@ -442,6 +543,17 @@ func writeDarwinDescendantRecord(runDir, path string, data []byte) error {
 	return syncDirectory(runDir)
 }
 
+func writeDarwinDescendantRecordValue(runDir, path string, record darwinDescendantRecord) error {
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("encode Darwin descendant record: %w", err)
+	}
+	if len(encoded) > maxDarwinDescendantRecordSize {
+		return errors.New("supervisor: Darwin descendant record exceeds its size limit")
+	}
+	return writeDarwinDescendantRecord(runDir, path, encoded)
+}
+
 func darwinDescendantStatus(descendants []darwinProcessInstance) ([]int, error) {
 	live := make([]int, 0, len(descendants))
 	entries, err := readDarwinProcessTable()
@@ -475,6 +587,12 @@ func darwinDescendantStatus(descendants []darwinProcessInstance) ([]int, error) 
 func waitForDarwinProcessGroupAndDescendantsExit(ctx context.Context, identity qemuProcessIdentity, descendants []darwinProcessInstance, timeout time.Duration) error {
 	if ctx == nil || identity.ProcessGroup <= 0 || timeout <= 0 {
 		return errors.New("supervisor recovery: invalid Darwin process-group/descendant wait inputs")
+	}
+	if err := requireDarwinDescendantCaptureHealthy(filepath.Dir(identity.QMPPath), identity); err != nil {
+		return err
+	}
+	if err := requireDarwinDescendantCaptureHealthy(filepath.Dir(identity.QMPPath), identity); err != nil {
+		return err
 	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(20 * time.Millisecond)

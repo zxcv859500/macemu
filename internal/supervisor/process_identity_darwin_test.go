@@ -325,6 +325,30 @@ func containsDarwinProcessInstance(instances []darwinProcessInstance, target dar
 	return false
 }
 
+func TestDarwinDescendantCaptureFailureBlocksCleanup(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identity := qemuProcessIdentity{
+		Version: qemuProcessIdentityVersion, PID: 123, ProcessGroup: 123,
+		StartTimeTicks: 456, BootID: "test-boot", Executable: "/usr/bin/qemu",
+		ArgumentsSHA256: strings.Repeat("a", 64), QMPPath: filepath.Join(runDir, "qmp.sock"),
+	}
+	if err := recordDarwinDescendantIdentities(runDir, identity, nil); err != nil {
+		t.Fatalf("initialize descendant record: %v", err)
+	}
+	if err := recordDarwinDescendantCaptureFailure(runDir, identity, fmt.Errorf("process table unavailable")); err != nil {
+		t.Fatalf("persist descendant capture failure: %v", err)
+	}
+	if err := recordDarwinDescendantIdentities(runDir, identity, nil); err != nil {
+		t.Fatalf("preserve descendant record after successful empty snapshot: %v", err)
+	}
+	if err := requireDarwinDescendantCaptureHealthy(runDir, identity); err == nil || !strings.Contains(err.Error(), "process table unavailable") {
+		t.Fatalf("capture health error=%v; want prior capture failure to block cleanup", err)
+	}
+}
+
 func startDarwinIdentityHelper(t *testing.T, qmpPath string) *exec.Cmd {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^TestDarwinProcessIdentityHelper$")

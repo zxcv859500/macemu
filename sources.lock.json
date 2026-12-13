@@ -11957,5 +11957,42 @@
       "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
     },
     "qualification_boundary": "Darwin descendant recording and recovery compile successfully and Linux host-side checks pass. Native Darwin ps/kern.proc.pid/process-group/QMP tests were not run. The 250 ms sampler can miss a child reparented before durable capture; no macOS guest boot or Apple service request occurred. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv006_darwin_descendant_capture_failclosed_d189": {
+    "run_id": "mv006-darwin-descendant-recorder-failclosed-2026-12-14-02",
+    "work_item": "MV-006",
+    "decision": "D-189",
+    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "evidence": "Fail-closed Darwin descendant capture errors",
+    "provider": "cloud",
+    "based_on_commit": "6a2602b",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "1.26.5",
+      "network_policy": "unrestricted"
+    },
+    "checks": {
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, go vet ./..., Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "non_darwin_stub": "GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build ./... exited 0",
+      "darwin_capture_failure": "Regression compiles for Darwin/arm64 and verifies an error marker survives a later empty snapshot; native execution not available on Linux"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-darwin-descendant-recorder-failclosed-2026-12-14-02.md",
+    "private_evidence_sha256": "c196f8afe0edeee55359120f6e3f0a150d5e9883c29aceb68a178fb6c4a8be74",
+    "private_log": "../macemu-private/evidence/mv006-darwin-descendant-recorder-failclosed-2026-12-14-02.log",
+    "private_log_sha256": "8e685c65a178d488e876571539b2a45acf60a5df340210380e85dc74e6d50953",
+    "source_sha256": {
+      "internal/supervisor/descendant_recorder_darwin.go": "b64c5c76934ec7ea9b05c9281b1cc48d251ef4c3f7d08c84a78a521e3bf4c268",
+      "internal/supervisor/descendant_recorder_linux.go": "02fb6c639cff2ffc1ab0b7b003ae2b7fd5f07a0d0ec5603482805f686d44f5ac",
+      "internal/supervisor/descendant_recorder_other.go": "f89acad93fd6f830b0db3eee835080cd4b12830ba569e11e2645df1f4cf5398e",
+      "internal/supervisor/process_identity_darwin_test.go": "b90f84ed68fbc206cc2f3e90b5b637f9977583320c7359a5bfc5714e8835df8e",
+      "internal/supervisor/qemu.go": "254f56e0ac7cf1dd365036a2de464cb83c3d30bf6bad27c4531ece2ed0cf981a",
+      "internal/supervisor/recovery_darwin.go": "6816c90b6600e7dc170d41266cd80a54ea463741aa951c080941b47db3be421e",
+      "TODO.md": "220f259e9e09e9891278f14aa073fbff72e8cb184ce5cc591c2c460997014a52",
+      "docs/DECISIONS.md": "140da2dfe02978151f604b130fa25d9ec4c55864884af34e4408561a3ff6bdf7",
+      "docs/PROGRESS.md": "4366bf83a01579e5df99dcfe03cea13ee7049a2426aec2f30f3736fe9e8b7ed9",
+      "scripts/run-full-suite-cloud.sh": "2ebc7e6f35a12e1d8024cb40666b7e5855029a039db666d82f2f43a5ae6fc357"
+    },
+    "qualification_boundary": "Linux host-side tests, Darwin/arm64 cross-build/test compilation, and FreeBSD/arm64 compile pass. Native Darwin tests were not executed. A durable capture-error marker intentionally blocks run finalization; the 250 ms pre-capture reparenting gap remains. No guest boot or Apple service request occurred; Apple image-use authorization remains undetermined."
   }
 }
