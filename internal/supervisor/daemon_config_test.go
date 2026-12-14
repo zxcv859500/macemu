@@ -171,8 +171,9 @@ func TestDaemonConfigRejectsInvalidPathsAndIdentity(t *testing.T) {
 		"unknown storage bound": func(c *DaemonConfig) {
 			c.Storage.Budget.JobArtifactBytes = storage.Bound{}
 		},
-		"relative program":     func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
-		"missing network mode": func(c *DaemonConfig) { c.Network = NetworkConfig{} },
+		"relative program":            func(c *DaemonConfig) { c.QEMU.Program = "qemu-system-aarch64" },
+		"unknown process containment": func(c *DaemonConfig) { c.QEMU.ProcessContainment = "unknown" },
+		"missing network mode":        func(c *DaemonConfig) { c.Network = NetworkConfig{} },
 		"invalid offline network port": func(c *DaemonConfig) {
 			c.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 65536}
 		},

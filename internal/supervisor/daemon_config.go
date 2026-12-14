@@ -242,6 +242,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 	if config.QEMU.Program == "" || !filepath.IsAbs(config.QEMU.Program) {
 		return errors.New("supervisor config: QEMU program path must be absolute")
 	}
+	if err := validateQEMUProcessContainment(config.QEMU.ProcessContainment); err != nil {
+		return err
+	}
 	if err := validateNetworkConfig(config.Network); err != nil {
 		return err
 	}

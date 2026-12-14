@@ -223,6 +223,10 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if request.Runtime.RetryCount != 0 {
 		return Resolution{}, errors.New("run config: retry_count is unsupported until retries create a separate run")
 	}
+	processContainment, err := supervisor.DefaultQEMUProcessContainment(ctx)
+	if err != nil {
+		return Resolution{}, fmt.Errorf("run config: establish QEMU process containment: %w", err)
+	}
 	networkMode := request.NetworkMode
 	if networkMode == "" {
 		networkMode = supervisor.NetworkModeOfflineValidation
@@ -412,6 +416,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		QEMU: supervisor.Config{
 			Program:             request.Backend.QEMUProgram,
 			Args:                qemuArgs,
+			ProcessContainment:  processContainment,
 			Dir:                 runDir,
 			QMPPath:             qmpPath,
 			Stdout:              filepath.Join(runDir, "qemu.stdout"),

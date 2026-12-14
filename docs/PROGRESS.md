@@ -1283,3 +1283,11 @@ The current Cloud executor uses Linux cgroup v2, but the mount root is owned by 
 **Verification:** the child-cgroup creation probe returned `Permission denied`; write checks for `/sys/fs/cgroup` and `/sys/fs/cgroup/cgroup.procs` both failed. The attempt created no directory and changed no cgroup state. Exact output is in private evidence `../macemu-private/evidence/mv006-cgroup-delegation-check-2026-12-14-01.md` and `.log`.
 
 **Boundary:** this identifies a Cloud permission constraint. It does not solve the adopted-descendant gap after supervisor exit, establish process survival across executor restart, or determine Apple image-use authorization.
+
+### MV-006 · Contain Linux QEMU descendants in a PID namespace (D-215)
+
+New Linux run resolution records the required containment mode in the daemon config. Before starting QEMU, the supervisor verifies that unprivileged user and PID namespaces can be created, then launches through trusted util-linux `unshare`; the wrapper receives `SIGKILL` on supervisor death and `--kill-child=KILL` tears down namespace init. Kernel PID namespace cleanup also terminates descendants that detached from the process group. Hosts that cannot create the namespace refuse to start QEMU rather than silently falling back to sampled process tracking. Darwin and previously written run configs keep their existing recovery behavior.
+
+**Verification:** the full Cloud script passed with Go 1.26.5, including repository race tests, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Focused tests exercised the real supervisor QMP path using a synthetic QEMU shim, confirmed normal stop and recovery identity, and proved that a detached-session child exited when its supervisor process died. The runconfig test confirms Linux selects the namespace. Output and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-containment-2026-12-14-01.md` and `.log`.
+
+**Boundary:** this is Linux process containment evidence, not a macOS boot test. It closes the sampled descendant gap for newly resolved Linux runs when the host permits user namespaces. Cloud executor restart/workspace survival, Darwin native behavior, full T19 acceptance, and Apple image-use authorization remain unverified or undetermined.

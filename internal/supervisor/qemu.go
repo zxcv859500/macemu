@@ -27,6 +27,10 @@ var ErrQEMUStartupCleanupUnverified = errors.New("supervisor: QEMU startup clean
 type Config struct {
 	Program string
 	Args    []string
+	// ProcessContainment optionally wraps Linux QEMU in an unprivileged PID
+	// namespace so the namespace init's exit tears down every remaining guest
+	// helper, including descendants detached from QEMU's process group.
+	ProcessContainment string `json:"process_containment,omitempty"`
 	// Dir must be the private run directory or a subdirectory of it.
 	Dir string
 	// Env contains only reviewed, non-secret variables from the QEMU allowlist.
@@ -135,6 +139,9 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 	if !filepath.IsAbs(conf.Program) {
 		return nil, errors.New("supervisor: QEMU program path must be absolute")
 	}
+	if err := checkQEMUProcessContainment(ctx, conf.ProcessContainment); err != nil {
+		return nil, fmt.Errorf("supervisor: QEMU process containment preflight: %w", err)
+	}
 	for _, path := range []string{conf.QMPPath, conf.Stdout, conf.Stderr, conf.QMPLogPath} {
 		if !filepath.IsAbs(path) {
 			return nil, fmt.Errorf("supervisor: output path must be absolute: %s", path)
@@ -218,11 +225,19 @@ func startWithPhaseObserver(ctx context.Context, conf Config, observe func(strin
 		conf.Args = append(append([]string(nil), conf.Args...), serialQEMUArgs(serialSocketPath(conf.QMPPath))...)
 	}
 
-	cmd := exec.Command(conf.Program, conf.Args...)
+	cmd, err := qemuCommand(conf.Program, conf.Args, conf.ProcessContainment)
+	if err != nil {
+		_ = output.close()
+		if serial != nil {
+			_ = serial.close()
+		}
+		_ = qmpLog.Close()
+		return nil, fmt.Errorf("prepare QEMU process containment: %w", err)
+	}
 	cmd.Dir = workingDir
 	cmd.Env = qemuEnv
 	cmd.Stdout, cmd.Stderr = output.writers()
-	cmd.SysProcAttr = qemuProcessSysProcAttr()
+	cmd.SysProcAttr = qemuProcessSysProcAttrForContainment(conf.ProcessContainment)
 	releaseProcessThread, err := startQEMUProcess(cmd)
 	if err != nil {
 		_ = output.close()

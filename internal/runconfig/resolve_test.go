@@ -95,6 +95,13 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	if config.IdleTimeoutSeconds != fixture.request.Runtime.Timeouts.Idle {
 		t.Fatalf("daemon idle timeout=%d, want runtime timeout %d", config.IdleTimeoutSeconds, fixture.request.Runtime.Timeouts.Idle)
 	}
+	wantProcessContainment := ""
+	if runtime.GOOS == "linux" {
+		wantProcessContainment = "linux_pid_namespace"
+	}
+	if config.QEMU.ProcessContainment != wantProcessContainment {
+		t.Fatalf("QEMU process containment=%q, want %q", config.QEMU.ProcessContainment, wantProcessContainment)
+	}
 	if config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != fixture.request.SSHHostPort {
 		t.Fatalf("network=%+v", config.Network)
 	}
@@ -159,8 +166,12 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	if err := supervisor.WriteDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json"), config); err != nil {
 		t.Fatalf("WriteDaemonConfig resolved config: %v", err)
 	}
-	if _, err := supervisor.ReadDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")); err != nil {
+	loaded, err := supervisor.ReadDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json"))
+	if err != nil {
 		t.Fatalf("ReadDaemonConfig resolved config: %v", err)
+	}
+	if loaded.QEMU.ProcessContainment != config.QEMU.ProcessContainment {
+		t.Fatalf("loaded QEMU process containment=%q, want %q", loaded.QEMU.ProcessContainment, config.QEMU.ProcessContainment)
 	}
 }
 
