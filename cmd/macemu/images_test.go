@@ -188,6 +188,19 @@ func TestParseImageRestoreArgs(t *testing.T) {
 	}
 }
 
+func TestParseImageRestoreArgsAcceptsResumeDescriptor(t *testing.T) {
+	args := imageRestoreTestArgs()
+	args = withoutNthArg(withoutNthArg(args, "--shard-root", 1), "--shard-root", 0)
+	args = append(args[:len(args)-1], "--resume-descriptor", "/private/previous/disk.stripes.json", "--json")
+	parsed, err := parseImageRestoreArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.request.ResumeDescriptorPath != "/private/previous/disk.stripes.json" || len(parsed.request.ShardRoots) != 0 {
+		t.Fatalf("parsed resume request=%+v", parsed.request)
+	}
+}
+
 func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 	valid := imageRestoreTestArgs()
 	tests := []struct {
@@ -202,6 +215,7 @@ func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 		{name: "zero disk size", args: replaceArg(valid, "--disk-gib", "0"), want: "positive unsigned integer"},
 		{name: "timeout too short", args: append(append([]string(nil), valid[:len(valid)-1]...), "--timeout-seconds", "0", "--json"), want: "between 60"},
 		{name: "no shard", args: withoutNthArg(withoutNthArg(valid, "--shard-root", 1), "--shard-root", 0), want: "at least one"},
+		{name: "resume plus shard", args: append(append([]string(nil), valid[:len(valid)-1]...), "--resume-descriptor", "/private/previous/disk.stripes.json", "--json"), want: "cannot be combined"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

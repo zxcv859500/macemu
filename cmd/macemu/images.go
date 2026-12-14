@@ -182,18 +182,19 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N --shard-root DIR [--shard-root DIR ...] --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE) --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
 	values := map[string]*string{
-		"--restore-program": &parsed.request.RestoreProgram,
-		"--ipsw-url":        &parsed.request.IPSWURL,
-		"--ipsw-etag":       &parsed.request.IPSWETag,
-		"--restore-output":  &parsed.request.RestoreOutputDir,
-		"--image-store":     &parsed.request.ImageStoreDir,
-		"--image-id":        &parsed.request.ImageID,
-		"--guest-version":   &parsed.request.GuestVersion,
+		"--restore-program":   &parsed.request.RestoreProgram,
+		"--ipsw-url":          &parsed.request.IPSWURL,
+		"--ipsw-etag":         &parsed.request.IPSWETag,
+		"--restore-output":    &parsed.request.RestoreOutputDir,
+		"--image-store":       &parsed.request.ImageStoreDir,
+		"--image-id":          &parsed.request.ImageID,
+		"--guest-version":     &parsed.request.GuestVersion,
+		"--resume-descriptor": &parsed.request.ResumeDescriptorPath,
 	}
 	var guestBuild, usageRef *string
 	uintValues := map[string]*uint64{
@@ -295,8 +296,12 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 			return parsed, fmt.Errorf("%s is required; %s", required, usage)
 		}
 	}
-	if len(parsed.request.ShardRoots) < 1 {
-		return parsed, errors.New("at least one --shard-root value is required")
+	if parsed.request.ResumeDescriptorPath == "" {
+		if len(parsed.request.ShardRoots) < 1 {
+			return parsed, errors.New("at least one --shard-root value is required")
+		}
+	} else if len(parsed.request.ShardRoots) != 0 {
+		return parsed, errors.New("--resume-descriptor cannot be combined with --shard-root")
 	}
 	return parsed, nil
 }

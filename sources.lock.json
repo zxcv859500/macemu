@@ -14974,7 +14974,7 @@
     "decision": "D-244",
     "provider": "codex_cloud_linux",
     "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
-    "status": "attempt10_failed_run_reserve_attempt11_active_main_container_writes",
+    "status": "attempt10_failed_run_attempt11_failed_eio_resume_implemented",
     "attempt10": {
       "image": "macOS 14.6.1 (23G93)",
       "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
@@ -15071,7 +15071,18 @@
         "dev_shm": 7902380032
       },
       "main_container_write_checkpoint_log": "../macemu-private/evidence/mv001-attempt11-main-container-write-started-2026-12-14-01.log",
-      "main_container_write_checkpoint_log_sha256": "4c8ffe3e4a65e20b98f786b203d1314ae4643b75035f8d529a0854dbb27adacd"
+      "main_container_write_checkpoint_log_sha256": "4c8ffe3e4a65e20b98f786b203d1314ae4643b75035f8d529a0854dbb27adacd",
+      "failure": {
+        "stage": "write Macintosh HD's files",
+        "rust_error": "Input/output error (os error 5)",
+        "allocated_shard_bytes": {"workspace": 3000504320, "dev_shm": 4913860608, "total": 7914364928},
+        "available_filesystem_bytes": {"workspace": 2759102464, "dev_shm": 3344109568, "run": 536780800},
+        "tuple_imported": false,
+        "macos_guest_execution_observed": false,
+        "stderr_sha256": "640f3e64113d779ad5a1c77c41e96115ae0423bcda2b4dc0389b142c1e212ac7",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "descriptor_reopen": {"qemu_img_info_exit": 0, "virtual_size_bytes": 34359738368, "cluster_size_bytes": 4096, "compression_type": "zstd", "corrupt": false, "dirty_flag": false, "full_restore_validated": false}
     },
     "private_evidence_note": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.md",
     "private_evidence_note_sha256": "6ac723d9825340e75c3717dac233cfcd7c90f219b0a4b098cd0783d1ac0bdbeb",
@@ -15085,7 +15096,7 @@
       "docs/cloud-restore.md": "d1da64dea3a49e5a55bdc7688a1e6b9457c6054d65b2bff792a44aa9c8a341b7",
       "docs/m0-inputs.md": "c84370cf1482a5d22e3612c844da2c0f808b7971226a629017b8a9dfb8f4c217"
     },
-    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 has moved from range-data reads into main-container writes but has not produced an imported tuple or macOS guest execution. The qualification QEMU artifact is missing and the available candidate lacks REIMS graphics and the managed SSH NIC. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
+    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 failed with EIO during Macintosh HD file writes after 7,914,364,928 shard bytes; workspace and /dev/shm remained above their retained floors. Its striped descriptor and QCOW2 header reopen, but the full restore is not known complete and no tuple or macOS guest execution exists. D-245 adds a locked whole-restore restart over the same shards. The qualification QEMU artifact is missing and the available candidate lacks REIMS graphics and the managed SSH NIC. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
     "qualification_backend_blocker": {
       "profile": "/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-qualification/backend.json",
       "expected_qemu_path": "/workspace/zxcv859500/macemu-private/build/qemu-rvgpu-tcg-cpu/qemu-system-aarch64",
@@ -15102,6 +15113,67 @@
       "candidate_alternative_network_device": "e1000",
       "managed_network_device": "virtio-net-pci",
       "qualification_networking_disabled": true
+    }
+  },
+  "mv001_attempt11_resume_d245": {
+    "run_id": "mv001-attempt11-resume-d245-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-245",
+    "provider": "codex_cloud_linux",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
+    "status": "resume_implementation_verified_live_restore_restart_pending",
+    "attempt11_failure": {
+      "stage": "write Macintosh HD's files",
+      "rust_error": "Input/output error (os error 5)",
+      "allocated_shard_bytes": 7914364928,
+      "free_bytes_at_failure": {
+        "workspace": 2759102464,
+        "dev_shm": 3344109568
+      },
+      "retained_floors_bytes": {
+        "workspace": 1073741824,
+        "dev_shm": 536870912
+      },
+      "nbd_cause": "not captured in terminated outer CLI output; unresolved",
+      "qemu_img_header_reopen": {
+        "exit": 0,
+        "virtual_size_bytes": 34359738368,
+        "cluster_size_bytes": 4096,
+        "compression_type": "zstd",
+        "corrupt": false,
+        "dirty_flag": false
+      },
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false
+    },
+    "resume_implementation": {
+      "cli_option": "--resume-descriptor FILE",
+      "reuses_existing_descriptor_shards": true,
+      "restore_mode": "restart complete pinned IPSW restore and reinitialize QCOW2 in a new output directory; not a stream checkpoint",
+      "concurrent_writer_protection": "exclusive Unix flock on descriptor restore lock",
+      "import_boundary": "only after restore success, NBD sync/close, and descriptor validation; tuple remains unverified"
+    },
+    "validation": {
+      "go_test": "go test -count=1 ./cmd/macemu ./internal/restoreorchestrator passed; Go 1.26.5",
+      "go_vet": "go vet ./cmd/macemu ./internal/restoreorchestrator passed",
+      "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/restoreorchestrator passed; compile-only",
+      "cloud_cli_sha256": "92415e9bad97114dc2537209891ed3a8a0fd0591a26e43c4cc4b76c2d66463fb"
+    },
+    "private_evidence_note": "../macemu-private/evidence/mv001-attempt11-resume-d245-2026-12-14-01.md",
+    "private_evidence_note_sha256": "7b963b5887ae2967aeb70caa8339e7890f0e99bd7484008efcfcab5797b1f0f8",
+    "private_evidence_log": "../macemu-private/evidence/mv001-attempt11-resume-d245-2026-12-14-01.log",
+    "private_evidence_log_sha256": "b950178760903b68b1bc30fd55dd087f131ecf2689be0d3a04d030e256da3892",
+    "source_sha256": {
+      "TODO.md": "bb979a2539b5293bd3452ad9a79f44a00c463b61627c89156e2f50a0ed8d3657",
+      "docs/DECISIONS.md": "ceccf8a49eb3e0606b4f5bf5b569cc5bedb5feddb12652a5dd4801ccbf3f2b0d",
+      "docs/PROGRESS.md": "a1a3b513791e03ba5737f8defa56d91a445257fb27f4e6e538ed76b0850abf68",
+      "docs/cloud-restore.md": "7b1783f1772e81bf2221535680bfd53d33f3e934c3b9d9676abb8883c34e8598",
+      "cmd/macemu/images.go": "7c80ce24018545e7fe17e9654dc73d020f19ecbcfcf63d65b907ed5b0e00c0bb",
+      "cmd/macemu/images_test.go": "583a0222e8237e88c57e83160e228844916908cc8b4ddd8cc675ded4bb9e2a5d",
+      "internal/restoreorchestrator/restore.go": "130b307031fc6f15d60ff4f30aef5f1621adf56dae682bf8559fb339550f162d",
+      "internal/restoreorchestrator/restore_test.go": "07ba3daa65e6c479f937fe1467b76fd8e919cd2dbd8ab017371e640521c77c21",
+      "internal/restoreorchestrator/resume_lock_unix.go": "f1329c961dd9e379de43ab2789f154acd1062bffd05c2cfbf3f81b9a0a87f47e",
+      "internal/restoreorchestrator/resume_lock_other.go": "ac6b030838941445d0392caa19312f46ebc46f112d14c4a00b9a3db2ff1413a5"
     }
   }
 }

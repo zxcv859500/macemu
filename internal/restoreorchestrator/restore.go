@@ -28,22 +28,25 @@ const (
 // Request is the Cloud-side restore configuration. IPSW input must be an HTTPS
 // URL pinned by both byte length and a strong ETag; the full archive is never saved.
 type Request struct {
-	RestoreProgram    string
-	IPSWURL           string
-	IPSWLength        uint64
-	IPSWETag          string
-	RestoreOutputDir  string
-	ImageStoreDir     string
-	ImageID           string
-	GuestVersion      string
-	GuestBuild        *string
-	ShardRoots        []string
-	DiskGiB           uint64
-	RetainedFreeBytes uint64
-	ImageFreeFloor    uint64
-	ECID              *uint64
-	UsageReviewRef    *string
-	Timeout           time.Duration
+	RestoreProgram   string
+	IPSWURL          string
+	IPSWLength       uint64
+	IPSWETag         string
+	RestoreOutputDir string
+	ImageStoreDir    string
+	ImageID          string
+	GuestVersion     string
+	GuestBuild       *string
+	ShardRoots       []string
+	// ResumeDescriptorPath reopens the backing shards from a prior failed restore.
+	// The restore starts over from the pinned IPSW and reinitializes the QCOW2 root.
+	ResumeDescriptorPath string
+	DiskGiB              uint64
+	RetainedFreeBytes    uint64
+	ImageFreeFloor       uint64
+	ECID                 *uint64
+	UsageReviewRef       *string
+	Timeout              time.Duration
 }
 
 // Result records the created logical root and tuple. The tuple intentionally
@@ -76,6 +79,24 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	if err := validateRequest(request); err != nil {
 		return Result{}, err
 	}
+	var err error
+	var resumeDescriptor *stripenbd.Descriptor
+	var unlockResume func()
+	if request.ResumeDescriptorPath != "" {
+		unlockResume, err = lockResumeDescriptor(request.ResumeDescriptorPath)
+		if err != nil {
+			return Result{}, fmt.Errorf("restore orchestrator: lock resume descriptor: %w", err)
+		}
+		defer unlockResume()
+		descriptor, err := stripenbd.ReadDescriptor(request.ResumeDescriptorPath)
+		if err != nil {
+			return Result{}, fmt.Errorf("restore orchestrator: read resume descriptor: %w", err)
+		}
+		if descriptor.SizeBytes != request.DiskGiB<<30 {
+			return Result{}, errors.New("restore orchestrator: resume descriptor size does not match the requested disk size")
+		}
+		resumeDescriptor = &descriptor
+	}
 	if request.Timeout == 0 {
 		request.Timeout = defaultTimeout
 	}
@@ -98,23 +119,43 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	if pathsOverlap(outputDir, request.ImageStoreDir) {
 		return Result{}, errors.New("restore orchestrator: restore output and image store must not overlap")
 	}
-	for _, root := range request.ShardRoots {
+	shardRoots := request.ShardRoots
+	if resumeDescriptor != nil {
+		shardRoots = make([]string, len(resumeDescriptor.Shards))
+		for i, shard := range resumeDescriptor.Shards {
+			shardRoots[i] = filepath.Dir(shard.Path)
+		}
+	}
+	for _, root := range shardRoots {
 		if pathsOverlap(outputDir, root) || pathsOverlap(request.ImageStoreDir, root) {
 			return Result{}, errors.New("restore orchestrator: shard roots must not overlap restore output or image store")
 		}
 	}
 
 	diskBytes := request.DiskGiB << 30
-	plan, err := stripenbd.PlanSparseCapacity(
-		request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes,
-		stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
-	)
-	if err != nil {
-		return Result{}, fmt.Errorf("restore orchestrator: plan sparse root storage: %w", err)
+	var plan stripenbd.CapacityPlan
+	var store *stripenbd.Store
+	if resumeDescriptor == nil {
+		plan, err = stripenbd.PlanSparseCapacity(
+			request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes,
+			stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
+		)
+		if err != nil {
+			return Result{}, fmt.Errorf("restore orchestrator: plan sparse root storage: %w", err)
+		}
+		store, err = stripenbd.CreateShards(plan.Shards, qcow2StripeBytes)
+	} else {
+		plan, err = capacityPlanFromDescriptor(*resumeDescriptor)
+		if err != nil {
+			return Result{}, err
+		}
+		if plan.RetainedBytes < request.RetainedFreeBytes {
+			return Result{}, errors.New("restore orchestrator: resume descriptor retains less space than requested")
+		}
+		store, err = stripenbd.OpenDescriptor(request.ResumeDescriptorPath)
 	}
-	store, err := stripenbd.CreateShards(plan.Shards, qcow2StripeBytes)
 	if err != nil {
-		return Result{}, fmt.Errorf("restore orchestrator: create sparse root shards: %w", err)
+		return Result{}, fmt.Errorf("restore orchestrator: open root storage: %w", err)
 	}
 	var server *stripenbd.Server
 	socketDir := ""
@@ -199,6 +240,24 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	}, nil
 }
 
+func capacityPlanFromDescriptor(descriptor stripenbd.Descriptor) (stripenbd.CapacityPlan, error) {
+	plan := stripenbd.CapacityPlan{
+		Shards:        make([]stripenbd.Shard, len(descriptor.Shards)),
+		CapacityBytes: descriptor.SizeBytes,
+	}
+	for i, shard := range descriptor.Shards {
+		plan.Shards[i] = stripenbd.Shard{
+			Path: shard.Path, SizeBytes: shard.SizeBytes,
+			MinFreeBytes: shard.MinFreeBytes, StripeWeight: shard.StripeWeight,
+		}
+		if shard.MinFreeBytes > ^uint64(0)-plan.RetainedBytes {
+			return stripenbd.CapacityPlan{}, errors.New("restore orchestrator: resume descriptor retained-space total overflows")
+		}
+		plan.RetainedBytes += shard.MinFreeBytes
+	}
+	return plan, nil
+}
+
 func restoreArgs(request Request, outputDir, socketPath string) []string {
 	args := []string{
 		"restore", request.IPSWURL, outputDir,
@@ -256,8 +315,17 @@ func validateRequest(request Request) error {
 	if request.UsageReviewRef != nil && (len(*request.UsageReviewRef) > 2048 || strings.ContainsAny(*request.UsageReviewRef, "\x00\r\n")) {
 		return errors.New("restore orchestrator: usage review reference is invalid")
 	}
-	if len(request.ShardRoots) < 1 || len(request.ShardRoots) > 16 {
-		return errors.New("restore orchestrator: 1 to 16 shard roots are required")
+	if request.ResumeDescriptorPath == "" {
+		if len(request.ShardRoots) < 1 || len(request.ShardRoots) > 16 {
+			return errors.New("restore orchestrator: 1 to 16 shard roots are required")
+		}
+	} else {
+		if !filepath.IsAbs(request.ResumeDescriptorPath) || filepath.Clean(request.ResumeDescriptorPath) != request.ResumeDescriptorPath {
+			return errors.New("restore orchestrator: resume descriptor path must be absolute and clean")
+		}
+		if len(request.ShardRoots) != 0 {
+			return errors.New("restore orchestrator: resume descriptor cannot be combined with shard roots")
+		}
 	}
 	for _, root := range request.ShardRoots {
 		if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
