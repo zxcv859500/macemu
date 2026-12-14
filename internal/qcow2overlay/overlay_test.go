@@ -6,7 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
@@ -60,6 +64,158 @@ func TestPreparePreservesQCOW2BackingFormat(t *testing.T) {
 	defer overlay.RemoveAfterQEMUExit()
 	if overlay.BasePath != rootPath || overlay.BaseFormat != "qcow2" || overlay.VirtualBytes != 64<<10 {
 		t.Fatalf("overlay metadata=%+v", overlay)
+	}
+}
+
+func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("striped QCOW2 overlay integration is exercised on Linux")
+	}
+	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
+	qemuIO := os.Getenv("MACEMU_QEMU_IO")
+	if qemuImg == "" || qemuIO == "" {
+		t.Skip("set MACEMU_QEMU_IMG and MACEMU_QEMU_IO to run the QEMU overlay integration")
+	}
+	for _, path := range []string{qemuImg, qemuIO} {
+		if !filepath.IsAbs(path) {
+			t.Fatalf("QEMU tool path must be absolute: %q", path)
+		}
+	}
+	libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	storeDir := filepath.Join(t.TempDir(), "images")
+	imageID := "striped-fixture"
+	imageDir := filepath.Join(storeDir, imageID)
+	if err := os.MkdirAll(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardDir := filepath.Join(imageDir, "root-store")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const rootVirtualBytes = uint64(64 << 20)
+	const overlayCapacityBytes = uint64(16 << 20)
+	baseStore, err := stripenbd.CreateShards([]stripenbd.Shard{{
+		Path: filepath.Join(shardDir, "root.shard"), SizeBytes: rootVirtualBytes,
+	}}, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSocketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		_ = baseStore.Close()
+		t.Fatal(err)
+	}
+	baseSocket := filepath.Join(baseSocketDir, "b.sock")
+	baseServer, err := stripenbd.Start(baseSocket, baseStore)
+	if err != nil {
+		_ = baseStore.Close()
+		_ = os.Remove(baseSocketDir)
+		t.Fatal(err)
+	}
+	baseURI, err := stripenbd.UnixSocketURI(baseSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runQEMUImg(ctx, qemuImg, imageDir, libraryPath, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", baseURI, fmt.Sprint(rootVirtualBytes)); err != nil {
+		t.Fatalf("create striped QCOW2 base: %v", err)
+	}
+	baseDescriptorPath := filepath.Join(imageDir, "disk.stripes.json")
+	baseDescriptor := baseStore.Descriptor()
+	if err := stripenbd.WriteDescriptor(baseDescriptorPath, baseDescriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := baseServer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := baseStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(baseSocketDir); err != nil {
+		t.Fatal(err)
+	}
+	rootStore, err := stripenbd.OpenDescriptor(baseDescriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootHashState := sha256.New()
+	if _, err := io.Copy(rootHashState, io.NewSectionReader(rootStore, 0, int64(rootVirtualBytes))); err != nil {
+		_ = rootStore.Close()
+		t.Fatal(err)
+	}
+	rootHash := hex.EncodeToString(rootHashState.Sum(nil))
+	if err := rootStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	marker := []byte("MACEMU-STRIPED-QCOW2\n" + fmt.Sprint(rootVirtualBytes) + "\n")
+	rootMarkerPath := filepath.Join(imageDir, "disk.img")
+	if err := os.WriteFile(rootMarkerPath, marker, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	auxData := make([]byte, auxBytes)
+	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
+	if err := os.WriteFile(auxPath, auxData, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	auxHash := digest(auxData)
+	sourceHash := digest([]byte("synthetic striped fixture"))
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.StripedSchemaVersion, ImageID: imageID, Status: "unverified",
+		Source: imagemanifest.Source{Digest: stringPtr("sha256:" + sourceHash)},
+		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: stringPtr("fixture-build"), Arch: "arm64"},
+		Root:   imagemanifest.Root{Path: "disk.img", Format: "qcow2", SHA256: &rootHash, StorageDescriptorPath: stringPtr("disk.stripes.json")},
+		Aux: imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
+			SourceSHA256: &auxHash, HeaderRemovedBytes: uint64Ptr(0), NormalizerVersion: stringPtr("fixture")},
+		Machine:      imagemanifest.Machine{ECIDDecimal: stringPtr("1"), CompatibleBackendIDs: []string{"ambrosia-vmapple-tcg"}},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	manifestBytes, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), manifestBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := Prepare(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+		RootGrowthLimitBytes: overlayCapacityBytes,
+	})
+	if err != nil {
+		t.Fatalf("prepare writable striped QCOW2 overlay: %v", err)
+	}
+	defer func() {
+		if err := overlay.RemoveAfterQEMUExit(); err != nil {
+			t.Errorf("remove writable striped overlay: %v", err)
+		}
+	}()
+	if overlay.Path != "" || !strings.HasPrefix(overlay.NBDURI, "nbd+unix://") {
+		t.Fatalf("striped overlay transport path=%q URI=%q", overlay.Path, overlay.NBDURI)
+	}
+	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096", overlay.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("write/read writable striped overlay: %v: %s", err, output)
+	}
+	allocated, err := overlay.WritableAllocatedBytes()
+	if err != nil || allocated == 0 || allocated > overlayCapacityBytes {
+		t.Fatalf("striped overlay allocation=%d err=%v, want (0,%d]", allocated, err, overlayCapacityBytes)
+	}
+	if err := overlay.RemoveAfterQEMUExit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range overlay.stripedOverlay.shardDirs {
+		if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("overlay shard directory remains after cleanup: %s (%v)", directory, err)
+		}
 	}
 }
 

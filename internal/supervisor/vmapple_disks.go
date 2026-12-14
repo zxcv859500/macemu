@@ -62,7 +62,7 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure writable AUX allocation: %w", err)
 	}
-	overlayAllocated, err := storage.AllocatedBytes(overlay.Path)
+	overlayAllocated, err := overlay.WritableAllocatedBytes()
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure initial run-overlay allocation: %w", err)
 	}
@@ -77,11 +77,11 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	return nil
 }
 
-func reportVMappleWritableGrowth(monitor *storage.Monitor, overlayPath string) error {
-	if monitor == nil || overlayPath == "" {
-		return errors.New("supervisor storage: monitor and run-overlay path are required")
+func reportVMappleWritableGrowth(monitor *storage.Monitor, overlay *qcow2overlay.Overlay) error {
+	if monitor == nil || overlay == nil {
+		return errors.New("supervisor storage: monitor and run overlay are required")
 	}
-	allocated, err := storage.AllocatedBytes(overlayPath)
+	allocated, err := overlay.WritableAllocatedBytes()
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure run-overlay allocation: %w", err)
 	}
@@ -164,7 +164,14 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		RunDir:        filepath.Dir(config.QEMU.QMPPath),
 		QEMUImg:       diskConfig.QEMUImg,
 		LibraryPath:   qemuRuntimeLibraryPath(config.QEMU.Env),
-		Progress:      reportAuxProgress,
+		RootGrowthLimitBytes: func() uint64 {
+			if diskConfig.Qualification {
+				return config.Storage.Budget.RunWritableGrowthBytes.Bytes
+			}
+			return 0
+		}(),
+		RetainedFreeBytes: config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
+		Progress:          reportAuxProgress,
 	})
 	if err != nil {
 		if progressAttempted {
@@ -184,6 +191,10 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 	if overlay.BaseNBDURI != "" {
 		diskArgs.RootBasePath = ""
 		diskArgs.RootBaseNBDURI = overlay.BaseNBDURI
+	}
+	if overlay.NBDURI != "" {
+		diskArgs.RootOverlayPath = ""
+		diskArgs.RootOverlayNBDURI = overlay.NBDURI
 	}
 	args, err := vmapple.DiskArgs(diskArgs)
 	if err != nil {

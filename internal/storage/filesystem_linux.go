@@ -4,6 +4,7 @@ package storage
 
 import (
 	"fmt"
+	"os"
 	"syscall"
 )
 
@@ -21,4 +22,16 @@ func filesystemSpace(path string) (filesystemCapacity, error) {
 		return filesystemCapacity{}, fmt.Errorf("available filesystem byte count overflowed")
 	}
 	return filesystemCapacity{availableBytes: blocks * blockSize}, nil
+}
+
+func filesystemIdentity(path string) (uint64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("filesystem device identity is unavailable")
+	}
+	return uint64(stat.Dev), nil
 }

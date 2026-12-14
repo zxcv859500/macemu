@@ -4,6 +4,7 @@ package vmapple
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 )
@@ -11,11 +12,12 @@ import (
 // DiskConfig names the writable normalized AUX disk, immutable root base, and
 // per-run QCOW2 root overlay.
 type DiskConfig struct {
-	AuxPath         string
-	RootBasePath    string
-	RootBaseNBDURI  string
-	RootBaseFormat  string
-	RootOverlayPath string
+	AuxPath           string
+	RootBasePath      string
+	RootBaseNBDURI    string
+	RootBaseFormat    string
+	RootOverlayPath   string
+	RootOverlayNBDURI string
 }
 
 // DiskArgs returns the vmapple disk graph in the required order. The first two
@@ -29,10 +31,19 @@ type DiskConfig struct {
 // two independent writable graphs, which pinned QEMU rejects with a write-lock
 // conflict. macOS receives the overlay as its writable root device.
 func DiskArgs(config DiskConfig) ([]string, error) {
-	for _, path := range []string{config.AuxPath, config.RootOverlayPath} {
+	for _, path := range []string{config.AuxPath} {
 		if !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
-			return nil, errors.New("vmapple disks: all disk paths must be absolute and contain no NUL bytes")
+			return nil, errors.New("vmapple disks: disk paths must be absolute and contain no NUL bytes")
 		}
+	}
+	if (config.RootOverlayPath == "") == (config.RootOverlayNBDURI == "") {
+		return nil, errors.New("vmapple disks: exactly one root overlay path or NBD URI is required")
+	}
+	if config.RootOverlayPath != "" && (!filepath.IsAbs(config.RootOverlayPath) || strings.IndexByte(config.RootOverlayPath, 0) >= 0) {
+		return nil, errors.New("vmapple disks: root overlay path must be absolute and contain no NUL bytes")
+	}
+	if config.RootOverlayNBDURI != "" && strings.IndexByte(config.RootOverlayNBDURI, 0) >= 0 {
+		return nil, errors.New("vmapple disks: root overlay NBD URI must not contain NUL bytes")
 	}
 	if (config.RootBasePath == "") == (config.RootBaseNBDURI == "") {
 		return nil, errors.New("vmapple disks: exactly one root base path or NBD URI is required")
@@ -49,9 +60,9 @@ func DiskArgs(config DiskConfig) ([]string, error) {
 	if config.RootBaseNBDURI != "" && config.RootBaseFormat != "qcow2" {
 		return nil, errors.New("vmapple disks: NBD root base must use QCOW2 format")
 	}
-	if filepath.Clean(config.AuxPath) == filepath.Clean(config.RootOverlayPath) ||
+	if (config.RootOverlayPath != "" && filepath.Clean(config.AuxPath) == filepath.Clean(config.RootOverlayPath)) ||
 		(config.RootBasePath != "" && filepath.Clean(config.AuxPath) == filepath.Clean(config.RootBasePath)) ||
-		(config.RootBasePath != "" && filepath.Clean(config.RootBasePath) == filepath.Clean(config.RootOverlayPath)) {
+		(config.RootBasePath != "" && config.RootOverlayPath != "" && filepath.Clean(config.RootBasePath) == filepath.Clean(config.RootOverlayPath)) {
 		return nil, errors.New("vmapple disks: AUX, root base, and root overlay paths must be distinct")
 	}
 	aux := qemuOptionValue(config.AuxPath)
@@ -60,15 +71,40 @@ func DiskArgs(config DiskConfig) ([]string, error) {
 		basePath = config.RootBaseNBDURI
 	}
 	base := qemuOptionValue(basePath)
-	overlay := qemuOptionValue(config.RootOverlayPath)
+	overlay := ""
+	if config.RootOverlayPath != "" {
+		overlay = "file.file.driver=file,file.file.filename=" + qemuOptionValue(config.RootOverlayPath)
+	} else {
+		socketPath, err := unixSocketPath(config.RootOverlayNBDURI)
+		if err != nil {
+			return nil, fmt.Errorf("vmapple disks: invalid root overlay NBD URI: %w", err)
+		}
+		overlay = "file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=" + qemuOptionValue(socketPath)
+	}
 	return []string{
 		"-drive", "file=" + aux + ",if=pflash,format=raw",
 		"-drive", "file=" + base + ",if=pflash,format=" + config.RootBaseFormat + ",readonly=on",
 		"-drive", "file=" + aux + ",if=none,id=aux,format=raw",
-		"-drive", "if=none,id=root,driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=" + overlay,
+		"-drive", "if=none,id=root,driver=compress,file.driver=qcow2," + overlay,
 		"-device", "vmapple-virtio-blk-pci,variant=aux,drive=aux",
 		"-device", "vmapple-virtio-blk-pci,variant=root,drive=root",
 	}, nil
+}
+
+func unixSocketPath(value string) (string, error) {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "nbd+unix" || parsed.Host != "" || parsed.Path != "/" || parsed.Fragment != "" {
+		return "", errors.New("expected nbd+unix URI for the default export")
+	}
+	query := parsed.Query()
+	if len(query) != 1 || len(query["socket"]) != 1 {
+		return "", errors.New("URI must contain exactly one socket query parameter")
+	}
+	path := query.Get("socket")
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexByte(path, 0) >= 0 || len(path) >= 100 {
+		return "", errors.New("socket path must be absolute, clean, and short enough for a Unix socket")
+	}
+	return path, nil
 }
 
 func qemuOptionValue(value string) string {

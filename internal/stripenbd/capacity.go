@@ -30,6 +30,39 @@ type FilesystemReserve struct {
 	Bytes uint64
 }
 
+// UniqueFilesystemPaths returns the first clean absolute path for each distinct
+// filesystem, preserving input order. It is useful when a run directory and an
+// immutable shard directory share a filesystem.
+func UniqueFilesystemPaths(paths []string) ([]string, error) {
+	if len(paths) == 0 || len(paths) > 32 {
+		return nil, ErrInvalidCapacityRoots
+	}
+	seen := make(map[uint64]string, len(paths))
+	result := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return nil, ErrInvalidCapacityRoots
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, fmt.Errorf("striped NBD: inspect filesystem path %q: %w", path, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("%w: filesystem path %q must be a private, non-symlink directory", ErrInvalidCapacityRoots, path)
+		}
+		device, err := filesystemDevice(path)
+		if err != nil {
+			return nil, fmt.Errorf("striped NBD: identify filesystem path %q: %w", path, err)
+		}
+		if _, duplicate := seen[device]; duplicate {
+			continue
+		}
+		seen[device] = path
+		result = append(result, path)
+	}
+	return result, nil
+}
+
 // PlanCapacity allocates available bytes fairly across private directories on
 // distinct filesystems. It does not create shard files or reserve blocks; the
 // store enforces each shard's minimum-free target while accepting writes.

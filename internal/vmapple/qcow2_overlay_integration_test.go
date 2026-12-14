@@ -19,6 +19,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/qmp"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
@@ -171,6 +172,7 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 		RunDir:        runDir,
 		QEMUImg:       qemuImg,
 		Timeout:       30 * time.Second,
+		LibraryPath:   os.Getenv("MACEMU_QEMU_LIBRARY_PATH"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,9 +182,48 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 			t.Errorf("remove run disks after QEMU exit: %v", err)
 		}
 	}()
+	shardDir := filepath.Join(runDir, "overlay-shards")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	overlayStore, err := stripenbd.CreateShards([]stripenbd.Shard{{
+		Path: filepath.Join(shardDir, "root.shard"), SizeBytes: 32 << 20,
+	}}, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlaySocketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		_ = overlayStore.Close()
+		t.Fatal(err)
+	}
+	overlaySocket := filepath.Join(overlaySocketDir, "o.sock")
+	overlayServer, err := stripenbd.Start(overlaySocket, overlayStore)
+	if err != nil {
+		_ = overlayStore.Close()
+		_ = os.Remove(overlaySocketDir)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := overlayServer.Close(); err != nil {
+			t.Errorf("close NBD root overlay server: %v", err)
+		}
+		if err := overlayStore.Close(); err != nil {
+			t.Errorf("close NBD root overlay store: %v", err)
+		}
+		if err := os.Remove(overlaySocketDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("remove NBD root overlay socket directory: %v", err)
+		}
+	})
+	overlayURI, err := stripenbd.UnixSocketURI(overlaySocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPinnedTool(t, ctx, qemuImg, "create", "-f", "qcow2", "-F", disks.BaseFormat, "-b", disks.BasePath,
+		"-o", "cluster_size=4096,compression_type=zstd", overlayURI, "64M")
 	args, err := DiskArgs(DiskConfig{
 		AuxPath: disks.AuxPath, RootBasePath: disks.BasePath,
-		RootBaseFormat: disks.BaseFormat, RootOverlayPath: disks.Path,
+		RootBaseFormat: disks.BaseFormat, RootOverlayNBDURI: overlayURI,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +240,9 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 	command := exec.CommandContext(ctx, qemu, qemuArgs...)
 	command.Dir = runDir
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
+	if libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH"); libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
 	var stdout, stderr boundedBuffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -272,11 +316,11 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 		t.Fatal("QEMU did not exit after QMP quit")
 	}
 
-	overlayOptions := "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=" + disks.Path
+	overlayOptions := "driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=" + overlaySocket
 	runPinnedTool(t, ctx, qemuIO, "-c", "write -P 0x42 4096 4096", "--image-opts", overlayOptions)
 	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x41 0 4096", "--image-opts", overlayOptions)
 	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x42 4096 4096", "--image-opts", overlayOptions)
-	checkBytes := runPinnedTool(t, ctx, qemuImg, "check", "--output=json", disks.Path)
+	checkBytes := runPinnedTool(t, ctx, qemuImg, "check", "-f", "qcow2", "--output=json", overlayURI)
 	var check struct {
 		CompressedClusters uint64 `json:"compressed-clusters"`
 		CheckErrors        uint64 `json:"check-errors"`
@@ -386,6 +430,7 @@ func TestQEMUImgOverlayOverRawBase(t *testing.T) {
 	disks, err := qcow2overlay.Prepare(ctx, qcow2overlay.Request{
 		ImageStoreDir: storeDir, ImageID: manifest.ImageID, BackendID: "ambrosia-vmapple-tcg",
 		RunDir: runDir, QEMUImg: qemuImg, Timeout: 20 * time.Second,
+		LibraryPath: os.Getenv("MACEMU_QEMU_LIBRARY_PATH"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -429,6 +474,9 @@ func runPinnedTool(t *testing.T, ctx context.Context, program string, args ...st
 	t.Helper()
 	command := exec.CommandContext(ctx, program, args...)
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "LC_ALL=C"}
+	if libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH"); libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run %s %s: %v: %s", program, strings.Join(args, " "), err, output)

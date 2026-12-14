@@ -194,7 +194,6 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	}
 	var process *Process
 	var overlay *qcow2overlay.Overlay
-	overlayMonitorPath := ""
 	defer func() {
 		if overlay == nil {
 			return
@@ -211,7 +210,20 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	if config.VMappleDisks != nil {
 		storageBudget = vmapplePreparationBudget(storageBudget)
 	}
-	storageMonitor, storageEstimate, err := storage.NewMonitor(config.Storage.Directory, storageBudget)
+	var storageMonitor *storage.Monitor
+	var storageEstimate storage.Estimate
+	if config.VMappleDisks != nil {
+		storageDirectories, directoriesErr := qcow2overlay.StorageDirectories(
+			config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID, runDir,
+		)
+		if directoriesErr != nil {
+			err = directoriesErr
+		} else {
+			storageMonitor, storageEstimate, err = storage.NewMonitorOnFilesystems(storageDirectories, storageBudget)
+		}
+	} else {
+		storageMonitor, storageEstimate, err = storage.NewMonitor(config.Storage.Directory, storageBudget)
+	}
 	if err != nil {
 		code := storageReasonCode(err)
 		reason := fmt.Sprintf("storage preflight failed (%s): %v", code, err)
@@ -295,7 +307,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
-		rootGrowthBudget, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes, config.VMappleDisks.Qualification)
+		_, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes, config.VMappleDisks.Qualification)
 		if budgetErr != nil {
 			prepareErr := fmt.Errorf("supervisor daemon: derive vmapple root growth budget: %w", budgetErr)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
@@ -304,15 +316,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, prepareErr.Error(), evidence)
 			return errors.Join(prepareErr, journalErr)
 		}
-		if _, err := storage.Preflight(config.Storage.Directory, rootGrowthBudget); err != nil {
-			code := storageReasonCode(err)
-			reason := fmt.Sprintf("vmapple root growth preflight failed (%s): %v", code, err)
-			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
-			evidence.PrimaryReasonCode = code
-			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because available space could not reserve the full run-overlay growth bound and retained margin.")
-			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
-			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
-		}
+		// The monitor has tracked the AUX copy and initial QCOW2 metadata as they
+		// were allocated. Rechecking the full bound against free bytes here would
+		// count those same writes twice and can reject an exactly fitting plan.
 		if err := initializeVMappleStorageProgress(storageMonitor, overlay, storageBudget, config.VMappleDisks.Qualification); err != nil {
 			code := storageReasonCode(err)
 			reason := fmt.Sprintf("vmapple disk storage accounting blocked startup (%s): %v", code, err)
@@ -322,7 +328,6 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
-		overlayMonitorPath = overlay.Path
 		qemuConfig.Args = preparedArgs
 	}
 	if config.Network.Mode == NetworkModeProvisioning {
@@ -842,8 +847,8 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		case <-server.Done():
 			active = false
 		case <-monitorTicker.C:
-			if overlayMonitorPath != "" && !process.exited() {
-				if err := reportVMappleWritableGrowth(storageMonitor, overlayMonitorPath); err != nil {
+			if overlay != nil && !process.exited() {
+				if err := reportVMappleWritableGrowth(storageMonitor, overlay); err != nil {
 					if errors.Is(err, storage.ErrComponentLimitExceeded) || !process.exited() {
 						storageCapacityError = err
 						active = false
@@ -851,7 +856,12 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 					}
 				}
 			}
-			availableBytes, probeErr := available(config.Storage.Directory)
+			availableBytes, probeErr := uint64(0), error(nil)
+			if config.VMappleDisks != nil {
+				availableBytes, probeErr = storageMonitor.AvailableBytes()
+			} else {
+				availableBytes, probeErr = available(config.Storage.Directory)
+			}
 			if probeErr != nil {
 				storageCapacityError = fmt.Errorf("%w: monitor filesystem at %q: %v", storage.ErrResourceEstimateRequired, config.Storage.Directory, probeErr)
 				active = false

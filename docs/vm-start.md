@@ -73,12 +73,17 @@ macemu vm start --config /private/macemu/runtime.json --qualification --json
 
 This mode requires an unverified macOS/arm64 tuple with an ECID. It does not
 read SSH secrets, enable guest networking, or wait for OS readiness. It caps
-root-overlay growth at 1 GiB and returns the run ID plus the private serial-log
-path after QMP process startup. Inspect it with `vm status --run RUN_ID --json`
+root-overlay growth at 1 GiB. When the immutable root uses striped storage, the
+writable QCOW2 overlay can span its distinct backing filesystems plus the run
+filesystem; preflight and runtime monitoring count their aggregate available
+space. It returns the run ID plus the private serial-log path after QMP process
+startup. Inspect it with `vm status --run RUN_ID --json`
 and stop it with `vm stop --run RUN_ID --json`. The response states that QMP
 startup is the evidence boundary. It does not claim macOS boot, OS identity,
 account creation, SSH, or native execution. Guest display/input, any network
 needed for activation, and automated Setup Assistant/bootstrap remain open.
+Candidate retention is disabled for striped overlays until snapshot tooling can
+reopen and validate their shard descriptor.
 
 ## Response and exit status
 

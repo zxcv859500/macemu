@@ -43,6 +43,21 @@ func TestDiskArgsAcceptsQCOW2RootBaseOverUnixNBD(t *testing.T) {
 	}
 }
 
+func TestDiskArgsUsesNBDForWritableRootOverlay(t *testing.T) {
+	uri := "nbd+unix:///?socket=%2Fprivate%2Frun%2Froot-overlay.sock"
+	args, err := DiskArgs(DiskConfig{
+		AuxPath: "/private/run/aux.img.trimmed", RootBaseNBDURI: "nbd+unix:///?socket=%2Fprivate%2Frun%2Froot-base.sock",
+		RootBaseFormat: "qcow2", RootOverlayNBDURI: uri,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "if=none,id=root,driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=/private/run/root-overlay.sock"
+	if args[7] != want {
+		t.Fatalf("root virtio drive=%q, want %q", args[7], want)
+	}
+}
+
 func TestDiskArgsEscapesQEMUOptionDelimiters(t *testing.T) {
 	args, err := DiskArgs(DiskConfig{
 		AuxPath:         "/private/run/aux,one.img",
@@ -74,6 +89,11 @@ func TestDiskArgsRejectsInvalidFormatsAndPathAliases(t *testing.T) {
 		{name: "unsupported root format", mutate: func(c *DiskConfig) { c.RootBaseFormat = "vmdk" }, want: "unsupported root base format"},
 		{name: "aliased root and overlay", mutate: func(c *DiskConfig) { c.RootOverlayPath = c.RootBasePath }, want: "must be distinct"},
 		{name: "NUL path", mutate: func(c *DiskConfig) { c.AuxPath = "/tmp/aux\x00raw" }, want: "NUL"},
+		{name: "both overlay transports", mutate: func(c *DiskConfig) { c.RootOverlayNBDURI = "nbd+unix:///?socket=%2Ftmp%2Fx.sock" }, want: "exactly one root overlay"},
+		{name: "NBD query alias", mutate: func(c *DiskConfig) {
+			c.RootOverlayPath = ""
+			c.RootOverlayNBDURI = "nbd+unix:///?socket=%2Ftmp%2Fx.sock&export=other"
+		}, want: "exactly one socket"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := valid

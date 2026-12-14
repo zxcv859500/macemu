@@ -68,6 +68,9 @@ func validatePromotionCopyBudget(config DaemonConfig, overlay qcow2overlay.Overl
 // the supervisor leaves them in the run directory for a later promotion step.
 func verifyRetainedRunDisks(config DaemonConfig, overlay qcow2overlay.Overlay) error {
 	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
+	if overlay.NBDURI != "" {
+		return errors.New("retained striped QCOW2 overlays require snapshot tooling that reopens the shard descriptor")
+	}
 	if overlay.Path != filepath.Join(runDir, "root-overlay.qcow2") ||
 		overlay.AuxPath != filepath.Join(runDir, "aux.img.trimmed") {
 		return errors.New("retained run disks: paths do not match the private QEMU run directory")
@@ -124,7 +127,10 @@ func cleanupVMappleRunDisks(ctx context.Context, config DaemonConfig, overlay *q
 	removeErr := overlay.RemoveAfterQEMUExit()
 	if removeErr == nil {
 		removed = true
-		for _, path := range []string{overlay.Path, overlay.AuxPath} {
+		for _, path := range overlay.OwnedPaths() {
+			if path == "" {
+				continue
+			}
 			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 				if err == nil {
 					removeErr = fmt.Errorf("run disk cleanup: owned disk remains after removal: %s", filepath.Base(path))

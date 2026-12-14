@@ -2,6 +2,8 @@ package storage
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -60,6 +62,39 @@ func TestMonitorReservesRemainingUpperBoundsAndReleasesCompletedPhase(t *testing
 	}
 	if _, err := monitor.ReportAllocated(ComponentBuildToolchain, 30); !errors.Is(err, ErrInvalidProgress) {
 		t.Fatalf("report after completion error = %v, want invalid progress", err)
+	}
+}
+
+func TestMonitorAggregatesDistinctFilesystemCapacity(t *testing.T) {
+	available := map[string]uint64{"workspace": 100, "shm": 90}
+	probe := func(path string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available[path]}, nil
+	}
+	monitor, initial, err := newMonitorWithDirectories([]string{"workspace", "shm"}, monitorInputs(), probe, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.AvailableFreeBytes != 190 || initial.RequiredFreeBytes != 170 {
+		t.Fatalf("aggregate initial estimate=%+v, want 190 available and 170 required", initial)
+	}
+	available["shm"] = 40
+	updated, err := monitor.ReportAllocated(ComponentBaseImageData, 40)
+	if err != nil || updated.AvailableFreeBytes != 140 || updated.RequiredFreeBytes != 130 {
+		t.Fatalf("aggregate progress estimate=%+v err=%v, want 140 available and 130 required", updated, err)
+	}
+	got, err := monitor.AvailableBytes()
+	if err != nil || got != 140 {
+		t.Fatalf("current aggregate availability=%d err=%v, want 140", got, err)
+	}
+}
+
+func TestMonitorOnFilesystemsRejectsDuplicateFilesystem(t *testing.T) {
+	path := filepath.Clean(t.TempDir())
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewMonitorOnFilesystems([]string{path, path}, monitorInputs()); err == nil {
+		t.Fatal("duplicate filesystem paths unexpectedly accepted")
 	}
 }
 

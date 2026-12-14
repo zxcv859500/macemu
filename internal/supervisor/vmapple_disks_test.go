@@ -170,7 +170,7 @@ func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
 	if err := overlayFile.Close(); err != nil {
 		t.Fatal(err)
 	}
-	err = reportVMappleWritableGrowth(monitor, overlayPath)
+	err = reportVMappleWritableGrowth(monitor, overlay)
 	if !errors.Is(err, storage.ErrComponentLimitExceeded) || storageReasonCode(err) != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" {
 		t.Fatalf("over-bound run-overlay report=%v, reason=%q", err, storageReasonCode(err))
 	}

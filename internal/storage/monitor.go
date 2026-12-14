@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"sync"
 )
 
@@ -61,17 +62,26 @@ type PhaseProgressUpdate struct {
 // Monitor reserves the remaining upper bounds and retained margin while storage grows. Active
 // reports are cumulative high-water allocated bytes for a component, not logical bytes written.
 type Monitor struct {
-	mu        sync.Mutex
-	directory string
-	probe     func(string) (filesystemCapacity, error)
-	base      Estimate
-	phases    map[Component]*phaseProgress
+	mu          sync.Mutex
+	directory   string
+	directories []string
+	probe       func(string) (filesystemCapacity, error)
+	base        Estimate
+	phases      map[Component]*phaseProgress
 }
 
 // NewMonitor measures the destination filesystem and refuses to start unless it can hold the
 // complete planned peak and retained margin.
 func NewMonitor(directory string, input Inputs) (*Monitor, Estimate, error) {
 	return newMonitor(directory, input, filesystemSpace)
+}
+
+// NewMonitorOnFilesystems measures and sums free capacity across distinct
+// filesystems. It is intended for private NBD-backed disks whose shards span
+// multiple filesystems; the writable store still enforces each shard's own
+// retained floor.
+func NewMonitorOnFilesystems(directories []string, input Inputs) (*Monitor, Estimate, error) {
+	return newMonitorOnFilesystems(directories, input, filesystemSpace)
 }
 
 // Directory returns the filesystem path whose available capacity this monitor checks.
@@ -86,13 +96,41 @@ func newMonitor(directory string, input Inputs, probe func(string) (filesystemCa
 	if directory == "" || probe == nil {
 		return nil, Estimate{}, fmt.Errorf("%w: destination path and filesystem probe are required", ErrResourceEstimateRequired)
 	}
+	return newMonitorWithDirectories([]string{directory}, input, probe, false)
+}
+
+func newMonitorOnFilesystems(directories []string, input Inputs, probe func(string) (filesystemCapacity, error)) (*Monitor, Estimate, error) {
+	return newMonitorWithDirectories(directories, input, probe, true)
+}
+
+func newMonitorWithDirectories(directories []string, input Inputs, probe func(string) (filesystemCapacity, error), requireDistinct bool) (*Monitor, Estimate, error) {
+	if len(directories) == 0 || len(directories) > 32 || probe == nil {
+		return nil, Estimate{}, fmt.Errorf("%w: one to 32 filesystem directories and a probe are required", ErrResourceEstimateRequired)
+	}
+	paths := append([]string(nil), directories...)
+	if requireDistinct {
+		seen := make(map[uint64]string, len(paths))
+		for _, path := range paths {
+			if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+				return nil, Estimate{}, fmt.Errorf("%w: filesystem paths must be absolute and clean", ErrResourceEstimateRequired)
+			}
+			device, err := filesystemIdentity(path)
+			if err != nil {
+				return nil, Estimate{}, fmt.Errorf("%w: identify filesystem at %q: %v", ErrResourceEstimateRequired, path, err)
+			}
+			if previous, duplicate := seen[device]; duplicate {
+				return nil, Estimate{}, fmt.Errorf("%w: filesystem paths %q and %q are not distinct", ErrResourceEstimateRequired, previous, path)
+			}
+			seen[device] = path
+		}
+	}
 	base, err := Calculate(input)
 	if err != nil {
 		return nil, Estimate{}, err
 	}
-	capacity, err := probe(directory)
+	capacity, err := sumFilesystemCapacity(paths, probe)
 	if err != nil {
-		return nil, Estimate{}, fmt.Errorf("%w: inspect filesystem at %q: %v", ErrResourceEstimateRequired, directory, err)
+		return nil, Estimate{}, fmt.Errorf("%w: inspect filesystem capacity: %v", ErrResourceEstimateRequired, err)
 	}
 	base.AvailableFreeBytes = capacity.availableBytes
 	if capacity.availableBytes < base.RequiredFreeBytes {
@@ -103,7 +141,35 @@ func newMonitor(directory string, input Inputs, probe func(string) (filesystemCa
 	for component, bound := range componentBounds(input) {
 		phases[component] = &phaseProgress{limit: bound}
 	}
-	return &Monitor{directory: directory, probe: probe, base: base, phases: phases}, base, nil
+	return &Monitor{directory: paths[0], directories: paths, probe: probe, base: base, phases: phases}, base, nil
+}
+
+// AvailableBytes returns the sum of currently available bytes on the monitor's
+// filesystems. Paths are deduplicated by NewMonitorOnFilesystems.
+func (m *Monitor) AvailableBytes() (uint64, error) {
+	if m == nil {
+		return 0, fmt.Errorf("%w: monitor is nil", ErrResourceEstimateRequired)
+	}
+	capacity, err := sumFilesystemCapacity(m.directories, m.probe)
+	if err != nil {
+		return 0, fmt.Errorf("%w: recheck filesystem capacity: %v", ErrResourceEstimateRequired, err)
+	}
+	return capacity.availableBytes, nil
+}
+
+func sumFilesystemCapacity(paths []string, probe func(string) (filesystemCapacity, error)) (filesystemCapacity, error) {
+	var total uint64
+	for _, path := range paths {
+		capacity, err := probe(path)
+		if err != nil {
+			return filesystemCapacity{}, fmt.Errorf("inspect filesystem at %q: %w", path, err)
+		}
+		if capacity.availableBytes > ^uint64(0)-total {
+			return filesystemCapacity{}, errors.New("aggregate filesystem capacity overflows uint64")
+		}
+		total += capacity.availableBytes
+	}
+	return filesystemCapacity{availableBytes: total}, nil
 }
 
 func componentBounds(input Inputs) map[Component]uint64 {
@@ -241,9 +307,9 @@ func (m *Monitor) update(component Component, allocatedBytes uint64, complete bo
 }
 
 func (m *Monitor) currentEstimate() (Estimate, error) {
-	capacity, err := m.probe(m.directory)
+	capacity, err := sumFilesystemCapacity(m.directories, m.probe)
 	if err != nil {
-		return Estimate{}, fmt.Errorf("%w: recheck filesystem at %q: %v", ErrResourceEstimateRequired, m.directory, err)
+		return Estimate{}, fmt.Errorf("%w: recheck filesystem capacity: %v", ErrResourceEstimateRequired, err)
 	}
 	estimate := m.base
 	estimate.SparseFiles = append([]SparseFileObservation(nil), m.base.SparseFiles...)

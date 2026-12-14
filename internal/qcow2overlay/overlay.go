@@ -46,6 +46,12 @@ type Request struct {
 	QEMUImg       string
 	Timeout       time.Duration
 	LibraryPath   string
+	// RootGrowthLimitBytes is the maximum physical size allowed for the run's
+	// writable root. A zero value means the full logical root capacity.
+	RootGrowthLimitBytes uint64
+	// RetainedFreeBytes is the aggregate filesystem floor the overlay store must
+	// preserve across its shard filesystems.
+	RetainedFreeBytes uint64
 	// Progress reports the private AUX copy's conservative allocated-byte high-water.
 	Progress func(allocatedBytes uint64) error
 }
@@ -54,17 +60,19 @@ type Request struct {
 // The pflash reader must use BasePath read-only; the guest virtio root disk
 // must use Path through QEMU's compress filter.
 type Overlay struct {
-	ImageID      string
-	ECIDDecimal  string
-	Path         string
-	AuxPath      string
-	BasePath     string
-	BaseNBDURI   string
-	BaseFormat   string
-	BaseSHA256   string
-	VirtualBytes int64
-	runDir       string
-	stripedBase  *stripedBaseEndpoint
+	ImageID        string
+	ECIDDecimal    string
+	Path           string
+	NBDURI         string
+	AuxPath        string
+	BasePath       string
+	BaseNBDURI     string
+	BaseFormat     string
+	BaseSHA256     string
+	VirtualBytes   int64
+	runDir         string
+	stripedBase    *stripedBaseEndpoint
+	stripedOverlay *stripedOverlayEndpoint
 }
 
 type stripedBaseEndpoint struct {
@@ -74,6 +82,163 @@ type stripedBaseEndpoint struct {
 	uri       string
 	once      sync.Once
 	err       error
+}
+
+// StorageDirectories returns one private directory per distinct filesystem
+// used by the tuple's striped root plus the run directory. A caller can use
+// the set for aggregate preflight before the writable overlay is created.
+func StorageDirectories(imageStoreDir, imageID, runDir string) ([]string, error) {
+	if !filepath.IsAbs(imageStoreDir) || !filepath.IsAbs(runDir) || !validIdentifier(imageID) {
+		return nil, errors.New("qcow2 overlay: image store, run directory, and image ID are required")
+	}
+	manifest, err := imagemanifest.LoadPrivate(imageStoreDir, imageID)
+	if err != nil {
+		return nil, fmt.Errorf("qcow2 overlay: load private image manifest: %w", err)
+	}
+	directories := []string{runDir}
+	if manifest.Root.StorageDescriptorPath != nil {
+		imageDir := filepath.Join(imageStoreDir, imageID)
+		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+		descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
+		if err != nil {
+			return nil, fmt.Errorf("qcow2 overlay: read root storage descriptor: %w", err)
+		}
+		for _, shard := range descriptor.Shards {
+			directories = append(directories, filepath.Dir(shard.Path))
+		}
+	}
+	return stripenbd.UniqueFilesystemPaths(directories)
+}
+
+type stripedOverlayEndpoint struct {
+	store      *stripenbd.Store
+	server     *stripenbd.Server
+	socketDir  string
+	uri        string
+	descriptor string
+	shardPaths []string
+	shardDirs  []string
+	once       sync.Once
+	err        error
+}
+
+func (endpoint *stripedOverlayEndpoint) close() error {
+	if endpoint == nil {
+		return nil
+	}
+	endpoint.once.Do(func() {
+		var errorsToJoin []error
+		if endpoint.server != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.server.Close())
+		}
+		if endpoint.store != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.store.Close())
+		}
+		if endpoint.socketDir != "" {
+			errorsToJoin = append(errorsToJoin, removePrivateDirectory(endpoint.socketDir))
+		}
+		endpoint.err = errors.Join(errorsToJoin...)
+	})
+	return endpoint.err
+}
+
+func (endpoint *stripedOverlayEndpoint) removeFiles() error {
+	if endpoint == nil {
+		return nil
+	}
+	var result error
+	for _, path := range endpoint.shardPaths {
+		result = errors.Join(result, removePartial(path))
+	}
+	for _, path := range endpoint.shardDirs {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, fmt.Errorf("qcow2 overlay: remove private shard directory: %w", err))
+		}
+	}
+	if endpoint.descriptor != "" {
+		result = errors.Join(result, removePartial(endpoint.descriptor))
+	}
+	return result
+}
+
+func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, base stripenbd.Descriptor, capacity, retained uint64) (*stripedOverlayEndpoint, error) {
+	if capacity == 0 || capacity%512 != 0 || len(base.Shards) == 0 {
+		return nil, errors.New("invalid striped writable-root capacity")
+	}
+	roots := make([]string, 0, len(base.Shards)+1)
+	for _, shard := range base.Shards {
+		roots = append(roots, filepath.Dir(shard.Path))
+	}
+	roots = append(roots, runDir)
+	roots, err := stripenbd.UniqueFilesystemPaths(roots)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := &stripedOverlayEndpoint{descriptor: descriptorPath}
+	cleanup := func(cause error) (*stripedOverlayEndpoint, error) {
+		return nil, errors.Join(cause, endpoint.close(), endpoint.removeFiles())
+	}
+	for _, root := range roots {
+		directory, err := os.MkdirTemp(root, ".macemu-overlay-")
+		if err != nil {
+			return cleanup(fmt.Errorf("create private overlay shard directory on %s: %w", root, err))
+		}
+		if err := os.Chmod(directory, 0o700); err != nil {
+			_ = os.Remove(directory)
+			return cleanup(fmt.Errorf("secure private overlay shard directory: %w", err))
+		}
+		endpoint.shardDirs = append(endpoint.shardDirs, directory)
+	}
+	plan, err := stripenbd.PlanSparseCapacity(endpoint.shardDirs, 64<<10, capacity, retained)
+	if err != nil {
+		return cleanup(err)
+	}
+	endpoint.store, err = stripenbd.CreateShards(plan.Shards, 64<<10)
+	if err != nil {
+		return cleanup(err)
+	}
+	for _, shard := range plan.Shards {
+		endpoint.shardPaths = append(endpoint.shardPaths, shard.Path)
+	}
+	if err := stripenbd.WriteDescriptor(descriptorPath, endpoint.store.Descriptor()); err != nil {
+		return cleanup(err)
+	}
+	endpoint.socketDir, err = stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		return cleanup(err)
+	}
+	socketPath := filepath.Join(endpoint.socketDir, "o.sock")
+	endpoint.server, err = stripenbd.Start(socketPath, endpoint.store)
+	if err != nil {
+		return cleanup(err)
+	}
+	endpoint.uri, err = stripenbd.UnixSocketURI(socketPath)
+	if err != nil {
+		return cleanup(err)
+	}
+	select {
+	case <-ctx.Done():
+		return cleanup(ctx.Err())
+	default:
+	}
+	return endpoint, nil
+}
+
+func removePrivateDirectory(path string) error {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		return errors.New("qcow2 overlay: refusing to remove a non-private directory")
+	}
+	return os.Remove(path)
 }
 
 func (endpoint *stripedBaseEndpoint) close() error {
@@ -168,8 +333,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	defer cancel()
 	baseBacking := basePath
 	var stripedBase *stripedBaseEndpoint
+	var stripedOverlay *stripedOverlayEndpoint
 	cleanupStripedBase := true
 	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, stripedOverlay.close(), stripedOverlay.removeFiles())
+		}
 		if cleanupStripedBase {
 			retErr = errors.Join(retErr, stripedBase.close())
 		}
@@ -216,9 +385,17 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 
 	path := filepath.Join(runDir, "root-overlay.qcow2")
 	auxPath := filepath.Join(runDir, "aux.img.trimmed")
-	for _, output := range []string{path, auxPath} {
+	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	for _, output := range []string{auxPath, descriptorPath} {
 		if _, err := os.Lstat(output); err == nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: run disk path already exists: %s", filepath.Base(output))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect run disk path: %w", err)
+		}
+	}
+	if stripedBase == nil {
+		if _, err := os.Lstat(path); err == nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: run disk path already exists: %s", filepath.Base(path))
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect run disk path: %w", err)
 		}
@@ -235,25 +412,51 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			if err := removePartial(auxPath); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: remove staged AUX disk: %w", err))
 			}
+			retErr = errors.Join(retErr, stripedOverlay.close(), stripedOverlay.removeFiles())
 		}
 	}()
+	outputTarget := path
+	if stripedBase != nil {
+		growthLimit := request.RootGrowthLimitBytes
+		if growthLimit == 0 {
+			growthLimit = uint64(verification.RootVirtualBytes)
+		}
+		var baseDescriptor stripenbd.Descriptor
+		baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+		baseDescriptor, err = stripenbd.ReadDescriptor(baseDescriptorPath)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: read striped root storage layout: %w", err)
+		}
+		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, growthLimit, request.RetainedFreeBytes)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: plan writable striped overlay: %w", err)
+		}
+		outputTarget = stripedOverlay.uri
+	}
 
 	createArgs := []string{
 		"create", "-f", "qcow2", "-F", manifest.Root.Format, "-b", baseBacking,
-		"-o", "cluster_size=4096,compression_type=zstd", path,
+		"-o", "cluster_size=4096,compression_type=zstd", outputTarget,
 		strconv.FormatInt(verification.RootVirtualBytes, 10),
 	}
 	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, createArgs...); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: create run overlay: %w", err)
 	}
-	if err := makePrivateRegularFile(path); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: secure created overlay: %w", err)
+	if stripedOverlay == nil {
+		if err := makePrivateRegularFile(path); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: secure created overlay: %w", err)
+		}
 	}
-	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "info", "--output=json", path)
+	infoArgs := []string{"info", "--output=json"}
+	if stripedOverlay != nil {
+		infoArgs = append(infoArgs, "-f", "qcow2")
+	}
+	infoArgs = append(infoArgs, outputTarget)
+	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, infoArgs...)
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect created overlay: %w", err)
 	}
-	if err := validateOverlayInfo(infoOutput, path, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
+	if err := validateOverlayInfo(infoOutput, outputTarget, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
 		return Overlay{}, err
 	}
 	if err := syncDirectory(runDir); err != nil {
@@ -262,28 +465,45 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	cleanupOnError = false
 	cleanupStripedBase = false
 	return Overlay{
-		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal, Path: path, AuxPath: auxPath, BasePath: basePath,
+		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal, Path: func() string {
+			if stripedOverlay == nil {
+				return path
+			}
+			return ""
+		}(),
+		NBDURI: func() string {
+			if stripedOverlay != nil {
+				return stripedOverlay.uri
+			}
+			return ""
+		}(), AuxPath: auxPath, BasePath: basePath,
 		BaseNBDURI: func() string {
 			if stripedBase != nil {
 				return stripedBase.uri
 			}
 			return ""
 		}(), BaseFormat: manifest.Root.Format,
-		BaseSHA256: verification.RootSHA256, VirtualBytes: verification.RootVirtualBytes, runDir: runDir, stripedBase: stripedBase,
+		BaseSHA256: verification.RootSHA256, VirtualBytes: verification.RootVirtualBytes, runDir: runDir, stripedBase: stripedBase, stripedOverlay: stripedOverlay,
 	}, nil
 }
 
 // RemoveAfterQEMUExit removes the run-owned overlay. The caller must invoke it
 // only after QEMU has exited, so the QCOW2 metadata is no longer in use.
 func (o Overlay) RemoveAfterQEMUExit() error {
-	if o.runDir == "" || o.Path != filepath.Join(o.runDir, "root-overlay.qcow2") || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
+	pathValid := o.Path == filepath.Join(o.runDir, "root-overlay.qcow2") && o.NBDURI == "" && o.stripedOverlay == nil
+	nbdValid := o.Path == "" && o.NBDURI != "" && o.stripedOverlay != nil
+	if o.runDir == "" || (!pathValid && !nbdValid) || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
 		return errors.New("qcow2 overlay: invalid removal handle")
 	}
 	if err := requirePrivateDirectory(o.runDir); err != nil {
 		return err
 	}
 	var retErr error
-	for _, path := range []string{o.Path, o.AuxPath} {
+	paths := []string{o.AuxPath}
+	if o.Path != "" {
+		paths = append(paths, o.Path)
+	}
+	for _, path := range paths {
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -300,8 +520,52 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 			retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: remove run disk: %w", err))
 		}
 	}
-	retErr = errors.Join(retErr, syncDirectory(o.runDir), o.stripedBase.close())
+	retErr = errors.Join(retErr, o.stripedOverlay.close(), o.stripedOverlay.removeFiles(), syncDirectory(o.runDir), o.stripedBase.close())
 	return retErr
+}
+
+// WritableAllocatedBytes reports the aggregate physical allocation of the
+// run-private root overlay across all of its backing filesystems.
+func (o Overlay) WritableAllocatedBytes() (uint64, error) {
+	if o.stripedOverlay == nil {
+		if o.Path == "" {
+			return 0, errors.New("qcow2 overlay: no writable root disk")
+		}
+		return storage.AllocatedBytes(o.Path)
+	}
+	var total uint64
+	for _, path := range o.stripedOverlay.shardPaths {
+		allocated, err := storage.AllocatedBytes(path)
+		if err != nil {
+			return 0, err
+		}
+		if allocated > ^uint64(0)-total {
+			return 0, errors.New("qcow2 overlay: aggregate writable allocation overflowed")
+		}
+		total += allocated
+	}
+	return total, nil
+}
+
+// OwnedPaths returns every run-owned path that RemoveAfterQEMUExit removes.
+// It is used by the supervisor to confirm cleanup across multiple filesystems.
+func (o Overlay) OwnedPaths() []string {
+	var paths []string
+	if o.Path != "" {
+		paths = append(paths, o.Path)
+	}
+	if o.AuxPath != "" {
+		paths = append(paths, o.AuxPath)
+	}
+	if endpoint := o.stripedOverlay; endpoint != nil {
+		paths = append(paths, endpoint.descriptor)
+		paths = append(paths, endpoint.shardPaths...)
+		paths = append(paths, endpoint.shardDirs...)
+		if endpoint.socketDir != "" {
+			paths = append(paths, endpoint.socketDir)
+		}
+	}
+	return paths
 }
 
 func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expectedSHA256 string, expectedBytes int64, progress func(uint64) error) (retErr error) {

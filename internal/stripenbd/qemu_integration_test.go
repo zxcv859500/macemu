@@ -387,6 +387,80 @@ func TestQEMUInitializesQCOW2OnOneDurableShard(t *testing.T) {
 	}
 }
 
+func TestQEMUCreatesWritableQCOW2OverlayOnNBDBackedByNBD(t *testing.T) {
+	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
+	qemuIO := os.Getenv("MACEMU_QEMU_IO")
+	if qemuImg == "" || qemuIO == "" {
+		t.Skip("set MACEMU_QEMU_IMG and MACEMU_QEMU_IO to run the QEMU storage integration")
+	}
+	for _, path := range []string{qemuImg, qemuIO} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("QEMU tool %q: %v", path, err)
+		}
+	}
+
+	root := t.TempDir()
+	baseDir := filepath.Join(root, "base")
+	overlayDir := filepath.Join(root, "overlay")
+	for _, dir := range []string{baseDir, overlayDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stripeSize = uint64(64 << 10)
+	const containerSize = uint64(16 << 20)
+	baseStore, err := CreateShards([]Shard{{Path: filepath.Join(baseDir, "base.shard"), SizeBytes: containerSize}}, stripeSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = baseStore.Close() })
+	overlayStore, err := CreateShards([]Shard{{Path: filepath.Join(overlayDir, "overlay.shard"), SizeBytes: containerSize}}, stripeSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = overlayStore.Close() })
+	baseSocket := filepath.Join(root, "base.sock")
+	overlaySocket := filepath.Join(root, "overlay.sock")
+	baseServer, err := Start(baseSocket, baseStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = baseServer.Close() })
+	overlayServer, err := Start(overlaySocket, overlayStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = overlayServer.Close() })
+	baseURI := "nbd+unix:///?socket=" + url.QueryEscape(baseSocket)
+	overlayURI := "nbd+unix:///?socket=" + url.QueryEscape(overlaySocket)
+
+	baseOutput, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", baseURI, "4M").CombinedOutput()
+	if err != nil {
+		t.Fatalf("create QCOW2 base on NBD: %v: %s", err, baseOutput)
+	}
+	overlayOutput, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-F", "qcow2", "-b", baseURI,
+		"-o", "cluster_size=4096,compression_type=zstd", overlayURI, "4M").CombinedOutput()
+	if err != nil {
+		t.Fatalf("create NBD-backed QCOW2 overlay on NBD: %v: %s", err, overlayOutput)
+	}
+	info, err := exec.Command(qemuImg, "info", "--output=json", "-f", "qcow2", overlayURI).CombinedOutput()
+	if err != nil || !bytes.Contains(info, []byte(`"virtual-size": 4194304`)) || !bytes.Contains(info, []byte(baseURI)) {
+		t.Fatalf("inspect QCOW2 overlay on NBD: %v: %s", err, info)
+	}
+	io := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096", overlayURI)
+	if output, err := io.CombinedOutput(); err != nil {
+		t.Fatalf("write/read NBD-backed QCOW2 overlay: %v: %s", err, output)
+	}
+	baseRead := exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x00 4096 4096", baseURI)
+	if output, err := baseRead.CombinedOutput(); err != nil {
+		t.Fatalf("verify immutable QCOW2 base: %v: %s", err, output)
+	}
+	check, err := exec.Command(qemuImg, "check", "-f", "qcow2", overlayURI).CombinedOutput()
+	if err != nil || !bytes.Contains(check, []byte("No errors were found")) {
+		t.Fatalf("check NBD-backed QCOW2 overlay: %v: %s", err, check)
+	}
+}
+
 func TestCloudCapacityPlannerCombinesDistinctFilesystems(t *testing.T) {
 	configured := os.Getenv("MACEMU_STRIPE_TEST_ROOTS")
 	if configured == "" {

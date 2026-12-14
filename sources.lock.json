@@ -14348,5 +14348,84 @@
       "internal/stripenbd/store_test.go": "7788ac8c1a5466543e0733991c8dfd7c26d2ca24c67c37410771c34e1757ed5b"
     },
     "qualification_boundary": "Weighted mapping redistributes existing storage; it does not create capacity. D-234's exact NBD error was not logged. No live restore retry, complete tuple/import, actual macOS boot, account/SSH, or native build/run occurred. The qualification VM's remaining run-filesystem budget must fit after restore. Apple image-use status is undetermined and separate."
+  },
+  "mv001_multifs_overlay_d237": {
+    "run_id": "mv001-multifs-overlay-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-237",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "72be315",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "qemu": "11.1.50",
+      "workspace_free_bytes_after_tests": 2426372096,
+      "dev_shm_free_bytes_after_tests": 6486220800
+    },
+    "implementation": {
+      "writable_root": "private QCOW2 overlay on weighted striped NBD across unique filesystems backing the immutable root and VM run directory",
+      "qualification_root_growth_limit_bytes": 1073741824,
+      "capacity_preflight": "sum available bytes across unique filesystem device identities",
+      "runtime_monitoring": "sum available bytes and root overlay allocation across the same filesystem set",
+      "cleanup": "close striped endpoint and remove descriptor, shards, socket and private directories after confirmed QEMU exit",
+      "retained_snapshot": "rejected until snapshot tooling reopens and validates the striped overlay descriptor"
+    },
+    "checks": {
+      "go_tests": "go test -count=1 ./internal/vmapple ./internal/storage ./internal/qcow2overlay ./internal/supervisor ./internal/stripenbd passed; Go 1.26.5",
+      "qemu_storage_integration": "pinned QEMU 11.1.50 created a QCOW2 overlay over striped NBD, wrote/read a known block pattern, measured allocation and cleaned owned paths",
+      "vmapple_prelaunch_integration": "pinned QEMU opened the NBD-backed writable root graph and reached QMP prelaunch; no guest instruction ran",
+      "snapshot_guard_regression": "striped overlay retention is rejected with explicit descriptor-reopen prerequisite",
+      "diff_check": "passed"
+    },
+    "live_restore_attempt_03": {
+      "status_at_capture": "active; no importable tuple",
+      "restore_program_sha256": "e17805de36d3c12405bfd78b044107f192b94ca9ec0ff32c04305c5274a7834d",
+      "apple_tickets_and_localpolicy": "signatures accepted by restore client",
+      "stage": "Sealing the system volume and writing the main container",
+      "workspace_shard": {
+        "logical_bytes": 6576668672,
+        "reserve_bytes": 1073741824,
+        "allocated_bytes": 143360
+      },
+      "dev_shm_shard": {
+        "logical_bytes": 27783069696,
+        "reserve_bytes": 536870912,
+        "allocated_bytes": 0
+      },
+      "proxy_socket_recvfrom_bytes_in_10_seconds": 105257863,
+      "pipeline_diagnosis": "pinned restore source constructs the sealed APFS System volume metadata and container layout before writing the main-container blocks; observed network activity without shard growth is compatible with this pre-write stage and is not proof of restore output"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-multifs-overlay-2026-12-14-01.md",
+    "private_evidence_sha256": "07ab149f2d25376a3dd1d0669fed0040f67b5563bc89568a303ba858ce6f95d2",
+    "private_log": "../macemu-private/evidence/mv001-multifs-overlay-2026-12-14-01.log",
+    "private_log_sha256": "2f6ab241e58a73f3a09469e4792ecff57a6c67fb3c1a11236c4a65c70969432a",
+    "source_sha256": {
+      "TODO.md": "ba331098889042ce7c068b8d3e3a54cfbf00dce914b9bda815516be78cb72401",
+      "docs/DECISIONS.md": "521ee8ddb38c8cd223b95017093ba200017ad38137761f4024aefa0602b6b9f0",
+      "docs/PROGRESS.md": "a87ff2ae63157be5e538a9224ef4782bdaeb62c154b30290e81e45e351cc61b8",
+      "docs/cloud-restore.md": "588cfe8fcbe81675f090932cb88bbb486c9700f0ac360e3b7da529fe0713716c",
+      "docs/m0-inputs.md": "f9f90759dead28f04b30769928f45915a19d73a2387386eae6853f95cb2db1d3",
+      "docs/vm-start.md": "3f133187531391b6a35546f2bdbc2142ad5c46acadec7318838570b7420f1bd1",
+      "internal/qcow2overlay/overlay.go": "2cd784b90231709575ae33ebe29484e803a47e6284b3e5b7c1afa1771c3669e2",
+      "internal/qcow2overlay/overlay_test.go": "bdc260747088c726ab67232a696eca44440bfb8f4963a40f8ec439816976ec41",
+      "internal/storage/filesystem_darwin.go": "c7dedff86e7190e58e4eb495a7e2b59390fe7a2a7edb5d75fac06393b76020d3",
+      "internal/storage/filesystem_linux.go": "36216be1fc262dc97adade2b1169e4ee0ad6f8eaf0f06c9a9c7e707fd9d734d0",
+      "internal/storage/filesystem_other.go": "6126d27d657ff9c1a46bfe21de0245bc9f6b7659172cbd6b319ced519c5e06ac",
+      "internal/storage/monitor.go": "ef9c7c466527ed9deb6f73f970d09ccc956bbcd69be330f22083564e99456238",
+      "internal/storage/monitor_test.go": "82304f1be18ec4a5fa5cb55b4ce2b29e6338756148f4831e4dcb13dfac7bebe0",
+      "internal/stripenbd/capacity.go": "65a9c19027f748b2de604b2389f5b67685d6336e5666ca1d3241aeb8cbe92178",
+      "internal/stripenbd/qemu_integration_test.go": "e6b17d004f4e74c8603cd734c048f1f295fa2d431a21cc5c3d11bae06d56f27f",
+      "internal/supervisor/daemon.go": "ca1e13db68d32e630faed8a9e04ecb80acd9010bb7ab6b9ca8880e5c1ddab171",
+      "internal/supervisor/run_disk_cleanup.go": "9bc50ab3953158768c3de681490ffba13a6b0b5b466d28d632c3aca8f24e59e4",
+      "internal/supervisor/run_disk_cleanup_test.go": "c28de14e18eaeac08ba19a4cf5eb44b6e815798e1faa5a6efc1dd67bd9c6ea01",
+      "internal/supervisor/vmapple_disks.go": "9e0ccd932d5438467a87fe497fcd9881010372373103d99b3c01da2d5845ca6b",
+      "internal/supervisor/vmapple_disks_test.go": "93d7ce351919ba532eb8a9801ebc8e70a4a62a32dccee3be6b1afa39a2b3f8f3",
+      "internal/vmapple/disks.go": "ab03a598fc95a6970158208f76cf484d0329c867618e090ffb5d9d532966d4fa",
+      "internal/vmapple/disks_test.go": "e82c72eb7628bf6d120e5f47034a8ab11e09976702e714f7eb0949322239ea48",
+      "internal/vmapple/qcow2_overlay_integration_test.go": "88bb56458e6ae2b9826dc54c4395b887c6d32ae5a3c267e10b9288687f51763b"
+    },
+    "qualification_boundary": "D-237 verifies Cloud host-side storage, QEMU graph, QMP prelaunch and cleanup only. Attempt 03 is still in restore preparation. No actual macOS boot, account, SSH, or native run is claimed. Apple image-use status remains undetermined and separate."
   }
 }

@@ -154,6 +154,17 @@ func TestVerifyRetainedRunDisksRequiresPrivateRegularExpectedFiles(t *testing.T)
 	}
 }
 
+func TestVerifyRetainedRunDisksRejectsStripedOverlayWithoutSnapshotReopen(t *testing.T) {
+	config, overlay := runDiskCleanupFixture(t)
+	config.QEMU.QMPPath = filepath.Join(filepath.Dir(overlay.Path), "qmp.sock")
+	overlay.NBDURI = "nbd+unix:///?socket=%2Ftmp%2Froot-overlay.sock"
+
+	err := verifyRetainedRunDisks(config, overlay)
+	if err == nil || !strings.Contains(err.Error(), "snapshot tooling that reopens the shard descriptor") {
+		t.Fatalf("verifyRetainedRunDisks error = %v, want explicit striped-overlay snapshot prerequisite", err)
+	}
+}
+
 func TestCleanupVMappleRunDisksRemovesRunDisksAndVerifiesBase(t *testing.T) {
 	config, overlay := runDiskCleanupFixture(t)
 
