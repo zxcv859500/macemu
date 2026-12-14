@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	DescriptorVersion = 1
+	DescriptorVersion = 2
 	maxDescriptorSize = 64 << 10
 )
 
@@ -28,8 +28,9 @@ type Descriptor struct {
 
 // DescriptorShard identifies one ordered backing file and its exact size.
 type DescriptorShard struct {
-	Path      string `json:"path"`
-	SizeBytes uint64 `json:"size_bytes"`
+	Path         string `json:"path"`
+	SizeBytes    uint64 `json:"size_bytes"`
+	MinFreeBytes uint64 `json:"min_free_bytes,omitempty"`
 }
 
 // Descriptor returns the store's durable layout without free-space policy.
@@ -39,7 +40,7 @@ func (s *Store) Descriptor() Descriptor {
 		StripeSizeBytes: s.stripeSize, Shards: make([]DescriptorShard, len(s.paths)),
 	}
 	for i, path := range s.paths {
-		descriptor.Shards[i] = DescriptorShard{Path: path, SizeBytes: s.shardSizes[i]}
+		descriptor.Shards[i] = DescriptorShard{Path: path, SizeBytes: s.shardSizes[i], MinFreeBytes: s.minFree[i]}
 	}
 	return descriptor
 }
@@ -131,7 +132,7 @@ func OpenDescriptor(path string) (*Store, error) {
 	}
 	shards := make([]Shard, len(descriptor.Shards))
 	for i, shard := range descriptor.Shards {
-		shards[i] = Shard{Path: shard.Path, SizeBytes: shard.SizeBytes}
+		shards[i] = Shard{Path: shard.Path, SizeBytes: shard.SizeBytes, MinFreeBytes: shard.MinFreeBytes}
 	}
 	store, err := OpenShards(shards, descriptor.StripeSizeBytes)
 	if err != nil {

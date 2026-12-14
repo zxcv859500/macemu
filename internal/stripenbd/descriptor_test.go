@@ -62,6 +62,39 @@ func TestDescriptorReopensUnevenStore(t *testing.T) {
 	}
 }
 
+func TestDescriptorPersistsPerFilesystemReserve(t *testing.T) {
+	root := t.TempDir()
+	left := filepath.Join(root, "left")
+	right := filepath.Join(root, "right")
+	for _, dir := range []string{left, right} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := CreateShards([]Shard{
+		{Path: filepath.Join(left, "root.0"), SizeBytes: 8 << 10, MinFreeBytes: ^uint64(0)},
+		{Path: filepath.Join(right, "root.1"), SizeBytes: 8 << 10, MinFreeBytes: ^uint64(0)},
+	}, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptorPath := filepath.Join(root, "disk.layout.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.WriteAt(make([]byte, 512), 0); !errors.Is(err, ErrCapacityReserve) {
+		t.Fatalf("WriteAt after descriptor reopen = %v, want retained-space rejection", err)
+	}
+}
+
 func TestDescriptorRejectsDuplicateKeysAndUnsafePaths(t *testing.T) {
 	root := t.TempDir()
 	private := filepath.Join(root, "private")

@@ -2286,3 +2286,15 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** with the descriptor-reopened uneven store, QEMU 11.1.50 ran `qemu-img create -f qcow2 -o cluster_size=4096,compression_type=zstd nbd+unix://... 4 MiB`, then `qemu-img info` reported a 4 MiB virtual size and `qemu-img check` reported no errors. The same store subsequently passed a direct NBD tail write/read, the compressed QCOW2 write/read/flush graph, read-only base export, QCOW2 run-overlay reads, and reconstructed-container check. The focused package race suite, vet, Darwin/arm64 compile-only check, and diff checks passed.
 - **Boundary:** this does not run `reims-restore` against the endpoint. The restore `Files` abstraction and EACS copy/finalize flow still assume local files, the image importer expects `disk.img`, and the VM supervisor does not serve descriptor-backed root disks. No Apple ticket, image tuple, macOS boot, or native execution was produced.
 - **Evidence:** private evidence `../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.md` and `.log`; hashes and tool identities are in `sources.lock.json`.
+
+
+## D-225 · Preserve filesystem reserves across store restarts
+
+- **Date:** 2026-12-14
+- **Status:** descriptor version 2 preserves the per-filesystem minimum-free thresholds enforced by the striped store after reopen.
+- **Decision:** persist `MinFreeBytes` in every shard entry and restore it when opening a descriptor. Advance the descriptor version so earlier layouts without reserve metadata cannot silently be treated as reserve-protected stores.
+- **Reason:** D-224's storage path closes and reopens stores between initialization and use. Version 1 stored paths and sizes but omitted the planner's reserve values, so a resumed writer could fill the filesystems past the retained-space threshold. That would undo the central storage safety bound.
+- **Affected contracts:** SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02 and T07.
+- **Verification:** the unit test creates uneven shards with impossible per-filesystem reserves, writes a version-2 descriptor, closes/reopens the store, and confirms the first write is rejected with `ErrCapacityReserve`. The pinned QEMU direct-creation, descriptor-reopen, compressed QCOW2, tail I/O, and overlay integration passes; the full package race test, vet, Darwin/arm64 compile-only check, and diff checks pass.
+- **Boundary:** this preserves the free-space threshold across store process lifetimes, but does not physically allocate reserve blocks and cannot prevent unrelated host processes from consuming free space between checks. No restore CLI, image import, macOS boot, or native execution is involved.
+- **Evidence:** private evidence `../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.md` and `.log`; hashes are in `sources.lock.json`.

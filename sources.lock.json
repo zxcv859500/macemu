@@ -13706,5 +13706,53 @@
         "internal/stripenbd/qemu_integration_test.go": "a6db33a3f3d76c86fbe21350a05645ba084b0147b0cfb403811b4fea05b74dc9"
       },
       "qualification_boundary": "QEMU output initialization and synthetic I/O only. The pinned restore application is not wired to this target; no Apple restore, image tuple, macOS boot, or native guest execution is verified."
+    },
+    "mv001_striped_layout_retained_reserve_d225": {
+      "run_id": "mv001-striped-layout-retained-reserve-2026-12-14-01",
+      "work_item": "MV-001",
+      "decision": "D-225",
+      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+      "provider": "cloud",
+      "based_on_commit": "73611b6672c936b6a596d0f77fccf17923a77728",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "go": "go1.26.5",
+        "shard_roots": ["/tmp", "/dev/shm"],
+        "shard_roots_confirmed_distinct_filesystems": true
+      },
+      "backend": {
+        "qemu_version": "11.1.50",
+        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+      },
+      "implementation": {
+        "package": "internal/stripenbd",
+        "descriptor_version": 2,
+        "per_shard_min_free_bytes_persisted": true,
+        "store_reopen_preserves_write_admission": true,
+        "impossible_reserve_write_rejected_after_reopen": true
+      },
+      "checks": {
+        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 11 tests including QEMU storage integration",
+        "qemu_integration": "direct QCOW2 initialization on striped NBD, descriptor reopen, compressed QCOW2 access, uneven tail, and overlay I/O passed",
+        "go_vet": "go vet ./internal/stripenbd passed",
+        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+        "git_diff_check": "passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.md",
+      "private_evidence_sha256": "996255a74b46e1f5aae55d271d4d97a238b3f08301a4740aeb5a081d20a5a790",
+      "private_log": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.log",
+      "private_log_sha256": "0cd005a4d9a4d96d17a35bfd59e11ec9e740768124f790dd924ae8fe8b18f7c5",
+      "source_sha256": {
+        "TODO.md": "b14e14b4b41de979ba7196beca0a5c6c19c62aeaf262786d690edec5acd846c2",
+        "docs/m0-inputs.md": "51e67311d5dd77e960e87613fcc66366b31fe87334ecc429f19312208a29762f",
+        "docs/PROGRESS.md": "44cbab6affa87e27ee0511d15f068a286e331121101e7b163f0d41048ea271b4",
+        "docs/DECISIONS.md": "f9e98caadef3de65a64e8bc02928dd86cadb54d24fda5d1b17aa5440264f388e",
+        "internal/stripenbd/descriptor.go": "35fe45b6a6031914e9cdc967cc2ff11354834b762319f8a239e0997a8086a736",
+        "internal/stripenbd/descriptor_test.go": "d695a4a14ae6e84da8bfd3da4491fae5b2b36dfc734120d1250a7166b9a41aa6"
+      },
+      "qualification_boundary": "Free-space threshold persistence and QEMU storage component only. The reserve is not physically preallocated, and restore/image import/macOS boot remain unverified."
     }
 }
