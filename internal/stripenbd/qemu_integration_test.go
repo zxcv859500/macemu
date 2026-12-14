@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,10 +22,11 @@ import (
 func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
 	qemuNBD := os.Getenv("MACEMU_QEMU_NBD")
-	if qemuImg == "" || qemuNBD == "" {
-		t.Skip("set MACEMU_QEMU_IMG and MACEMU_QEMU_NBD to run the QEMU storage integration")
+	qemuIO := os.Getenv("MACEMU_QEMU_IO")
+	if qemuImg == "" || qemuNBD == "" || qemuIO == "" {
+		t.Skip("set MACEMU_QEMU_IMG, MACEMU_QEMU_NBD, and MACEMU_QEMU_IO to run the QEMU storage integration")
 	}
-	for _, path := range []string{qemuImg, qemuNBD} {
+	for _, path := range []string{qemuImg, qemuNBD, qemuIO} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("QEMU tool %q: %v", path, err)
 		}
@@ -34,9 +36,13 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	shardDirs := makeQEMUShardDirs(t, root)
 	paths := []string{filepath.Join(shardDirs[0], "root.0"), filepath.Join(shardDirs[1], "root.1")}
 	const backingSize = uint64(16 << 20)
+	const smallerShardSize = uint64(15 << 20)
 	const guestDiskSize = uint64(4 << 20)
 	const backingStripe = uint64(64 << 10)
-	store, err := Create(paths, backingSize, backingStripe)
+	store, err := CreateShards([]Shard{
+		{Path: paths[0], SizeBytes: backingSize},
+		{Path: paths[1], SizeBytes: smallerShardSize},
+	}, backingStripe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +72,12 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stripeServer.Close() })
+	stripeURI := "nbd+unix:///?socket=" + url.QueryEscape(backingSocket)
+	tailOffset := store.Size() - 512
+	tailIO := exec.Command(qemuIO, "-f", "raw", "-c", fmt.Sprintf("write -P 0xa5 %d 512", tailOffset), "-c", fmt.Sprintf("read -P 0xa5 %d 512", tailOffset), stripeURI)
+	if output, err := tailIO.CombinedOutput(); err != nil {
+		t.Fatalf("QEMU read/write against uneven striped tail: %v: %s", err, output)
+	}
 
 	outputSocket := filepath.Join(root, "qcow2.sock")
 	serverLogPath := filepath.Join(root, "qemu-nbd.log")
@@ -147,6 +159,9 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	if _, err := rand.Read(pattern); err != nil {
 		t.Fatal(err)
 	}
+	for i := 0; i < 512; i++ {
+		pattern[i] = 0x5a
+	}
 	if n, err := disk.WriteAt(pattern, 0); err != nil || n != len(pattern) {
 		t.Fatalf("write compressed QCOW2: %d, %v", n, err)
 	}
@@ -178,6 +193,89 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 		t.Fatal("QEMU NBD graph did not stop")
 	}
 	serverStopped = true
+	baseSocket := filepath.Join(root, "base.sock")
+	baseLogPath := filepath.Join(root, "base-qemu-nbd.log")
+	baseLog, err := os.Create(baseLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = baseLog.Close() })
+	baseGraph := "driver=qcow2,file.driver=nbd,file.server.type=unix,file.server.path=" + backingSocket
+	baseServer := exec.Command(qemuNBD, "--persistent", "--read-only", "--socket", baseSocket, "--shared=4", "--image-opts", baseGraph)
+	baseServer.Stdout = io.Discard
+	baseServer.Stderr = baseLog
+	if err := baseServer.Start(); err != nil {
+		t.Fatalf("start read-only QCOW2 export from striped backing: %v", err)
+	}
+	baseDone := make(chan error, 1)
+	go func() { baseDone <- baseServer.Wait() }()
+	baseStopped := false
+	t.Cleanup(func() {
+		if !baseStopped {
+			_ = baseServer.Process.Signal(syscall.SIGINT)
+			select {
+			case <-baseDone:
+			case <-time.After(5 * time.Second):
+				_ = baseServer.Process.Kill()
+				<-baseDone
+			}
+		}
+	})
+	baseDeadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Lstat(baseSocket); err == nil {
+			break
+		}
+		select {
+		case processErr := <-baseDone:
+			baseStopped = true
+			log, _ := os.ReadFile(baseLogPath)
+			t.Fatalf("read-only QCOW2 export exited before creating a socket: %v: %s; striped server: %v", processErr, log, stripeServer.Err())
+		default:
+		}
+		if time.Now().After(baseDeadline) {
+			_ = baseServer.Process.Signal(syscall.SIGINT)
+			<-baseDone
+			baseStopped = true
+			log, _ := os.ReadFile(baseLogPath)
+			t.Fatalf("read-only QCOW2 export did not create its socket: %s", log)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	backingURI := "nbd+unix:///?socket=" + url.QueryEscape(baseSocket)
+	overlayPath := filepath.Join(root, "run-overlay.qcow2")
+	createOverlay, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096", "-b", backingURI, "-B", "raw", overlayPath, fmt.Sprint(guestDiskSize)).CombinedOutput()
+	if err != nil {
+		log, _ := os.ReadFile(baseLogPath)
+		t.Fatalf("create a per-run QCOW2 overlay backed by the striped guest export: %v: %s; NBD log: %s", err, createOverlay, log)
+	}
+	readOverlay, err := exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x5a 0 512", overlayPath).CombinedOutput()
+	if err != nil {
+		log, _ := os.ReadFile(baseLogPath)
+		t.Fatalf("read striped base data through a QCOW2 run overlay: %v: %s; NBD log: %s", err, readOverlay, log)
+	}
+	readRawExport, err := exec.Command(qemuIO, "-r", "-f", "raw", "-c", "read -P 0x5a 0 512", backingURI).CombinedOutput()
+	if err != nil {
+		log, _ := os.ReadFile(baseLogPath)
+		t.Fatalf("read striped base through its raw NBD URI: %v: %s; NBD log: %s", err, readRawExport, log)
+	}
+	if _, err := exec.Command(qemuImg, "check", "-f", "qcow2", overlayPath).CombinedOutput(); err != nil {
+		t.Fatalf("qemu-img check on per-run overlay: %v", err)
+	}
+	if err := baseServer.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatalf("stop read-only QCOW2 export: %v", err)
+	}
+	select {
+	case err := <-baseDone:
+		baseStopped = true
+		if err != nil && !strings.Contains(err.Error(), "interrupt") {
+			log, _ := os.ReadFile(baseLogPath)
+			t.Fatalf("read-only QCOW2 export stop: %v: %s", err, log)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("read-only QCOW2 export did not stop")
+	}
+	baseStopped = true
 	if err := stripeServer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +309,38 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	}
 	if !bytes.Contains(check, []byte("No errors were found")) {
 		t.Fatalf("qemu-img check output was unexpected: %s", check)
+	}
+}
+
+func TestCloudCapacityPlannerCombinesDistinctFilesystems(t *testing.T) {
+	configured := os.Getenv("MACEMU_STRIPE_TEST_ROOTS")
+	if configured == "" {
+		t.Skip("set MACEMU_STRIPE_TEST_ROOTS to private directories on distinct filesystems")
+	}
+	roots := filepath.SplitList(configured)
+	if len(roots) != 2 {
+		t.Fatalf("MACEMU_STRIPE_TEST_ROOTS must name exactly two directories, got %q", configured)
+	}
+	shardDirs := makeQEMUShardDirs(t, t.TempDir())
+	const qcow2LowerBound = uint64(3_288_334_336)
+	plan, err := PlanCapacity(shardDirs, 64<<10, qcow2LowerBound, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CapacityBytes < qcow2LowerBound || plan.RetainedBytes < 1<<30 {
+		t.Fatalf("capacity plan is below requested bounds: %+v", plan)
+	}
+	t.Logf("distinct-filesystem capacity plan: available=%d capacity=%d retained=%d minimum_qcow2=%d", plan.AvailableBytes[0]+plan.AvailableBytes[1], plan.CapacityBytes, plan.RetainedBytes, qcow2LowerBound)
+	var total uint64
+	for i, shard := range plan.Shards {
+		if shard.SizeBytes == 0 || shard.SizeBytes%512 != 0 || shard.MinFreeBytes != plan.AvailableBytes[i]-shard.SizeBytes {
+			t.Fatalf("invalid shard plan at index %d: %+v", i, shard)
+		}
+		t.Logf("filesystem[%d]: available=%d shard=%d retained=%d", i, plan.AvailableBytes[i], shard.SizeBytes, shard.MinFreeBytes)
+		total += shard.SizeBytes
+	}
+	if total != plan.CapacityBytes {
+		t.Fatalf("shard total = %d, planned capacity = %d", total, plan.CapacityBytes)
 	}
 }
 

@@ -13535,5 +13535,71 @@
         "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
       },
       "qualification_boundary": "Synthetic 4 MiB guest disk and 16 MiB QCOW2 backing only. No restore, image tuple, import, guest runtime lifecycle, macOS boot, or Apple service request."
+    },
+    "mv001_cross_filesystem_capacity_planner_d222": {
+      "run_id": "mv001-cross-filesystem-capacity-planner-2026-12-14-01",
+      "work_item": "MV-001",
+      "decision": "D-222",
+      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+      "provider": "cloud",
+      "based_on_commit": "67176bf7e2ec209b2ccd0adc3673ec0f7062385e",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "go": "go1.26.5",
+        "capacity_roots": ["/tmp", "/dev/shm"],
+        "capacity_roots_confirmed_distinct_filesystems": true,
+        "available_bytes": [2345316352, 2095349760],
+        "planned_shard_bytes": [1683462144, 1683462144],
+        "retained_bytes": [661854208, 411887616],
+        "planned_logical_capacity_bytes": 3366924288,
+        "retained_floor_bytes": 1073741824,
+        "qcow2_lower_bound_bytes": 3288334336,
+        "margin_over_lower_bound_bytes": 78589952
+      },
+      "backend": {
+        "qemu_version": "11.1.50",
+        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+      },
+      "implementation": {
+        "package": "internal/stripenbd",
+        "uneven_shard_mapping": "round-robin complete stripe prefix followed by ordered per-shard tail segments",
+        "capacity_planning": "fair allocation across private roots on distinct filesystems; per-shard min-free threshold checked before writes",
+        "physical_reserve_preallocated": false,
+        "qemu_store_size_bytes": 32505856,
+        "qemu_shard_sizes_bytes": [16777216, 15728640],
+        "qemu_stripe_size_bytes": 65536,
+        "qcow2_virtual_disk_size_bytes": 4194304,
+        "qemu_tail_io_bytes": 512,
+        "qemu_guest_data_write_bytes": 524288
+      },
+      "checks": {
+        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed; 7 tests including QEMU and live capacity planner",
+        "qemu_integration": "QEMU 11.1.50 wrote/read the uneven striped tail, compressed QCOW2 backing, read-only NBD export, and per-run QCOW2 overlay",
+        "qemu_img_check": "passed for per-run overlay and reconstructed 16 MiB QCOW2 container",
+        "go_vet": "go vet ./internal/stripenbd passed",
+        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+        "git_diff_check": "passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.md",
+      "private_evidence_sha256": "39d6ecae17797174ce051bba6e5338b8e277c32ef9c127fdb5b8b99d10259da7",
+      "private_log": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.log",
+      "private_log_sha256": "d756e06a58ac40d904a453d224421360324b84cbe42df33091dd97c58649f1d0",
+      "source_sha256": {
+        "README.md": "ca21c55d2a001cbd0cb2a860ebfa83aac6b2c4aa0f6ce421ddcace3c31074e6d",
+        "TODO.md": "18ddd7923140864f7625e0e47eec41ebe71cb74ab48b5981a1fa1cb9f85022c7",
+        "docs/m0-inputs.md": "285e6854123cdb734197f4189e93e5f01553fffa951d3acb0c9d885cbf87a9aa",
+        "docs/PROGRESS.md": "dff033f28216c8bc02ce2a3604868961e25943ba6a9ae10c47e96c097dcacecb",
+        "docs/DECISIONS.md": "17688462923eb70376dafde17347a0437edffb27ec979776241274422696ee70",
+        "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
+        "internal/stripenbd/store_test.go": "8223f5dda5cf218613c8b5d71c185c8b17ef84fa67be1f203b69d939d18488f5",
+        "internal/stripenbd/qemu_integration_test.go": "1099a2764664898e323cffa59834427a9b7fb55a0133a72bce4c41c1dff51a9b",
+        "internal/stripenbd/capacity.go": "efaa528503269734c2d370297d2ac83d03e796aab8345a19bbe911903868ee23",
+        "internal/stripenbd/capacity_unix.go": "4a75c2b9231f379550829cc78666cef19a5a72db3910550be7c343f4cf2456ed",
+        "internal/stripenbd/capacity_other.go": "917caf909f751cdf61ff6ea3affa9524172af2e8da5d738979e349b94e4e077c"
+      },
+      "qualification_boundary": "Capacity planning and synthetic QEMU storage proof only. The reserve is not physically preallocated and can be affected by concurrent host writes. Restore output, image import, macOS guest boot, and native execution remain unverified."
     }
 }

@@ -13,51 +13,102 @@ import (
 )
 
 var (
-	ErrInvalidStore = errors.New("striped NBD: invalid store configuration")
-	ErrOutOfBounds  = errors.New("striped NBD: request exceeds logical disk")
-	ErrClosed       = errors.New("striped NBD: store is closed")
+	ErrInvalidStore    = errors.New("striped NBD: invalid store configuration")
+	ErrOutOfBounds     = errors.New("striped NBD: request exceeds logical disk")
+	ErrClosed          = errors.New("striped NBD: store is closed")
+	ErrCapacityReserve = errors.New("striped NBD: write would consume the retained filesystem reserve")
 )
 
-// Store maps a logical byte stream across equally sized sparse files.
-// Each complete stripe is placed on the next shard in round-robin order.
+// Shard describes one private backing file. MinFreeBytes is checked before each
+// write so the store stops before consuming the planner's retained reserve.
+type Shard struct {
+	Path         string
+	SizeBytes    uint64
+	MinFreeBytes uint64
+}
+
+type tailSegment struct {
+	logicalStart uint64
+	length       uint64
+	shard        int
+	shardOffset  uint64
+}
+
+// Store maps complete equal-width stripe rounds across shards, then appends
+// each shard's unstriped remainder in order. This permits uneven shard sizes.
 type Store struct {
-	mu         sync.RWMutex
-	files      []*os.File
-	paths      []string
-	size       uint64
-	stripeSize uint64
-	closed     bool
+	mu           sync.RWMutex
+	files        []*os.File
+	paths        []string
+	shardSizes   []uint64
+	minFree      []uint64
+	size         uint64
+	stripedSize  uint64
+	stripeSize   uint64
+	tailSegments []tailSegment
+	closed       bool
 }
 
-// Create makes private, sparse shard files. size must be divisible by stripeSize*len(paths).
+// Create makes private, sparse, equally sized shard files.
 func Create(paths []string, size, stripeSize uint64) (*Store, error) {
-	return openStore(paths, size, stripeSize, true)
+	shards, err := equalShards(paths, size, stripeSize)
+	if err != nil {
+		return nil, err
+	}
+	return CreateShards(shards, stripeSize)
 }
 
-// Open reopens existing shard files created with the same size and stripe configuration.
+// Open reopens equally sized shard files created with the same configuration.
 func Open(paths []string, size, stripeSize uint64) (*Store, error) {
-	return openStore(paths, size, stripeSize, false)
+	shards, err := equalShards(paths, size, stripeSize)
+	if err != nil {
+		return nil, err
+	}
+	return OpenShards(shards, stripeSize)
 }
 
-func openStore(paths []string, size, stripeSize uint64, create bool) (*Store, error) {
-	if len(paths) < 2 || len(paths) > 16 || size == 0 || size > math.MaxInt64 ||
-		stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
-		uint64(len(paths)) > math.MaxUint64/stripeSize || size%(stripeSize*uint64(len(paths))) != 0 {
+// CreateShards creates sparse shard files with independently sized capacity.
+func CreateShards(shards []Shard, stripeSize uint64) (*Store, error) {
+	return openShards(shards, stripeSize, true)
+}
+
+// OpenShards reopens existing uneven shard files with their original sizes.
+func OpenShards(shards []Shard, stripeSize uint64) (*Store, error) {
+	return openShards(shards, stripeSize, false)
+}
+
+func equalShards(paths []string, size, stripeSize uint64) ([]Shard, error) {
+	if len(paths) < 2 || len(paths) > 16 || size == 0 || stripeSize == 0 || uint64(len(paths)) > math.MaxUint64/stripeSize ||
+		size%(stripeSize*uint64(len(paths))) != 0 {
 		return nil, ErrInvalidStore
 	}
 	shardSize := size / uint64(len(paths))
-	cleanPaths := make([]string, len(paths))
-	seen := make(map[string]struct{}, len(paths))
+	shards := make([]Shard, len(paths))
 	for i, path := range paths {
-		if !filepath.IsAbs(path) || strings.TrimSpace(path) == "" {
+		shards[i] = Shard{Path: path, SizeBytes: shardSize}
+	}
+	return shards, nil
+}
+
+func openShards(shards []Shard, stripeSize uint64, create bool) (*Store, error) {
+	if len(shards) < 2 || len(shards) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 {
+		return nil, ErrInvalidStore
+	}
+	clean := make([]Shard, len(shards))
+	seen := make(map[string]struct{}, len(shards))
+	var total uint64
+	minShard := uint64(math.MaxUint64)
+	for i, shard := range shards {
+		if !filepath.IsAbs(shard.Path) || strings.TrimSpace(shard.Path) == "" || shard.SizeBytes < stripeSize || shard.SizeBytes%512 != 0 ||
+			shard.SizeBytes > math.MaxInt64-total {
 			return nil, ErrInvalidStore
 		}
-		clean := filepath.Clean(path)
-		if _, exists := seen[clean]; exists {
+		path := filepath.Clean(shard.Path)
+		if _, exists := seen[path]; exists {
 			return nil, ErrInvalidStore
 		}
-		seen[clean] = struct{}{}
-		parent := filepath.Dir(clean)
+		seen[path] = struct{}{}
+		parent := filepath.Dir(path)
 		info, err := os.Lstat(parent)
 		if err != nil {
 			return nil, fmt.Errorf("striped NBD: inspect shard directory: %w", err)
@@ -65,19 +116,55 @@ func openStore(paths []string, size, stripeSize uint64, create bool) (*Store, er
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
 			return nil, fmt.Errorf("striped NBD: shard directory must be a private, non-symlink directory")
 		}
-		cleanPaths[i] = clean
+		shard.Path = path
+		clean[i] = shard
+		total += shard.SizeBytes
+		if shard.SizeBytes < minShard {
+			minShard = shard.SizeBytes
+		}
+	}
+	if total == 0 || total%512 != 0 {
+		return nil, ErrInvalidStore
 	}
 
-	store := &Store{paths: cleanPaths, size: size, stripeSize: stripeSize}
-	created := make([]string, 0, len(paths))
-	for _, path := range cleanPaths {
+	store := &Store{
+		paths:      make([]string, len(clean)),
+		shardSizes: make([]uint64, len(clean)),
+		minFree:    make([]uint64, len(clean)),
+		size:       total,
+		stripeSize: stripeSize,
+	}
+	commonRounds := minShard / stripeSize
+	store.stripedSize = commonRounds * stripeSize * uint64(len(clean))
+	logicalTail := store.stripedSize
+	for i, shard := range clean {
+		store.paths[i] = shard.Path
+		store.shardSizes[i] = shard.SizeBytes
+		store.minFree[i] = shard.MinFreeBytes
+		remaining := shard.SizeBytes - commonRounds*stripeSize
+		if remaining != 0 {
+			store.tailSegments = append(store.tailSegments, tailSegment{
+				logicalStart: logicalTail,
+				length:       remaining,
+				shard:        i,
+				shardOffset:  commonRounds * stripeSize,
+			})
+			logicalTail += remaining
+		}
+	}
+	if logicalTail != total {
+		return nil, ErrInvalidStore
+	}
+
+	created := make([]string, 0, len(clean))
+	for _, shard := range clean {
 		var file *os.File
 		var err error
 		if create {
-			file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+			file, err = os.OpenFile(shard.Path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 			if err == nil {
-				created = append(created, path)
-				if err = file.Truncate(int64(shardSize)); err != nil {
+				created = append(created, shard.Path)
+				if err = file.Truncate(int64(shard.SizeBytes)); err != nil {
 					_ = file.Close()
 					store.closeFiles()
 					removeFiles(created)
@@ -85,13 +172,13 @@ func openStore(paths []string, size, stripeSize uint64, create bool) (*Store, er
 				}
 			}
 		} else {
-			info, statErr := os.Lstat(path)
+			info, statErr := os.Lstat(shard.Path)
 			if statErr != nil {
 				err = statErr
-			} else if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != int64(shardSize) {
+			} else if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != int64(shard.SizeBytes) {
 				err = ErrInvalidStore
 			} else {
-				file, err = os.OpenFile(path, os.O_RDWR, 0)
+				file, err = os.OpenFile(shard.Path, os.O_RDWR, 0)
 			}
 		}
 		if err != nil {
@@ -136,7 +223,7 @@ func (s *Store) ReadAt(p []byte, offset int64) (int, error) {
 	return s.transfer(p, offset, false)
 }
 
-// WriteAt writes the logical stream and never grows a shard beyond its configured size.
+// WriteAt writes the logical stream without growing a shard or consuming its reserve.
 func (s *Store) WriteAt(p []byte, offset int64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,20 +244,44 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 	if start >= s.size {
 		return 0, io.EOF
 	}
-	want := uint64(len(buffer))
-	if want > s.size-start {
-		want = s.size - start
-	}
+	want := min(uint64(len(buffer)), s.size-start)
 	var transferred uint64
 	shardCount := uint64(len(s.files))
 	for transferred < want {
 		position := start + transferred
-		stripeNumber := position / s.stripeSize
-		shardIndex := stripeNumber % shardCount
-		shardStripe := stripeNumber / shardCount
-		withinStripe := position % s.stripeSize
-		count := min(want-transferred, s.stripeSize-withinStripe)
-		shardOffset := shardStripe*s.stripeSize + withinStripe
+		var shardIndex int
+		var shardOffset, count uint64
+		if position < s.stripedSize {
+			stripeNumber := position / s.stripeSize
+			shardIndex = int(stripeNumber % shardCount)
+			shardStripe := stripeNumber / shardCount
+			withinStripe := position % s.stripeSize
+			shardOffset = shardStripe*s.stripeSize + withinStripe
+			count = min(want-transferred, s.stripeSize-withinStripe, s.stripedSize-position)
+		} else {
+			found := false
+			for _, segment := range s.tailSegments {
+				if position >= segment.logicalStart && position-segment.logicalStart < segment.length {
+					shardIndex = segment.shard
+					shardOffset = segment.shardOffset + position - segment.logicalStart
+					count = min(want-transferred, segment.length-(position-segment.logicalStart))
+					found = true
+					break
+				}
+			}
+			if !found {
+				return int(transferred), ErrOutOfBounds
+			}
+		}
+		if write && s.minFree[shardIndex] != 0 {
+			free, err := availableBytes(filepath.Dir(s.paths[shardIndex]))
+			if err != nil {
+				return int(transferred), fmt.Errorf("striped NBD: check shard reserve: %w", err)
+			}
+			if free < s.minFree[shardIndex] || free-s.minFree[shardIndex] < count {
+				return int(transferred), ErrCapacityReserve
+			}
+		}
 		var n int
 		var err error
 		if write {
@@ -232,7 +343,7 @@ func (s *Store) Sync() error {
 	return nil
 }
 
-// Close flushes and closes all shard files, preserving the files for later reopen.
+// Close flushes and closes all shard files, preserving them for later reopen.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

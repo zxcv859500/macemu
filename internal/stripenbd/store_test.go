@@ -105,3 +105,90 @@ func TestStripedStoreRejectsUnsafePathsAndExistingFiles(t *testing.T) {
 		t.Fatal("Create accepted a non-private shard directory")
 	}
 }
+
+func TestStripedStoreMapsUnevenShardTailsAndReopens(t *testing.T) {
+	root := t.TempDir()
+	left := filepath.Join(root, "left")
+	right := filepath.Join(root, "right")
+	for _, dir := range []string{left, right} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shards := []Shard{
+		{Path: filepath.Join(left, "disk.0"), SizeBytes: 20 << 10},
+		{Path: filepath.Join(right, "disk.1"), SizeBytes: 13 << 10},
+	}
+	store, err := CreateShards(shards, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := store.Size(), uint64(33<<10); got != want {
+		t.Fatalf("logical size = %d, want %d", got, want)
+	}
+	want := make([]byte, store.Size())
+	for i := range want {
+		want[i] = byte(i*19 + 3)
+	}
+	if n, err := store.WriteAt(want, 0); err != nil || n != len(want) {
+		t.Fatalf("WriteAt across uneven tails = %d, %v", n, err)
+	}
+	got := make([]byte, len(want))
+	if n, err := store.ReadAt(got, 0); err != nil || n != len(got) {
+		t.Fatalf("ReadAt across uneven tails = %d, %v", n, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("uneven striped read differs from written bytes")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenShards(shards, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	got = make([]byte, len(want))
+	if n, err := store.ReadAt(got, 0); err != nil || n != len(got) {
+		t.Fatalf("reopened ReadAt across uneven tails = %d, %v", n, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("reopened uneven striped data differs")
+	}
+}
+
+func TestStripedStoreRetainsConfiguredFilesystemFloor(t *testing.T) {
+	root := t.TempDir()
+	private := filepath.Join(root, "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := CreateShards([]Shard{
+		{Path: filepath.Join(private, "0"), SizeBytes: 8 << 10, MinFreeBytes: ^uint64(0)},
+		{Path: filepath.Join(private, "1"), SizeBytes: 8 << 10, MinFreeBytes: ^uint64(0)},
+	}, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if n, err := store.WriteAt(make([]byte, 512), 0); n != 0 || !errors.Is(err, ErrCapacityReserve) {
+		t.Fatalf("WriteAt with impossible reserve = %d, %v", n, err)
+	}
+}
+
+func TestAllocateFairlyUsesUnevenCapacitiesWithoutLosingTarget(t *testing.T) {
+	got, err := allocateFairly([]uint64{1 << 30, 4 << 30}, 3<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != 1<<30 || got[1] != 2<<30 {
+		t.Fatalf("fair allocations = %v, want [1 GiB 2 GiB]", got)
+	}
+	got, err = allocateFairly([]uint64{2 << 30, 3 << 30}, 4<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != 2<<30 || got[1] != 2<<30 {
+		t.Fatalf("balanced allocations = %v, want [2 GiB 2 GiB]", got)
+	}
+}
