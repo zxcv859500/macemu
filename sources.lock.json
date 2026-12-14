@@ -8,11 +8,11 @@
     "technical_blockers": [
       "Attempt 10 failed at the /run retained floor after 11,458,666,496 shard bytes; attempt 11 is active on workspace plus /dev/shm and has not produced a complete image tuple or import manifest",
       "Attempt 11 is still sealing the system volume; final QCOW2 allocation and per-filesystem reserve behavior remain unknown until the live restore terminates",
-      "The qualification profile references a missing REIMS-enabled QEMU executable; the available candidate lacks reims-graphics-pci, which the current qualification path requires",
+      "The qualification profile references a missing REIMS-enabled QEMU executable; the available candidate lacks reims-graphics-pci and virtio-net-pci, which the current qualification and SSH paths respectively require",
       "Cloud first-boot display/input, activation requirements, account creation, Remote Login, SSH host-key enrollment, and native guest toolchain remain unverified"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 10 exposed a measured /run tmpfs reserve limit. Attempt 11 has passed Cloud TSS signing and disk setup and is actively receiving range data during system-volume sealing. The qualification QEMU artifact is missing. No macOS guest attempt or native execution is recorded; Apple image-use status remains undetermined and separate."
+    "qualification": "Attempt 10 exposed a measured /run tmpfs reserve limit. Attempt 11 has passed Cloud TSS signing and disk setup and is actively receiving range data during system-volume sealing. The qualification QEMU artifact is missing; the available candidate lacks REIMS graphics and the managed SSH NIC. No macOS guest attempt or native execution is recorded; Apple image-use status remains undetermined and separate."
   },
   "host": {
     "os": "linux",
@@ -15064,14 +15064,14 @@
     "private_evidence_log": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.log",
     "private_evidence_log_sha256": "4be650a078606ffe75ea853485bae132bee34c676a3b0ed07665509980aaaab8",
     "source_sha256": {
-      "README.md": "e15f834cb0e374f6aa4a69f07b696e47583f0ea37bd605923baa07606c3ea9cf",
-      "TODO.md": "1eab3a5ce252eb87dcb88a3eccbf85e84ebc81ab03b83a4673de327fd16842a5",
-      "docs/DECISIONS.md": "71bdb9bb741572ff9dba32a38f7221a658c3d24935a27c461db096b47a889d2a",
-      "docs/PROGRESS.md": "68f8999a5b76544e7a643d1df1cdd6832ecf646369cd26d9caf608989ec19eb2",
-      "docs/cloud-restore.md": "a97f962782b006dbf8d787ddb66801ee4d195eb239f67936ba400f864cd9a87f",
-      "docs/m0-inputs.md": "5cbc67d028c6b9007938514faa187fdfb9c2f84a4d1a7a494ddb3eb1290c1194"
+      "README.md": "fab67900012b0629d4ceba8991944510c7f9f99d9299c53a13d18a1b70101bd3",
+      "TODO.md": "fd9158da7ec929354b337aaceae2b6e2188c933afeb7889218b6e06f75b0dab8",
+      "docs/DECISIONS.md": "a81cd4371cbf49886fb3ce8ab25f83af5de898412b65ac868fb9a449115e165d",
+      "docs/PROGRESS.md": "c255df32bcf3f127347c1f615bd1180774e50690b5a0c28cf5059177125772d0",
+      "docs/cloud-restore.md": "0a63c015e13eb06b6f3e05c8922959c2787a10c73d49ab0760147dd9e6deff69",
+      "docs/m0-inputs.md": "3e07ea0da1ad4688f3e9db018c289e63223605c1eb8fe67029abc42c07384eb9"
     },
-    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 is actively sealing the system volume and receiving range data, but no tuple is imported and no macOS instruction has executed. The qualification QEMU artifact is also missing. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
+    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 is actively sealing the system volume and receiving range data, but no tuple is imported and no macOS instruction has executed. The qualification QEMU artifact is missing; its available candidate lacks REIMS graphics and the managed SSH NIC. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
     "qualification_backend_blocker": {
       "profile": "/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-qualification/backend.json",
       "expected_qemu_path": "/workspace/zxcv859500/macemu-private/build/qemu-rvgpu-tcg-cpu/qemu-system-aarch64",
@@ -15082,8 +15082,12 @@
       "candidate_device_present": false,
       "qualification_mode_forces_graphics_and_device": true,
       "evidence_note": "../macemu-private/evidence/mv001-qualification-backend-gap-2026-12-14-01.md",
-      "evidence_note_sha256": "5b6aa01b8411b8431477a1c5e934a48abde76c2c8546811028c8982b25732263",
-      "next_action": "after restore storage is safe, rebuild the pinned REIMS-enabled Linux QEMU or validate a headless Cloud first-boot/bootstrap alternative"
+      "evidence_note_sha256": "8a365c46b78a201baed3dcec08f9cca05f01f170b056b4b4fc930c61321fe812",
+      "next_action": "after restore storage is safe, rebuild the pinned REIMS-enabled Linux QEMU with virtio-net-pci, or verify an e1000/headless Cloud bootstrap and restricted proxy path",
+      "candidate_network_device_present": false,
+      "candidate_alternative_network_device": "e1000",
+      "managed_network_device": "virtio-net-pci",
+      "qualification_networking_disabled": true
     }
   }
 }
