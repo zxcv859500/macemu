@@ -159,6 +159,26 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 	return identity, qemuProcessActive, nil
 }
 
+func recordedQEMUProcessIdentityQMPPath(runDir string) (string, error) {
+	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
+		return "", errors.New("supervisor: invalid Darwin QEMU process identity run directory")
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return "", err
+	}
+	identity, err := readDarwinProcessIdentity(filepath.Join(runDir, qemuProcessIdentityFilename))
+	if err != nil {
+		return "", err
+	}
+	if identity.Version != qemuProcessIdentityVersion || identity.PID <= 0 || identity.ProcessGroup != identity.PID ||
+		identity.StartTimeTicks == 0 || identity.BootID == "" || identity.Executable == "" ||
+		!validSHA256Hex(identity.ArgumentsSHA256) || !filepath.IsAbs(identity.QMPPath) ||
+		filepath.Clean(identity.QMPPath) != identity.QMPPath || !darwinQMPPathWithinRunDir(runDir, identity.QMPPath) {
+		return "", errors.New("supervisor: Darwin QEMU process identity is invalid or not bound to its run directory")
+	}
+	return identity.QMPPath, nil
+}
+
 func captureDarwinProcessInfo(pid, expectedProcessGroup int, executable string, args []string) (darwinProcessInfo, error) {
 	if pid <= 0 || expectedProcessGroup <= 0 || executable == "" || len(args) == 0 {
 		return darwinProcessInfo{}, errors.New("supervisor: invalid Darwin process identity input")

@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-14 (UTC)
-**Active work item:** MV-006 safe GC of journal-only runs (D-211)
+**Active work item:** MV-006 safe recovery of unfinished runs without daemon configuration (D-212)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -1259,3 +1259,11 @@ The system `environment-proxy-ca.crt` verifies the Cloud proxy when added explic
 [`scripts/build-vmapple-backend-macos.sh`](../scripts/build-vmapple-backend-macos.sh) builds QEMU 11.1.50 and Ambrosia from the pinned archives on Darwin/arm64, checks the QEMU flush patch and exact Rust compiler commit, and records native artifact and build-tool hashes. It runs the pinned Alpine guest-poweroff/flush probe, verifies the VMapple machine is present, and runs `TestQCOW2OverlayVMapplePrelaunch` with the local binary hashes before creating and verifying a private backend profile. The prelaunch test uses synthetic disks and `-S`.
 
 **Verification in Cloud:** Bash syntax, source-lock metadata parsing, Linux platform guard, Linux `internal/vmapple` race tests, and Darwin/arm64 `internal/vmapple` test-binary compilation pass. The native build and probes are prepared but have not run here because this executor is Linux. The script builds QEMU and firmware only; no IPSW restore, macOS boot, SSH/bootstrap, or M2/M4 evidence is produced. See [backend profile](backend-profile.md#build-a-native-apple-silicon-backend), [D-198](DECISIONS.md#d-198--prepare-the-native-apple-silicon-vmapple-backend-path), and private evidence `../macemu-private/evidence/mv001-native-vmapple-backend-builder-2026-12-13-01.md` and `.log`.
+
+### MV-006 · Recover unfinished runs without daemon configuration (D-212)
+
+`recoverRunRoot` can recover an unfinished journal after `daemon.json` disappears when the private `qemu-process.json` remains valid. It derives and validates the run-owned QMP path, then lets the platform recovery code verify process identity and finalize the run as interrupted. The missing control-socket path is not guessed or removed; the result reports that cleanup as unverified. Missing or invalid process identity keeps the journal unfinished and blocks new-run admission.
+
+**Verification:** focused race tests cover stopping an active configless QEMU orphan through its recorded QMP path, preservation of an unfinished journal when its identity is missing, explicit `HOST_INTERRUPTED` without inferred guest shutdown, and unknown control-socket reporting. `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5; the supervisor package ran uncached in 89.400 seconds, and the suite passed vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation.
+
+**Boundary:** synthetic Linux process/journal fixtures only. Darwin recovery was cross-compiled but not run on Apple Silicon; no guest, Apple service, or license determination was involved. See [D-212](DECISIONS.md#d-212--recover-unfinished-runs-without-daemon-configuration) and private evidence `../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01.md` and `.log`.

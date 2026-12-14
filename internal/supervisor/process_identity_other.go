@@ -47,3 +47,7 @@ func persistQEMUProcessIdentity(string, *exec.Cmd, string) (bool, error) {
 func inspectQEMUProcessIdentity(string, string) (qemuProcessIdentity, qemuProcessIdentityStatus, error) {
 	return qemuProcessIdentity{}, qemuProcessUnsupported, errors.New("supervisor: QEMU process identity inspection requires Linux /proc")
 }
+
+func recordedQEMUProcessIdentityQMPPath(string) (string, error) {
+	return "", errors.New("supervisor: QEMU process identity inspection requires Linux /proc")
+}

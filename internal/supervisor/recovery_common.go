@@ -123,6 +123,7 @@ func cleanupRecoverySockets(config DaemonConfig) (bool, []string) {
 	removed := false
 	for _, item := range paths {
 		if item.path == "" {
+			problems = append(problems, fmt.Sprintf("%s socket path was not recorded; left untouched", item.name))
 			continue
 		}
 		if filepath.Clean(filepath.Dir(item.path)) != runDir {

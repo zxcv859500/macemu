@@ -72,6 +72,79 @@ func TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption(t *testin
 	}
 }
 
+func TestRecoverRunRootStopsVerifiedOrphanWithoutDaemonConfig(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "mr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	const runID = "run-no-config-001"
+	runDir := filepath.Join(root, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	createRecoveryJournal(t, runDir, runID, StateBooting)
+	command := startRecoveryIdentityHelper(t, runDir, qmpPath, true)
+	defer reapRecoveryHelper(command)
+	lock, err := acquireActiveRunRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, recoveryErr := recoverRunRoot(context.Background(), root, runID)
+	closeErr := lock.Close()
+	if recoveryErr != nil || closeErr != nil {
+		t.Fatalf("recover configless run=%+v recovery error=%v lock close error=%v", recovered, recoveryErr, closeErr)
+	}
+	if recovered == nil || recovered.wasFinalized || recovered.run.RunID != runID ||
+		recovered.run.Finalization != "complete" || recovered.run.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("configless recovery=%+v; want finalized HOST_INTERRUPTED current run", recovered)
+	}
+	if recovered.run.Result == nil || recovered.run.Result.Cleanup.StopResult == nil ||
+		recovered.run.Result.Cleanup.StopResult.Method != "qmp-quit" || !recovered.run.Result.Cleanup.StopResult.ProcessExited {
+		t.Fatalf("configless recovery stop evidence=%+v; want verified QMP quit", recovered.run.Result.Cleanup.StopResult)
+	}
+	if recovered.run.Result.Cleanup.GuestShutdown == nil || *recovered.run.Result.Cleanup.GuestShutdown {
+		t.Fatalf("configless recovery inferred guest shutdown: %+v", recovered.run.Result.Cleanup)
+	}
+	if recovered.run.Result.Cleanup.PortCleanupVerified == nil || *recovered.run.Result.Cleanup.PortCleanupVerified ||
+		len(recovered.run.Result.Cleanup.Errors) != 1 || !strings.Contains(recovered.run.Result.Cleanup.Errors[0], "control socket path was not recorded") {
+		t.Fatalf("configless cleanup evidence=%+v; want unknown control socket reported", recovered.run.Result.Cleanup)
+	}
+	if _, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath); inspectErr != nil || status != qemuProcessGone {
+		t.Fatalf("configless recovered process status=%q error=%v; want gone", status, inspectErr)
+	}
+}
+
+func TestRecoverRunRootWithoutDaemonConfigFailsClosedWithoutIdentity(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "run-root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const runID = "run-recover-configless-no-identity-001"
+	runDir := filepath.Join(root, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	createRecoveryJournal(t, runDir, runID, StateBooting)
+	lock, err := acquireActiveRunRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recoveryErr := recoverRunRoot(context.Background(), root, runID)
+	closeErr := lock.Close()
+	if recoveryErr == nil || !strings.Contains(recoveryErr.Error(), "without daemon config") {
+		t.Fatalf("configless recovery error=%v; want fail-closed identity requirement", recoveryErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil || snapshot.State != StateBooting || snapshot.Finalization != "in_progress" {
+		t.Fatalf("journal after rejected recovery=%+v error=%v; want unfinished evidence preserved", snapshot, err)
+	}
+}
+
 func TestRecoverExistingRunRemovesInactiveQMPSocketAndControlSocket(t *testing.T) {
 	runDir := newRecoveryRunDir(t)
 	config := DaemonConfig{

@@ -44,6 +44,7 @@ const (
 )
 
 const qemuProcessIdentityFilename = "qemu-process.json"
+const maxLinuxIdentitySize = 16 << 10
 
 func qemuProcessSysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
@@ -235,21 +236,9 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 	if !qmpPathWithinRunDir(runDir, qmpPath) {
 		return qemuProcessIdentity{}, "", errors.New("supervisor: expected QMP path must be within the run directory")
 	}
-	path := filepath.Join(runDir, qemuProcessIdentityFilename)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return qemuProcessIdentity{}, "", fmt.Errorf("inspect QEMU process identity: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return qemuProcessIdentity{}, "", errors.New("supervisor: QEMU process identity must be a private regular file")
-	}
-	data, err := os.ReadFile(path)
+	identity, err := readLinuxQEMUProcessIdentity(runDir)
 	if err != nil {
 		return qemuProcessIdentity{}, "", fmt.Errorf("read QEMU process identity: %w", err)
-	}
-	var identity qemuProcessIdentity
-	if err := json.Unmarshal(data, &identity); err != nil {
-		return qemuProcessIdentity{}, "", fmt.Errorf("decode QEMU process identity: %w", err)
 	}
 	if identity.Version != qemuProcessIdentityVersion || identity.PID <= 0 || identity.ProcessGroup != identity.PID ||
 		identity.StartTimeTicks == 0 || identity.BootID == "" || identity.Executable == "" ||
@@ -295,6 +284,72 @@ func inspectQEMUProcessIdentity(runDir, qmpPath string) (qemuProcessIdentity, qe
 		return identity, qemuProcessMismatch, nil
 	}
 	return identity, qemuProcessActive, nil
+}
+
+func recordedQEMUProcessIdentityQMPPath(runDir string) (string, error) {
+	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
+		return "", errors.New("supervisor: invalid QEMU process identity run directory")
+	}
+	identity, err := readLinuxQEMUProcessIdentity(runDir)
+	if err != nil {
+		return "", err
+	}
+	if identity.Version != qemuProcessIdentityVersion || identity.PID <= 0 || identity.ProcessGroup != identity.PID ||
+		identity.StartTimeTicks == 0 || identity.BootID == "" || identity.Executable == "" ||
+		!validSHA256Hex(identity.ArgumentsSHA256) || !filepath.IsAbs(identity.QMPPath) ||
+		filepath.Clean(identity.QMPPath) != identity.QMPPath || !qmpPathWithinRunDir(runDir, identity.QMPPath) {
+		return "", errors.New("supervisor: QEMU process identity record is invalid or not bound to its run directory")
+	}
+	return identity.QMPPath, nil
+}
+
+func readLinuxQEMUProcessIdentity(runDir string) (qemuProcessIdentity, error) {
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return qemuProcessIdentity{}, err
+	}
+	path := filepath.Join(runDir, qemuProcessIdentityFilename)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return qemuProcessIdentity{}, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 ||
+		info.Size() <= 0 || info.Size() > maxLinuxIdentitySize {
+		return qemuProcessIdentity{}, errors.New("supervisor: QEMU process identity must be a bounded private regular file")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Getuid()) {
+		return qemuProcessIdentity{}, errors.New("supervisor: QEMU process identity file is not owned by this user")
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return qemuProcessIdentity{}, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || opened.Mode().Perm()&0o077 != 0 ||
+		!os.SameFile(info, opened) || opened.Size() <= 0 || opened.Size() > maxLinuxIdentitySize {
+		if err != nil {
+			return qemuProcessIdentity{}, err
+		}
+		return qemuProcessIdentity{}, errors.New("supervisor: QEMU process identity changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxLinuxIdentitySize+1))
+	if err != nil {
+		return qemuProcessIdentity{}, err
+	}
+	if len(data) == 0 || len(data) > maxLinuxIdentitySize || int64(len(data)) != opened.Size() {
+		return qemuProcessIdentity{}, errors.New("supervisor: QEMU process identity size changed while reading")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var identity qemuProcessIdentity
+	if err := decoder.Decode(&identity); err != nil {
+		return qemuProcessIdentity{}, fmt.Errorf("decode QEMU process identity: %w", err)
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		return qemuProcessIdentity{}, errors.New("supervisor: QEMU process identity contains trailing data")
+	}
+	return identity, nil
 }
 
 func classifyProcessAfterCommandLineError(identity qemuProcessIdentity, commandLineErr error, readStat func(int) (linuxProcessStat, error)) (qemuProcessIdentityStatus, error) {

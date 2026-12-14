@@ -13020,5 +13020,51 @@
       "docs/PROGRESS.md": "2b190ab714205a8568cb440eabf71b4c3767420f5793d6989126b21d43ff7541"
     },
     "qualification_boundary": "Synthetic private run directories and journals. Does not establish Cloud workspace persistence, executor restart survival, native Darwin behavior, or macOS execution. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_configless_run_recovery_d212": {
+    "run_id": "mv006-configless-run-recovery-2026-12-14-01",
+    "work_item": "MV-006",
+    "decision": "D-212",
+    "related_spec": "SPEC §14.2; T19",
+    "provider": "cloud",
+    "based_on_commit": "94c1246",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm"
+    },
+    "checks": {
+      "focused_race_tests": "go test -race -count=1 ./internal/supervisor -run '^TestRecoverRunRoot' passed; active identity-bound QEMU stopped through QMP; missing identity preserved unfinished journal",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; uncached supervisor race suite completed in 89.400s; vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "active unfinished run with a valid identity and no daemon.json is stopped through its run-owned QMP socket and finalized HOST_INTERRUPTED",
+        "guest shutdown is not inferred from QMP quit",
+        "unknown control socket path is left untouched and reported as unverified cleanup",
+        "missing identity leaves the unfinished journal unchanged and blocks recovery"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01.md",
+    "private_evidence_sha256": "dfd6dd6c9f61f7181ef44150d7c50e92f2355d07339519aa737bdbc159292669",
+    "private_log": "../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01.log",
+    "private_log_sha256": "4dda53e13e67e0fefb61e60e460914a2cc830512b6ffd204e736d701fcfa7ab5",
+    "uncached_suite_log": "../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01-uncached-full-suite.log",
+    "uncached_suite_log_sha256": "288e7a39935128945c4190f3de085fb3fcdb6384bebe509f49d95c7a1eeaaf6e",
+    "source_sha256": {
+      "internal/supervisor/process_identity_darwin.go": "7757f41361c5d1fea587645cfde1b09880312778ffc1a8048c69b56ad3b97dda",
+      "internal/supervisor/process_identity_linux.go": "8eea1f55c59adf2f2b9e14babbe8e1d1fb3f55d06d2961a4f157bca13b1abe9f",
+      "internal/supervisor/process_identity_other.go": "2035b277612d8e9baf62e545652a142a66786ac14ae688ec017208b32bad0fb7",
+      "internal/supervisor/recovery_common.go": "1155a052293c85e9eca139c24f1bd703267f2b1c4d4f562a1bdce73fed6509ab",
+      "internal/supervisor/recovery_linux_test.go": "a14363bee0395f19644cb5505323eeed39ce4dd1e04834c7a1e90cee0e9adab1",
+      "internal/supervisor/recovery_scan.go": "a39cd5c94f8bcce8d32f912da5dc6e99c204e2a1311dbe3e20d435eef4721e55",
+      "TODO.md": "dc5fc7cec88b5e7e1a2e1157b0f81bca3edbe22b2498425d47205e84e0ce1b20",
+      "docs/DECISIONS.md": "8a047524fec5e1b8b045a987d5e9ec790444857f3d5e6c2a7d05a29c316225a6",
+      "docs/PROGRESS.md": "a11f2cb0caf313aa75e01869d83ab642fe406986a272de78695749cc2f692964"
+    },
+    "qualification_boundary": "Synthetic Linux process and journal fixtures only. Darwin is cross-compiled but not natively executed; no macOS guest or Apple service ran. Cloud executor/workspace survival and Apple image-use status remain undetermined."
   }
 }

@@ -79,7 +79,16 @@ func recoverRunRoot(ctx context.Context, root, currentRunID string) (*startupRun
 			}
 			configPath := filepath.Join(runDir, "daemon.json")
 			priorConfig, err := ReadDaemonConfig(configPath)
-			if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				qmpPath, identityErr := recordedQEMUProcessIdentityQMPPath(runDir)
+				if identityErr != nil {
+					return nil, fmt.Errorf("supervisor recovery: read process identity for unfinished run %q without daemon config: %w", runID, identityErr)
+				}
+				// Reconstruct only the inputs bound to the persisted QEMU identity.
+				// The absent control-socket path is deliberately left unknown so
+				// recovery cannot remove an unrecorded path.
+				priorConfig = DaemonConfig{RunID: runID, QEMU: Config{QMPPath: qmpPath}}
+			} else if err != nil {
 				return nil, fmt.Errorf("supervisor recovery: read config for unfinished run %q: %w", runID, err)
 			}
 			if priorConfig.RunID != runID || filepath.Dir(priorConfig.QEMU.QMPPath) != runDir {
