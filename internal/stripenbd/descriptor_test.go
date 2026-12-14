@@ -54,7 +54,7 @@ func TestDescriptorReopensUnevenStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Version != DescriptorVersion || decoded.SizeBytes != uint64(len(data)) || len(decoded.Shards) != 2 {
+	if decoded.Version != legacyDescriptorVersion || decoded.SizeBytes != uint64(len(data)) || len(decoded.Shards) != 2 {
 		t.Fatalf("decoded descriptor = %+v", decoded)
 	}
 	if err := WriteDescriptor(descriptorPath, decoded); err == nil {

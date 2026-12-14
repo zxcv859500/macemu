@@ -159,6 +159,78 @@ func TestStripedStoreMapsUnevenShardTailsAndReopens(t *testing.T) {
 	}
 }
 
+func TestStripedStoreMapsWeightedCyclesAndReopensDescriptor(t *testing.T) {
+	root := t.TempDir()
+	left := filepath.Join(root, "left")
+	right := filepath.Join(root, "right")
+	for _, dir := range []string{left, right} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stripe = uint64(4 << 10)
+	shards := []Shard{
+		{Path: filepath.Join(left, "disk.0"), SizeBytes: 24 << 10, StripeWeight: 3},
+		{Path: filepath.Join(right, "disk.1"), SizeBytes: 16 << 10, StripeWeight: 2},
+	}
+	store, err := CreateShards(shards, stripe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, store.Size())
+	for i := range data {
+		data[i] = byte(i*17 + 9)
+	}
+	if n, err := store.WriteAt(data, 0); err != nil || n != len(data) {
+		t.Fatalf("weighted WriteAt = %d, %v", n, err)
+	}
+	gotLeft, err := os.ReadFile(shards[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLeft := append(append([]byte{}, data[:12<<10]...), data[20<<10:32<<10]...)
+	if !bytes.Equal(gotLeft, wantLeft) {
+		for i := range wantLeft {
+			if gotLeft[i] != wantLeft[i] {
+				t.Fatalf("left weighted mapping differs at byte %d: got %#x want %#x", i, gotLeft[i], wantLeft[i])
+			}
+		}
+		t.Fatalf("left weighted shard size=%d, want %d", len(gotLeft), len(wantLeft))
+	}
+	gotRight, err := os.ReadFile(shards[1].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRight := append(append([]byte{}, data[12<<10:20<<10]...), data[32<<10:]...)
+	if !bytes.Equal(gotRight, wantRight) {
+		for i := range wantRight {
+			if gotRight[i] != wantRight[i] {
+				t.Fatalf("right weighted mapping differs at byte %d: got %#x want %#x", i, gotRight[i], wantRight[i])
+			}
+		}
+		t.Fatalf("right weighted shard size=%d, want %d", len(gotRight), len(wantRight))
+	}
+	descriptorPath := filepath.Join(root, "disk.layout.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Descriptor(); got.Version != DescriptorVersion || got.Shards[0].StripeWeight != 3 || got.Shards[1].StripeWeight != 2 {
+		t.Fatalf("weighted descriptor = %+v", got)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	got := make([]byte, len(data))
+	if n, err := store.ReadAt(got, 0); err != nil || n != len(got) || !bytes.Equal(got, data) {
+		t.Fatalf("weighted descriptor reopen = %d, %v, equal=%v", n, err, bytes.Equal(got, data))
+	}
+}
+
 func TestStripedStoreRetainsConfiguredFilesystemFloor(t *testing.T) {
 	root := t.TempDir()
 	private := filepath.Join(root, "private")
@@ -195,6 +267,23 @@ func TestAllocateFairlyUsesUnevenCapacitiesWithoutLosingTarget(t *testing.T) {
 	}
 }
 
+func TestStripeWeightsFollowUsableFilesystemCapacity(t *testing.T) {
+	weights, err := stripeWeights([]uint64{1 << 30, 3 << 30}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if weights[0] >= weights[1] || uint64(weights[1])*4 < uint64(weights[0])*7 {
+		t.Fatalf("capacity weighted stripes = %v, expected roughly a 1:3 ratio", weights)
+	}
+	var total uint32
+	for _, weight := range weights {
+		total += weight
+	}
+	if total != 256 {
+		t.Fatalf("stripe weight total = %d, want 256", total)
+	}
+}
+
 func TestPlanSparseCapacitySeparatesLogicalSizeFromFreeBytes(t *testing.T) {
 	left, err := os.MkdirTemp("/tmp", "macemu-sparse-left-")
 	if err != nil {
@@ -214,6 +303,10 @@ func TestPlanSparseCapacitySeparatesLogicalSizeFromFreeBytes(t *testing.T) {
 	available := plan.AvailableBytes[0] + plan.AvailableBytes[1]
 	if plan.CapacityBytes != diskBytes || plan.CapacityBytes <= available || plan.RetainedBytes < 1<<20 {
 		t.Fatalf("sparse plan = %+v, available total %d", plan, available)
+	}
+	if plan.Shards[0].StripeWeight == 0 || plan.Shards[1].StripeWeight == 0 ||
+		plan.Shards[0].StripeWeight+plan.Shards[1].StripeWeight != 256 {
+		t.Fatalf("multi-filesystem sparse plan lacks weighted stripes: %+v", plan.Shards)
 	}
 	t.Logf("sparse plan: logical=%d available=%d retained=%d shards=%+v", plan.CapacityBytes, available, plan.RetainedBytes, plan.Shards)
 	store, err := CreateShards(plan.Shards, 64<<10)
@@ -280,5 +373,28 @@ func TestPlanSparseCapacityKeepsDiskOnOneDurableFilesystem(t *testing.T) {
 	got := make([]byte, len(want))
 	if n, err := store.ReadAt(got, 0); err != nil || n != len(got) || !bytes.Equal(got, want) {
 		t.Fatalf("read from reopened durable shard=%d, %v, equal=%v", n, err, bytes.Equal(got, want))
+	}
+}
+
+func TestPlanSparseCapacityPreservesImageFloorOnSharedFilesystem(t *testing.T) {
+	left, err := os.MkdirTemp("/tmp", "macemu-image-reserve-left-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(left) })
+	right, err := os.MkdirTemp("/dev/shm", "macemu-image-reserve-right-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(right) })
+	plan, err := PlanSparseCapacity(
+		[]string{left, right}, 64<<10, 1<<30, 1<<20,
+		FilesystemReserve{Path: left, Bytes: 3 << 20},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Shards[0].MinFreeBytes < 3<<20 || plan.RetainedBytes < 1<<20 {
+		t.Fatalf("shared image-store reserve was not retained: %+v", plan)
 	}
 }

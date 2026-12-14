@@ -45,14 +45,15 @@ const (
 
 // Server exposes one Store through QEMU's fixed-newstyle NBD protocol on a Unix socket.
 type Server struct {
-	listener *net.UnixListener
-	store    *Store
-	mu       sync.Mutex
-	conns    map[*net.UnixConn]struct{}
-	closing  bool
-	clients  sync.WaitGroup
-	accept   chan error
-	done     chan struct{}
+	listener   *net.UnixListener
+	store      *Store
+	mu         sync.Mutex
+	conns      map[*net.UnixConn]struct{}
+	closing    bool
+	requestErr error
+	clients    sync.WaitGroup
+	accept     chan error
+	done       chan struct{}
 }
 
 // Start creates a private Unix socket and starts accepting NBD clients.
@@ -146,6 +147,12 @@ func (s *Server) acceptLoop() {
 
 // Err reports the first asynchronous server or client protocol error, if any.
 func (s *Server) Err() error {
+	s.mu.Lock()
+	requestErr := s.requestErr
+	s.mu.Unlock()
+	if requestErr != nil {
+		return requestErr
+	}
 	select {
 	case err := <-s.accept:
 		return err
@@ -170,9 +177,12 @@ func (s *Server) Close() error {
 	<-s.done
 	s.clients.Wait()
 	if errors.Is(err, net.ErrClosed) {
-		return nil
+		err = nil
 	}
-	return err
+	s.mu.Lock()
+	requestErr := s.requestErr
+	s.mu.Unlock()
+	return errors.Join(err, requestErr)
 }
 
 func (s *Server) serveClient(conn *net.UnixConn) error {
@@ -268,7 +278,10 @@ transmission:
 				return err
 			}
 		}
-		errno := s.execute(command, flags, offset, length, payload)
+		errno, requestErr := s.execute(command, flags, offset, length, payload)
+		if requestErr != nil {
+			s.recordRequestError(fmt.Errorf("NBD command %d offset %d length %d: %w", command, offset, length, requestErr))
+		}
 		if err := writeReply(conn, handle, errno); err != nil {
 			return err
 		}
@@ -370,45 +383,58 @@ func writeOptionReply(conn net.Conn, option, replyType uint32, payload []byte) e
 	return writeFull(conn, payload)
 }
 
-func (s *Server) execute(command, flags uint16, offset uint64, length uint32, payload []byte) uint32 {
+func (s *Server) execute(command, flags uint16, offset uint64, length uint32, payload []byte) (uint32, error) {
 	if length == 0 && command != nbdCommandFlush {
-		return uint32(syscall.EINVAL)
+		return uint32(syscall.EINVAL), nil
 	}
 	if offset > s.store.Size() || uint64(length) > s.store.Size()-offset {
-		return uint32(syscall.EINVAL)
+		return uint32(syscall.EINVAL), nil
 	}
 	switch command {
 	case nbdCommandRead:
 		if flags != 0 {
-			return uint32(syscall.EINVAL)
+			return uint32(syscall.EINVAL), nil
 		}
-		return 0
+		return 0, nil
 	case nbdCommandWrite:
 		if flags&^nbdCommandFlagFUA != 0 || uint32(len(payload)) != length {
-			return uint32(syscall.EINVAL)
+			return uint32(syscall.EINVAL), nil
 		}
 		if _, err := s.store.WriteAt(payload, int64(offset)); err != nil {
-			return errnoCode(err)
+			return errnoCode(err), err
 		}
 		if flags&nbdCommandFlagFUA != 0 {
 			if err := s.store.Sync(); err != nil {
-				return errnoCode(err)
+				return errnoCode(err), err
 			}
 		}
-		return 0
+		return 0, nil
 	case nbdCommandFlush:
 		if flags != 0 || length != 0 {
-			return uint32(syscall.EINVAL)
+			return uint32(syscall.EINVAL), nil
 		}
-		return errnoCode(s.store.Sync())
+		err := s.store.Sync()
+		return errnoCode(err), err
 	case nbdCommandTrim:
 		if flags != 0 {
-			return uint32(syscall.EINVAL)
+			return uint32(syscall.EINVAL), nil
 		}
-		return errnoCode(s.store.TrimAt(offset, uint64(length)))
+		err := s.store.TrimAt(offset, uint64(length))
+		return errnoCode(err), err
 	default:
-		return uint32(syscall.EOPNOTSUPP)
+		return uint32(syscall.EOPNOTSUPP), nil
 	}
+}
+
+func (s *Server) recordRequestError(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.requestErr == nil {
+		s.requestErr = err
+	}
+	s.mu.Unlock()
 }
 
 func errnoCode(err error) uint32 {

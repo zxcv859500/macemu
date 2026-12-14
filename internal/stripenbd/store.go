@@ -19,12 +19,20 @@ var (
 	ErrCapacityReserve = errors.New("striped NBD: write would consume the retained filesystem reserve")
 )
 
+const (
+	maxStripeWeight      = uint32(256)
+	maxTotalStripeWeight = uint64(256)
+)
+
 // Shard describes one private backing file. MinFreeBytes is checked before each
 // write so the store stops before consuming the planner's retained reserve.
 type Shard struct {
 	Path         string
 	SizeBytes    uint64
 	MinFreeBytes uint64
+	// StripeWeight selects the shard for this many consecutive stripes per
+	// weighted cycle. Zero on every shard keeps the version-2 equal-stripe map.
+	StripeWeight uint32
 }
 
 type tailSegment struct {
@@ -42,6 +50,10 @@ type Store struct {
 	paths        []string
 	shardSizes   []uint64
 	minFree      []uint64
+	stripeWeight []uint32
+	weightPrefix []uint64
+	cycleBytes   uint64
+	weighted     bool
 	size         uint64
 	stripedSize  uint64
 	stripeSize   uint64
@@ -128,26 +140,64 @@ func openShards(shards []Shard, stripeSize uint64, create bool) (*Store, error) 
 	}
 
 	store := &Store{
-		paths:      make([]string, len(clean)),
-		shardSizes: make([]uint64, len(clean)),
-		minFree:    make([]uint64, len(clean)),
-		size:       total,
-		stripeSize: stripeSize,
+		paths:        make([]string, len(clean)),
+		shardSizes:   make([]uint64, len(clean)),
+		minFree:      make([]uint64, len(clean)),
+		stripeWeight: make([]uint32, len(clean)),
+		weightPrefix: make([]uint64, len(clean)),
+		size:         total,
+		stripeSize:   stripeSize,
 	}
-	commonRounds := minShard / stripeSize
-	store.stripedSize = commonRounds * stripeSize * uint64(len(clean))
+	weighted := false
+	legacy := false
+	var totalWeight uint64
+	for i, shard := range clean {
+		if shard.StripeWeight == 0 {
+			legacy = true
+			store.stripeWeight[i] = 1
+		} else {
+			weighted = true
+			if shard.StripeWeight > maxStripeWeight || totalWeight > maxTotalStripeWeight-uint64(shard.StripeWeight) {
+				return nil, ErrInvalidStore
+			}
+			store.stripeWeight[i] = shard.StripeWeight
+		}
+	}
+	if weighted && legacy {
+		return nil, ErrInvalidStore
+	}
+	store.weighted = weighted
+	for i, weight := range store.stripeWeight {
+		store.weightPrefix[i] = totalWeight
+		totalWeight += uint64(weight)
+	}
+	if totalWeight == 0 || totalWeight > maxTotalStripeWeight || totalWeight > math.MaxUint64/stripeSize {
+		return nil, ErrInvalidStore
+	}
+	store.cycleBytes = totalWeight * stripeSize
+	commonRounds := uint64(math.MaxUint64)
+	for i, shard := range clean {
+		bytesPerCycle := uint64(store.stripeWeight[i]) * stripeSize
+		if rounds := shard.SizeBytes / bytesPerCycle; rounds < commonRounds {
+			commonRounds = rounds
+		}
+	}
+	if commonRounds > math.MaxUint64/store.cycleBytes {
+		return nil, ErrInvalidStore
+	}
+	store.stripedSize = commonRounds * store.cycleBytes
 	logicalTail := store.stripedSize
 	for i, shard := range clean {
 		store.paths[i] = shard.Path
 		store.shardSizes[i] = shard.SizeBytes
 		store.minFree[i] = shard.MinFreeBytes
-		remaining := shard.SizeBytes - commonRounds*stripeSize
+		remaining := shard.SizeBytes - commonRounds*uint64(store.stripeWeight[i])*stripeSize
 		if remaining != 0 {
 			store.tailSegments = append(store.tailSegments, tailSegment{
 				logicalStart: logicalTail,
 				length:       remaining,
 				shard:        i,
-				shardOffset:  commonRounds * stripeSize,
+				shardOffset:  commonRounds * uint64(store.stripeWeight[i]) * stripeSize,
 			})
 			logicalTail += remaining
 		}
@@ -246,18 +296,28 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 	}
 	want := min(uint64(len(buffer)), s.size-start)
 	var transferred uint64
-	shardCount := uint64(len(s.files))
 	for transferred < want {
 		position := start + transferred
 		var shardIndex int
 		var shardOffset, count uint64
 		if position < s.stripedSize {
-			stripeNumber := position / s.stripeSize
-			shardIndex = int(stripeNumber % shardCount)
-			shardStripe := stripeNumber / shardCount
-			withinStripe := position % s.stripeSize
-			shardOffset = shardStripe*s.stripeSize + withinStripe
-			count = min(want-transferred, s.stripeSize-withinStripe, s.stripedSize-position)
+			cycleNumber := position / s.cycleBytes
+			cycleOffset := position % s.cycleBytes
+			for i, weight := range s.stripeWeight {
+				cycleStart := s.weightPrefix[i] * s.stripeSize
+				cycleEnd := cycleStart + uint64(weight)*s.stripeSize
+				if cycleOffset >= cycleStart && cycleOffset < cycleEnd {
+					shardIndex = i
+					withinShardCycle := cycleOffset - cycleStart
+					shardOffset = cycleNumber*uint64(weight)*s.stripeSize + withinShardCycle
+					withinStripe := withinShardCycle % s.stripeSize
+					count = min(want-transferred, s.stripeSize-withinStripe, s.stripedSize-position)
+					break
+				}
+			}
+			if count == 0 {
+				return int(transferred), ErrOutOfBounds
+			}
 		} else {
 			found := false
 			for _, segment := range s.tailSegments {

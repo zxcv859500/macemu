@@ -3,8 +3,10 @@ package stripenbd
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 var (
@@ -19,6 +21,13 @@ type CapacityPlan struct {
 	AvailableBytes []uint64
 	CapacityBytes  uint64
 	RetainedBytes  uint64
+}
+
+// FilesystemReserve adds a required minimum free-space floor for another
+// workload sharing one of the shard filesystems, such as imported image data.
+type FilesystemReserve struct {
+	Path  string
+	Bytes uint64
 }
 
 // PlanCapacity allocates available bytes fairly across private directories on
@@ -105,7 +114,7 @@ func PlanCapacity(roots []string, stripeSize, minimumCapacity, retainedFloor uin
 // available on its backing filesystems. A single root keeps the full disk on
 // one durable filesystem; multiple roots must be on distinct filesystems. The
 // shard files remain sparse and writes are bounded by each persisted reserve.
-func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64) (CapacityPlan, error) {
+func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64, extraReserves ...FilesystemReserve) (CapacityPlan, error) {
 	if len(roots) < 1 || len(roots) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
 		logicalCapacity == 0 || logicalCapacity%512 != 0 || uint64(len(roots)) > ^uint64(0)/stripeSize ||
 		logicalCapacity < stripeSize*uint64(len(roots)) {
@@ -114,6 +123,8 @@ func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFlo
 	plan := CapacityPlan{Shards: make([]Shard, len(roots)), AvailableBytes: make([]uint64, len(roots))}
 	seenPaths := make(map[string]struct{}, len(roots))
 	seenDevices := make(map[uint64]string, len(roots))
+	rootDevices := make([]uint64, len(roots))
+	reserveByDevice := make(map[uint64]uint64)
 	writeableFree := make([]uint64, len(roots))
 	for i, root := range roots {
 		if !filepath.IsAbs(root) {
@@ -139,16 +150,13 @@ func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFlo
 			return CapacityPlan{}, fmt.Errorf("%w: %q and %q share one filesystem", ErrInvalidCapacityRoots, previous, root)
 		}
 		seenDevices[device] = root
+		rootDevices[i] = device
 		free, err := availableBytes(root)
 		if err != nil {
 			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect free space in %q: %w", root, err)
 		}
 		free = alignDown(free, 512)
 		plan.AvailableBytes[i] = free
-		if free <= stripeSize {
-			return CapacityPlan{}, fmt.Errorf("%w: filesystem %q needs at least one stripe beyond its retained floor", ErrInsufficientCapacity, root)
-		}
-		writeableFree[i] = free - stripeSize
 		path := filepath.Join(root, fmt.Sprintf("macemu-disk-%02d.shard", i))
 		if _, err := os.Lstat(path); err == nil {
 			return CapacityPlan{}, fmt.Errorf("%w: planned shard path already exists: %q", ErrInvalidCapacityRoots, path)
@@ -157,32 +165,113 @@ func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFlo
 		}
 		plan.Shards[i].Path = path
 	}
+	for _, reserve := range extraReserves {
+		if reserve.Bytes == 0 || reserve.Path == "" || !filepath.IsAbs(reserve.Path) || filepath.Clean(reserve.Path) != reserve.Path {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		info, err := os.Lstat(reserve.Path)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect reserved filesystem path %q: %w", reserve.Path, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return CapacityPlan{}, fmt.Errorf("%w: reserved path %q must be a private, non-symlink directory", ErrInvalidCapacityRoots, reserve.Path)
+		}
+		device, err := filesystemDevice(reserve.Path)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: identify reserved filesystem %q: %w", reserve.Path, err)
+		}
+		if reserveByDevice[device] > ^uint64(0)-reserve.Bytes {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		reserveByDevice[device] += reserve.Bytes
+	}
+	extraByRoot := make([]uint64, len(roots))
+	for i, device := range rootDevices {
+		extraByRoot[i] = reserveByDevice[device]
+		free := plan.AvailableBytes[i]
+		if free <= extraByRoot[i] || free-extraByRoot[i] <= stripeSize {
+			return CapacityPlan{}, fmt.Errorf("%w: filesystem %q needs one writable stripe beyond its additional reserve", ErrInsufficientCapacity, roots[i])
+		}
+		writeableFree[i] = free - extraByRoot[i] - stripeSize
+	}
 
 	reserves, err := allocateFairly(writeableFree, retainedFloor)
 	if err != nil {
 		return CapacityPlan{}, fmt.Errorf("%w: retained floor cannot fit while leaving one writable stripe per filesystem", ErrInsufficientCapacity)
 	}
-	remainingBlocks := logicalCapacity / 512
-	baseBlocks := remainingBlocks / uint64(len(roots))
-	extraBlocks := remainingBlocks % uint64(len(roots))
+	usable := make([]uint64, len(roots))
 	for i := range plan.Shards {
-		blocks := baseBlocks
-		if uint64(i) < extraBlocks {
-			blocks++
+		reserve := max(reserves[i], extraByRoot[i])
+		if plan.AvailableBytes[i] <= reserve || plan.AvailableBytes[i]-reserve < stripeSize {
+			return CapacityPlan{}, fmt.Errorf("%w: filesystem %q cannot retain its configured floor and one writable stripe", ErrInsufficientCapacity, roots[i])
 		}
-		logicalBytes := blocks * 512
-		if logicalBytes < stripeSize {
+		plan.Shards[i].MinFreeBytes = reserve
+		usable[i] = plan.AvailableBytes[i] - reserve
+		plan.RetainedBytes += reserve
+	}
+	if len(roots) == 1 {
+		plan.Shards[0].SizeBytes = logicalCapacity
+	} else {
+		weightTotal := uint32(min(uint64(maxTotalStripeWeight), max(uint64(len(roots)), logicalCapacity/stripeSize)))
+		weights, err := stripeWeights(usable, weightTotal)
+		if err != nil {
+			return CapacityPlan{}, err
+		}
+		cycleBytes := uint64(weightTotal) * stripeSize
+		cycles, remainder := logicalCapacity/cycleBytes, logicalCapacity%cycleBytes
+		for i, weight := range weights {
+			plan.Shards[i].StripeWeight = weight
+			plan.Shards[i].SizeBytes = cycles * uint64(weight) * stripeSize
+		}
+		plan.Shards[0].SizeBytes += remainder
+	}
+	for i := range plan.Shards {
+		if plan.Shards[i].SizeBytes < stripeSize {
 			return CapacityPlan{}, ErrInvalidCapacityRoots
 		}
-		plan.Shards[i].SizeBytes = logicalBytes
-		plan.Shards[i].MinFreeBytes = reserves[i]
-		plan.CapacityBytes += logicalBytes
-		plan.RetainedBytes += reserves[i]
+		plan.CapacityBytes += plan.Shards[i].SizeBytes
 	}
-	if plan.CapacityBytes != logicalCapacity || plan.RetainedBytes != retainedFloor {
+	if plan.CapacityBytes != logicalCapacity || plan.RetainedBytes < retainedFloor {
 		return CapacityPlan{}, ErrInvalidCapacityRoots
 	}
 	return plan, nil
+}
+
+func stripeWeights(capacities []uint64, total uint32) ([]uint32, error) {
+	if len(capacities) < 2 || len(capacities) > 16 || uint64(total) < uint64(len(capacities)) || uint64(total) > maxTotalStripeWeight {
+		return nil, ErrInvalidCapacityRoots
+	}
+	weights := make([]uint32, len(capacities))
+	var sum uint64
+	for _, capacity := range capacities {
+		if capacity == 0 || sum > ^uint64(0)-capacity {
+			return nil, ErrInvalidCapacityRoots
+		}
+		sum += capacity
+	}
+	remaining := uint64(total) - uint64(len(capacities))
+	shares := make([]uint64, len(capacities))
+	type fraction struct {
+		index     int
+		remainder uint64
+	}
+	fractions := make([]fraction, len(capacities))
+	var assigned uint64
+	for i, capacity := range capacities {
+		hi, lo := bits.Mul64(capacity, remaining)
+		share, rem := bits.Div64(hi, lo, sum)
+		shares[i] = share
+		assigned += share
+		fractions[i] = fraction{index: i, remainder: rem}
+	}
+	sort.SliceStable(fractions, func(i, j int) bool { return fractions[i].remainder > fractions[j].remainder })
+	for i := uint64(0); i < remaining-assigned; i++ {
+		shares[fractions[i].index]++
+	}
+	for i, share := range shares {
+		weights[i] = uint32(share + 1)
+	}
+	return weights, nil
 }
 
 func allocateFairly(available []uint64, target uint64) ([]uint64, error) {

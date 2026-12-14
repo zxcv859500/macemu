@@ -105,7 +105,10 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	}
 
 	diskBytes := request.DiskGiB << 30
-	plan, err := stripenbd.PlanSparseCapacity(request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes)
+	plan, err := stripenbd.PlanSparseCapacity(
+		request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes,
+		stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
+	)
 	if err != nil {
 		return Result{}, fmt.Errorf("restore orchestrator: plan sparse root storage: %w", err)
 	}

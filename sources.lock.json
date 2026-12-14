@@ -14272,5 +14272,81 @@
       "internal/supervisor/environment_test.go": "9d56b7bd0fbb29c264b46ca911ab8290984943676a77340d9801983241a696f9"
     },
     "qualification_boundary": "QEMU-side Lavapipe initialization, headless screendump, and QMP key-event delivery only. Blank firmware screenshot is black. No macOS image, guest frame, guest input response, account/SSH, or native run. Apple image-use status is undetermined and separate."
+  },
+  "mv001_weighted_restore_storage_d236": {
+    "run_id": "mv001-weighted-restore-storage-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-236",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "db7cc09",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "go_root": "/tmp/macemu-go1.26.5",
+      "overlay_free_bytes_after_work": 2479587328,
+      "dev_shm_free_bytes_after_work": 3200561152
+    },
+    "implementation": {
+      "descriptor_v2": "legacy equal-stripe map preserved",
+      "descriptor_v3": "weighted stripe ratio persisted per shard",
+      "weight_basis": "writable filesystem bytes after the persisted shard floor and any shared image-store floor",
+      "nbd_error_path": "first underlying write/flush/trim failure returned by Server.Close and restore orchestrator",
+      "restore_retry": "not run"
+    },
+    "checks": {
+      "go_tests": "go test ./internal/stripenbd ./internal/restoreorchestrator ./cmd/macemu passed",
+      "race_tests": "go test -race ./internal/stripenbd ./internal/restoreorchestrator passed",
+      "vet": "go vet ./internal/stripenbd ./internal/restoreorchestrator ./cmd/macemu passed",
+      "focused_cases": "weighted mapping and descriptor reopen, legacy descriptor mapping, shared image-store floor, NBD backing-error propagation, and restore orchestrator passed",
+      "cloud_cli_build": {
+        "path": "../macemu-private/tools/macemu-cloud-d236",
+        "sha256": "bc9182266ab364f02e8910e800453a13b67c017060a17c2f726eef7a863f05b1"
+      },
+      "docker_container": "could not start while overlay had 0 available bytes; direct pinned Go 1.26.5 SDK used",
+      "diff_check": "passed",
+      "json_validation": "sources.lock.json parsed after insertion"
+    },
+    "cleanup": {
+      "partial_restore_shards_removed": [
+        {
+          "path": "../macemu-private/shards/m0-http-shard/macemu-disk-00.shard",
+          "allocated_bytes": 2663714816
+        },
+        {
+          "path": "/dev/shm/macemu-m0-http-shard/part-b/macemu-disk-01.shard",
+          "allocated_bytes": 2663690240
+        }
+      ],
+      "preserved": [
+        "../macemu-private/restore/m0-http-tss-attempt-01/restore.stderr.log",
+        "../macemu-private/restore/m0-http-tss-attempt-01/restore.stdout.log",
+        "../macemu-private/restore/m0-http-tss-attempt-01/disk.stripes.json",
+        "D-234 filesystem free and allocated-byte measurements"
+      ],
+      "restore_process_active_before_cleanup": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-weighted-restore-storage-2026-12-14-01.md",
+    "private_evidence_sha256": "777491d42e7e8a4be2cac11d989b6d4ffd27a3ad458928f7e8c6b9b10d3906fd",
+    "private_log": "../macemu-private/evidence/mv001-weighted-restore-storage-2026-12-14-01.log",
+    "private_log_sha256": "2c97cd7385406a777ceeff9eed448559c326ea81dbe1770a0f2c1ec05cf6bcb6",
+    "source_sha256": {
+      "AGENTS.md": "5df99edb0dead94efd4ef750720dc192f11f82b19b7e03b4d925c913a0ed5431",
+      "TODO.md": "a42b018f52068a9392cf2283847e47a460903d16abd6c64711af838caf733033",
+      "docs/DECISIONS.md": "7ff100c16446cc1d6d63035d9244aee5ead85c0b2eada482bef5eae94aae748e",
+      "docs/PROGRESS.md": "4567f0ef4751176f2fedd4801930abe7c9bd4f9a14ae10c6069652de9cfaa29d",
+      "docs/cloud-restore.md": "4e75f4ad0704f02cb2ed0e26b508c0fb6c32fa3458a49dc1554cfe3c7ef92f66",
+      "docs/m0-inputs.md": "7cd5a78214b147f566c4f97f3abe6cdcaca4a8f9c8fffbfb1de9c0be42cca01b",
+      "internal/restoreorchestrator/restore.go": "b5185b7cfb77affde88d814494379270a2d0d2f87cb7cfe0782ae75abbc7ce52",
+      "internal/stripenbd/capacity.go": "0005fd219cf30f391e9b1132241f12861e00896633fa149815abf6845586e58f",
+      "internal/stripenbd/descriptor.go": "90c36be41f7c072df1ff7e7e5bc511157801c2dfe042e54c00620dbf1aec2d54",
+      "internal/stripenbd/descriptor_test.go": "64b5f7605cd5f11ad7f1448864f3168a86780b24bcb738c6ab941807fe656cac",
+      "internal/stripenbd/server.go": "e3ae5581dbb88a7d8cd8dc071f307bce4534231b6d9d40ae20759086f5a4e0a3",
+      "internal/stripenbd/server_test.go": "d3a770d4b5c8c2d288098917714bcc59b4b836d01ec90f948ba1121d1640b7ff",
+      "internal/stripenbd/store.go": "2fd136272ef686ac33c31b97422d37ea3001abb15323c6aac60448aed873a81b",
+      "internal/stripenbd/store_test.go": "7788ac8c1a5466543e0733991c8dfd7c26d2ca24c67c37410771c34e1757ed5b"
+    },
+    "qualification_boundary": "Weighted mapping redistributes existing storage; it does not create capacity. D-234's exact NBD error was not logged. No live restore retry, complete tuple/import, actual macOS boot, account/SSH, or native build/run occurred. The qualification VM's remaining run-filesystem budget must fit after restore. Apple image-use status is undetermined and separate."
   }
 }

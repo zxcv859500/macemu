@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	DescriptorVersion = 2
-	maxDescriptorSize = 64 << 10
+	DescriptorVersion       = 3
+	legacyDescriptorVersion = 2
+	maxDescriptorSize       = 64 << 10
 )
 
 // Descriptor is the durable, versioned mapping from one logical disk to its
@@ -31,16 +32,24 @@ type DescriptorShard struct {
 	Path         string `json:"path"`
 	SizeBytes    uint64 `json:"size_bytes"`
 	MinFreeBytes uint64 `json:"min_free_bytes,omitempty"`
+	StripeWeight uint32 `json:"stripe_weight,omitempty"`
 }
 
 // Descriptor returns the store's durable layout without free-space policy.
 func (s *Store) Descriptor() Descriptor {
+	version := legacyDescriptorVersion
+	if s.weighted {
+		version = DescriptorVersion
+	}
 	descriptor := Descriptor{
-		Version: DescriptorVersion, SizeBytes: s.size,
+		Version: version, SizeBytes: s.size,
 		StripeSizeBytes: s.stripeSize, Shards: make([]DescriptorShard, len(s.paths)),
 	}
 	for i, path := range s.paths {
 		descriptor.Shards[i] = DescriptorShard{Path: path, SizeBytes: s.shardSizes[i], MinFreeBytes: s.minFree[i]}
+		if s.weighted {
+			descriptor.Shards[i].StripeWeight = s.stripeWeight[i]
+		}
 	}
 	return descriptor
 }
@@ -132,7 +141,7 @@ func OpenDescriptor(path string) (*Store, error) {
 	}
 	shards := make([]Shard, len(descriptor.Shards))
 	for i, shard := range descriptor.Shards {
-		shards[i] = Shard{Path: shard.Path, SizeBytes: shard.SizeBytes, MinFreeBytes: shard.MinFreeBytes}
+		shards[i] = Shard{Path: shard.Path, SizeBytes: shard.SizeBytes, MinFreeBytes: shard.MinFreeBytes, StripeWeight: shard.StripeWeight}
 	}
 	store, err := OpenShards(shards, descriptor.StripeSizeBytes)
 	if err != nil {
@@ -156,14 +165,22 @@ func validateDescriptorPath(path string) error {
 }
 
 func validateDescriptor(descriptor Descriptor) error {
-	if descriptor.Version != DescriptorVersion || len(descriptor.Shards) < 1 || len(descriptor.Shards) > 16 ||
+	if descriptor.Version != DescriptorVersion && descriptor.Version != legacyDescriptorVersion || len(descriptor.Shards) < 1 || len(descriptor.Shards) > 16 ||
 		descriptor.StripeSizeBytes < 4096 || descriptor.StripeSizeBytes > 64<<20 ||
 		descriptor.StripeSizeBytes&(descriptor.StripeSizeBytes-1) != 0 || descriptor.SizeBytes == 0 || descriptor.SizeBytes > math.MaxInt64 {
 		return ErrInvalidStore
 	}
 	seen := make(map[string]struct{}, len(descriptor.Shards))
 	var total uint64
+	var totalWeight uint64
 	for _, shard := range descriptor.Shards {
+		if descriptor.Version == legacyDescriptorVersion && shard.StripeWeight != 0 ||
+			descriptor.Version == DescriptorVersion && (shard.StripeWeight == 0 || shard.StripeWeight > maxStripeWeight || totalWeight > maxTotalStripeWeight-uint64(shard.StripeWeight)) {
+			return ErrInvalidStore
+		}
+		if descriptor.Version == DescriptorVersion {
+			totalWeight += uint64(shard.StripeWeight)
+		}
 		if !filepath.IsAbs(shard.Path) || filepath.Clean(shard.Path) != shard.Path || shard.SizeBytes < descriptor.StripeSizeBytes ||
 			shard.SizeBytes%512 != 0 || shard.SizeBytes > math.MaxInt64-total {
 			return ErrInvalidStore
@@ -177,6 +194,9 @@ func validateDescriptor(descriptor Descriptor) error {
 			return fmt.Errorf("striped NBD: descriptor shard parent must be a private, non-symlink directory")
 		}
 		total += shard.SizeBytes
+	}
+	if descriptor.Version == DescriptorVersion && (totalWeight == 0 || totalWeight > maxTotalStripeWeight) {
+		return ErrInvalidStore
 	}
 	if total != descriptor.SizeBytes || total%512 != 0 {
 		return ErrInvalidStore
