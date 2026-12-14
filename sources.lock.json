@@ -14704,7 +14704,7 @@
     "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
     "provider": "cloud",
     "based_on_commit": "0150940",
-    "status": "maximin_allocator_verified_live_attempt06_pending",
+    "status": "maximin_allocator_verified_attempt06_failed_capacity_reserve",
     "attempt05": {
       "image": "macOS 14.6.1 (23G93)",
       "ipsw_length_bytes": 14790601661,
@@ -14772,15 +14772,95 @@
     "preserved_restore_stdout": "../macemu-private/restore/m0-http-tss-attempt-05/restore.stdout.log",
     "restore_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "source_sha256": {
-      "README.md": "d2c444b75b6ec6e7b6aba808a1ba1797d2e8fd5d520ae58666078a3ebf245d57",
-      "TODO.md": "43a5e4ecc2e04b7e8941ac4936fd41065e0a8e800c04dd095b9518d2ca2e8d8f",
-      "docs/DECISIONS.md": "ec40de6dfae8cffdd5fab8dd4cfbd79fbef82b93ca59d90db4cdf5f2ad34bcab",
-      "docs/PROGRESS.md": "a48523f24c00cb0d109609b665f245e02925239b33126de7c75f514f6938533b",
-      "docs/cloud-restore.md": "29bff9017ae4ae0753387eaafdd94cdf03fafadb8c9fc57ba55d23548da7a94b",
-      "docs/m0-inputs.md": "890b8cb8c436115047ce59f10f8f09ed8c496f6e115a83f700a24c26454e3030",
+      "README.md": "2d62844c89613c9fc33b8bf9ec0b7cdf9a8a8d2c4c7f8721ba07b1f93ca2ca56",
+      "TODO.md": "956425f319c342fc17fc7f147539aa173ec0cd8b6edd1ad9eb17622bf0cef2b2",
+      "docs/DECISIONS.md": "f619af89a57460921861c5ed8634d540c40c63fbb3899bafd88a067eb2d8db1e",
+      "docs/PROGRESS.md": "1839fffc1bc07841e3bcdbb915896b8a0a7725f11908e14c397e7b99ce1b0e2f",
+      "docs/cloud-restore.md": "c5c11d0cbee870e5c4cec21778ea20ce867408553847573bb1da4c6f05665e3f",
+      "docs/m0-inputs.md": "ca8cc7d8b4595bcd9ca18edccf87745ae55f85b97de1c6ad4ca4b2b4676c9d7d",
       "internal/stripenbd/capacity.go": "f890a10ea9d430c189827a5c6b2b0d6c30aaa59fef2a30c4006b385648434399",
       "internal/stripenbd/store_test.go": "08616c08bdc786eb70b6a2bc578cf42978ae75dd7b4bae196c65b54bb7cb3872"
     },
-    "qualification_boundary": "Attempt 05 was stopped before substantial main-container writes because its descriptor repeated the small-root weight bias. It produced no complete tuple and no macOS guest evidence. Attempt 06 is required to validate the maximin allocator live. Apple image-use status remains undetermined and separate; no external Mac is a technical prerequisite."
+    "qualification_boundary": "Attempt 06 passed the previous restore boundary but failed at NBD offset 8,301,477,888 after 8,079,323,136 allocated shard bytes; no image tuple or guest was produced. D-242 records the reserve diagnostics and reclaimed Cloud storage. Attempt 07 is pending. Apple software-use status remains separate and undetermined."
+  }
+,
+  "mv001_attempt06_reserve_d242": {
+    "run_id": "mv001-attempt06-reserve-d242",
+    "work_item": "MV-001",
+    "decision": "D-242",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "8592c5e",
+    "status": "attempt06_failed_reserve_diagnostics_verified_capacity_reclaimed_attempt07_pending",
+    "attempt06": {
+      "image": "macOS 14.6.1 (23G93)",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "archive_saved": false,
+      "descriptor_version": 3,
+      "stripe_size_bytes": 65536,
+      "stripe_weights": [
+        62,
+        189,
+        5
+      ],
+      "restore_stage_reached": "write Macintosh HD files",
+      "allocated_shard_bytes": 8079323136,
+      "failed_nbd_offset": 8301477888,
+      "failed_nbd_length": 4096,
+      "error": "striped NBD: write would consume the retained filesystem reserve",
+      "failed_offset_maps_to_shard_index": 1,
+      "failed_offset_filesystem": "/dev/shm",
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false
+    },
+    "post_failure_capacity_observation": {
+      "filesystem": "/dev/shm",
+      "available_bytes": 522940416,
+      "configured_floor_bytes": 357914112,
+      "above_floor_bytes": 165026304,
+      "note": "Measured after process exit; the reserve error did not include in-process available bytes."
+    },
+    "storage_recovery": {
+      "cargo_cache_paths": [
+        "/dev/shm/macemu-d178-cargo/git",
+        "/dev/shm/macemu-d178-cargo/registry"
+      ],
+      "estimated_reclaimable_bytes": 939000000,
+      "preserved_path": "/dev/shm/macemu-d178-cargo/bin",
+      "status": "completed; failed shard outputs and named dependency caches removed after evidence preservation",
+      "post_cleanup_available_bytes_above_floors": 9292109312,
+      "post_cleanup_filesystem_available_bytes": {
+        "workspace": 3094634496,
+        "/dev/shm": 7450263552,
+        "/run": 536780800
+      }
+    },
+    "implementation": {
+      "change": "Wrap ErrCapacityReserve with filesystem root path, observed free bytes, configured floor, and requested write length.",
+      "go_version": "go1.26.5 linux/amd64",
+      "tests": "go test ./internal/stripenbd",
+      "result": "passed",
+      "cli_binary": "../macemu-private/tools/macemu-cloud-d242",
+      "cli_binary_sha256": "604fc5a021ffa21fceaf096b8dcea9ddb4d2bc2f91393ca706812fe3c48ad29b"
+    },
+    "preserved_descriptor": "../macemu-private/restore/m0-http-tss-attempt-06/disk.stripes.json",
+    "descriptor_sha256": "a17e5383861874ffb08cb4847e1469370596355522a2193e44473a24edfdf7ea",
+    "preserved_restore_stderr": "../macemu-private/restore/m0-http-tss-attempt-06/restore.stderr.log",
+    "restore_stderr_sha256": "9a7984389c7573883735555c8eb6f069c9264414097aabab17d198b0b7daa07e",
+    "private_evidence_note": "../macemu-private/evidence/mv001-attempt06-reserve-d242.md",
+    "private_evidence_note_sha256": "acb6300a046c8f66a049ad87b79838129206a965f40ce58cee8bc9039c9cf4a4",
+    "private_evidence_log": "../macemu-private/evidence/mv001-attempt06-reserve-d242.log",
+    "private_evidence_log_sha256": "9a7984389c7573883735555c8eb6f069c9264414097aabab17d198b0b7daa07e",
+    "source_sha256": {
+      "README.md": "2d62844c89613c9fc33b8bf9ec0b7cdf9a8a8d2c4c7f8721ba07b1f93ca2ca56",
+      "TODO.md": "956425f319c342fc17fc7f147539aa173ec0cd8b6edd1ad9eb17622bf0cef2b2",
+      "docs/DECISIONS.md": "f619af89a57460921861c5ed8634d540c40c63fbb3899bafd88a067eb2d8db1e",
+      "docs/PROGRESS.md": "1839fffc1bc07841e3bcdbb915896b8a0a7725f11908e14c397e7b99ce1b0e2f",
+      "docs/cloud-restore.md": "c5c11d0cbee870e5c4cec21778ea20ce867408553847573bb1da4c6f05665e3f",
+      "docs/m0-inputs.md": "ca8cc7d8b4595bcd9ca18edccf87745ae55f85b97de1c6ad4ca4b2b4676c9d7d",
+      "internal/stripenbd/store.go": "d34d428d34f671016a1657919194247386caf47fa00c8d7aa567defafab72e95"
+    },
+    "qualification_boundary": "Attempt 06 was a Cloud Linux restore failure at a per-filesystem reserve. It did not produce an importable tuple or guest boot evidence. Failed shards and disposable caches were removed after preserving evidence; current capacity above configured floors is 9,292,109,312 bytes. Attempt 07 is pending. No external Mac is a prerequisite; Apple software-use status remains separately undetermined."
   }
 }

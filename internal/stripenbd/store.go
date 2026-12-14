@@ -339,7 +339,10 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 				return int(transferred), fmt.Errorf("striped NBD: check shard reserve: %w", err)
 			}
 			if free < s.minFree[shardIndex] || free-s.minFree[shardIndex] < count {
-				return int(transferred), ErrCapacityReserve
+				return int(transferred), fmt.Errorf(
+					"%w: path=%q available_bytes=%d reserve_bytes=%d write_bytes=%d",
+					ErrCapacityReserve, filepath.Dir(s.paths[shardIndex]), free, s.minFree[shardIndex], count,
+				)
 			}
 		}
 		var n int
