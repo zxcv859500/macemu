@@ -13417,4 +13417,56 @@
     },
     "qualification_boundary": "Local synthetic HTTP client regression only. No live Apple service, complete IPSW download, TSS ticket, restore output, image tuple, or guest was involved. IPSW digest verification and Apple image-use status remain undetermined."
   }
+,
+    "d220_cloud_p0_direction": {
+      "run_id": "mv001-cloud-p0-direction-2026-12-14-01",
+      "work_item": "MV-001 / MV-004 / MV-005",
+      "decision": "D-220",
+      "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3",
+      "provider": "cloud",
+      "based_on_commit": "7ce2a25ef3edb9aa95d37b94424a7f69430ac4df",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "qemu_machine": "vmapple present; apple-vm absent",
+        "overlay_available_bytes": 2379100160,
+        "dev_shm_available_bytes": 2114203648,
+        "combined_available_bytes": 4493303808,
+        "memory_limit_bytes": 17179869184,
+        "kvm": false,
+        "dri": false,
+        "nbd_device": false,
+        "fuse_device_present": true,
+        "fuse_mount_permitted": false
+      },
+      "storage_experiments": {
+        "qcow2_lower_bound_bytes": 3288334336,
+        "external_data_file_direct_qemu_io": "passed",
+        "external_data_file_qemu_img_check_errors": 0,
+        "external_data_file_with_restore_compress_nbd_filter": "failed: Operation not supported",
+        "fuse_mount": "failed: Operation not permitted",
+        "tmpfs_mount_in_unprivileged_user_mount_namespace": "failed: permission denied"
+      },
+      "image_supply_and_network": {
+        "trusted_proxy_tls": "verified",
+        "tss_proxy_response": "HTTP 503 upstream connection failure before Apple application response",
+        "direct_tss_tls": "failed before HTTP response",
+        "ventura_oci_disk_layers_compressed_bytes": 22583748803,
+        "ventura_oci_disk_body_downloaded": false,
+        "ventura_candidate_machine_compatible_with_current_qemu": false
+      },
+      "result": "Cloud-only work plan recorded. Storage/image supply/headless bootstrap remain technical blockers. No restore output, tuple, TSS ticket, or guest boot produced.",
+      "private_evidence": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.md",
+      "private_evidence_sha256": "a896a8d19a2fb8b1a53ad58ce05c7bdf6fd762b03ae58d3b17716c2835a6caa5",
+      "private_log": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.log",
+      "private_log_sha256": "fa27d7a01dd538849a8534ebbc8f3db64f44b5e202a94a0e462d830fedcf06dd",
+      "source_sha256": {
+        "TODO.md": "0f9cdd559d073c20aad7f76a66899236ee0a2b8da14f868001063690a4b7a7b4",
+        "docs/m0-inputs.md": "5940ac01a5f914eab8c609b251d904080eb2bb613b25fdc586eb9f0e12162e3b",
+        "docs/PROGRESS.md": "061230097f4dd896869e5bef83739a49c53baba279fa326d0fbc24d03d0cb0c6",
+        "docs/DECISIONS.md": "13ac9390349a4976f772c3ae2c8a3bbe548351acd0b1ed3a9285550c8ca5a412",
+        "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
+      },
+      "qualification_boundary": "D-220 records Cloud-specific engineering observations and changes in acceptance wording; no macOS execution or image-use determination. Tested failures do not establish general technical impossibility."
+    }
 }
