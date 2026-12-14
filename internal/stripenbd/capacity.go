@@ -101,6 +101,91 @@ func PlanCapacity(roots []string, stripeSize, minimumCapacity, retainedFloor uin
 	return plan, nil
 }
 
+// PlanSparseCapacity plans a logical disk independently of the space currently
+// available on its backing filesystems. The shard files remain sparse; writes
+// are still bounded by each filesystem's persisted MinFreeBytes floor. This
+// allows a guest disk to advertise its required virtual size without
+// preallocating that size on the Cloud host.
+func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64) (CapacityPlan, error) {
+	if len(roots) < 2 || len(roots) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
+		logicalCapacity == 0 || logicalCapacity%512 != 0 || uint64(len(roots)) > ^uint64(0)/stripeSize ||
+		logicalCapacity < stripeSize*uint64(len(roots)) {
+		return CapacityPlan{}, ErrInvalidCapacityRoots
+	}
+	plan := CapacityPlan{Shards: make([]Shard, len(roots)), AvailableBytes: make([]uint64, len(roots))}
+	seenPaths := make(map[string]struct{}, len(roots))
+	seenDevices := make(map[uint64]string, len(roots))
+	writeableFree := make([]uint64, len(roots))
+	for i, root := range roots {
+		if !filepath.IsAbs(root) {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		root = filepath.Clean(root)
+		if _, duplicate := seenPaths[root]; duplicate {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		seenPaths[root] = struct{}{}
+		info, err := os.Lstat(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect capacity root %q: %w", root, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return CapacityPlan{}, fmt.Errorf("%w: root %q must be a private, non-symlink directory", ErrInvalidCapacityRoots, root)
+		}
+		device, err := filesystemDevice(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: identify capacity filesystem %q: %w", root, err)
+		}
+		if previous, duplicate := seenDevices[device]; duplicate {
+			return CapacityPlan{}, fmt.Errorf("%w: %q and %q share one filesystem", ErrInvalidCapacityRoots, previous, root)
+		}
+		seenDevices[device] = root
+		free, err := availableBytes(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect free space in %q: %w", root, err)
+		}
+		free = alignDown(free, 512)
+		plan.AvailableBytes[i] = free
+		if free <= stripeSize {
+			return CapacityPlan{}, fmt.Errorf("%w: filesystem %q needs at least one stripe beyond its retained floor", ErrInsufficientCapacity, root)
+		}
+		writeableFree[i] = free - stripeSize
+		path := filepath.Join(root, fmt.Sprintf("macemu-disk-%02d.shard", i))
+		if _, err := os.Lstat(path); err == nil {
+			return CapacityPlan{}, fmt.Errorf("%w: planned shard path already exists: %q", ErrInvalidCapacityRoots, path)
+		} else if !os.IsNotExist(err) {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect planned shard path: %w", err)
+		}
+		plan.Shards[i].Path = path
+	}
+
+	reserves, err := allocateFairly(writeableFree, retainedFloor)
+	if err != nil {
+		return CapacityPlan{}, fmt.Errorf("%w: retained floor cannot fit while leaving one writable stripe per filesystem", ErrInsufficientCapacity)
+	}
+	remainingBlocks := logicalCapacity / 512
+	baseBlocks := remainingBlocks / uint64(len(roots))
+	extraBlocks := remainingBlocks % uint64(len(roots))
+	for i := range plan.Shards {
+		blocks := baseBlocks
+		if uint64(i) < extraBlocks {
+			blocks++
+		}
+		logicalBytes := blocks * 512
+		if logicalBytes < stripeSize {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		plan.Shards[i].SizeBytes = logicalBytes
+		plan.Shards[i].MinFreeBytes = reserves[i]
+		plan.CapacityBytes += logicalBytes
+		plan.RetainedBytes += reserves[i]
+	}
+	if plan.CapacityBytes != logicalCapacity || plan.RetainedBytes != retainedFloor {
+		return CapacityPlan{}, ErrInvalidCapacityRoots
+	}
+	return plan, nil
+}
+
 func allocateFairly(available []uint64, target uint64) ([]uint64, error) {
 	const block = uint64(512)
 	sizes := make([]uint64, len(available))

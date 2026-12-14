@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestStripedStoreMapsAcrossShardsAndReopens(t *testing.T) {
@@ -190,5 +192,53 @@ func TestAllocateFairlyUsesUnevenCapacitiesWithoutLosingTarget(t *testing.T) {
 	}
 	if got[0] != 2<<30 || got[1] != 2<<30 {
 		t.Fatalf("balanced allocations = %v, want [2 GiB 2 GiB]", got)
+	}
+}
+
+func TestPlanSparseCapacitySeparatesLogicalSizeFromFreeBytes(t *testing.T) {
+	left, err := os.MkdirTemp("/tmp", "macemu-sparse-left-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(left) })
+	right, err := os.MkdirTemp("/dev/shm", "macemu-sparse-right-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(right) })
+	const diskBytes uint64 = 64 << 30
+	plan, err := PlanSparseCapacity([]string{left, right}, 64<<10, diskBytes, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available := plan.AvailableBytes[0] + plan.AvailableBytes[1]
+	if plan.CapacityBytes != diskBytes || plan.CapacityBytes <= available || plan.RetainedBytes < 1<<20 {
+		t.Fatalf("sparse plan = %+v, available total %d", plan, available)
+	}
+	t.Logf("sparse plan: logical=%d available=%d retained=%d shards=%+v", plan.CapacityBytes, available, plan.RetainedBytes, plan.Shards)
+	store, err := CreateShards(plan.Shards, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if store.Size() != diskBytes {
+		t.Fatalf("logical NBD size = %d, want %d", store.Size(), diskBytes)
+	}
+	for _, path := range store.Paths() {
+		allocated, err := storage.AllocatedBytes(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() == 0 || allocated > 4096 {
+			t.Fatalf("sparse shard %s has logical size %d and allocated bytes %d", path, info.Size(), allocated)
+		}
+		t.Logf("sparse shard: logical=%d allocated=%d", info.Size(), allocated)
+	}
+	if n, err := store.WriteAt(make([]byte, 64<<10), 0); err != nil || n != 64<<10 {
+		t.Fatalf("first sparse write = %d, %v", n, err)
 	}
 }

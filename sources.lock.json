@@ -13866,5 +13866,58 @@
       "internal/vmapple/disks_test.go": "34fa9a75936689d1724b8bfc60db5ba78e38cad377693ffe12dd3b6d4ee3a9ab"
     },
     "qualification_boundary": "Synthetic descriptor-backed tuple import and QEMU vmapple graph startup only. No Apple IPSW restore, TSS ticket, actual restore tuple, guest instruction, macOS boot, account, SSH, or native execution. Production restore orchestration and Cloud storage fit remain unresolved. First boot is currently blocked by normal vm start requiring a qualified manifest and SSH references before those can be established. Apple image-use status is undetermined and no license conclusion is made."
+  },
+  "mv001_sparse_logical_capacity_d228": {
+    "run_id": "mv001-sparse-logical-capacity-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-228",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "7518c77",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "roots": [
+        "/tmp",
+        "/dev/shm"
+      ]
+    },
+    "implementation": {
+      "planner": "stripenbd.PlanSparseCapacity",
+      "logical_disk_bytes": 68719476736,
+      "available_bytes_at_validation": 1951338496,
+      "shard_sizes_bytes": [
+        34359738368,
+        34359738368
+      ],
+      "per_shard_min_free_bytes": [
+        524288,
+        524288
+      ],
+      "retained_floor_bytes": 1048576,
+      "physical_allocation_before_first_write_bytes": [
+        0,
+        0
+      ]
+    },
+    "checks": {
+      "focused_go_tests": "sparse capacity, fair allocation, and retained-floor tests passed",
+      "sparse_write": "64 KiB first write passed",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-logical-capacity-2026-12-14-01.md",
+    "private_evidence_sha256": "891d6e626960cb97c2f7cf26f53a8ef096b81e08ebe8d6e885b126ef5797298d",
+    "private_log": "../macemu-private/evidence/mv001-sparse-logical-capacity-2026-12-14-01.log",
+    "private_log_sha256": "5f0a7a0fc34d1e10cad89cbb8cc4e0b21b0b23b8d3d6ced8272b0bc3879499b0",
+    "source_sha256": {
+      "TODO.md": "0feee95a11e843d78c46d43b430945e740abbb2fe45a07307cc52f53db82f028",
+      "docs/DECISIONS.md": "1c86ff6db1a6ebd85f6da7a313349e1d97995bc2d7090596364d8999dbf58734",
+      "docs/PROGRESS.md": "64cd612ec799b5c26a9919de77b52f94f63a63500374c095fb4a486692ff7401",
+      "docs/m0-inputs.md": "10e3c180ccd49dece3d763770d7a97741f9ef4012b1006f0e13035d098e2bca3",
+      "internal/stripenbd/capacity.go": "43f94f165308627e6bac9412c48e7227c7c23ceeebeaf8b78afde6e70285fd26",
+      "internal/stripenbd/store_test.go": "b0eee5f0b5d29b2a5ea3442804438c88357f22702495d8d64e4da7f1eb8c881b"
+    },
+    "qualification_boundary": "Sparse logical representation only. This does not add physical capacity; actual restore may fail at persisted per-filesystem floors or filesystem ENOSPC. The planner is not yet connected to the restore command. No Apple IPSW restore, TSS ticket, QEMU, guest execution, macOS boot, account, SSH, or native execution occurred."
   }
 }
