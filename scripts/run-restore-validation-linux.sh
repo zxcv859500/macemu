@@ -11,6 +11,7 @@ source_sha256="a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2"
 qemu_img_sha256="d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80"
 qemu_nbd_sha256="62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
 scratch_root="${MACEMU_CLOUD_TMP:-${TMPDIR:-/tmp}}"
+restore_binary_output="${MACEMU_RESTORE_BINARY_OUTPUT:-}"
 if [[ -n "${CARGO_HOME:-}" ]]; then
   PATH="${CARGO_HOME}/bin:${PATH}"
   export PATH
@@ -45,6 +46,17 @@ if [[ ! -d "${scratch_root}" || ! -w "${scratch_root}" ]]; then
   echo "Scratch directory must exist and be writable: ${scratch_root}" >&2
   exit 2
 fi
+if [[ -n "${restore_binary_output}" ]]; then
+  if [[ "${restore_binary_output}" != /* || "${restore_binary_output}" == *$'\n'* || "${restore_binary_output}" == *$'\r'* ]]; then
+    echo "MACEMU_RESTORE_BINARY_OUTPUT must be an absolute file path." >&2
+    exit 2
+  fi
+  restore_binary_parent="$(dirname -- "${restore_binary_output}")"
+  if [[ ! -d "${restore_binary_parent}" || ! -w "${restore_binary_parent}" || -e "${restore_binary_output}" ]]; then
+    echo "Binary output parent must be writable and the output path must not exist." >&2
+    exit 2
+  fi
+fi
 for command in cargo rustup curl sha256sum tar patch grep; do
   if ! command -v "${command}" >/dev/null 2>&1; then
     echo "Missing required command: ${command}" >&2
@@ -71,7 +83,14 @@ if ! "${MACEMU_QEMU_NBD}" --version | grep -q '11\.1\.50'; then
 fi
 
 work="$(mktemp -d "${scratch_root%/}/macemu-restore-linux.XXXXXX")"
-trap 'rm -rf -- "${work}"' EXIT
+restore_binary_temporary=""
+cleanup() {
+  if [[ -n "${restore_binary_temporary}" ]]; then
+    rm -f -- "${restore_binary_temporary}"
+  fi
+  rm -rf -- "${work}"
+}
+trap cleanup EXIT
 archive="${work}/reims-vgpu.tar.gz"
 curl --fail --location --retry 3 --output "${archive}" "${source_url}"
 printf '%s  %s\n' "${source_sha256}" "${archive}" | sha256sum --check --status
@@ -98,3 +117,13 @@ cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --
 cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured -- --nocapture
 cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
 cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
+
+if [[ -n "${restore_binary_output}" ]]; then
+  cargo +nightly-2026-11-03 build --manifest-path "${restore_manifest}" --locked --release --bin reims-restore
+  restore_binary_temporary="$(mktemp "${restore_binary_parent}/.macemu-restore.XXXXXX")"
+  install -m 0700 "${CARGO_TARGET_DIR}/release/reims-restore" "${restore_binary_temporary}"
+  ln -- "${restore_binary_temporary}" "${restore_binary_output}"
+  rm -f -- "${restore_binary_temporary}"
+  restore_binary_temporary=""
+  sha256sum "${restore_binary_output}"
+fi

@@ -13919,5 +13919,61 @@
       "internal/stripenbd/store_test.go": "b0eee5f0b5d29b2a5ea3442804438c88357f22702495d8d64e4da7f1eb8c881b"
     },
     "qualification_boundary": "Sparse logical representation only. This does not add physical capacity; actual restore may fail at persisted per-filesystem floors or filesystem ENOSPC. The planner is not yet connected to the restore command. No Apple IPSW restore, TSS ticket, QEMU, guest execution, macOS boot, account, SSH, or native execution occurred."
+  },
+  "mv001_cloud_restore_orchestration_d229": {
+    "run_id": "mv001-cloud-restore-orchestration-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-229",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "5bbc463",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "tmpdir": "/dev/shm",
+      "workspace_overlay_free_bytes": 58421248,
+      "dev_shm_free_bytes": 1869942784,
+      "qcow2_lower_bound_bytes": 3288334336
+    },
+    "implementation": {
+      "command": "macemu image restore",
+      "input_pinning": "HTTPS IPSW URL, exact byte length, strong ETag",
+      "storage": "sparse logical shards, persisted version-2 descriptor, private Unix NBD service",
+      "handoff": "hold NBD through restore; sync and close before descriptor-backed import",
+      "tuple_status": "unverified",
+      "restore_binary_publication": "optional MACEMU_RESTORE_BINARY_OUTPUT in scripts/run-restore-validation-linux.sh"
+    },
+    "checks": {
+      "go_packages": "go test ./internal/restoreorchestrator ./cmd/macemu passed with Go 1.26.5",
+      "orchestrator_integration": "controlled restore process connected to live Unix NBD socket; importer reopened descriptor after NBD shutdown",
+      "cancellation": "parent-first SIGINT and bounded child process-group cleanup tests passed",
+      "script_syntax": "bash -n scripts/run-restore-validation-linux.sh passed",
+      "source_diff": "git diff --check passed",
+      "json": "python3 -m json.tool sources.lock.json passed after insertion",
+      "restore_binary": "not built in this work unit"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-cloud-restore-orchestration-2026-12-14-01.md",
+    "private_evidence_sha256": "ee4a472600fc1e5683ef0dd7dd9b61600b1fd1f52662c197032ed7aec1b2372e",
+    "private_log": "../macemu-private/evidence/mv001-cloud-restore-orchestration-2026-12-14-01.log",
+    "private_log_sha256": "95163e2aeb0dfedcb5316b27b2b6ef60fb71d6e3bd1cceaa8824b2ad3322714a",
+    "source_sha256": {
+      "TODO.md": "4bd1bcd1a89b25c814221a0abe2860d064e04e006ca98563f082bc8125761ba7",
+      "cmd/macemu/images.go": "a4ac5b1c110c5a5ace5dcd271ca4c400db8539a62d026b2a7626c38987c7923b",
+      "cmd/macemu/images_test.go": "c3b6b275c20c4a0a884e96e1d8177d684135a6d9f44416c1094ab502e6ede96a",
+      "docs/DECISIONS.md": "668eec4b7100f56d125ec1ec34a9150b081bf03d432f0e1e69fa6d6e410ccff4",
+      "docs/PROGRESS.md": "13f4cd4ce64492648e667d4a80c40af6f318d5edc83a080c9af33e68231d0695",
+      "docs/m0-inputs.md": "1afd1f6308c5dc226d048ed9bdc268674d6651725a23fa5b7addc5502a42666a",
+      "docs/cloud-restore.md": "0d504e836ac6bfe0b0a9a69c5caf57ffa8880a3f0cbbd0bda6157ce4ff8119f9",
+      "scripts/run-restore-validation-linux.sh": "2c3cccf2e524286135747df54ec9df772a1977ce7bf4e1fb1e86208165b4ba34",
+      "internal/restoreorchestrator/process_group_darwin.go": "f22a4708cefbbcd4aa93ad836a4ad963d9afedd5e6e71f3f2bd62c101aa05aaf",
+      "internal/restoreorchestrator/process_group_linux.go": "f791f52431c19ed90719b775cdfeadcb0bef5490c7ee26c366a2a45431069cdc",
+      "internal/restoreorchestrator/process_other.go": "9d307d92c597346caabb5df0372fe956708b913bc56a71a29145073fd3cc7d7e",
+      "internal/restoreorchestrator/process_unix.go": "2d0a9300889ff0b3562625b4f75cbf376893f728382973c4ab4e2244e71d03d2",
+      "internal/restoreorchestrator/process_unix_test.go": "d5a4981f19b41f5c64c375391d595538d85b06d7878cfb6f00574b9c6461e996",
+      "internal/restoreorchestrator/restore.go": "72431b8f8a9a8d5f14d225d60f7b0db26fbbc7b69679c91209be6f75e150797a",
+      "internal/restoreorchestrator/restore_test.go": "24515b79ebf85bfd71cfb2fc8719a01d181a9deb903b2e8ee5b1eb9cf0279746"
+    },
+    "qualification_boundary": "Synthetic restore process and importer only. No Apple TSS response, IPSW restore, qualified image tuple, QEMU guest instructions, macOS boot, account/SSH setup, or native compile/run. Current TSS proxy failure and physical storage shortfall are concrete observations, not proof all routes or Cloud allocations are impossible. Apple image-use status is undetermined and separate."
   }
 }

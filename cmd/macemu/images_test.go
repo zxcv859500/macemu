@@ -170,6 +170,70 @@ func TestParseImageImportArgsRejectsMalformedInput(t *testing.T) {
 	}
 }
 
+func TestParseImageRestoreArgs(t *testing.T) {
+	args := imageRestoreTestArgs()
+	args = append(args[:len(args)-1], "--guest-build", "23G93", "--usage-review-ref", "review-2026-12",
+		"--ecid", "1234", "--timeout-seconds", "7200", "--json")
+	parsed, err := parseImageRestoreArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := parsed.request
+	if request.RestoreProgram != "/tools/reims-restore" || request.IPSWURL != "https://updates.example.invalid/restore.ipsw" ||
+		request.IPSWLength != 14790601661 || request.IPSWETag != `"strong-etag"` || request.DiskGiB != 32 ||
+		request.RetainedFreeBytes != 1<<30 || request.ImageFreeFloor != 1<<30 || request.Timeout != 2*time.Hour ||
+		request.GuestBuild == nil || *request.GuestBuild != "23G93" || request.UsageReviewRef == nil || *request.UsageReviewRef != "review-2026-12" ||
+		request.ECID == nil || *request.ECID != 0x1234 || len(request.ShardRoots) != 2 {
+		t.Fatalf("parsed image restore request=%+v", request)
+	}
+}
+
+func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
+	valid := imageRestoreTestArgs()
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "missing JSON", args: valid[:len(valid)-1], want: "--json is required"},
+		{name: "unknown option", args: append(append([]string(nil), valid...), "--force"), want: "unsupported argument"},
+		{name: "duplicate image ID", args: append(append([]string(nil), valid...), "--image-id", "other"), want: "provided exactly once"},
+		{name: "missing strong ETag", args: withoutArg(valid, "--ipsw-etag"), want: "--ipsw-etag is required"},
+		{name: "zero disk size", args: replaceArg(valid, "--disk-gib", "0"), want: "positive unsigned integer"},
+		{name: "timeout too short", args: append(append([]string(nil), valid[:len(valid)-1]...), "--timeout-seconds", "0", "--json"), want: "between 60"},
+		{name: "only one shard", args: withoutNthArg(valid, "--shard-root", 1), want: "at least two"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseImageRestoreArgs(test.args); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("parse error=%v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestRunImageRestoreCLIEmitsOneVersionedJSONError(t *testing.T) {
+	var output bytes.Buffer
+	status := runImageCLI(t.Context(), []string{"image", "restore", "--json"}, &output)
+	if status != 2 {
+		t.Fatalf("exit status=%d, want 2", status)
+	}
+	line := strings.TrimSpace(output.String())
+	if strings.Contains(line, "\n") || !strings.Contains(line, `"operation":"image_restore"`) || !strings.Contains(line, `"operation_status":"failed"`) {
+		t.Fatalf("response=%q, want one versioned JSON error object", line)
+	}
+}
+
+func imageRestoreTestArgs() []string {
+	return []string{
+		"image", "restore", "--restore-program", "/tools/reims-restore", "--ipsw-url", "https://updates.example.invalid/restore.ipsw",
+		"--ipsw-length", "14790601661", "--ipsw-etag", `"strong-etag"`, "--restore-output", "/private/restore",
+		"--image-store", "/private/images", "--image-id", "restore-candidate", "--guest-version", "14.6.1",
+		"--disk-gib", "32", "--retained-free-bytes", "1073741824", "--image-retained-free-bytes", "1073741824",
+		"--shard-root", "/tmp/macemu-root-a", "--shard-root", "/dev/shm/macemu-root-b", "--json",
+	}
+}
+
 func TestRunImageImportCLICreatesUnverifiedTuple(t *testing.T) {
 	base := t.TempDir()
 	restoreDir := filepath.Join(base, "restore")
@@ -340,6 +404,23 @@ func withoutArg(args []string, flag string) []string {
 		if args[i] == flag {
 			i++
 			continue
+		}
+		result = append(result, args[i])
+	}
+	return result
+}
+
+func withoutNthArg(args []string, flag string, occurrence int) []string {
+	result := make([]string, 0, len(args)-2)
+	seen := 0
+	for i := 0; i < len(args); i++ {
+		if args[i] == flag {
+			if seen == occurrence {
+				seen++
+				i++
+				continue
+			}
+			seen++
 		}
 		result = append(result, args[i])
 	}

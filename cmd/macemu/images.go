@@ -14,7 +14,9 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/imagesnapshot"
+	"github.com/zxcv859500/macemu/internal/restoreorchestrator"
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 type imageSnapshotArgs struct {
@@ -88,12 +90,41 @@ type imageImportResponse struct {
 	Error           string              `json:"error,omitempty"`
 }
 
+type imageRestoreArgs struct {
+	request restoreorchestrator.Request
+}
+
+type imageRestoreSummary struct {
+	ImageID          string                 `json:"image_id"`
+	Directory        string                 `json:"directory"`
+	ManifestPath     string                 `json:"manifest_path"`
+	Status           string                 `json:"status"`
+	GuestVersion     string                 `json:"guest_version"`
+	GuestBuild       *string                `json:"guest_build"`
+	DiskBytes        uint64                 `json:"disk_bytes"`
+	StoragePlan      stripenbd.CapacityPlan `json:"storage_plan"`
+	RestoreStdoutLog string                 `json:"restore_stdout_log"`
+	RestoreStderrLog string                 `json:"restore_stderr_log"`
+}
+
+type imageRestoreResponse struct {
+	SchemaVersion   int                  `json:"schema_version"`
+	Operation       string               `json:"operation"`
+	OperationStatus string               `json:"operation_status"`
+	RestoreOutput   string               `json:"restore_output_dir,omitempty"`
+	Restore         *imageRestoreSummary `json:"restore,omitempty"`
+	Error           string               `json:"error,omitempty"`
+}
+
 func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) >= 2 && args[0] == "image" && args[1] == "seal" {
 		return runImageSealCLI(ctx, args, stdout)
 	}
 	if len(args) >= 2 && args[0] == "image" && args[1] == "import-restore" {
 		return runImageImportCLI(ctx, args, stdout)
+	}
+	if len(args) >= 2 && args[0] == "image" && args[1] == "restore" {
+		return runImageRestoreCLI(ctx, args, stdout)
 	}
 	parsed, err := parseImageSnapshotArgs(args)
 	response := imageSnapshotResponse{SchemaVersion: cliSchemaVersion, Operation: "image_snapshot", OperationStatus: "failed"}
@@ -115,6 +146,159 @@ func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	response.OperationStatus = "succeeded"
 	response.Snapshot = &result
 	return encodeImageSnapshotResponse(stdout, response, 0)
+}
+
+func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) int {
+	parsed, err := parseImageRestoreArgs(args)
+	response := imageRestoreResponse{SchemaVersion: cliSchemaVersion, Operation: "image_restore", OperationStatus: "failed"}
+	if parsed.request.RestoreOutputDir != "" {
+		response.RestoreOutput = parsed.request.RestoreOutputDir
+	}
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageRestoreResponse(stdout, response, 2)
+	}
+	result, err := restoreorchestrator.Run(ctx, parsed.request)
+	if err != nil {
+		response.Error = err.Error()
+		exitCode := 4
+		if errors.Is(err, context.Canceled) {
+			exitCode = 7
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			exitCode = 6
+		}
+		return encodeImageRestoreResponse(stdout, response, exitCode)
+	}
+	response.OperationStatus = "succeeded"
+	response.Restore = &imageRestoreSummary{
+		ImageID: result.Image.Manifest.ImageID, Directory: result.Image.Directory,
+		ManifestPath: result.Image.ManifestPath, Status: result.Image.Manifest.Status,
+		GuestVersion: result.Image.Manifest.Guest.Version, GuestBuild: result.Image.Manifest.Guest.Build,
+		DiskBytes: result.DiskBytes, StoragePlan: result.StoragePlan,
+		RestoreStdoutLog: result.RestoreStdoutLog, RestoreStderrLog: result.RestoreStderrLog,
+	}
+	return encodeImageRestoreResponse(stdout, response, 0)
+}
+
+func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
+	var parsed imageRestoreArgs
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N --shard-root DIR --shard-root DIR --json"
+	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
+		return parsed, errors.New(usage)
+	}
+	values := map[string]*string{
+		"--restore-program": &parsed.request.RestoreProgram,
+		"--ipsw-url":        &parsed.request.IPSWURL,
+		"--ipsw-etag":       &parsed.request.IPSWETag,
+		"--restore-output":  &parsed.request.RestoreOutputDir,
+		"--image-store":     &parsed.request.ImageStoreDir,
+		"--image-id":        &parsed.request.ImageID,
+		"--guest-version":   &parsed.request.GuestVersion,
+	}
+	var guestBuild, usageRef *string
+	uintValues := map[string]*uint64{
+		"--ipsw-length":               &parsed.request.IPSWLength,
+		"--disk-gib":                  &parsed.request.DiskGiB,
+		"--retained-free-bytes":       &parsed.request.RetainedFreeBytes,
+		"--image-retained-free-bytes": &parsed.request.ImageFreeFloor,
+	}
+	seen := make(map[string]struct{})
+	timeoutSeconds := uint64((12 * time.Hour).Seconds())
+	jsonRequested := false
+	for i := 2; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--json" {
+			if jsonRequested {
+				return parsed, errors.New("--json may be provided only once")
+			}
+			jsonRequested = true
+			continue
+		}
+		if flag == "--shard-root" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				return parsed, errors.New("--shard-root requires a directory")
+			}
+			parsed.request.ShardRoots = append(parsed.request.ShardRoots, args[i+1])
+			i++
+			continue
+		}
+		if flag == "--guest-build" {
+			guestBuild = new(string)
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, errors.New("--guest-build must be provided once with a value")
+			}
+			seen[flag], *guestBuild = struct{}{}, args[i+1]
+			parsed.request.GuestBuild = guestBuild
+			i++
+			continue
+		}
+		if flag == "--usage-review-ref" {
+			usageRef = new(string)
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, errors.New("--usage-review-ref must be provided once with a value")
+			}
+			seen[flag], *usageRef = struct{}{}, args[i+1]
+			parsed.request.UsageReviewRef = usageRef
+			i++
+			continue
+		}
+		if flag == "--ecid" || flag == "--timeout-seconds" {
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, fmt.Errorf("%s must be provided once with a value", flag)
+			}
+			seen[flag] = struct{}{}
+			value := args[i+1]
+			i++
+			if flag == "--ecid" {
+				parsedECID, err := strconv.ParseUint(value, 16, 64)
+				if err != nil {
+					return parsed, errors.New("--ecid must be an unsigned hexadecimal integer")
+				}
+				parsed.request.ECID = &parsedECID
+			} else {
+				parsedTimeout, err := strconv.ParseUint(value, 10, 64)
+				if err != nil || parsedTimeout < 60 || parsedTimeout > uint64((48*time.Hour).Seconds()) {
+					return parsed, errors.New("--timeout-seconds must be between 60 and 172800")
+				}
+				timeoutSeconds = parsedTimeout
+			}
+			continue
+		}
+		if target := values[flag]; target != nil {
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, fmt.Errorf("%s must be provided exactly once with a value", flag)
+			}
+			seen[flag], *target = struct{}{}, args[i+1]
+			i++
+			continue
+		}
+		if target := uintValues[flag]; target != nil {
+			if _, duplicate := seen[flag]; duplicate || i+1 >= len(args) || args[i+1] == "" {
+				return parsed, fmt.Errorf("%s must be provided exactly once with a value", flag)
+			}
+			value, err := strconv.ParseUint(args[i+1], 10, 64)
+			if err != nil || value == 0 {
+				return parsed, fmt.Errorf("%s must be a positive unsigned integer", flag)
+			}
+			seen[flag], *target = struct{}{}, value
+			i++
+			continue
+		}
+		return parsed, fmt.Errorf("unsupported argument %q", flag)
+	}
+	if !jsonRequested {
+		return parsed, errors.New("--json is required")
+	}
+	parsed.request.Timeout = time.Duration(timeoutSeconds) * time.Second
+	for _, required := range []string{"--restore-program", "--ipsw-url", "--ipsw-etag", "--restore-output", "--image-store", "--image-id", "--guest-version", "--ipsw-length", "--disk-gib", "--retained-free-bytes", "--image-retained-free-bytes"} {
+		if _, ok := seen[required]; !ok {
+			return parsed, fmt.Errorf("%s is required; %s", required, usage)
+		}
+	}
+	if len(parsed.request.ShardRoots) < 2 {
+		return parsed, errors.New("at least two --shard-root values are required")
+	}
+	return parsed, nil
 }
 
 func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int {
@@ -441,6 +625,13 @@ func encodeImageSealResponse(stdout io.Writer, response imageSealResponse, exitC
 }
 
 func encodeImageImportResponse(stdout io.Writer, response imageImportResponse, exitCode int) int {
+	if err := json.NewEncoder(stdout).Encode(response); err != nil {
+		return 4
+	}
+	return exitCode
+}
+
+func encodeImageRestoreResponse(stdout io.Writer, response imageRestoreResponse, exitCode int) int {
 	if err := json.NewEncoder(stdout).Encode(response); err != nil {
 		return 4
 	}
