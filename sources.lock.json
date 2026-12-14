@@ -6,12 +6,13 @@
     "attempted": true,
     "technical_readiness": "restore_in_progress",
     "technical_blockers": [
-      "The live macOS 14.6.1 (23G93) restore has passed Apple ticket and LocalPolicy signing but has not yet produced a completed image tuple or import manifest",
-      "Actual QCOW2 allocation and per-filesystem reserve behavior remain unknown until the live restore terminates",
+      "Attempt 10 failed at the /run retained floor after 11,458,666,496 shard bytes; attempt 11 is active on workspace plus /dev/shm and has not produced a complete image tuple or import manifest",
+      "Attempt 11 is still sealing the system volume; final QCOW2 allocation and per-filesystem reserve behavior remain unknown until the live restore terminates",
+      "The qualification profile references a missing REIMS-enabled QEMU executable; the available candidate lacks reims-graphics-pci, which the current qualification path requires",
       "Cloud first-boot display/input, activation requirements, account creation, Remote Login, SSH host-key enrollment, and native guest toolchain remain unverified"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Apple signing from the Cloud process is reproduced. No macOS guest attempt or native execution is recorded; licensing is separate from this technical result."
+    "qualification": "Attempt 10 exposed a measured /run tmpfs reserve limit. Attempt 11 has passed Cloud TSS signing and disk setup and is actively receiving range data during system-volume sealing. The qualification QEMU artifact is missing. No macOS guest attempt or native execution is recorded; Apple image-use status remains undetermined and separate."
   },
   "host": {
     "os": "linux",
@@ -14966,5 +14967,123 @@
       "docs/m0-inputs.md": "18cd311f065b52462709c850fd1d6115e668f85226fd5625741085b5f9c4729f"
     },
     "qualification_boundary": "Attempts 07–09 produced no tuple. Attempt 10 was active at the recorded checkpoint; no macOS boot, account, SSH, or native execution was observed. Apple software-use terms remain undetermined and separate."
+  },
+  "mv001_attempt10_run_reserve_failure_d244": {
+    "run_id": "mv001-attempt10-run-reserve-failure-d244",
+    "work_item": "MV-001",
+    "decision": "D-244",
+    "provider": "codex_cloud_linux",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
+    "status": "attempt10_failed_run_reserve_attempt11_active_sealed_system_volume",
+    "attempt10": {
+      "image": "macOS 14.6.1 (23G93)",
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "archive_saved": false,
+      "tss_ticket_and_localpolicy_signed": true,
+      "stripe_weights": [
+        86,
+        166,
+        4
+      ],
+      "descriptor_sha256": "8a1a3a24d4c308d6b2322e71a2ec475b93a0d90049d84d51cf53cdc953c7d573",
+      "exit_status": 4,
+      "failed_stage": "Preboot file writes",
+      "nbd_failure": {
+        "offset_bytes": 11458657280,
+        "write_length_bytes": 4096,
+        "path": "/run/codex-browser-auth/macemu-m0-http-shard-10",
+        "available_bytes": 357916672,
+        "retained_floor_bytes": 357913600
+      },
+      "allocated_shard_bytes": {
+        "workspace": 3849461760,
+        "dev_shm": 7430340608,
+        "run": 178864128,
+        "total": 11458666496
+      },
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "stderr_sha256": "ebd2deada24f8518996262569d5530fa4ea5dab6e86a9299236e8cfbfe886f99",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "capacity_recovery": {
+      "rust_documentation_bytes_removed": 993878016,
+      "duplicate_go_toolchain_and_cache_bytes_removed": 807952384,
+      "total_bytes_reclaimed": 1801830400,
+      "one_go_toolchain_preserved": true,
+      "failed_attempt_shards_removed_after_process_exit": true,
+      "attempt10_descriptor_and_logs_preserved": true
+    },
+    "attempt11": {
+      "image_id": "macos-14.6.1-23G93-cloud-attempt-11",
+      "archive_saved": false,
+      "shard_roots": [
+        "/workspace/zxcv859500/macemu-private/shards/m0-http-shard-11",
+        "/dev/shm/macemu-m0-http-shard-11"
+      ],
+      "stripe_weights": [
+        97,
+        159
+      ],
+      "retained_floors_bytes": [
+        1073741824,
+        536870912
+      ],
+      "descriptor_path": "../macemu-private/restore/m0-http-tss-attempt-11/disk.stripes.json",
+      "descriptor_sha256": "4122c455db69b27a82aaebf145f9880d970620d7977414bb7858291584150fdb",
+      "tss_ticket_and_localpolicy_signed": true,
+      "disk_setup_succeeded": true,
+      "stage_at_checkpoint": "Sealing the system volume and writing the main container",
+      "elapsed_seconds_at_checkpoint": 1215,
+      "rss_kib_at_checkpoint": 856368,
+      "allocated_shard_bytes_at_checkpoint": {
+        "workspace": 147456,
+        "dev_shm": 0
+      },
+      "proxy_read_sample": {
+        "duration_seconds": 3,
+        "recvfrom_calls": 1531,
+        "bytes_received": 29433565,
+        "log": "../macemu-private/evidence/mv001-attempt11-range-read-sample-2026-12-14-01.log",
+        "log_sha256": "44fe1e37a0376d40baccb64004a49aa754d7e4173c1cd3310d55670cd9c93f1a"
+      },
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "latest_proxy_read_sample": {
+        "duration_seconds": 3,
+        "recvfrom_calls": 1921,
+        "bytes_received": 35742201,
+        "log": "../macemu-private/evidence/mv001-attempt11-range-read-sample-02-2026-12-14-01.log",
+        "log_sha256": "79dccff39829e510cfcd21272341d73ee6762387d7a76e4f097c505ff05bed66"
+      }
+    },
+    "private_evidence_note": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.md",
+    "private_evidence_note_sha256": "3a9b13201e2d1abdf2500628d08b53150a04266be54f28ec6ac3eea6b79ebd0f",
+    "private_evidence_log": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.log",
+    "private_evidence_log_sha256": "4be650a078606ffe75ea853485bae132bee34c676a3b0ed07665509980aaaab8",
+    "source_sha256": {
+      "README.md": "e15f834cb0e374f6aa4a69f07b696e47583f0ea37bd605923baa07606c3ea9cf",
+      "TODO.md": "1eab3a5ce252eb87dcb88a3eccbf85e84ebc81ab03b83a4673de327fd16842a5",
+      "docs/DECISIONS.md": "71bdb9bb741572ff9dba32a38f7221a658c3d24935a27c461db096b47a889d2a",
+      "docs/PROGRESS.md": "68f8999a5b76544e7a643d1df1cdd6832ecf646369cd26d9caf608989ec19eb2",
+      "docs/cloud-restore.md": "a97f962782b006dbf8d787ddb66801ee4d195eb239f67936ba400f864cd9a87f",
+      "docs/m0-inputs.md": "5cbc67d028c6b9007938514faa187fdfb9c2f84a4d1a7a494ddb3eb1290c1194"
+    },
+    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 is actively sealing the system volume and receiving range data, but no tuple is imported and no macOS instruction has executed. The qualification QEMU artifact is also missing. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
+    "qualification_backend_blocker": {
+      "profile": "/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-qualification/backend.json",
+      "expected_qemu_path": "/workspace/zxcv859500/macemu-private/build/qemu-rvgpu-tcg-cpu/qemu-system-aarch64",
+      "expected_qemu_sha256": "0ea89d22dcdd71ab84358e216a248dd9f1a4542e809083ce3265f7fa3ae46c40",
+      "available_candidate_path": "/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "available_candidate_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "required_device": "reims-graphics-pci",
+      "candidate_device_present": false,
+      "qualification_mode_forces_graphics_and_device": true,
+      "evidence_note": "../macemu-private/evidence/mv001-qualification-backend-gap-2026-12-14-01.md",
+      "evidence_note_sha256": "5b6aa01b8411b8431477a1c5e934a48abde76c2c8546811028c8982b25732263",
+      "next_action": "after restore storage is safe, rebuild the pinned REIMS-enabled Linux QEMU or validate a headless Cloud first-boot/bootstrap alternative"
+    }
   }
 }
