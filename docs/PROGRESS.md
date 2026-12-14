@@ -1291,3 +1291,11 @@ New Linux run resolution records the required containment mode in the daemon con
 **Verification:** the full Cloud script passed with Go 1.26.5, including repository race tests, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation. Focused tests exercised the real supervisor QMP path using a synthetic QEMU shim, confirmed normal stop and recovery identity, and proved that a detached-session child exited when its supervisor process died. The runconfig test confirms Linux selects the namespace. Output and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-containment-2026-12-14-01.md` and `.log`.
 
 **Boundary:** this is Linux process containment evidence, not a macOS boot test. It closes the sampled descendant gap for newly resolved Linux runs when the host permits user namespaces. Cloud executor restart/workspace survival, Darwin native behavior, full T19 acceptance, and Apple image-use authorization remain unverified or undetermined.
+
+### MV-006 · Verify namespace supervisor-death recovery (D-216)
+
+The Linux PID-namespace parent-death integration now starts from a durable `BOOTING` journal, kills the supervisor while a detached namespace process is active, and runs the production recovery path after confirming the namespace wrapper and descendant are gone. Recovery finalizes the journal as `HOST_INTERRUPTED`, records QEMU exit and process/socket cleanup as verified, and explicitly records guest shutdown as false.
+
+**Verification:** the focused race test and `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5. The uncached supervisor package completed in 91.852 seconds; the script also passed `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-recovery-2026-12-14-02.md` and `.log`.
+
+**Boundary:** synthetic Linux process and journal fixtures only. This confirms same-host namespace teardown followed by supervisor recovery, not Cloud executor/workspace survival, native Darwin behavior, a macOS boot, full T19 acceptance, or Apple image-use authorization.

@@ -13191,5 +13191,48 @@
       "TODO.md": "d82fb68b3a06e2aec3d3f1e7a62e79d91810918c36db461d6c56b462e33e40a8"
     },
     "qualification_boundary": "Linux synthetic-process containment only. No macOS guest, Apple service, or license condition was tested. The change closes the sampled-descendant gap for new Linux runs when unprivileged user namespaces are permitted; Cloud executor/workspace restart survival, native Darwin behavior, and full T19 acceptance remain unverified. Apple image-use authorization remains undetermined."
+  },
+  "mv006_pid_namespace_recovery_d216": {
+    "run_id": "mv006-pid-namespace-recovery-2026-12-14-02",
+    "work_item": "MV-006",
+    "decision": "D-216",
+    "related_spec": "SPEC §14.2, §18; T19",
+    "provider": "cloud",
+    "based_on_commit": "dedf1342e37a8555ef609377056dcc3454143e72",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "uid": 1000,
+      "gid": 1000
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm",
+      "unshare": "util-linux 2.41.5"
+    },
+    "checks": {
+      "focused_race_test": "go test -race ./internal/supervisor -run '^TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal$' -count=1 -v passed; test 0.09s, command 1.108s",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; repository race tests passed; internal/supervisor 91.852s; go vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "unfinished BOOTING journal and inactive control socket exist before namespace supervisor launch",
+        "killing the supervisor terminates the unshare wrapper and setsid-detached namespace descendant",
+        "production recoverExistingRun finalizes the journal as HOST_INTERRUPTED",
+        "QEMU process exit, process cleanup, and stale QMP/control socket cleanup are verified",
+        "guest shutdown remains explicitly false and the finalized journal matches HOST_INTERRUPTED"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-pid-namespace-recovery-2026-12-14-02.md",
+    "private_evidence_sha256": "d130b8eb2fc83b9daf4a337786ab99209b7d85df93d1bbbc70d9363f34dd2c3f",
+    "private_log": "../macemu-private/evidence/mv006-pid-namespace-recovery-2026-12-14-02.log",
+    "private_log_sha256": "eb3a9678a1946960f8cde4a0ca219f5ff8ac59e63d3054859530955084a960de",
+    "source_sha256": {
+      "internal/supervisor/qemu_process_namespace_linux_test.go": "80c3cac201a0aeff19473f877f686287aaa61fcd0b5d0d8c37a3d7f8e5a6288f",
+      "docs/DECISIONS.md": "13154d1a913dfded76df28bab8b23d5b437a6bbed1385e4467a6253c668a3f88",
+      "docs/PROGRESS.md": "4494db0afa1f2c980f80a2ea56dc87c762684664d7c10b163b824064a6c7d974",
+      "TODO.md": "3cd0710ac012c86978f5dac3b67d13b14962d15af7eb20ccd2460ed7ba114094"
+    },
+    "qualification_boundary": "Synthetic Linux processes and journal only. This verifies same-host namespace teardown followed by production supervisor recovery when PID namespaces are permitted. It does not establish executor/workspace survival, native Darwin behavior, full T19 acceptance, macOS execution, Apple service use, or Apple image-use authorization; Apple image-use status remains undetermined."
   }
 }

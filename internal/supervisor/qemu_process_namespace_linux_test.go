@@ -152,12 +152,20 @@ func TestLinuxPIDNamespaceKillsDetachedDescendantWhenWrapperExits(t *testing.T) 
 	}
 }
 
-func TestLinuxPIDNamespaceParentDeathKillsDetachedDescendant(t *testing.T) {
+func TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal(t *testing.T) {
 	if err := checkQEMUProcessContainment(context.Background(), QEMUProcessContainmentLinuxPIDNamespace); err != nil {
 		t.Skipf("Linux PID namespace unavailable in this host: %v", err)
 	}
 	setChildSubreaperForNamespaceTest(t)
 	runDir := t.TempDir()
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	config := DaemonConfig{
+		RunID:             "run-pidns-parent-death-001",
+		ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU:              Config{QMPPath: qmpPath, QMPQuitTimeout: 5 * time.Second},
+	}
+	createRecoveryJournal(t, runDir, config.RunID, StateBooting)
+	createInactiveRecoverySocket(t, config.ControlSocketPath)
 	pidFile := filepath.Join(runDir, "descendant.pid")
 	scriptPath := filepath.Join(runDir, "namespace-init.sh")
 	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\n\"$2\" /bin/sh -c 'echo $$ > \"$1\"; exec \"$2\" 300' helper \"$1\" \"$3\" &\nwait\n"), 0o700); err != nil {
@@ -211,7 +219,6 @@ func TestLinuxPIDNamespaceParentDeathKillsDetachedDescendant(t *testing.T) {
 		}
 	}()
 
-	qmpPath := filepath.Join(runDir, "qmp.sock")
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if identity.PID == 0 {
@@ -256,6 +263,30 @@ func TestLinuxPIDNamespaceParentDeathKillsDetachedDescendant(t *testing.T) {
 	}
 	if _, status, err := inspectQEMUProcessIdentity(runDir, qmpPath); err != nil || status != qemuProcessGone {
 		t.Fatalf("namespace identity after supervisor death status=%q error=%v; want gone", status, err)
+	}
+
+	recovered, err := recoverExistingRun(context.Background(), config)
+	if err != nil {
+		t.Fatalf("recover run after namespace supervisor death: %v", err)
+	}
+	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
+		t.Fatalf("namespace parent-death recovery=%+v; want finalized HOST_INTERRUPTED", recovered)
+	}
+	cleanup := recovered.Result.Cleanup
+	if cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
+		cleanup.GuestShutdown == nil || *cleanup.GuestShutdown ||
+		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified ||
+		cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified {
+		t.Fatalf("namespace parent-death cleanup evidence=%+v; want exited process, unconfirmed guest shutdown, and verified process/socket cleanup", cleanup)
+	}
+	for _, path := range []string{config.QEMU.QMPPath, config.ControlSocketPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stale run socket %q remains after namespace recovery: %v", filepath.Base(path), err)
+		}
+	}
+	journal, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil || journal.Finalization != "complete" || journal.Outcome != OutcomeHostInterrupted {
+		t.Fatalf("namespace recovery journal=%+v error=%v; want complete HOST_INTERRUPTED", journal, err)
 	}
 }
 
