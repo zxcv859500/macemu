@@ -14427,5 +14427,98 @@
       "internal/vmapple/qcow2_overlay_integration_test.go": "88bb56458e6ae2b9826dc54c4395b887c6d32ae5a3c267e10b9288687f51763b"
     },
     "qualification_boundary": "D-237 verifies Cloud host-side storage, QEMU graph, QMP prelaunch and cleanup only. Attempt 03 is still in restore preparation. No actual macOS boot, account, SSH, or native run is claimed. Apple image-use status remains undetermined and separate."
+  },
+  "mv001_weighted_restore_attempt03_final_d238": {
+    "run_id": "mv001-weighted-restore-attempt03-final-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-238",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "8868120",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "qemu_mode": "TCG",
+      "cpu_quota_units": 4,
+      "memory_limit_bytes": 17179869184,
+      "outbound_network": "enforced unrestricted",
+      "inbound_portals": false,
+      "workspace_free_bytes_at_failure": 1073750016,
+      "dev_shm_free_bytes_at_failure": 910614528,
+      "run_tmpfs_free_bytes_at_followup": 536780800
+    },
+    "image_input": {
+      "product_version": "macOS 14.6.1",
+      "build": "23G93",
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "length_bytes": 14790601661,
+      "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "full_archive_saved": false
+    },
+    "implementation": {
+      "restore_command": "/workspace/zxcv859500/macemu-private/tools/macemu-cloud-d236",
+      "restore_command_sha256": "bc9182266ab364f02e8910e800453a13b67c017060a17c2f726eef7a863f05b1",
+      "restore_program": "/workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-v2",
+      "restore_program_sha256": "e17805de36d3c12405bfd78b044107f192b94ca9ec0ff32c04305c5274a7834d",
+      "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
+      "tss_ticket_and_localpolicy_signatures": "accepted by restore client",
+      "storage_descriptor_version": 3,
+      "stripe_size_bytes": 65536,
+      "stripe_weights": [
+        49,
+        207
+      ],
+      "workspace_shard": {
+        "logical_bytes": 6576668672,
+        "allocated_bytes": 1319886848,
+        "reserve_bytes": 1073741824,
+        "free_bytes_at_failure": 1073750016,
+        "headroom_over_floor_bytes": 8192
+      },
+      "dev_shm_shard": {
+        "logical_bytes": 27783069696,
+        "allocated_bytes": 5575606272,
+        "reserve_bytes": 536870912,
+        "free_bytes_at_failure": 910614528,
+        "headroom_over_floor_bytes": 373743616
+      },
+      "total_allocated_shard_bytes": 6895493120,
+      "total_headroom_over_floors_bytes": 373751808,
+      "failure_offset_bytes": 6895481856,
+      "failure_length_bytes": 4608,
+      "failure": "striped NBD: write would consume the retained filesystem reserve",
+      "interpretation": "The observed 49:207 weights matched the allocated-byte ratio; the measured failure is aggregate writable capacity, not TSS connectivity or a stripe-ratio defect.",
+      "attempt04_prerequisites": [
+        "Preserve both configured free-space floors.",
+        "Reclaim only reproducible private build/test outputs after retaining required runtime binaries and source archives.",
+        "Use the distinct /run tmpfs as a third shard candidate and preflight actual writable capacity.",
+        "Use fresh output/shard paths; do not retry the same two-root capacity."
+      ]
+    },
+    "result": {
+      "restore_exit_code": 4,
+      "image_tuple_imported": false,
+      "macos_guest_instruction_observed": false,
+      "account_or_ssh_observed": false,
+      "native_guest_build_or_run_observed": false,
+      "apple_image_use_status": "undetermined; separate from technical result"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-weighted-restore-attempt03-final-2026-12-14-01.md",
+    "private_evidence_sha256": "b0293058c7d24060a218a7df603d7b60a49aae1885c7448f1d5791e778ebc7be",
+    "private_log": "../macemu-private/evidence/mv001-weighted-restore-attempt03-final-2026-12-14-01.log",
+    "private_log_sha256": "88734affa9210a28c9d39760096e805b125dd76ee3ba94f526ed1e454558619e",
+    "restore_stderr": "../macemu-private/restore/m0-http-tss-attempt-03/restore.stderr.log",
+    "restore_stderr_sha256": "8722075391f8a81ede1a8af5a5667bf0f6158061af792f21d365fbc941739d11",
+    "descriptor": "../macemu-private/restore/m0-http-tss-attempt-03/disk.stripes.json",
+    "descriptor_sha256": "040f41ee955e4271e5206d237b3b5074d754f13f32cfe621f26a12f768ec1d3d",
+    "source_sha256": {
+      "README.md": "5d49bb4e5611f76259916caa7dc2ec56e7a671115ddf87bd8a912ef83a978ece",
+      "TODO.md": "b83822c9df3e323cf262b7bbbeb6d665cf0d4ab659ab4a67fa0365108b52f48a",
+      "docs/DECISIONS.md": "f8a3be7f295eeab8dd904926a7f924c7e0e462461346e9b2b0e43dfd5e284141",
+      "docs/PROGRESS.md": "c95061a747f9aba5c7242e402ea84714c68a792a3d391245ffe934c726b7a6e6",
+      "docs/cloud-restore.md": "8082fcbc84c1e421fed19f1b027fce6c87bf2c8baf3d09000350c5135ae73000",
+      "docs/m0-inputs.md": "11ed6d2ddc56218d7b9ed12d9c05df313dc8209b7f69522ef9512f69829d2316"
+    },
+    "qualification_boundary": "Apple ticket and LocalPolicy signatures succeeded, but restore stopped on the workspace reserve before producing/importing a tuple. This is neither macOS boot nor native-run evidence. No external Mac is a prerequisite; the Cloud capacity redesign is the next technical step."
   }
 }
