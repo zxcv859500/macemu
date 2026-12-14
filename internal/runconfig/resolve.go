@@ -103,6 +103,17 @@ type Resolution struct {
 // The profile contains paths and digests only; Resolve still verifies every
 // referenced executable, firmware file, and QEMU data-directory tree.
 func ReadBackendFile(filename string) (Backend, error) {
+	return readBackendFile(filename, false)
+}
+
+// ReadBackendFileForQualification reads a pinned backend for a bounded,
+// non-promotable candidate run. It permits a missing flush contract only;
+// any supplied contract must still be valid for the selected QEMU binary.
+func ReadBackendFileForQualification(filename string) (Backend, error) {
+	return readBackendFile(filename, true)
+}
+
+func readBackendFile(filename string, allowUnverifiedFlush bool) (Backend, error) {
 	if !filepath.IsAbs(filename) {
 		return Backend{}, errors.New("backend profile: path must be absolute")
 	}
@@ -153,10 +164,17 @@ func ReadBackendFile(filename string) (Backend, error) {
 	if (backend.QEMURuntimeLibDir == "") != (backend.QEMURuntimeLibDirSHA256 == "") {
 		return Backend{}, errors.New("backend profile: QEMU runtime library path and digest must be supplied together")
 	}
-	if err := VerifyQEMUFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256); err != nil {
+	if err := verifyBackendFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256, allowUnverifiedFlush); err != nil {
 		return Backend{}, fmt.Errorf("backend profile: invalid QEMU flush contract: %w", err)
 	}
 	return backend, nil
+}
+
+func verifyBackendFlushContract(contract QEMUFlushContract, qemuSHA256 string, allowUnverified bool) error {
+	if allowUnverified && contract.ReportSHA256 == "" && contract.ReportJSON == "" {
+		return nil
+	}
+	return VerifyQEMUFlushContract(contract, qemuSHA256)
 }
 
 func rejectDuplicateJSONKeys(data []byte) error {
@@ -314,7 +332,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			return Resolution{}, errors.New("run config: private secret index must be beneath its root")
 		}
 	}
-	if err := verifyBackend(request.Backend); err != nil {
+	if err := verifyBackendForRun(request.Backend, request.Qualification); err != nil {
 		return Resolution{}, err
 	}
 
@@ -623,6 +641,10 @@ func runPathIsWithin(directory, filename string) bool {
 }
 
 func verifyBackend(backend Backend) error {
+	return verifyBackendForRun(backend, false)
+}
+
+func verifyBackendForRun(backend Backend, allowUnverifiedFlush bool) error {
 	for _, item := range []struct {
 		path, hash, name string
 		executable       bool
@@ -649,7 +671,7 @@ func verifyBackend(backend Backend) error {
 			return fmt.Errorf("run config: %s SHA-256 %s does not match pinned digest", item.name, got)
 		}
 	}
-	if err := VerifyQEMUFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256); err != nil {
+	if err := verifyBackendFlushContract(backend.QEMUFlushContract, backend.QEMUProgramSHA256, allowUnverifiedFlush); err != nil {
 		return fmt.Errorf("run config: QEMU flush contract: %w", err)
 	}
 	if !filepath.IsAbs(backend.QEMUDataDir) {

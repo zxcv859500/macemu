@@ -282,6 +282,26 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 	}
 }
 
+func TestResolveQualificationAllowsPinnedBackendWithoutFlushContract(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+	fixture.request.SSHHostPort = 0
+	fixture.request.GuestSSH = guestprobe.Credentials{}
+	fixture.request.SecretRoot = ""
+	fixture.request.SecretIndexPath = ""
+	fixture.request.Backend.QEMUFlushContract = QEMUFlushContract{}
+	if _, err := Resolve(context.Background(), fixture.request); err != nil {
+		t.Fatalf("qualification resolve rejected pinned backend without flush contract: %v", err)
+	}
+	ordinary := newResolveFixture(t, "unverified")
+	ordinary.request.Backend.QEMUFlushContract = QEMUFlushContract{}
+	if _, err := Resolve(context.Background(), ordinary.request); err == nil || !strings.Contains(err.Error(), "QEMU flush contract") {
+		t.Fatalf("ordinary resolve error=%v, want missing flush contract rejection", err)
+	}
+}
+
 func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 	for _, test := range []struct {
 		name          string

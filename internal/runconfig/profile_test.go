@@ -48,6 +48,39 @@ func TestBuildWriteAndVerifyBackendProfile(t *testing.T) {
 	}
 }
 
+func TestReadBackendFileForQualificationAllowsOnlyMissingFlushContract(t *testing.T) {
+	fixture := newBackendProfileFixture(t)
+	backend, err := BuildBackendProfile(testBackendID, fixture.qemu, fixture.qemuImg, fixture.dataDir, fixture.firmware, fixture.runtimeLibs, fixture.flushEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.QEMUFlushContract = QEMUFlushContract{}
+	profilePath := filepath.Join(fixture.root, "qualification-backend.json")
+	write := func() {
+		t.Helper()
+		data, err := json.Marshal(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(profilePath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	if _, err := ReadBackendFile(profilePath); err == nil {
+		t.Fatal("ordinary backend reader accepted a missing flush contract")
+	}
+	qualified, err := ReadBackendFileForQualification(profilePath)
+	if err != nil || qualified.QEMUFlushContract != (QEMUFlushContract{}) {
+		t.Fatalf("qualification backend=%+v error=%v, want pinned artifacts with an empty flush contract", qualified, err)
+	}
+	backend.QEMUFlushContract = QEMUFlushContract{ReportSHA256: hex.EncodeToString(make([]byte, sha256.Size)), ReportJSON: "{}"}
+	write()
+	if _, err := ReadBackendFileForQualification(profilePath); err == nil {
+		t.Fatal("qualification backend reader accepted a present but invalid flush contract")
+	}
+}
+
 func TestQEMUFlushContractRejectsChangedOrUnqualifiedEvidence(t *testing.T) {
 	fixture := newBackendProfileFixture(t)
 	qemuSHA256 := fileHashForTest(t, fixture.qemu)

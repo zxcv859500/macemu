@@ -147,7 +147,12 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{}, startError("RUN_INPUT_UNAVAILABLE", 3, fmt.Errorf("%s must be configured as an absolute path", name))
 		}
 	}
-	backend, err := runconfig.ReadBackendFile(inputs.BackendProfilePath)
+	var backend runconfig.Backend
+	if inputs.Qualification {
+		backend, err = runconfig.ReadBackendFileForQualification(inputs.BackendProfilePath)
+	} else {
+		backend, err = runconfig.ReadBackendFile(inputs.BackendProfilePath)
+	}
 	if err != nil {
 		code, exitCode := "BACKEND_PROFILE_INVALID", 2
 		if errors.Is(err, os.ErrNotExist) {
