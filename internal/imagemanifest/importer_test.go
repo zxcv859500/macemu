@@ -15,6 +15,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
@@ -121,6 +122,70 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	loaded, err := LoadPrivate(storeDir, manifest.ImageID)
 	if err != nil || loaded.ImageID != manifest.ImageID {
 		t.Fatalf("LoadPrivate result=%+v err=%v", loaded, err)
+	}
+}
+
+func TestImportStripedRestoreOutputPreservesDescriptorAndVerifiesNBDContent(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "images")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardRootA, shardRootB := t.TempDir(), t.TempDir()
+	const shardBytes = uint64(2 << 20)
+	striped, err := stripenbd.CreateShards([]stripenbd.Shard{
+		{Path: filepath.Join(shardRootA, "root-a.shard"), SizeBytes: shardBytes},
+		{Path: filepath.Join(shardRootB, "root-b.shard"), SizeBytes: shardBytes},
+	}, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := make([]byte, 32)
+	copy(header[:4], []byte{'Q', 'F', 'I', 0xfb})
+	binary.BigEndian.PutUint32(header[4:8], 3)
+	binary.BigEndian.PutUint32(header[20:24], 12)
+	binary.BigEndian.PutUint64(header[24:32], 64<<20)
+	if _, err := striped.WriteAt(header, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := stripenbd.WriteDescriptor(filepath.Join(restoreDir, "disk.stripes.json"), striped.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := striped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	marker := []byte("MACEMU-STRIPED-QCOW2\n67108864\n")
+	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(78, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "striped-restore-root",
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Manifest.SchemaVersion != StripedSchemaVersion || result.Manifest.Root.Format != "qcow2" ||
+		result.Manifest.Root.Path != "disk.img" || result.Manifest.Root.StorageDescriptorPath == nil ||
+		*result.Manifest.Root.StorageDescriptorPath != "disk.stripes.json" {
+		t.Fatalf("striped root manifest=%+v", result.Manifest.Root)
+	}
+	verified, err := VerifyFiles(context.Background(), result.Directory, result.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.RootFormat != "qcow2" || verified.RootBytes != int64(2*shardBytes) || verified.RootVirtualBytes != 64<<20 {
+		t.Fatalf("verified striped root=%+v", verified)
+	}
+	if _, err := os.Stat(filepath.Join(result.Directory, "disk.stripes.json")); err != nil {
+		t.Fatalf("imported descriptor: %v", err)
 	}
 }
 

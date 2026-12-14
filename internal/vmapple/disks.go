@@ -13,6 +13,7 @@ import (
 type DiskConfig struct {
 	AuxPath         string
 	RootBasePath    string
+	RootBaseNBDURI  string
 	RootBaseFormat  string
 	RootOverlayPath string
 }
@@ -28,22 +29,37 @@ type DiskConfig struct {
 // two independent writable graphs, which pinned QEMU rejects with a write-lock
 // conflict. macOS receives the overlay as its writable root device.
 func DiskArgs(config DiskConfig) ([]string, error) {
-	paths := []string{config.AuxPath, config.RootBasePath, config.RootOverlayPath}
-	for _, path := range paths {
+	for _, path := range []string{config.AuxPath, config.RootOverlayPath} {
 		if !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
 			return nil, errors.New("vmapple disks: all disk paths must be absolute and contain no NUL bytes")
 		}
 	}
+	if (config.RootBasePath == "") == (config.RootBaseNBDURI == "") {
+		return nil, errors.New("vmapple disks: exactly one root base path or NBD URI is required")
+	}
+	if config.RootBasePath != "" && (!filepath.IsAbs(config.RootBasePath) || strings.IndexByte(config.RootBasePath, 0) >= 0) {
+		return nil, errors.New("vmapple disks: root base path must be absolute and contain no NUL bytes")
+	}
+	if config.RootBaseNBDURI != "" && (!strings.HasPrefix(config.RootBaseNBDURI, "nbd+unix:///") || strings.IndexByte(config.RootBaseNBDURI, 0) >= 0) {
+		return nil, errors.New("vmapple disks: root base NBD URI must use a Unix socket")
+	}
 	if config.RootBaseFormat != "raw" && config.RootBaseFormat != "qcow2" {
 		return nil, fmt.Errorf("vmapple disks: unsupported root base format %q", config.RootBaseFormat)
 	}
-	if filepath.Clean(config.AuxPath) == filepath.Clean(config.RootBasePath) ||
-		filepath.Clean(config.AuxPath) == filepath.Clean(config.RootOverlayPath) ||
-		filepath.Clean(config.RootBasePath) == filepath.Clean(config.RootOverlayPath) {
+	if config.RootBaseNBDURI != "" && config.RootBaseFormat != "qcow2" {
+		return nil, errors.New("vmapple disks: NBD root base must use QCOW2 format")
+	}
+	if filepath.Clean(config.AuxPath) == filepath.Clean(config.RootOverlayPath) ||
+		(config.RootBasePath != "" && filepath.Clean(config.AuxPath) == filepath.Clean(config.RootBasePath)) ||
+		(config.RootBasePath != "" && filepath.Clean(config.RootBasePath) == filepath.Clean(config.RootOverlayPath)) {
 		return nil, errors.New("vmapple disks: AUX, root base, and root overlay paths must be distinct")
 	}
 	aux := qemuOptionValue(config.AuxPath)
-	base := qemuOptionValue(config.RootBasePath)
+	basePath := config.RootBasePath
+	if config.RootBaseNBDURI != "" {
+		basePath = config.RootBaseNBDURI
+	}
+	base := qemuOptionValue(basePath)
 	overlay := qemuOptionValue(config.RootOverlayPath)
 	return []string{
 		"-drive", "file=" + aux + ",if=pflash,format=raw",

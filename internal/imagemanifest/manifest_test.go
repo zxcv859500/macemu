@@ -163,8 +163,8 @@ func TestDecodeRejectsMissingUnknownAndUnsupportedFields(t *testing.T) {
 		},
 		{
 			name: "unsupported major version",
-			data: strings.Replace(exampleManifest, `"schema_version": 1`, `"schema_version": 2`, 1),
-			want: "schema_version must be 1",
+			data: strings.Replace(exampleManifest, `"schema_version": 1`, `"schema_version": 3`, 1),
+			want: "schema_version must be 1 or 2",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -224,6 +224,28 @@ func TestValidateRejectsUnsafeTupleMetadata(t *testing.T) {
 				t.Fatalf("Validate error=%v, want substring %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestStripedRootDescriptorRequiresSchemaVersionTwo(t *testing.T) {
+	manifest, err := Decode([]byte(exampleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := "disk.stripes.json"
+	manifest.Root.Format = "qcow2"
+	manifest.Root.StorageDescriptorPath = &descriptor
+	if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "schema version 2") {
+		t.Fatalf("version-1 striped manifest validation error=%v", err)
+	}
+	manifest.SchemaVersion = StripedSchemaVersion
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("version-2 striped manifest validation: %v", err)
+	}
+	manifest.Root.StorageDescriptorPath = nil
+	manifest.SchemaVersion = 3
+	if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "schema_version must be 1 or 2") {
+		t.Fatalf("unsupported schema validation error=%v", err)
 	}
 }
 

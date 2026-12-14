@@ -128,9 +128,22 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 		response.Error = fmt.Sprintf("create private image store: %v", err)
 		return encodeImageImportResponse(stdout, response, 4)
 	}
+	stripedRoot, err := imagemanifest.RestoreOutputUsesStripedQCOW2(parsed.restoreOutputDir)
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageImportResponse(stdout, response, 4)
+	}
+	baseImageBytes := parsed.maxImageDataBytes
+	retainedFreeBytes := parsed.retainedFreeBytes
+	if stripedRoot {
+		// The root payload already lives in the descriptor-backed shards. This
+		// single-filesystem monitor accounts only the small marker/descriptor and
+		// local AUX/ECID tuple files; NBD shard writes enforce their own floors.
+		baseImageBytes = 128 << 20
+	}
 	knownZero := storage.Bound{Known: true}
 	monitor, estimate, err := storage.NewMonitor(parsed.imageStore, storage.Inputs{
-		BaseImageDataBytes:          storage.Bound{Bytes: parsed.maxImageDataBytes, Known: true},
+		BaseImageDataBytes:          storage.Bound{Bytes: baseImageBytes, Known: true},
 		DownloadExtractionPeakBytes: knownZero,
 		BuildToolchainBytes:         knownZero,
 		RunRootAuxCopyBytes:         knownZero,
@@ -138,7 +151,7 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 		JobSourceArchiveBytes:       knownZero,
 		JobSourceExtractedBytes:     knownZero,
 		JobArtifactBytes:            knownZero,
-		RetainedFreeSpaceBytes:      storage.Bound{Bytes: parsed.retainedFreeBytes, Known: true},
+		RetainedFreeSpaceBytes:      storage.Bound{Bytes: retainedFreeBytes, Known: true},
 	})
 	response.StorageEstimate = &estimate
 	if err != nil {

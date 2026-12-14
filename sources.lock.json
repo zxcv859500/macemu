@@ -13806,5 +13806,65 @@
       "docs/DECISIONS.md": "4a210d29997cd4715fce00529bae3e335bcf2c29d1434913e3cdb4ee8d5ba2d1"
     },
     "qualification_boundary": "Synthetic raw-NBD/QCOW2 restore plumbing only. No Apple IPSW restore, TSS ticket, image tuple/import, VM startup from the marker, macOS boot, guest SSH, or native execution. Go server lifecycle and descriptor-aware import/startup remain unimplemented; Apple image-use status is undetermined."
+  },
+  "mv001_striped_root_import_vmapple_d227": {
+    "run_id": "mv001-striped-root-import-vmapple-2026-12-14-01",
+    "work_item": "MV-001 / MV-003 / MV-004",
+    "decision": "D-227",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "df39e86",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "tmpdir": "/dev/shm"
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_system_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80"
+    },
+    "implementation": {
+      "manifest_schema": 2,
+      "root_storage": "version-2 striped NBD descriptor referenced by QCOW2 marker tuple",
+      "import": "validates marker/header and hashes logical QCOW2 stream without flattening",
+      "runtime": "private NBD service feeds qemu-img base validation, local QCOW2 overlay, and read-only vmapple pflash",
+      "lifecycle": "supervisor retains NBD endpoint through confirmed QEMU exit",
+      "ordinary_vm_start": "still requires qualified tuple and SSH references; unusable as first-boot path"
+    },
+    "checks": {
+      "go_packages": "go test ./internal/imagemanifest ./internal/vmapple ./internal/qcow2overlay passed; go test ./cmd/macemu passed; go test ./internal/supervisor passed",
+      "qemu_integration": "TestRunDaemonWithPreparedVMappleDisks passed for local and descriptor-backed QCOW2 roots using pinned QEMU 11.1.50",
+      "guest_execution": "QMP reached prelaunch with -S and was then stopped; no guest instructions executed",
+      "socket_cleanup": "NBD socket directory removed after confirmed managed QEMU exit",
+      "storage_observation": "workspace overlay 59842560 bytes free at evidence capture; /dev/shm 1929650176 bytes free; both below 3288334336-byte QCOW2 lower bound",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-striped-root-import-vmapple-2026-12-14-01.md",
+    "private_evidence_sha256": "6020a25042929108899c423e8a71053e3b9dcaa0df93fe06751fd761c40162ed",
+    "private_log": "../macemu-private/evidence/mv001-striped-root-import-vmapple-2026-12-14-01.log",
+    "private_log_sha256": "a32587ed2fb6c737fd0c1d920f4095d712f430f80bf91eb4fc66c0e8d901201a",
+    "source_sha256": {
+      "TODO.md": "119b3471418171438ca27e3e1067e86922aa29ee882003f79bdb15f8e693fbdd",
+      "cmd/macemu/images.go": "6d00a1ab1b997308e4e7aa945e4c204c0a359019a4fef5d453487ed92fee076f",
+      "docs/DECISIONS.md": "eac12710a6d250631fa3ddc9eb415410f1dd3276233d6355709b831d17fc76df",
+      "docs/PROGRESS.md": "7c42454281a8a458a4af12102927b9e27223a8e16af87b4f364122639359c2ad",
+      "docs/m0-inputs.md": "bcf9260bd60476596c883778a5ad38f818be48e834a2b57686a3fa4835360e8b",
+      "internal/imagemanifest/importer.go": "1d79f04b4273ec1db311b35ffd4dfb49cc02c801872590015f96b116e9cabd21",
+      "internal/imagemanifest/importer_test.go": "e48c3426c25d0fd893d76a30f050dc252c46feeed953861c717a605688a8ac0a",
+      "internal/imagemanifest/manifest.go": "37d4015a76f00f4f42b4cf7c8f79defcbd65340ada56dec5184e575f9092d7ad",
+      "internal/imagemanifest/manifest_test.go": "51ed18390b5efe22eff73bca6b98d474661381a662a929b14c43ecb3efabe893",
+      "internal/imagemanifest/root.go": "a75805880c6a26069cbebd4348d2a837fbf7c3702711ab81d4959930e33135b6",
+      "internal/qcow2overlay/overlay.go": "b37c734930650f36fa0225ebf207862e66d13636d606e3daf51ca4d849a96ce3",
+      "internal/stripenbd/server.go": "2f3a878827bc8552d5adafd76987c94c77ea6637bb6820b5fd31763c20635d00",
+      "internal/stripenbd/socketdir.go": "1e0191b06373a1a6a6106a68d687008183d753eaa3847e3c539e2bdb177cb25d",
+      "internal/stripenbd/uri.go": "025c71b5d4635179a45bf42204287dff0c6e131450080a0cefa729f42aa46d00",
+      "internal/supervisor/vmapple_disks.go": "a1b9b3e6dd790acfa76753ab83fa09a7b27fbfbed0c975c81805b9dcc9674970",
+      "internal/supervisor/vmapple_disks_integration_test.go": "a77a1936ce840cf424744620891bc134e6d3d03e41e00a8006b5e8c35a84e685",
+      "internal/vmapple/disks.go": "17f3e877e8f5d35c4b6b2e6dba4f6a5fd0ba55dbd5158a76f2286dbd2205af83",
+      "internal/vmapple/disks_test.go": "34fa9a75936689d1724b8bfc60db5ba78e38cad377693ffe12dd3b6d4ee3a9ab"
+    },
+    "qualification_boundary": "Synthetic descriptor-backed tuple import and QEMU vmapple graph startup only. No Apple IPSW restore, TSS ticket, actual restore tuple, guest instruction, macOS boot, account, SSH, or native execution. Production restore orchestration and Cloud storage fit remain unresolved. First boot is currently blocked by normal vm start requiring a qualified manifest and SSH references before those can be established. Apple image-use status is undetermined and no license conclusion is made."
   }
 }

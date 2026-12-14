@@ -57,7 +57,7 @@ type Server struct {
 
 // Start creates a private Unix socket and starts accepting NBD clients.
 func Start(socketPath string, store *Store) (*Server, error) {
-	if store == nil || !filepath.IsAbs(socketPath) {
+	if store == nil || !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath || len(socketPath) >= 100 {
 		return nil, ErrInvalidStore
 	}
 	if err := requirePrivateDirectory(filepath.Dir(socketPath)); err != nil {

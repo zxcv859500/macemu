@@ -171,10 +171,15 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		cleanupErr := overlay.RemoveAfterQEMUExit()
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
-	args, err := vmapple.DiskArgs(vmapple.DiskConfig{
+	diskArgs := vmapple.DiskConfig{
 		AuxPath: overlay.AuxPath, RootBasePath: overlay.BasePath,
 		RootBaseFormat: overlay.BaseFormat, RootOverlayPath: overlay.Path,
-	})
+	}
+	if overlay.BaseNBDURI != "" {
+		diskArgs.RootBasePath = ""
+		diskArgs.RootBaseNBDURI = overlay.BaseNBDURI
+	}
+	args, err := vmapple.DiskArgs(diskArgs)
 	if err != nil {
 		cleanupErr := overlay.RemoveAfterQEMUExit()
 		return nil, nil, errors.Join(err, cleanupErr)

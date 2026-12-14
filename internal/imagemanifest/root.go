@@ -17,7 +17,14 @@ const (
 // inspectRootImage identifies the on-disk container and returns its virtual size.
 // The physical file size remains the value used for hashing and allocation accounting.
 func inspectRootImage(file *os.File, fileBytes int64) (string, int64, error) {
-	if file == nil || fileBytes <= 0 {
+	if file == nil {
+		return "", 0, errors.New("root image reader is required")
+	}
+	return inspectRootImageReaderAt(file, fileBytes)
+}
+
+func inspectRootImageReaderAt(reader io.ReaderAt, fileBytes int64) (string, int64, error) {
+	if reader == nil || fileBytes <= 0 {
 		return "", 0, errors.New("root image must be a non-empty regular file")
 	}
 	if fileBytes > maxRestoreRootBytes {
@@ -27,7 +34,7 @@ func inspectRootImage(file *os.File, fileBytes int64) (string, int64, error) {
 		return "raw", fileBytes, nil
 	}
 	var magic [4]byte
-	n, err := file.ReadAt(magic[:], 0)
+	n, err := reader.ReadAt(magic[:], 0)
 	if n != len(magic) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", 0, fmt.Errorf("read root magic: %w", err)
@@ -41,7 +48,7 @@ func inspectRootImage(file *os.File, fileBytes int64) (string, int64, error) {
 		return "", 0, errors.New("QCOW2 root header is truncated")
 	}
 	var header [qcow2HeaderBytes]byte
-	n, err = file.ReadAt(header[:], 0)
+	n, err = reader.ReadAt(header[:], 0)
 	if n != len(header) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", 0, fmt.Errorf("read QCOW2 root header: %w", err)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
@@ -129,9 +130,45 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if rootInfo.Size() <= 0 || rootInfo.Size() > maxRestoreRootBytes {
 		return ImportResult{}, fmt.Errorf("image importer: root disk size %d is outside (0,%d] bytes", rootInfo.Size(), maxRestoreRootBytes)
 	}
-	rootFormat, rootVirtualBytes, err := inspectRootImage(rootFile, rootInfo.Size())
-	if err != nil {
-		return ImportResult{}, fmt.Errorf("image importer: inspect root disk format: %w", err)
+	stripedRoot := hasStripedQCOW2Marker(rootFile, rootInfo.Size())
+	rootFormat := ""
+	var rootVirtualBytes int64
+	var rootHash string
+	stripedDescriptorName := ""
+	if stripedRoot {
+		markerSize, markerErr := readStripedQCOW2Marker(rootFile, rootInfo.Size())
+		if markerErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: validate striped root marker: %w", markerErr)
+		}
+		stripedDescriptorName = "disk.stripes.json"
+		descriptorPath := filepath.Join(sourceDir, stripedDescriptorName)
+		stripedStore, openErr := openStripedRoot(descriptorPath)
+		if openErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: open striped root descriptor: %w", openErr)
+		}
+		if stripedStore.Size() > uint64(maxRestoreRootBytes) {
+			_ = stripedStore.Close()
+			return ImportResult{}, fmt.Errorf("image importer: striped root container size %d exceeds %d bytes", stripedStore.Size(), maxRestoreRootBytes)
+		}
+		rootFormat, rootVirtualBytes, err = inspectRootImageReaderAt(stripedStore, int64(stripedStore.Size()))
+		if err == nil && (rootFormat != "qcow2" || rootVirtualBytes != markerSize) {
+			err = errors.New("striped root marker does not match a QCOW2 header and virtual size")
+		}
+		if err == nil {
+			rootHash, _, err = hashReaderAt(ctx, stripedStore, int64(stripedStore.Size()))
+		}
+		closeErr := stripedStore.Close()
+		if err != nil {
+			return ImportResult{}, errors.Join(fmt.Errorf("image importer: inspect striped root QCOW2: %w", err), closeErr)
+		}
+		if closeErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: close striped root store: %w", closeErr)
+		}
+	} else {
+		rootFormat, rootVirtualBytes, err = inspectRootImage(rootFile, rootInfo.Size())
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: inspect root disk format: %w", err)
+		}
 	}
 	if rootVirtualBytes <= 0 || rootVirtualBytes > maxRestoreRootBytes {
 		return ImportResult{}, fmt.Errorf("image importer: root virtual size %d is outside (0,%d] bytes", rootVirtualBytes, maxRestoreRootBytes)
@@ -140,23 +177,36 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if rootFormat == "qcow2" {
 		rootFilename = "disk.qcow2"
 	}
+	if stripedRoot {
+		rootFilename = "disk.img"
+	}
 	rootTarget := filepath.Join(imageDir, rootFilename)
 	movedRoot, err := moveRestoreOutput(sourceDir, "disk.img", rootTarget, rootInfo, request.ConsumeRestoreOutput, &movedOutputs)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: move root disk: %w", err)
 	}
-	var rootHash string
 	if movedRoot {
 		allocationProgress.exclude(rootFilename)
-		rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
+		if !stripedRoot {
+			rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
+		}
 		if err == nil {
 			err = os.Chmod(rootTarget, 0o400)
 		}
 	} else {
-		rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+		if stripedRoot {
+			_, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+		} else {
+			rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+		}
 	}
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: import root disk: %w", err)
+	}
+	if stripedRoot {
+		if err := copyStripedRootDescriptor(sourceDir, imageDir, stripedDescriptorName); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: import striped root descriptor: %w", err)
+		}
 	}
 	if err := allocationProgress.report(); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: report root disk allocation: %w", err)
@@ -246,8 +296,12 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		return ImportResult{}, fmt.Errorf("image importer: report machine identifier allocation: %w", err)
 	}
 
+	manifestSchema := SchemaVersion
+	if stripedRoot {
+		manifestSchema = StripedSchemaVersion
+	}
 	manifest := Manifest{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: manifestSchema,
 		ImageID:       request.ImageID,
 		Status:        "unverified",
 		Source: Source{
@@ -265,6 +319,10 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		Machine:      Machine{ECIDDecimal: &ecID, CompatibleBackendIDs: []string{}},
 		Bootstrap:    Bootstrap{SSHEnabled: nil, CredentialRef: nil, HostKeyEnrollment: nil},
 		Capabilities: Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	if stripedRoot {
+		descriptorPath := stripedDescriptorName
+		manifest.Root.StorageDescriptorPath = &descriptorPath
 	}
 	manifestPath, err := writeManifestLast(imageDir, manifest)
 	if err != nil {
@@ -642,6 +700,67 @@ func writeCreate(path string, data []byte) error {
 		return err
 	}
 	return os.Chmod(path, 0o400)
+}
+
+func hasStripedQCOW2Marker(file *os.File, fileBytes int64) bool {
+	if file == nil || fileBytes < 4 {
+		return false
+	}
+	var magic [4]byte
+	n, err := file.ReadAt(magic[:], 0)
+	return n == len(magic) && err == nil && string(magic[:]) == "MACE"
+}
+
+// RestoreOutputUsesStripedQCOW2 reports whether disk.img has the striped-root
+// marker. A malformed marker is still recognized so callers can fail closed.
+func RestoreOutputUsesStripedQCOW2(restoreOutputDir string) (bool, error) {
+	if !filepath.IsAbs(restoreOutputDir) || filepath.Clean(restoreOutputDir) != restoreOutputDir {
+		return false, errors.New("image importer: restore output path must be absolute and clean")
+	}
+	file, info, err := openPathRegular(filepath.Join(restoreOutputDir, "disk.img"), "restore root disk")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer file.Close()
+	return hasStripedQCOW2Marker(file, info.Size()), nil
+}
+
+func copyStripedRootDescriptor(sourceDir, imageDir, name string) error {
+	if name != "disk.stripes.json" {
+		return errors.New("image importer: invalid striped root descriptor name")
+	}
+	sourcePath := filepath.Join(sourceDir, name)
+	if _, err := stripenbd.ReadDescriptor(sourcePath); err != nil {
+		return err
+	}
+	source, before, err := openPathRegular(sourcePath, "striped root descriptor")
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	if before.Size() <= 0 || before.Size() > 64<<10 {
+		return errors.New("image importer: striped root descriptor has an invalid size")
+	}
+	data, err := io.ReadAll(io.LimitReader(source, (64<<10)+1))
+	if err != nil {
+		return fmt.Errorf("read striped root descriptor: %w", err)
+	}
+	after, err := source.Stat()
+	if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || int64(len(data)) != before.Size() {
+		return errors.New("image importer: striped root descriptor changed while copying")
+	}
+	destination := filepath.Join(imageDir, name)
+	if err := writeCreate(destination, data); err != nil {
+		return fmt.Errorf("write private striped root descriptor: %w", err)
+	}
+	if _, err := stripenbd.ReadDescriptor(destination); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("validate copied striped root descriptor: %w", err)
+	}
+	return nil
 }
 
 func writeManifestLast(imageDir string, manifest Manifest) (string, error) {

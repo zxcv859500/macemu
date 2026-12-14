@@ -16,13 +16,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
-	SchemaVersion    = 1
-	maxManifestBytes = 1 << 20
-	maxImageIDBytes  = 128
-	auxHeaderBytes   = 16 << 10
+	SchemaVersion        = 1
+	StripedSchemaVersion = 2
+	maxManifestBytes     = 1 << 20
+	maxImageIDBytes      = 128
+	auxHeaderBytes       = 16 << 10
 )
 
 // Manifest binds one root disk, normalized aux image, ECID, and their provenance.
@@ -101,9 +104,10 @@ type Guest struct {
 
 // Root identifies the main virtual disk.
 type Root struct {
-	Path   string  `json:"path"`
-	Format string  `json:"format"`
-	SHA256 *string `json:"sha256"`
+	Path                  string  `json:"path"`
+	Format                string  `json:"format"`
+	SHA256                *string `json:"sha256"`
+	StorageDescriptorPath *string `json:"storage_descriptor_path,omitempty"`
 }
 
 // Aux identifies the normalized CHRP NVRAM disk and its normalization lineage.
@@ -178,8 +182,8 @@ func (m Manifest) Encode() ([]byte, error) {
 
 // Validate checks the versioned schema, path safety, tuple metadata, and provenance shape.
 func (m Manifest) Validate() error {
-	if m.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("image manifest: schema_version must be %d", SchemaVersion)
+	if m.SchemaVersion != SchemaVersion && m.SchemaVersion != StripedSchemaVersion {
+		return fmt.Errorf("image manifest: schema_version must be %d or %d", SchemaVersion, StripedSchemaVersion)
 	}
 	if !validIdentifier(m.ImageID, maxImageIDBytes) {
 		return errors.New("image manifest: image_id is not a bounded path-safe identifier")
@@ -225,11 +229,28 @@ func (m Manifest) Validate() error {
 	if err := validateOptionalSHA256(m.Root.SHA256, "root.sha256"); err != nil {
 		return err
 	}
+	if m.Root.StorageDescriptorPath != nil {
+		if m.SchemaVersion != StripedSchemaVersion {
+			return errors.New("image manifest: striped root storage requires schema version 2")
+		}
+		if m.Root.Format != "qcow2" {
+			return errors.New("image manifest: striped root storage requires qcow2 format")
+		}
+		if err := validateRelativePath(*m.Root.StorageDescriptorPath, "root.storage_descriptor_path"); err != nil {
+			return err
+		}
+		if m.Root.Path == *m.Root.StorageDescriptorPath {
+			return errors.New("image manifest: root marker and storage descriptor paths must be distinct")
+		}
+	}
 	if err := validateRelativePath(m.Aux.Path, "aux.path"); err != nil {
 		return err
 	}
 	if m.Root.Path == m.Aux.Path {
 		return errors.New("image manifest: root.path and aux.path must be distinct")
+	}
+	if m.Root.StorageDescriptorPath != nil && *m.Root.StorageDescriptorPath == m.Aux.Path {
+		return errors.New("image manifest: root storage descriptor and aux paths must be distinct")
 	}
 	if m.Aux.Format != "normalized-chrp-nvram" {
 		return fmt.Errorf("image manifest: unsupported aux.format %q", m.Aux.Format)
@@ -424,17 +445,46 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 	if os.SameFile(rootInfo, auxInfo) {
 		return FileVerification{}, errors.New("image manifest: root and aux paths resolve to the same file")
 	}
-	rootFormat, rootVirtualBytes, err := inspectRootImage(rootFile, rootInfo.Size())
-	if err != nil {
-		return FileVerification{}, fmt.Errorf("image manifest: inspect root disk format: %w", err)
+	var rootFormat string
+	var rootVirtualBytes int64
+	var rootHash string
+	var rootBytes int64
+	if manifest.Root.StorageDescriptorPath != nil {
+		markerSize, markerErr := readStripedQCOW2Marker(rootFile, rootInfo.Size())
+		if markerErr != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: validate striped root marker: %w", markerErr)
+		}
+		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+		store, openErr := openStripedRoot(descriptorPath)
+		if openErr != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: open striped root storage: %w", openErr)
+		}
+		rootFormat, rootVirtualBytes, err = inspectRootImageReaderAt(store, int64(store.Size()))
+		if err == nil && rootFormat == "qcow2" && rootVirtualBytes != markerSize {
+			err = errors.New("striped root marker virtual size does not match the QCOW2 header")
+		}
+		if err == nil {
+			rootHash, rootBytes, err = hashReaderAt(ctx, store, int64(store.Size()))
+		}
+		closeErr := store.Close()
+		if err != nil {
+			return FileVerification{}, errors.Join(fmt.Errorf("image manifest: inspect striped root: %w", err), closeErr)
+		}
+		if closeErr != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: close striped root storage: %w", closeErr)
+		}
+	} else {
+		rootFormat, rootVirtualBytes, err = inspectRootImage(rootFile, rootInfo.Size())
+		if err != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: inspect root disk format: %w", err)
+		}
+		rootHash, rootBytes, err = hashFile(ctx, rootFile)
+		if err != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: hash root disk: %w", err)
+		}
 	}
 	if rootFormat != manifest.Root.Format {
 		return FileVerification{}, fmt.Errorf("image manifest: root.format %q does not match file format %q", manifest.Root.Format, rootFormat)
-	}
-
-	rootHash, rootBytes, err := hashFile(ctx, rootFile)
-	if err != nil {
-		return FileVerification{}, fmt.Errorf("image manifest: hash root disk: %w", err)
 	}
 	if !strings.EqualFold(rootHash, *manifest.Root.SHA256) {
 		return FileVerification{}, errors.New("image manifest: root disk SHA-256 mismatch")
@@ -659,7 +709,7 @@ func (g *Guest) UnmarshalJSON(data []byte) error {
 func (r *Root) UnmarshalJSON(data []byte) error {
 	type wire Root
 	var value wire
-	if err := decodeStrictObject(data, &value, "path", "format", "sha256"); err != nil {
+	if err := decodeStrictObjectOptional(data, &value, []string{"path", "format", "sha256"}, []string{"storage_descriptor_path"}); err != nil {
 		return err
 	}
 	*r = Root(value)
@@ -921,6 +971,58 @@ func hashFile(ctx context.Context, file *os.File) (string, int64, error) {
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), total, nil
+}
+
+func hashReaderAt(ctx context.Context, reader io.ReaderAt, size int64) (string, int64, error) {
+	if ctx == nil || reader == nil || size <= 0 {
+		return "", 0, errors.New("image manifest: invalid bounded reader for hashing")
+	}
+	hash := sha256.New()
+	section := io.NewSectionReader(reader, 0, size)
+	count, err := io.CopyBuffer(hash, contextReader{ctx: ctx, r: section}, make([]byte, 8<<20))
+	if err != nil {
+		return "", count, err
+	}
+	if count != size {
+		return "", count, fmt.Errorf("image manifest: read %d root bytes, expected %d", count, size)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), count, nil
+}
+
+const stripedQCOW2Marker = "MACEMU-STRIPED-QCOW2\n"
+
+func readStripedQCOW2Marker(file *os.File, fileBytes int64) (int64, error) {
+	if file == nil || fileBytes <= int64(len(stripedQCOW2Marker)) || fileBytes > 128 {
+		return 0, errors.New("marker size is invalid")
+	}
+	data := make([]byte, fileBytes)
+	if n, err := file.ReadAt(data, 0); err != nil && !errors.Is(err, io.EOF) || n != len(data) {
+		return 0, errors.New("marker could not be read completely")
+	}
+	if !bytes.HasPrefix(data, []byte(stripedQCOW2Marker)) || data[len(data)-1] != '\n' {
+		return 0, errors.New("marker header or terminator is invalid")
+	}
+	value := string(data[len(stripedQCOW2Marker) : len(data)-1])
+	if value == "" || strings.TrimSpace(value) != value {
+		return 0, errors.New("marker virtual size is invalid")
+	}
+	for _, digit := range value {
+		if digit < '0' || digit > '9' {
+			return 0, errors.New("marker virtual size is invalid")
+		}
+	}
+	size, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || size == 0 || size%4096 != 0 || size > uint64(maxRestoreRootBytes) {
+		return 0, errors.New("marker virtual size is out of range")
+	}
+	return int64(size), nil
+}
+
+func openStripedRoot(descriptorPath string) (*stripenbd.Store, error) {
+	if !filepath.IsAbs(descriptorPath) || filepath.Clean(descriptorPath) != descriptorPath {
+		return nil, errors.New("striped root descriptor path must be absolute and clean")
+	}
+	return stripenbd.OpenDescriptor(descriptorPath)
 }
 
 func requirePrivateDirectory(path string) error {

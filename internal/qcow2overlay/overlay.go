@@ -11,16 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
@@ -55,10 +58,37 @@ type Overlay struct {
 	Path         string
 	AuxPath      string
 	BasePath     string
+	BaseNBDURI   string
 	BaseFormat   string
 	BaseSHA256   string
 	VirtualBytes int64
 	runDir       string
+	stripedBase  *stripedBaseEndpoint
+}
+
+type stripedBaseEndpoint struct {
+	store     *stripenbd.Store
+	server    *stripenbd.Server
+	socketDir string
+	uri       string
+	once      sync.Once
+	err       error
+}
+
+func (endpoint *stripedBaseEndpoint) close() error {
+	if endpoint == nil {
+		return nil
+	}
+	endpoint.once.Do(func() {
+		serverErr := endpoint.server.Close()
+		storeErr := endpoint.store.Close()
+		directoryErr := os.Remove(endpoint.socketDir)
+		if errors.Is(directoryErr, os.ErrNotExist) {
+			directoryErr = nil
+		}
+		endpoint.err = errors.Join(serverErr, storeErr, directoryErr)
+	})
+	return endpoint.err
 }
 
 // Prepare verifies qualification and both tuple files before asking qemu-img
@@ -130,12 +160,50 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	baseBacking := basePath
+	var stripedBase *stripedBaseEndpoint
+	cleanupStripedBase := true
+	defer func() {
+		if cleanupStripedBase {
+			retErr = errors.Join(retErr, stripedBase.close())
+		}
+	}()
+	if manifest.Root.StorageDescriptorPath != nil {
+		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+		store, err := stripenbd.OpenDescriptor(descriptorPath)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen striped root descriptor: %w", err)
+		}
+		socketDir, err := stripenbd.CreatePrivateSocketDir()
+		if err != nil {
+			_ = store.Close()
+			return Overlay{}, fmt.Errorf("qcow2 overlay: create private NBD socket directory: %w", err)
+		}
+		socketPath := filepath.Join(socketDir, "b.sock")
+		server, err := stripenbd.Start(socketPath, store)
+		if err != nil {
+			_ = store.Close()
+			_ = os.Remove(socketDir)
+			return Overlay{}, fmt.Errorf("qcow2 overlay: serve striped root: %w", err)
+		}
+		uri, err := stripenbd.UnixSocketURI(socketPath)
+		stripedBase = &stripedBaseEndpoint{store: store, server: server, socketDir: socketDir, uri: uri}
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: build striped root URI: %w", err)
+		}
+		baseBacking = uri
+	}
 	if manifest.Root.Format == "qcow2" {
-		baseInfoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "info", "--output=json", basePath)
+		infoArgs := []string{"info", "--output=json"}
+		if stripedBase != nil {
+			infoArgs = append(infoArgs, "-f", "qcow2")
+		}
+		infoArgs = append(infoArgs, baseBacking)
+		baseInfoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, infoArgs...)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect QCOW2 base: %w", err)
 		}
-		if err := validateRootBaseInfo(baseInfoOutput, basePath, verification.RootVirtualBytes); err != nil {
+		if err := validateRootBaseInfo(baseInfoOutput, baseBacking, verification.RootVirtualBytes); err != nil {
 			return Overlay{}, err
 		}
 	}
@@ -165,7 +233,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}()
 
 	createArgs := []string{
-		"create", "-f", "qcow2", "-F", manifest.Root.Format, "-b", basePath,
+		"create", "-f", "qcow2", "-F", manifest.Root.Format, "-b", baseBacking,
 		"-o", "cluster_size=4096,compression_type=zstd", path,
 		strconv.FormatInt(verification.RootVirtualBytes, 10),
 	}
@@ -179,16 +247,23 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect created overlay: %w", err)
 	}
-	if err := validateOverlayInfo(infoOutput, path, basePath, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
+	if err := validateOverlayInfo(infoOutput, path, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
 		return Overlay{}, err
 	}
 	if err := syncDirectory(runDir); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: sync private run directory: %w", err)
 	}
 	cleanupOnError = false
+	cleanupStripedBase = false
 	return Overlay{
-		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal, Path: path, AuxPath: auxPath, BasePath: basePath, BaseFormat: manifest.Root.Format,
-		BaseSHA256: verification.RootSHA256, VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
+		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal, Path: path, AuxPath: auxPath, BasePath: basePath,
+		BaseNBDURI: func() string {
+			if stripedBase != nil {
+				return stripedBase.uri
+			}
+			return ""
+		}(), BaseFormat: manifest.Root.Format,
+		BaseSHA256: verification.RootSHA256, VirtualBytes: verification.RootVirtualBytes, runDir: runDir, stripedBase: stripedBase,
 	}, nil
 }
 
@@ -201,22 +276,26 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 	if err := requirePrivateDirectory(o.runDir); err != nil {
 		return err
 	}
+	var retErr error
 	for _, path := range []string{o.Path, o.AuxPath} {
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("qcow2 overlay: inspect run disk before removal: %w", err)
+			retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: inspect run disk before removal: %w", err))
+			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return errors.New("qcow2 overlay: refusing to remove non-regular run path")
+			retErr = errors.Join(retErr, errors.New("qcow2 overlay: refusing to remove non-regular run path"))
+			continue
 		}
 		if err := os.Remove(path); err != nil {
-			return fmt.Errorf("qcow2 overlay: remove run disk: %w", err)
+			retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: remove run disk: %w", err))
 		}
 	}
-	return syncDirectory(o.runDir)
+	retErr = errors.Join(retErr, syncDirectory(o.runDir), o.stripedBase.close())
+	return retErr
 }
 
 func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expectedSHA256 string, expectedBytes int64, progress func(uint64) error) (retErr error) {
@@ -362,8 +441,8 @@ func validateOverlayInfo(data []byte, path, basePath, baseFormat string, virtual
 	if backing == "" {
 		backing = info.BackingFilename
 	}
-	if filepath.Clean(info.Filename) != filepath.Clean(path) || info.Format != "qcow2" || info.VirtualSize != virtualBytes || info.ClusterSize != clusterBytes ||
-		info.BackingFilenameFormat != baseFormat || filepath.Clean(backing) != filepath.Clean(basePath) ||
+	if !sameQEMUFilename(info.Filename, path) || info.Format != "qcow2" || info.VirtualSize != virtualBytes || info.ClusterSize != clusterBytes ||
+		info.BackingFilenameFormat != baseFormat || !sameQEMUFilename(backing, basePath) ||
 		info.FormatSpecific.Type != "qcow2" || info.FormatSpecific.Data.CompressionType != "zstd" || info.FormatSpecific.Data.Corrupt {
 		return fmt.Errorf("qcow2 overlay: qemu-img reported unexpected overlay metadata for %s", path)
 	}
@@ -383,11 +462,31 @@ func validateRootBaseInfo(data []byte, path string, virtualBytes int64) error {
 		}
 		return fmt.Errorf("qcow2 overlay: qemu-img base info trailing data: %w", err)
 	}
-	if filepath.Clean(info.Filename) != filepath.Clean(path) || info.Format != "qcow2" || info.VirtualSize != virtualBytes ||
+	if !sameQEMUFilename(info.Filename, path) || info.Format != "qcow2" || info.VirtualSize != virtualBytes ||
 		info.BackingFilename != "" || info.FullBackingFilename != "" || info.FormatSpecific.Type != "qcow2" || info.FormatSpecific.Data.Corrupt {
 		return errors.New("qcow2 overlay: QCOW2 root base metadata is invalid or references an external backing image")
 	}
 	return nil
+}
+
+func sameQEMUFilename(actual, expected string) bool {
+	if strings.HasPrefix(expected, "nbd+unix://") {
+		actualURI, actualErr := url.Parse(actual)
+		expectedURI, expectedErr := url.Parse(expected)
+		if actualErr != nil || expectedErr != nil || actualURI.Scheme != "nbd+unix" || expectedURI.Scheme != "nbd+unix" {
+			return false
+		}
+		actualPath, expectedPath := actualURI.Path, expectedURI.Path
+		if actualPath == "/" {
+			actualPath = ""
+		}
+		if expectedPath == "/" {
+			expectedPath = ""
+		}
+		return actualPath == expectedPath && actualURI.Query().Get("socket") == expectedURI.Query().Get("socket") &&
+			actualURI.Query().Get("export") == expectedURI.Query().Get("export")
+	}
+	return filepath.Clean(actual) == filepath.Clean(expected)
 }
 
 func runQEMUImg(ctx context.Context, program, directory, libraryPath string, args ...string) ([]byte, error) {

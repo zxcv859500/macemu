@@ -29,6 +29,20 @@ func TestDiskArgsUsesReadOnlyBaseForPFlashAndCompressedOverlayForVirtio(t *testi
 	}
 }
 
+func TestDiskArgsAcceptsQCOW2RootBaseOverUnixNBD(t *testing.T) {
+	uri := "nbd+unix:///?socket=%2Fprivate%2Frun%2Froot-base-nbd.sock"
+	args, err := DiskArgs(DiskConfig{
+		AuxPath: "/private/run/aux.img.trimmed", RootBaseNBDURI: uri,
+		RootBaseFormat: "qcow2", RootOverlayPath: "/private/run/root-overlay.qcow2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args[3] != "file="+uri+",if=pflash,format=qcow2,readonly=on" {
+		t.Fatalf("pflash root drive=%q, want the read-only NBD base", args[3])
+	}
+}
+
 func TestDiskArgsEscapesQEMUOptionDelimiters(t *testing.T) {
 	args, err := DiskArgs(DiskConfig{
 		AuxPath:         "/private/run/aux,one.img",

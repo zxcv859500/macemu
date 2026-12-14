@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
@@ -34,6 +36,17 @@ const (
 // overlay preparation, the QEMU block graph, and post-exit cleanup. QEMU stays
 // at -S; the synthetic manifest is not evidence of macOS bootability.
 func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		stripedRoot bool
+	}{{name: "local-qcow2"}, {name: "descriptor-backed-qcow2", stripedRoot: true}} {
+		t.Run(test.name, func(t *testing.T) {
+			runDaemonWithPreparedVMappleDisks(t, test.stripedRoot)
+		})
+	}
+}
+
+func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 	if runtime.GOOS != "linux" {
 		t.Skip("pinned QEMU vmapple daemon probe is Linux-only")
 	}
@@ -75,13 +88,80 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 	rootPath := filepath.Join(imageDir, "root.qcow2")
-	daemonProbeTool(t, ctx, qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", rootPath, "64M")
-	rootOptions := "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=" + rootPath
-	daemonProbeTool(t, ctx, qemuIO, "-c", "write -P 0x41 0 16M", "--image-opts", rootOptions)
-	if err := os.Chmod(rootPath, 0o400); err != nil {
-		t.Fatal(err)
+	rootDescriptorPath := ""
+	var stripedStore *stripenbd.Store
+	if stripedRoot {
+		shardA, shardB := t.TempDir(), t.TempDir()
+		stripedStore, err = stripenbd.CreateShards([]stripenbd.Shard{
+			{Path: filepath.Join(shardA, "root-a.shard"), SizeBytes: 32 << 20},
+			{Path: filepath.Join(shardB, "root-b.shard"), SizeBytes: 32 << 20},
+		}, 64<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptorName := "root.stripes.json"
+		rootDescriptorPath = filepath.Join(imageDir, descriptorName)
+		if err := stripenbd.WriteDescriptor(rootDescriptorPath, stripedStore.Descriptor()); err != nil {
+			t.Fatal(err)
+		}
+		buildSocketDir, socketErr := stripenbd.CreatePrivateSocketDir()
+		if socketErr != nil {
+			t.Fatal(socketErr)
+		}
+		defer os.RemoveAll(buildSocketDir)
+		buildSocket := filepath.Join(buildSocketDir, "b.sock")
+		buildServer, err := stripenbd.Start(buildSocket, stripedStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_ = buildServer.Close()
+			_ = stripedStore.Close()
+			_ = os.RemoveAll(buildSocketDir)
+		}()
+		buildURI, err := stripenbd.UnixSocketURI(buildSocket)
+		if err != nil {
+			_ = buildServer.Close()
+			t.Fatal(err)
+		}
+		daemonProbeTool(t, ctx, qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", buildURI, "64M")
+		rootOptions := "driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=" + buildSocket
+		daemonProbeTool(t, ctx, qemuIO, "-c", "write -P 0x41 0 16M", "--image-opts", rootOptions)
+		if err := buildServer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		rootDescriptorPath = filepath.Join(imageDir, descriptorName)
+		rootPath = filepath.Join(imageDir, "disk.img")
+		if err := os.WriteFile(rootPath, []byte("MACEMU-STRIPED-QCOW2\n67108864\n"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if err := stripedStore.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		daemonProbeTool(t, ctx, qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", rootPath, "64M")
+		rootOptions := "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=" + rootPath
+		daemonProbeTool(t, ctx, qemuIO, "-c", "write -P 0x41 0 16M", "--image-opts", rootOptions)
+		if err := os.Chmod(rootPath, 0o400); err != nil {
+			t.Fatal(err)
+		}
 	}
-	rootHash := daemonProbeSHA256(t, rootPath)
+	rootHash := ""
+	if stripedRoot {
+		rootStore, openErr := stripenbd.OpenDescriptor(rootDescriptorPath)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		rootHash = daemonProbeStoreSHA256(t, rootStore)
+		if err := rootStore.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(rootDescriptorPath, 0o400); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		rootHash = daemonProbeSHA256(t, rootPath)
+	}
 	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
 	auxFile, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -107,13 +187,20 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	ecID := "1"
 	credential := "secret://synthetic/test"
 	hostKey := "hostkey://synthetic/test"
+	manifestSchema := imagemanifest.SchemaVersion
+	rootManifest := imagemanifest.Root{Path: "root.qcow2", Format: "qcow2", SHA256: &rootHash}
+	if stripedRoot {
+		manifestSchema = imagemanifest.StripedSchemaVersion
+		descriptorName := "root.stripes.json"
+		rootManifest = imagemanifest.Root{Path: "disk.img", Format: "qcow2", SHA256: &rootHash, StorageDescriptorPath: &descriptorName}
+	}
 	manifest := imagemanifest.Manifest{
-		SchemaVersion: imagemanifest.SchemaVersion,
+		SchemaVersion: manifestSchema,
 		ImageID:       imageID,
 		Status:        "qualified",
 		Source:        imagemanifest.Source{Digest: &sourceDigest},
 		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
-		Root:          imagemanifest.Root{Path: "root.qcow2", Format: "qcow2", SHA256: &rootHash},
+		Root:          rootManifest,
 		Aux: imagemanifest.Aux{
 			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
 			SourceSHA256: &auxHash, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer,
@@ -215,7 +302,11 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{rootPath, filepath.Join(runDir, "aux.img.trimmed"), filepath.Join(runDir, "root-overlay.qcow2")} {
+	expectedRoot := rootPath
+	if stripedRoot {
+		expectedRoot = "nbd+unix:///?socket=%2F"
+	}
+	for _, expected := range []string{expectedRoot, filepath.Join(runDir, "aux.img.trimmed"), filepath.Join(runDir, "root-overlay.qcow2")} {
 		if !strings.Contains(string(commandLine), expected) {
 			t.Errorf("QEMU command line omits managed disk path %q: %q", expected, commandLine)
 		}
@@ -250,7 +341,25 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 			t.Errorf("run disk %q remains after QEMU exit: %v", name, err)
 		}
 	}
-	if got := daemonProbeSHA256(t, rootPath); got != rootHash {
+	if stripedRoot {
+		start := strings.Index(string(commandLine), "nbd+unix:///?socket=")
+		if start < 0 {
+			t.Fatalf("QEMU command line has no striped root URI: %q", commandLine)
+		}
+		rest := string(commandLine[start:])
+		if comma := strings.IndexByte(rest, ','); comma >= 0 {
+			rest = rest[:comma]
+		}
+		parsed, err := url.Parse(rest)
+		if err != nil {
+			t.Fatalf("parse QEMU striped root URI %q: %v", rest, err)
+		}
+		if socketPath := parsed.Query().Get("socket"); socketPath == "" {
+			t.Fatalf("QEMU striped root URI has no socket path: %q", rest)
+		} else if _, err := os.Lstat(socketPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("root NBD socket remains after QEMU shutdown: %s (%v)", socketPath, err)
+		}
+	} else if got := daemonProbeSHA256(t, rootPath); got != rootHash {
 		t.Fatalf("immutable root hash after QEMU shutdown=%s, want %s", got, rootHash)
 	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", sshHostPort))
@@ -452,6 +561,10 @@ func daemonProbeWaitForStatus(t *testing.T, ctx context.Context, config DaemonCo
 func daemonProbeTool(t *testing.T, ctx context.Context, program string, args ...string) {
 	t.Helper()
 	command := exec.CommandContext(ctx, program, args...)
+	command.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	if libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH"); libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%s %s: %v: %s", program, strings.Join(args, " "), err, output)
@@ -468,6 +581,22 @@ func daemonProbeSHA256(t *testing.T, path string) string {
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		t.Fatal(err)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func daemonProbeStoreSHA256(t *testing.T, store *stripenbd.Store) string {
+	t.Helper()
+	hash := sha256.New()
+	buffer := make([]byte, 1<<20)
+	for offset := uint64(0); offset < store.Size(); {
+		count := min(uint64(len(buffer)), store.Size()-offset)
+		n, err := store.ReadAt(buffer[:count], int64(offset))
+		if err != nil || uint64(n) != count {
+			t.Fatalf("read striped root at %d: read %d bytes, err=%v", offset, n, err)
+		}
+		_, _ = hash.Write(buffer[:n])
+		offset += uint64(n)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
