@@ -157,12 +157,18 @@ func TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal(t *testing.T) {
 		t.Skipf("Linux PID namespace unavailable in this host: %v", err)
 	}
 	setChildSubreaperForNamespaceTest(t)
-	runDir := t.TempDir()
-	qmpPath := filepath.Join(runDir, "qmp.sock")
-	config := DaemonConfig{
-		RunID:             "run-pidns-parent-death-001",
-		ControlSocketPath: filepath.Join(runDir, "control.sock"),
-		QEMU:              Config{QMPPath: qmpPath, QMPQuitTimeout: 5 * time.Second},
+	root, err := os.MkdirTemp("/tmp", "mr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	config, configPath := launchTestDaemonConfigAtRoot(t, root, "run-pidns-parent-death-001", "graceful")
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	qmpPath := config.QEMU.QMPPath
+	config.QEMU.ProcessContainment = QEMUProcessContainmentLinuxPIDNamespace
+	config.QEMU.QMPQuitTimeout = 5 * time.Second
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("write namespace run config: %v", err)
 	}
 	createRecoveryJournal(t, runDir, config.RunID, StateBooting)
 	createInactiveRecoverySocket(t, config.ControlSocketPath)
@@ -265,14 +271,20 @@ func TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal(t *testing.T) {
 		t.Fatalf("namespace identity after supervisor death status=%q error=%v; want gone", status, err)
 	}
 
-	recovered, err := recoverExistingRun(context.Background(), config)
+	lock, err := acquireActiveRunRootLock(root)
 	if err != nil {
-		t.Fatalf("recover run after namespace supervisor death: %v", err)
+		t.Fatalf("acquire run-root recovery lock: %v", err)
 	}
-	if recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
-		t.Fatalf("namespace parent-death recovery=%+v; want finalized HOST_INTERRUPTED", recovered)
+	recovered, recoveryErr := recoverRunRoot(context.Background(), root, config.RunID)
+	lockErr := lock.Close()
+	if recoveryErr != nil || lockErr != nil {
+		t.Fatalf("recover run root after namespace supervisor death: recovery error=%v lock close error=%v", recoveryErr, lockErr)
 	}
-	cleanup := recovered.Result.Cleanup
+	if recovered == nil || recovered.wasFinalized || recovered.run.Finalization != "complete" ||
+		recovered.run.Outcome != OutcomeHostInterrupted || recovered.run.Result == nil {
+		t.Fatalf("namespace parent-death startup recovery=%+v; want newly finalized HOST_INTERRUPTED", recovered)
+	}
+	cleanup := recovered.run.Result.Cleanup
 	if cleanup.QEMUProcessExited == nil || !*cleanup.QEMUProcessExited ||
 		cleanup.GuestShutdown == nil || *cleanup.GuestShutdown ||
 		cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified ||

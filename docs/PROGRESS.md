@@ -1299,3 +1299,11 @@ The Linux PID-namespace parent-death integration now starts from a durable `BOOT
 **Verification:** the focused race test and `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5. The uncached supervisor package completed in 91.852 seconds; the script also passed `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-recovery-2026-12-14-02.md` and `.log`.
 
 **Boundary:** synthetic Linux process and journal fixtures only. This confirms same-host namespace teardown followed by supervisor recovery, not Cloud executor/workspace survival, native Darwin behavior, a macOS boot, full T19 acceptance, or Apple image-use authorization.
+
+### MV-006 · Verify namespace recovery during supervisor startup (D-217)
+
+The namespace parent-death integration now stores a validated `daemon.json` selecting `linux_pid_namespace`, then performs recovery through `recoverRunRoot` while holding the shared run-root lock. This is the startup scan that runs before a new supervisor admits work. It finalizes the interrupted run only after verifying the wrapper and detached descendant have exited, preserves `HOST_INTERRUPTED`, does not infer guest shutdown, and removes verified stale sockets.
+
+**Verification:** the focused race integration and `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5. The uncached supervisor package completed in 90.381 seconds; `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation also passed. Evidence and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-startup-recovery-2026-12-14-03.md` and `.log`.
+
+**Boundary:** synthetic Linux processes, config, and journal only. No guest or Apple service ran. Cloud executor/workspace survival, native Darwin recovery, full T19 acceptance, and Apple image-use authorization remain open or undetermined.

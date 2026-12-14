@@ -13234,5 +13234,49 @@
       "TODO.md": "3cd0710ac012c86978f5dac3b67d13b14962d15af7eb20ccd2460ed7ba114094"
     },
     "qualification_boundary": "Synthetic Linux processes and journal only. This verifies same-host namespace teardown followed by production supervisor recovery when PID namespaces are permitted. It does not establish executor/workspace survival, native Darwin behavior, full T19 acceptance, macOS execution, Apple service use, or Apple image-use authorization; Apple image-use status remains undetermined."
+  },
+  "mv006_pid_namespace_startup_recovery_d217": {
+    "run_id": "mv006-pid-namespace-startup-recovery-2026-12-14-03",
+    "work_item": "MV-006",
+    "decision": "D-217",
+    "related_spec": "SPEC §14.2, §18; T19",
+    "provider": "cloud",
+    "based_on_commit": "b5481963d969322079e3280fdc62f996ef42df1a",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "uid": 1000,
+      "gid": 1000
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm",
+      "unshare": "util-linux 2.41.5"
+    },
+    "checks": {
+      "focused_race_test": "go test -race ./internal/supervisor -run '^TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal$' -count=1 -v passed after using a short /tmp/mr-* private root",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; repository race tests passed; internal/supervisor 90.381s; go vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "a validated daemon.json records linux_pid_namespace for the unfinished run",
+        "test kills the separate supervisor while a setsid-detached namespace process is active",
+        "recoverRunRoot runs under the active run-root lock and finalizes the interrupted journal",
+        "startup recovery verifies process exit and process/socket cleanup without inferring guest shutdown",
+        "the recovered current run is reported as newly finalized HOST_INTERRUPTED"
+      ],
+      "initial_test_failure": "The first fixture used the long Go default temporary path and Unix socket creation failed at the AF_UNIX path-length limit; the test now uses a short private /tmp/mr-* path and passes.",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-pid-namespace-startup-recovery-2026-12-14-03.md",
+    "private_evidence_sha256": "2dc494152c666cd990af7ac6d0c0d6cf111cefc0356afef9cac5adf567215bfd",
+    "private_log": "../macemu-private/evidence/mv006-pid-namespace-startup-recovery-2026-12-14-03.log",
+    "private_log_sha256": "df6d33c2406c9a961a86fa136a16a66b487d707ad575085102f3f68f4610255e",
+    "source_sha256": {
+      "internal/supervisor/qemu_process_namespace_linux_test.go": "db854b74410e1f05c39f15aa16d8d6411a67e61a36ecdbd1f1c01cd7a11b7c8a",
+      "docs/DECISIONS.md": "46424d99b63b1a60d31d066242e985233cb5d3f75799a90d44d6824171273cbb",
+      "docs/PROGRESS.md": "174381cde382355752d74bf320d2f330cdff76de8ff285a86d29c97d1efe598d",
+      "TODO.md": "3477f6c445a114d80323d6a050cb33928adfa2e5af0b0878957fbe3e790b6343"
+    },
+    "qualification_boundary": "Synthetic Linux process, config, and journal only. This verifies same-host startup run-root scanning after supervisor death when PID namespaces are available. It does not establish Cloud executor/workspace survival, native Darwin recovery, full T19 acceptance, macOS execution, Apple service use, or Apple image-use authorization; Apple image-use status remains undetermined."
   }
 }

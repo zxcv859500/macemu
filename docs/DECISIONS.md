@@ -2199,3 +2199,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §§14.2, 18; MV-006; T19.
 - **Verification:** the focused race test `TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal` passed on this Cloud host. The full Cloud script also passed: all repository race tests, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation; the uncached supervisor race suite completed in 91.852 seconds. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-recovery-2026-12-14-02.md` and `.log`.
 - **Boundary:** synthetic Linux process and journal fixtures only; no macOS guest or Apple service ran. This verifies same-host supervisor-death recovery when the PID namespace is available. It does not prove Cloud executor/workspace survival, native Darwin behavior, full T19 acceptance, or Apple image-use authorization.
+
+## D-217 · Verify PID namespace recovery during supervisor startup
+
+- **Date:** 2026-12-14
+- **Status:** the namespace parent-death integration now exercises the same run-root scan and lock used by supervisor startup
+- **Decision:** persist a fully validated daemon config with `linux_pid_namespace`, then recover the unfinished namespace run through `recoverRunRoot` while holding the active run-root lock. Verify that startup scanning newly finalizes the journal after supervisor death and reports the run as `HOST_INTERRUPTED` with guest shutdown unconfirmed and stale sockets removed.
+- **Reason:** D-216 exercised the production per-run recovery function, but daemon startup first scans every managed run under the shared-root lock. Testing through that scan connects namespace cleanup to the actual admission-recovery path.
+- **Affected contracts:** SPEC §§14.2, 18; MV-006; T19.
+- **Verification:** the focused race test `TestLinuxPIDNamespaceParentDeathRecoversInterruptedJournal` passed using a persisted namespace-mode config and `recoverRunRoot`. The full Cloud suite passed with Go 1.26.5; all repository race tests, `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed; the supervisor package completed in 90.381 seconds. Evidence and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-startup-recovery-2026-12-14-03.md` and `.log`.
+- **Boundary:** synthetic Linux process, config, and journal fixtures only; no macOS guest or Apple service ran. This verifies same-host startup scanning after supervisor death, not Cloud executor/workspace survival, native Darwin behavior, full T19 acceptance, or Apple image-use authorization.
