@@ -13601,5 +13601,59 @@
         "internal/stripenbd/capacity_other.go": "917caf909f751cdf61ff6ea3affa9524172af2e8da5d738979e349b94e4e077c"
       },
       "qualification_boundary": "Capacity planning and synthetic QEMU storage proof only. The reserve is not physically preallocated and can be affected by concurrent host writes. Restore output, image import, macOS guest boot, and native execution remain unverified."
+    },
+    "mv001_striped_layout_descriptor_d223": {
+      "run_id": "mv001-striped-layout-descriptor-2026-12-14-01",
+      "work_item": "MV-001",
+      "decision": "D-223",
+      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+      "provider": "cloud",
+      "based_on_commit": "e269ec30d6d7cbe3364cc6a302c1fd0511ae684a",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "go": "go1.26.5",
+        "shard_roots": ["/tmp", "/dev/shm"],
+        "shard_roots_confirmed_distinct_filesystems": true
+      },
+      "backend": {
+        "qemu_version": "11.1.50",
+        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+      },
+      "implementation": {
+        "package": "internal/stripenbd",
+        "descriptor_version": 1,
+        "descriptor_size_limit_bytes": 65536,
+        "descriptor_fields": ["logical size", "stripe size", "ordered absolute shard paths and sizes"],
+        "descriptor_policy": ["create only", "private regular JSON", "reject duplicate and unknown fields", "private shard parents", "exact shard sizes"],
+        "reopen_after_close": true,
+        "qemu_storage_graph_after_reopen": true
+      },
+      "checks": {
+        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
+        "qemu_integration": "descriptor was written, store closed and reopened from descriptor, then QEMU 11.1.50 passed uneven tail I/O, compressed QCOW2, read-only NBD, and per-run overlay I/O",
+        "qemu_img_check": "passed for per-run overlay and reassembled test QCOW2 container",
+        "go_vet": "go vet ./internal/stripenbd passed",
+        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+        "git_diff_check": "passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.md",
+      "private_evidence_sha256": "cf0754c6e60ec1a8118c0cb2c6eb6005845733b6691dd6ef2eec3faf5a430641",
+      "private_log": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.log",
+      "private_log_sha256": "80991026787e427873c3bc21240e4967e05929cbf5491d3a05ce579b6e000fce",
+      "source_sha256": {
+        "TODO.md": "69db4e78f19e5a590158cc1f0503943f21d508488e96d7e1166a1090f5d103d5",
+        "docs/m0-inputs.md": "e9bcebcd695d1cd74d2a6c00d0acb228eee364a54cd67570fa61036d2ab24266",
+        "docs/PROGRESS.md": "472eb18f8d076506abc3eaa7ce3e3c98df828e711bd10d9fd9f9f21c99db6b06",
+        "docs/DECISIONS.md": "f595cf64e78c2bbacbb844dea94cf54e54490d64ce8271dfc429728d20d26bd9",
+        "internal/stripenbd/descriptor.go": "65af48d7712ca6c28785cd46a72e05da8212e31e28efd27849f2e38903c6e408",
+        "internal/stripenbd/descriptor_test.go": "9417b302478cd8cdeb1f34a4cb01936670ad0867074d56ca50f1e53ffe81724f",
+        "internal/stripenbd/qemu_integration_test.go": "9b4a8e07f4fbb6e3e661aa8d71037adb39076776160f38152dad5410bc1a1572",
+        "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
+        "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867"
+      },
+      "qualification_boundary": "Restartable striped storage component and synthetic QEMU graph only. The descriptor is host-local and not consumed by restore output, image import, or supervisor VM startup. No macOS guest boot or native execution is verified."
     }
 }

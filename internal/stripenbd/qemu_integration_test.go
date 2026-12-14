@@ -65,6 +65,17 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	for i, path := range paths {
 		beforeShardHashes[i] = hashFile(t, path)
 	}
+	descriptorPath := filepath.Join(root, "disk.layout.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close striped store before descriptor reopen: %v", err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatalf("reopen striped store from persistent descriptor: %v", err)
+	}
 
 	backingSocket := filepath.Join(root, "stripe.sock")
 	stripeServer, err := Start(backingSocket, store)
