@@ -14862,5 +14862,109 @@
       "internal/stripenbd/store.go": "d34d428d34f671016a1657919194247386caf47fa00c8d7aa567defafab72e95"
     },
     "qualification_boundary": "Attempt 06 was a Cloud Linux restore failure at a per-filesystem reserve. It did not produce an importable tuple or guest boot evidence. Failed shards and disposable caches were removed after preserving evidence; current capacity above configured floors is 9,292,109,312 bytes. Attempt 07 is pending. No external Mac is a prerequisite; Apple software-use status remains separately undetermined."
+  },
+  "mv001_attempt07_10_route_capacity_d243": {
+    "run_id": "mv001-attempt07-10-route-capacity-d243",
+    "work_item": "MV-001",
+    "decision": "D-243",
+    "provider": "cloud",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "status": "attempt10_active_at_checkpoint",
+    "attempt07": {
+      "failure": "default HTTPS TSS certificate validation failed with UnknownIssuer before an Apple response",
+      "note": "../macemu-private/evidence/mv001-attempt07-tss-tls-2026-12-14-01.md",
+      "note_sha256": "166a3d1db77d95d777ee8452699bf40afe3e49cd7cc5dcce3235551bb3de9afd",
+      "log": "../macemu-private/evidence/mv001-attempt07-tss-tls-2026-12-14-01.log",
+      "log_sha256": "8e47bf5c7d2cd0516682ba5c09faee78b1802ba0aa608394c25951c4b5086db5",
+      "descriptor_sha256": "97453deacee6fa6de7c21e321700a926a72936b691e590bb24c40c9081d3494d",
+      "tuple_imported": false
+    },
+    "attempt08": {
+      "result": "official HTTP TSS signing succeeded; disk creation failed because MACEMU_QEMU_IMG and LD_LIBRARY_PATH were unset",
+      "runtime_requirement": "pinned qemu-img needs libaio.so.1 from backend runtime-libs",
+      "note": "../macemu-private/evidence/mv001-attempt08-qemu-img-env-2026-12-14-01.md",
+      "note_sha256": "f88c791a711e164518bdc6f8fd3c883a8c2b2221a8df1e20a53fdf52804c5c32",
+      "log_sha256": "617f68683606262857bf11c1836ac979b78994db191aec6186aee012ad39a33d",
+      "descriptor_sha256": "2351255a3b9257ce9be4ed0254646df21e84955807757991ca2684dd75adc68c",
+      "tuple_imported": false
+    },
+    "attempt09": {
+      "result": "reached Preboot, then workspace retained floor stopped NBD write",
+      "stripe_weights": [
+        56,
+        196,
+        4
+      ],
+      "failed_nbd_offset": 9228857344,
+      "failed_nbd_length": 4096,
+      "allocated_shard_bytes": 9228865536,
+      "above_floor_at_exit_bytes": {
+        "workspace": 8192,
+        "/dev/shm": 27322880,
+        "/run": 34688000
+      },
+      "note": "../macemu-private/evidence/mv001-attempt09-workspace-reserve-2026-12-14-01.md",
+      "note_sha256": "2430cd667f9b32bda5bd646058c2647cc7906a851cb440c729ca0fa2f6e98fcf",
+      "log_sha256": "251a355325cd2bdd7029f6fd623f1cab695e892e3cd7e523bf59c311d23394e0",
+      "descriptor_sha256": "1aca842ea63dd5a87d8bd7bca74157ab2c8025405863cef85a636e9d5a0bdc50",
+      "tuple_imported": false
+    },
+    "attempt10": {
+      "status": "active_at_checkpoint",
+      "image": "macOS 14.6.1 (23G93)",
+      "tss_url": "http://gs.apple.com/TSS/controller?action=2",
+      "archive_saved": false,
+      "descriptor": "../macemu-private/restore/m0-http-tss-attempt-10/disk.stripes.json",
+      "descriptor_sha256": "8a1a3a24d4c308d6b2322e71a2ec475b93a0d90049e84d51cf53cdc953c7d573",
+      "descriptor_version": 3,
+      "stripe_size_bytes": 65536,
+      "stripe_weights": [
+        86,
+        166,
+        4
+      ],
+      "retained_floors_bytes": [
+        1073741824,
+        357914112,
+        357913600
+      ],
+      "launch_free_bytes": [
+        4768735232,
+        7450017792,
+        536780800
+      ],
+      "launch_usable_bytes_above_floors": 10965964288,
+      "restore_stage": "Sealing the system volume and writing the main container",
+      "elapsed_seconds_at_checkpoint": 1636,
+      "cpu_seconds_at_checkpoint": 195,
+      "strace_sample": "4 seconds; 1,602 recvfrom calls, 58 syscall errors, 0.035 seconds total syscall time",
+      "source_inspection": "pipeline::write calls containers::write_container; the main system volume path calls canon::sealed_set and seal::build before writing its container blocks",
+      "allocated_shard_bytes_at_checkpoint": {
+        "workspace": 147456,
+        "/dev/shm": 0,
+        "/run": 0
+      },
+      "stderr_log": "../macemu-private/restore/m0-http-tss-attempt-10/restore.stderr.log",
+      "stderr_sha256_at_checkpoint": "5fc6060a306febbdb162dd45309919e51732a4fc87761e6b1e4473841c29c001",
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false
+    },
+    "cleanup": {
+      "attempt09_shards_removed_after_evidence_preservation": true,
+      "removed_disposable_path": "/home/agent/.cache/go-build",
+      "removed_disposable_bytes": 1675132928,
+      "pinned_qemu_runtime_and_restore_helper_preserved": true
+    },
+    "private_evidence_note": "../macemu-private/evidence/mv001-attempt07-10-route-capacity-d243.md",
+    "private_evidence_note_sha256": "59cc4b9eec9f19fc1fd5cc61cebf279ec3490f12050b2001685d4fbdfafbc46f",
+    "source_sha256": {
+      "README.md": "0cd29331c26d8802c7f0f4a9aeae41de20cbf4967aadc6be679924de7b31dfc4",
+      "TODO.md": "3ab7e98541f34482ce1eb4afb7e9ec52d3b829101f5439f559b795f6fce89f90",
+      "docs/DECISIONS.md": "33582453fe4f7e7e9393a15b050fce109b7f17bcaec95d7641aa1f4e83cd76ef",
+      "docs/PROGRESS.md": "751c86aa69dcaf0a5ed605a369bed112832dff312b87982fea5ee7205a2d5192",
+      "docs/cloud-restore.md": "22c7d34532dba1e0a84b26f1e47ab965a9085156926ed54bc4e2e518294da7f4",
+      "docs/m0-inputs.md": "18cd311f065b52462709c850fd1d6115e668f85226fd5625741085b5f9c4729f"
+    },
+    "qualification_boundary": "Attempts 07–09 produced no tuple. Attempt 10 was active at the recorded checkpoint; no macOS boot, account, SSH, or native execution was observed. Apple software-use terms remain undetermined and separate."
   }
 }
