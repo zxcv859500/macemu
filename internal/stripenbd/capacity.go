@@ -6,7 +6,6 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
-	"sort"
 )
 
 var (
@@ -283,73 +282,30 @@ func stripeWeights(capacities []uint64, total uint32) ([]uint32, error) {
 		sum += capacity
 	}
 	shares := make([]uint64, len(capacities))
-	active := make([]bool, len(capacities))
-	for i := range active {
-		active[i] = true
+	for i := range shares {
+		shares[i] = 1
 	}
-	remaining := uint64(total)
-	activeCount := len(capacities)
-	for activeCount != 0 {
-		if remaining == uint64(activeCount) {
-			for i, isActive := range active {
-				if isActive {
-					shares[i] = 1
-				}
-			}
-			break
-		}
-		var activeCapacity uint64
-		for i, isActive := range active {
-			if isActive {
-				activeCapacity += capacities[i]
+	for remaining := uint64(total) - uint64(len(shares)); remaining > 0; remaining-- {
+		best := 0
+		for i := 1; i < len(shares); i++ {
+			if ratioGreater(capacities[i], shares[i]+1, capacities[best], shares[best]+1) {
+				best = i
 			}
 		}
-		minimum := make([]int, 0, activeCount)
-		for i, isActive := range active {
-			if !isActive {
-				continue
-			}
-			hi, lo := bits.Mul64(capacities[i], remaining)
-			share, _ := bits.Div64(hi, lo, activeCapacity)
-			if share == 0 {
-				minimum = append(minimum, i)
-			}
-		}
-		if len(minimum) != 0 {
-			for _, i := range minimum {
-				shares[i] = 1
-				active[i] = false
-				activeCount--
-				remaining--
-			}
-			continue
-		}
-		type fraction struct {
-			index     int
-			remainder uint64
-		}
-		fractions := make([]fraction, 0, activeCount)
-		var assigned uint64
-		for i, isActive := range active {
-			if !isActive {
-				continue
-			}
-			hi, lo := bits.Mul64(capacities[i], remaining)
-			share, rem := bits.Div64(hi, lo, activeCapacity)
-			shares[i] = share
-			assigned += share
-			fractions = append(fractions, fraction{index: i, remainder: rem})
-		}
-		sort.SliceStable(fractions, func(i, j int) bool { return fractions[i].remainder > fractions[j].remainder })
-		for i := uint64(0); i < remaining-assigned; i++ {
-			shares[fractions[i].index]++
-		}
-		break
+		shares[best]++
 	}
 	for i, share := range shares {
 		weights[i] = uint32(share)
 	}
 	return weights, nil
+}
+
+// ratioGreater compares leftCapacity/leftWeight with rightCapacity/rightWeight
+// without overflowing when either capacity is close to MaxUint64.
+func ratioGreater(leftCapacity, leftWeight, rightCapacity, rightWeight uint64) bool {
+	leftHi, leftLo := bits.Mul64(leftCapacity, rightWeight)
+	rightHi, rightLo := bits.Mul64(rightCapacity, leftWeight)
+	return leftHi > rightHi || leftHi == rightHi && leftLo > rightLo
 }
 
 func allocateFairly(available []uint64, target uint64) ([]uint64, error) {

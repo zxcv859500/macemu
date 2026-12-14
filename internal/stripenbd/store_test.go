@@ -308,6 +308,41 @@ func TestStripeWeightsUseFullCapacityProportions(t *testing.T) {
 	}
 }
 
+func TestStripeWeightsMaximizeCapacityAfterWorkspaceChanges(t *testing.T) {
+	capacities := []uint64{2_063_945_728, 6_128_306_688, 178_867_200}
+	weights, err := stripeWeights(capacities, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []uint32{63, 188, 5}
+	for i := range want {
+		if weights[i] != want[i] {
+			t.Fatalf("stripe weights = %v, want %v", weights, want)
+		}
+	}
+	var sustainable uint64 = ^uint64(0)
+	for i, weight := range weights {
+		limit := capacities[i] * 256 / uint64(weight)
+		if limit < sustainable {
+			sustainable = limit
+		}
+	}
+	if sustainable != 8_344_928_256 {
+		t.Fatalf("maximum sustainable logical bytes = %d, want 8344928256", sustainable)
+	}
+}
+
+func TestStripeWeightsCompareLargeCapacitiesWithoutOverflow(t *testing.T) {
+	capacity := ^uint64(0) / 2
+	weights, err := stripeWeights([]uint64{capacity, capacity}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if weights[0] != 128 || weights[1] != 128 {
+		t.Fatalf("stripe weights for equal large roots = %v, want [128 128]", weights)
+	}
+}
+
 func TestStripeWeightsKeepTinyRootsPositiveWithoutOverweightingThem(t *testing.T) {
 	weights, err := stripeWeights([]uint64{255, 1, 1}, 256)
 	if err != nil {
