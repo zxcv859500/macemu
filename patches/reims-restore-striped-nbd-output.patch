@@ -1,0 +1,770 @@
+diff --git a/crates/reims-ctl/src/restore.rs b/crates/reims-ctl/src/restore.rs
+index 725fd07..93cd382 100644
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -76,6 +76,7 @@ impl Restorer for Pipeline {
+             dir: r.dir.to_path_buf(),
+             disk_size: r.disk_size,
+             disk_format: reims_restore::disk::DiskFormat::Raw,
++            disk_nbd_socket: None,
+             ecid: None,
+         };
+         let mut shown = Shown::default();
+diff --git a/crates/reims-restore/src/disk.rs b/crates/reims-restore/src/disk.rs
+index 39f1c20..02da97c 100644
+--- a/crates/reims-restore/src/disk.rs
++++ b/crates/reims-restore/src/disk.rs
+@@ -4,6 +4,8 @@ use std::fs::{File, OpenOptions};
+ use std::io::{self, Read, Seek, SeekFrom, Write};
+ use std::path::Path;
+ 
++const NBD_MARKER: &str = "MACEMU-STRIPED-QCOW2\n";
++
+ /// Format of the root disk produced by a restore.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+ #[value(rename_all = "kebab-case")]
+@@ -33,6 +35,12 @@ impl DiskFormat {
+         let mut file = File::open(path)?;
+         let mut magic = [0u8; 4];
+         file.read_exact(&mut magic)?;
++        if &magic == b"MACE" {
++            return Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "disk.img is a striped QCOW2 descriptor; reconnect its NBD store",
++            ));
++        }
+         if &magic != b"QFI\xfb" {
+             return Ok(Self::Raw);
+         }
+@@ -116,6 +124,47 @@ impl DiskFile {
+         }
+     }
+ 
++    /// Initialize a QCOW2 image on a raw striped NBD export and leave a local marker containing
++    /// the virtual size. The storage descriptor and NBD server lifecycle are owned by the caller.
++    pub(crate) fn create_on_nbd(path: &Path, socket: &Path, size: u64) -> io::Result<()> {
++        #[cfg(unix)]
++        {
++            crate::qcow2::Export::create_image_on_nbd(socket, size)?;
++            let mut marker = File::create(path)?;
++            writeln!(marker, "{NBD_MARKER}{size}")?;
++            marker.sync_all()
++        }
++        #[cfg(not(unix))]
++        {
++            let _ = (path, socket, size);
++            Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "striped QCOW2 output requires Unix sockets",
++            ))
++        }
++    }
++
++    /// Open the QCOW2 image described by a local marker and stored behind a raw NBD export.
++    pub(crate) fn open_on_nbd(path: &Path, socket: &Path, read_only: bool) -> io::Result<Self> {
++        #[cfg(unix)]
++        {
++            let size = nbd_virtual_size(path)?;
++            let export = crate::qcow2::Export::open_over_nbd(socket, size, read_only)?;
++            Ok(Self {
++                backing: Backing::Qcow2(export),
++                size,
++            })
++        }
++        #[cfg(not(unix))]
++        {
++            let _ = (path, socket, read_only);
++            Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "striped QCOW2 output requires Unix sockets",
++            ))
++        }
++    }
++
+     pub(crate) fn sync_all(&mut self) -> io::Result<()> {
+         match &mut self.backing {
+             Backing::Raw(file) => file.sync_all(),
+@@ -125,6 +174,25 @@ impl DiskFile {
+     }
+ }
+ 
++fn nbd_virtual_size(path: &Path) -> io::Result<u64> {
++    let mut marker = File::open(path)?;
++    let mut contents = String::new();
++    marker.read_to_string(&mut contents)?;
++    let size = contents
++        .strip_prefix(NBD_MARKER)
++        .and_then(|rest| rest.trim().parse::<u64>().ok())
++        .ok_or_else(|| {
++            io::Error::new(io::ErrorKind::InvalidData, "invalid striped QCOW2 marker")
++        })?;
++    if size == 0 || size % 4096 != 0 {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "invalid striped QCOW2 virtual size",
++        ));
++    }
++    Ok(size)
++}
++
+ fn qcow2_virtual_size(path: &Path) -> io::Result<u64> {
+     let mut file = File::open(path)?;
+     let mut header = [0u8; 32];
+diff --git a/crates/reims-restore/src/main.rs b/crates/reims-restore/src/main.rs
+index e9f561c..4766bd7 100644
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -66,6 +66,9 @@ enum Command {
+         /// The root disk format; QCOW2 uses QEMU's compressed NBD writer.
+         #[arg(long, value_enum, default_value_t = DiskFormat::Raw)]
+         disk_format: DiskFormat,
++        /// Store the QCOW2 image itself on this already-running raw striped NBD Unix socket.
++        #[arg(long)]
++        disk_nbd_socket: Option<PathBuf>,
+         /// The VM's ECID, in hex; random by default.
+         #[arg(long, value_parser = parse_hex)]
+         ecid: Option<u64>,
+@@ -82,6 +85,9 @@ enum Command {
+     FinishEacs {
+         /// The VM's directory.
+         dir: PathBuf,
++        /// Reconnect the striped QCOW2 image through this raw NBD Unix socket.
++        #[arg(long)]
++        disk_nbd_socket: Option<PathBuf>,
+     },
+     /// Download the IPSW of the current macOS from Apple, or find it downloaded, and print its
+     /// path. Apple offers only the current release: another is restored from an IPSW you have.
+@@ -120,6 +126,7 @@ fn main() -> Result<()> {
+             dir,
+             disk_gib,
+             disk_format,
++            disk_nbd_socket,
+             ecid,
+             ipsw_length,
+             ipsw_etag,
+@@ -128,11 +135,18 @@ fn main() -> Result<()> {
+             dir,
+             disk_gib,
+             disk_format,
++            disk_nbd_socket,
+             ecid,
+             range_pin(ipsw_length, ipsw_etag)?,
+         ),
+-        Command::FinishEacs { dir } => {
+-            reims_restore::pipeline::finish_eacs(&dir)?;
++        Command::FinishEacs {
++            dir,
++            disk_nbd_socket,
++        } => {
++            match disk_nbd_socket {
++                Some(socket) => reims_restore::pipeline::finish_eacs_on_nbd(&dir, &socket)?,
++                None => reims_restore::pipeline::finish_eacs(&dir)?,
++            }
+             println!(
+                 "{} is ready for its next boot, to Setup Assistant",
+                 dir.display()
+@@ -161,6 +175,7 @@ fn restore(
+     dir: PathBuf,
+     disk_gib: u64,
+     disk_format: DiskFormat,
++    disk_nbd_socket: Option<PathBuf>,
+     ecid: Option<u64>,
+     range_pin: Option<(u64, String)>,
+ ) -> Result<()> {
+@@ -175,6 +190,7 @@ fn restore(
+         dir,
+         disk_size,
+         disk_format,
++        disk_nbd_socket,
+         ecid,
+     };
+     on_interrupt_cancel();
+diff --git a/crates/reims-restore/src/pipeline.rs b/crates/reims-restore/src/pipeline.rs
+index a535ba8..aec3d95 100644
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -39,6 +39,9 @@ pub struct Restore {
+     pub disk_size: u64,
+     /// The root disk image format. Raw is the portable default; QCOW2 needs the pinned QEMU tools.
+     pub disk_format: DiskFormat,
++    /// Optional raw striped-NBD endpoint that stores the compressed QCOW2 image itself.
++    /// Its descriptor and server lifecycle are owned by the caller.
++    pub disk_nbd_socket: Option<PathBuf>,
+     /// The VM's ECID; random when `None`.
+     pub ecid: Option<u64>,
+ }
+@@ -107,6 +110,8 @@ pub const EACS_MAX_TRIES: u32 = 3;
+ /// Until [`finish_eacs`]: how many first boots made the Data volume but left EACS's request on
+ /// Preboot ([`eacs_request_left`]), each readied for one more first boot.
+ pub const EACS_AGAIN: &str = "eacs-again";
++/// Internal QCOW2 snapshot of the restored disk, used to retry a failed first-boot EACS.
++const EACS_SNAPSHOT: &str = "macemu-pre-eacs";
+ 
+ /// The auxiliary storage's size as QEMU attaches it.
+ const AUX_SIZE: u64 = aux::SIZE as u64;
+@@ -347,11 +352,21 @@ fn run_with_source(
+             checked_bytes_add(total, bytes, "copied restore image total")
+         })?;
+     let system_bytes = allocated_bytes(system.sb.alloc_count, container.block_size())?;
+-    let need = preflight_output_bytes(r.disk_format, system_bytes, images)?;
++    ensure!(
++        r.disk_nbd_socket.is_none() || r.disk_format == DiskFormat::Qcow2,
++        "striped NBD output requires --disk-format qcow2"
++    );
++    let need = if r.disk_nbd_socket.is_some() {
++        preflight_nbd_local_output_bytes(table.isc().len())?
++    } else {
++        preflight_output_bytes(r.disk_format, system_bytes, images)?
++    };
+     if r.disk_format == DiskFormat::Qcow2 {
+-        events(Event::Note(
+-            "QCOW2 preflight uses a content-independent lower bound; live allocation monitoring may abort and remove outputs if free space drops below the retained floor".into(),
+-        ));
++        events(Event::Note(if r.disk_nbd_socket.is_some() {
++            "the QCOW2 disk is stored by the striped NBD endpoint; local preflight and monitoring cover auxiliary files, while the NBD store enforces its per-filesystem reserves".into()
++        } else {
++            "QCOW2 preflight uses a content-independent lower bound; live allocation monitoring may abort and remove outputs if free space drops below the retained floor".into()
++        }));
+     }
+     let required = required_free_space(need)?;
+     check_space(&r.dir, free_space(&r.dir)?, required)?;
+@@ -461,7 +476,7 @@ fn run_with_source(
+ 
+     let aux = aux::trimmed(&secrets.nvram, &sfr_manifest)?;
+     step(events, "Making the VM's disks");
+-    let files = Files::with_format(&r.dir, r.disk_format);
++    let files = Files::with_storage(&r.dir, r.disk_format, r.disk_nbd_socket.clone());
+     if let Err(e) = files.make(r.disk_size) {
+         files.discard();
+         return Err(e);
+@@ -622,6 +637,17 @@ fn preflight_output_bytes(format: DiskFormat, system: u64, images: u64) -> Resul
+     }
+ }
+ 
++/// Local output for a striped-NBD restore: the largest possible iBoot partition copy, three
++/// auxiliary images, and 128 MiB for metadata and temporary files. The root QCOW2's allocation
++/// is bounded separately by the NBD store's durable per-filesystem reserves.
++fn preflight_nbd_local_output_bytes(isc_bytes: u64) -> Result<u64> {
++    let auxiliary = AUX_SIZE
++        .checked_mul(3)
++        .context("three auxiliary images overflows u64")?;
++    let fixed = checked_bytes_add(isc_bytes, auxiliary, "local EACS outputs")?;
++    checked_bytes_add(fixed, 128 << 20, "local NBD restore output")
++}
++
+ fn allocated_bytes(blocks: u64, block_size: u32) -> Result<u64> {
+     blocks
+         .checked_mul(u64::from(block_size))
+@@ -698,6 +724,7 @@ fn check_dir(dir: &Path) -> Result<()> {
+ struct Files {
+     dir: PathBuf,
+     disk_format: DiskFormat,
++    disk_nbd_socket: Option<PathBuf>,
+ }
+ 
+ impl Files {
+@@ -710,6 +737,15 @@ impl Files {
+         Self {
+             dir: dir.to_owned(),
+             disk_format,
++            disk_nbd_socket: None,
++        }
++    }
++
++    fn with_storage(dir: &Path, disk_format: DiskFormat, disk_nbd_socket: Option<PathBuf>) -> Self {
++        Self {
++            dir: dir.to_owned(),
++            disk_format,
++            disk_nbd_socket,
+         }
+     }
+ 
+@@ -721,8 +757,13 @@ impl Files {
+         for (name, size) in [(DISK, disk_size), (AUX_TRIMMED, AUX_SIZE)] {
+             let p = self.part(name);
+             if name == DISK {
+-                DiskFile::create(&p, self.disk_format, size)
+-                    .with_context(|| format!("make {}", p.display()))?;
++                if let Some(socket) = &self.disk_nbd_socket {
++                    DiskFile::create_on_nbd(&p, socket, size)
++                        .with_context(|| format!("make striped QCOW2 image {}", p.display()))?;
++                } else {
++                    DiskFile::create(&p, self.disk_format, size)
++                        .with_context(|| format!("make {}", p.display()))?;
++                }
+             } else {
+                 let f = File::create(&p).with_context(|| format!("make {}", p.display()))?;
+                 let _ = crate::sys::set_sparse(&f);
+@@ -734,8 +775,13 @@ impl Files {
+     }
+ 
+     fn open_disk(&self, name: &str, read_only: bool) -> Result<DiskFile> {
+-        DiskFile::open(&self.part(name), self.disk_format, read_only)
+-            .with_context(|| format!("open {}", self.part(name).display()))
++        let path = self.part(name);
++        match &self.disk_nbd_socket {
++            Some(socket) => DiskFile::open_on_nbd(&path, socket, read_only)
++                .with_context(|| format!("open striped QCOW2 image {}", path.display())),
++            None => DiskFile::open(&path, self.disk_format, read_only)
++                .with_context(|| format!("open {}", path.display())),
++        }
+     }
+ 
+     /// Keeps the iBoot system container's partition of the disk and the auxiliary storage as
+@@ -782,6 +828,20 @@ impl Files {
+         clone: &dyn Fn(&Path, &Path) -> bool,
+         report: &mut dyn FnMut() -> Result<()>,
+     ) -> Result<Option<u64>> {
++        if let Some(socket) = &self.disk_nbd_socket {
++            #[cfg(unix)]
++            {
++                crate::qcow2::Export::snapshot_on_nbd(socket, "-c", EACS_SNAPSHOT)
++                    .context("preserve the striped QCOW2 disk for EACS retries")?;
++                report()?;
++                return Ok(None);
++            }
++            #[cfg(not(unix))]
++            {
++                let _ = (socket, report);
++                bail!("striped QCOW2 EACS snapshots require Unix sockets");
++            }
++        }
+         let (from, to) = (self.part(DISK), self.part(EACS_DISK));
+         if clone(&from, &to) {
+             report()?;
+@@ -1018,6 +1078,15 @@ fn copy_reader_with_progress(
+ /// keeps the copies, counts the boot in [`EACS_AGAIN`] and asks for one more first boot; after
+ /// [`EACS_MAX_TRIES`] such boots it leaves the VM as it is. A run cut short can run again.
+ pub fn finish_eacs(dir: &Path) -> Result<()> {
++    finish_eacs_with_nbd(dir, None)
++}
++
++/// Finish EACS for a QCOW2 root whose image bytes are stored on a raw NBD endpoint.
++pub fn finish_eacs_on_nbd(dir: &Path, socket: &Path) -> Result<()> {
++    finish_eacs_with_nbd(dir, Some(socket))
++}
++
++fn finish_eacs_with_nbd(dir: &Path, nbd_socket: Option<&Path>) -> Result<()> {
+     use reims_apfs::file_at::FileAt as _;
+     let (isc, pre_aux) = (dir.join(EACS_ISC), dir.join(EACS_AUX));
+     ensure!(
+@@ -1033,7 +1102,7 @@ pub fn finish_eacs(dir: &Path) -> Result<()> {
+         aux::SIZE
+     );
+     if aux::recovery_boot_mode(&a) {
+-        return start_again(dir);
++        return start_again(dir, nbd_socket);
+     }
+     ensure!(
+         aux::ean_entries(&a[aux::EAN_AT..]).is_some_and(|n| n > 1),
+@@ -1041,8 +1110,15 @@ pub fn finish_eacs(dir: &Path) -> Result<()> {
+          Data volume and reset, then finish"
+     );
+     let disk_path = dir.join(DISK);
+-    let disk_format = DiskFormat::detect(&disk_path).context("identify the disk format")?;
+-    let left = eacs_request_left(&disk_path, disk_format)?;
++    let disk_format = if nbd_socket.is_some() {
++        DiskFormat::Qcow2
++    } else {
++        DiskFormat::detect(&disk_path).context("identify the disk format")?
++    };
++    let left = match nbd_socket {
++        Some(socket) => eacs_request_left_on_nbd(&disk_path, socket)?,
++        None => eacs_request_left(&disk_path, disk_format)?,
++    };
+     let again = dir.join(EACS_AGAIN);
+     let boots_left_it = match &left {
+         Some(path) => {
+@@ -1065,7 +1141,11 @@ pub fn finish_eacs(dir: &Path) -> Result<()> {
+         std::fs::read(&pre_aux).with_context(|| format!("read {}", pre_aux.display()))?;
+     aux::put_back_policy_entries(&mut a, &restored)?;
+ 
+-    let mut disk = DiskFile::open(&disk_path, disk_format, false).context("open the disk")?;
++    let mut disk = match nbd_socket {
++        Some(socket) => DiskFile::open_on_nbd(&disk_path, socket, false),
++        None => DiskFile::open(&disk_path, disk_format, false),
++    }
++    .context("open the disk")?;
+     let t = reims_apfs::gpt::read(&disk).context("read the disk's partition table")?;
+     let p = t
+         .partitions
+@@ -1110,6 +1190,13 @@ pub fn finish_eacs(dir: &Path) -> Result<()> {
+     for f in [&isc, &pre_aux] {
+         std::fs::remove_file(f).with_context(|| format!("remove {}", f.display()))?;
+     }
++    if let Some(socket) = nbd_socket {
++        #[cfg(unix)]
++        crate::qcow2::Export::snapshot_on_nbd(socket, "-d", EACS_SNAPSHOT)
++            .context("remove the striped QCOW2 EACS snapshot")?;
++        #[cfg(not(unix))]
++        bail!("striped QCOW2 EACS snapshots require Unix sockets");
++    }
+     for f in [dir.join(EACS_DISK), dir.join(EACS_TRIES), again] {
+         if f.exists() {
+             std::fs::remove_file(&f).with_context(|| format!("remove {}", f.display()))?;
+@@ -1134,6 +1221,16 @@ pub fn finish_eacs(dir: &Path) -> Result<()> {
+ fn eacs_request_left(disk: &Path, format: DiskFormat) -> Result<Option<String>> {
+     let f =
+         DiskFile::open(disk, format, true).with_context(|| format!("open {}", disk.display()))?;
++    eacs_request_left_in(f)
++}
++
++fn eacs_request_left_on_nbd(disk: &Path, socket: &Path) -> Result<Option<String>> {
++    let f = DiskFile::open_on_nbd(disk, socket, true)
++        .with_context(|| format!("open striped QCOW2 image {}", disk.display()))?;
++    eacs_request_left_in(f)
++}
++
++fn eacs_request_left_in(f: DiskFile) -> Result<Option<String>> {
+     let c = reims_apfs::open(Arc::new(f)).context("open the disk's main container")?;
+     let group = c
+         .system_volume()
+@@ -1163,7 +1260,7 @@ fn eacs_request_left(disk: &Path, format: DiskFormat) -> Result<Option<String>>
+ /// failed boot in [`EACS_TRIES`] and starts [`EACS_AGAIN`]'s count over; after
+ /// [`EACS_MAX_TRIES`] failed boots it leaves the VM as it is. Either way it returns an error that
+ /// says which, and what to do next.
+-fn start_again(dir: &Path) -> Result<()> {
++fn start_again(dir: &Path, nbd_socket: Option<&Path>) -> Result<()> {
+     let tries = dir.join(EACS_TRIES);
+     let failed = std::fs::read_to_string(&tries)
+         .ok()
+@@ -1175,27 +1272,35 @@ fn start_again(dir: &Path) -> Result<()> {
+         "macOS's first boot failed to make its Data volume in all {EACS_MAX_TRIES} tries (its \
+          installer asked for recoveryOS each time): restore the VM again"
+     );
+-    let pre = dir.join(EACS_DISK);
+-    ensure!(
+-        pre.is_file(),
+-        "macOS's first boot failed to make its Data volume (its installer asked for recoveryOS), \
+-         and {} holds no copy of the restored disk to start again from: restore the VM again",
+-        dir.display()
+-    );
+-    let part = dir.join(format!("{DISK}.part"));
+-    if part.exists() {
+-        std::fs::remove_file(&part).with_context(|| format!("remove {}", part.display()))?;
+-    }
+-    if !clone_file(&pre, &part) {
+-        let f = File::open(&pre).with_context(|| format!("open {}", pre.display()))?;
+-        copy_sparse(&f, 0, f.metadata()?.len(), &part, 0)?;
++    if let Some(socket) = nbd_socket {
++        #[cfg(unix)]
++        crate::qcow2::Export::snapshot_on_nbd(socket, "-a", EACS_SNAPSHOT)
++            .context("restore the striped QCOW2 disk to its pre-EACS snapshot")?;
++        #[cfg(not(unix))]
++        bail!("striped QCOW2 EACS snapshots require Unix sockets");
++    } else {
++        let pre = dir.join(EACS_DISK);
++        ensure!(
++            pre.is_file(),
++            "macOS's first boot failed to make its Data volume (its installer asked for recoveryOS), \
++             and {} holds no copy of the restored disk to start again from: restore the VM again",
++            dir.display()
++        );
++        let part = dir.join(format!("{DISK}.part"));
++        if part.exists() {
++            std::fs::remove_file(&part).with_context(|| format!("remove {}", part.display()))?;
++        }
++        if !clone_file(&pre, &part) {
++            let f = File::open(&pre).with_context(|| format!("open {}", pre.display()))?;
++            copy_sparse(&f, 0, f.metadata()?.len(), &part, 0)?;
++        }
++        OpenOptions::new()
++            .write(true)
++            .open(&part)
++            .and_then(|f| f.sync_all())
++            .with_context(|| format!("flush {}", part.display()))?;
++        std::fs::rename(&part, dir.join(DISK)).context("move the restored disk back into place")?;
+     }
+-    OpenOptions::new()
+-        .write(true)
+-        .open(&part)
+-        .and_then(|f| f.sync_all())
+-        .with_context(|| format!("flush {}", part.display()))?;
+-    std::fs::rename(&part, dir.join(DISK)).context("move the restored disk back into place")?;
+     let restored = std::fs::read(dir.join(EACS_AUX))
+         .with_context(|| format!("read {}", dir.join(EACS_AUX).display()))?;
+     put_aux(dir, &restored)?;
+diff --git a/crates/reims-restore/src/qcow2.rs b/crates/reims-restore/src/qcow2.rs
+index f27773c..67ce359 100644
+--- a/crates/reims-restore/src/qcow2.rs
++++ b/crates/reims-restore/src/qcow2.rs
+@@ -545,6 +545,36 @@ impl Export {
+         Ok(())
+     }
+ 
++    /// Create a QCOW2 image directly on a raw NBD export. The export is the image's storage
++    /// device; `size` is the QCOW2 virtual size, while the NBD export must have room for allocated
++    /// metadata and data clusters.
++    pub(crate) fn create_image_on_nbd(socket: &Path, size: u64) -> io::Result<()> {
++        if size == 0 || size % u64::from(DEFAULT_CLUSTER_SIZE) != 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "QCOW2 disk size must be positive and aligned to 4096 bytes",
++            ));
++        }
++        let output = Command::new(tool_path("MACEMU_QEMU_IMG", "qemu-img"))
++            .args([
++                "create",
++                "-f",
++                "qcow2",
++                "-o",
++                "cluster_size=4096,compression_type=zstd",
++            ])
++            .arg(nbd_unix_uri(socket)?)
++            .arg(size.to_string())
++            .output()?;
++        if !output.status.success() {
++            return Err(io::Error::other(format!(
++                "qemu-img create on NBD failed: {}",
++                String::from_utf8_lossy(&output.stderr).trim()
++            )));
++        }
++        Ok(())
++    }
++
+     pub(crate) fn open(path: &Path, size: u64, read_only: bool) -> io::Result<Self> {
+         if size == 0 || size % u64::from(DEFAULT_CLUSTER_SIZE) != 0 {
+             return Err(io::Error::new(
+@@ -562,12 +592,49 @@ impl Export {
+             .parent()
+             .filter(|p| !p.as_os_str().is_empty())
+             .unwrap_or(Path::new("."));
+-        let socket_dir = private_socket_dir()?;
+-        let socket = socket_dir.join("nbd.sock");
+         let image_options = format!(
+             "driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename={}",
+             image_name.to_string_lossy()
+         );
++        Self::open_image_options(Some(image_dir), image_options, size, read_only)
++    }
++
++    /// Open a QCOW2 image stored on a raw NBD backing device.
++    pub(crate) fn open_over_nbd(
++        backing_socket: &Path,
++        size: u64,
++        read_only: bool,
++    ) -> io::Result<Self> {
++        validate_nbd_socket(backing_socket)?;
++        let socket_name = backing_socket.to_str().ok_or_else(|| {
++            io::Error::new(io::ErrorKind::InvalidInput, "NBD socket path is not UTF-8")
++        })?;
++        if !backing_socket.is_absolute() || socket_name.contains([',', '\\']) {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "NBD socket path must be absolute and contain no QEMU block-option punctuation",
++            ));
++        }
++        if size == 0 || size % u64::from(DEFAULT_CLUSTER_SIZE) != 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "QCOW2 export size must be positive and aligned to 4096 bytes",
++            ));
++        }
++        let image_options = format!(
++            "driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path={socket_name}"
++        );
++        Self::open_image_options(None, image_options, size, read_only)
++    }
++
++    fn open_image_options(
++        image_dir: Option<&Path>,
++        image_options: String,
++        size: u64,
++        read_only: bool,
++    ) -> io::Result<Self> {
++        let socket_dir = private_socket_dir()?;
++        let socket = socket_dir.join("nbd.sock");
+         let qemu_nbd = tool_path("MACEMU_QEMU_NBD", "qemu-nbd");
+         let log_path = socket_dir.join("qemu-nbd.log");
+         let log = match std::fs::File::create(&log_path) {
+@@ -578,8 +645,10 @@ impl Export {
+             }
+         };
+         let mut command = Command::new(qemu_nbd);
++        if let Some(image_dir) = image_dir {
++            command.current_dir(image_dir);
++        }
+         command
+-            .current_dir(image_dir)
+             .args([
+                 "--persistent",
+                 "--discard=unmap",
+@@ -646,6 +715,31 @@ impl Export {
+         })
+     }
+ 
++    /// Create, restore, or delete an internal QCOW2 snapshot stored on an NBD backing device.
++    pub(crate) fn snapshot_on_nbd(socket: &Path, action: &str, name: &str) -> io::Result<()> {
++        if !matches!(action, "-c" | "-a" | "-d") || name.is_empty() || name.contains(['\n', '\r']) {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "invalid QCOW2 snapshot operation or name",
++            ));
++        }
++        let output = Command::new(tool_path("MACEMU_QEMU_IMG", "qemu-img"))
++            .arg("snapshot")
++            .arg(action)
++            .arg(name)
++            .arg("-f")
++            .arg("qcow2")
++            .arg(nbd_unix_uri(socket)?)
++            .output()?;
++        if !output.status.success() {
++            return Err(io::Error::other(format!(
++                "qemu-img snapshot {action} failed: {}",
++                String::from_utf8_lossy(&output.stderr).trim()
++            )));
++        }
++        Ok(())
++    }
++
+     pub(crate) fn close(&mut self) -> io::Result<()> {
+         if self.closed {
+             return Ok(());
+@@ -658,6 +752,33 @@ impl Export {
+     }
+ }
+ 
++fn validate_nbd_socket(socket: &Path) -> io::Result<()> {
++    use std::os::unix::fs::FileTypeExt;
++    let metadata = std::fs::symlink_metadata(socket)?;
++    if !socket.is_absolute() || !metadata.file_type().is_socket() {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidInput,
++            "striped NBD socket must be an absolute Unix socket path",
++        ));
++    }
++    Ok(())
++}
++
++fn nbd_unix_uri(socket: &Path) -> io::Result<String> {
++    use std::os::unix::ffi::OsStrExt;
++    validate_nbd_socket(socket)?;
++    let mut escaped = String::new();
++    for byte in socket.as_os_str().as_bytes() {
++        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~') {
++            escaped.push(char::from(*byte));
++        } else {
++            use std::fmt::Write as _;
++            write!(&mut escaped, "%{byte:02X}").unwrap();
++        }
++    }
++    Ok(format!("nbd+unix:///?socket={escaped}"))
++}
++
+ fn tool_path(name: &str, default: &str) -> std::ffi::OsString {
+     std::env::var_os(name)
+         .filter(|path| !path.is_empty())
+@@ -1120,6 +1241,112 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn qcow2_image_and_eacs_snapshot_round_trip_on_raw_nbd_when_qemu_is_configured() {
++        let (Some(qemu_img), Some(qemu_nbd)) = (
++            std::env::var_os("MACEMU_QEMU_IMG"),
++            std::env::var_os("MACEMU_QEMU_NBD"),
++        ) else {
++            eprintln!("skipping striped NBD graph integration; configure the pinned QEMU tools");
++            return;
++        };
++        let directory = std::env::temp_dir().join(format!(
++            "reims-qcow2-striped-{}-{}",
++            std::process::id(),
++            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
++        ));
++        fs::create_dir(&directory).unwrap();
++        let _cleanup = DirectoryCleanup(directory.clone());
++        let raw = directory.join("stripe.raw");
++        let raw_file = fs::File::create(&raw).unwrap();
++        raw_file.set_len(64 << 20).unwrap();
++        let backing_socket = directory.join("stripe.sock");
++        let log_path = directory.join("stripe-qemu-nbd.log");
++        let log = fs::File::create(&log_path).unwrap();
++        let mut server = Command::new(qemu_nbd)
++            .args(["--persistent", "--shared=1", "--socket"])
++            .arg(&backing_socket)
++            .args(["--format=raw"])
++            .arg(&raw)
++            .stdout(Stdio::null())
++            .stderr(Stdio::from(log))
++            .spawn()
++            .unwrap();
++        let deadline = Instant::now() + Duration::from_secs(5);
++        while !backing_socket.exists() {
++            if let Some(status) = server.try_wait().unwrap() {
++                panic!(
++                    "raw qemu-nbd exited before opening its socket ({status}): {}",
++                    fs::read_to_string(&log_path).unwrap_or_default()
++                );
++            }
++            assert!(
++                Instant::now() < deadline,
++                "raw qemu-nbd socket did not appear"
++            );
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        let _server_cleanup = ChildCleanup(server);
++
++        let guest_size = 8 << 20;
++        let marker = directory.join("disk.img.part");
++        crate::disk::DiskFile::create_on_nbd(&marker, &backing_socket, guest_size).unwrap();
++        assert!(crate::disk::DiskFormat::detect(&marker).is_err());
++        let mut export =
++            crate::disk::DiskFile::open_on_nbd(&marker, &backing_socket, false).unwrap();
++        let original = vec![b'A'; 2 << 20];
++        assert_eq!(
++            FileExt::write_at(&export, &original, 0).unwrap(),
++            original.len()
++        );
++        export.sync_all().unwrap();
++
++        Export::snapshot_on_nbd(&backing_socket, "-c", "macemu-pre-eacs").unwrap();
++        let mut export =
++            crate::disk::DiskFile::open_on_nbd(&marker, &backing_socket, false).unwrap();
++        let changed = vec![b'B'; 2 << 20];
++        assert_eq!(
++            FileExt::write_at(&export, &changed, 0).unwrap(),
++            changed.len()
++        );
++        export.sync_all().unwrap();
++        Export::snapshot_on_nbd(&backing_socket, "-a", "macemu-pre-eacs").unwrap();
++
++        let mut export =
++            crate::disk::DiskFile::open_on_nbd(&marker, &backing_socket, true).unwrap();
++        let mut actual = vec![0; original.len()];
++        assert_eq!(
++            FileExt::read_at(&export, &mut actual, 0).unwrap(),
++            actual.len()
++        );
++        assert_eq!(actual, original);
++        export.sync_all().unwrap();
++        Export::snapshot_on_nbd(&backing_socket, "-d", "macemu-pre-eacs").unwrap();
++
++        let uri = nbd_unix_uri(&backing_socket).unwrap();
++        let check = Command::new(qemu_img)
++            .args(["check", "-f", "qcow2"])
++            .arg(&uri)
++            .output()
++            .unwrap();
++        assert!(
++            check.status.success(),
++            "qemu-img check on the QCOW2/NBD graph failed: {}",
++            String::from_utf8_lossy(&check.stderr)
++        );
++    }
++
++    struct ChildCleanup(Child);
++
++    impl Drop for ChildCleanup {
++        fn drop(&mut self) {
++            if self.0.try_wait().ok().flatten().is_none() {
++                let _ = self.0.kill();
++            }
++            let _ = self.0.wait();
++        }
++    }
++
+     struct DirectoryCleanup(PathBuf);
+ 
+     impl Drop for DirectoryCleanup {

@@ -13754,5 +13754,57 @@
         "internal/stripenbd/descriptor_test.go": "d695a4a14ae6e84da8bfd3da4491fae5b2b36dfc734120d1250a7166b9a41aa6"
       },
       "qualification_boundary": "Free-space threshold persistence and QEMU storage component only. The reserve is not physically preallocated, and restore/image import/macOS boot remain unverified."
-    }
+    },
+  "mv001_restore_striped_nbd_d226": {
+    "run_id": "mv001-restore-striped-nbd-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-226",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "c37ca79",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "rust": "1.101.0-nightly (2026-11-03)"
+    },
+    "source": {
+      "repository": "steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch": "patches/reims-restore-striped-nbd-output.patch",
+      "patch_sha256": "a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee"
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
+    },
+    "implementation": {
+      "restore_disk_target": "raw NBD Unix socket",
+      "disk_container": "QCOW2 via QEMU qcow2/compress graph",
+      "eacs_recovery": "named internal QCOW2 snapshot",
+      "disk_img_marker": "virtual size only; not an importable QCOW2 file",
+      "full_disk_local_copy_for_eacs": false
+    },
+    "checks": {
+      "validation_script": "scripts/run-restore-validation-linux.sh exited 0; eight patch hashes checked and applied",
+      "rust_library": "152 passed, 0 failed; 2 live Apple-service tests ignored",
+      "qemu_integrations": "four focused integrations passed, including NBD QCOW2 create/write/EACS snapshot revert/read/check",
+      "all_targets": "cargo check --locked --all-targets passed for reims-restore and reims-ctl",
+      "formatting": "cargo fmt --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-restore-striped-nbd-2026-12-14-01.md",
+    "private_evidence_sha256": "ef9f3454a9b35c05e9cda9967d218db8bd0ca0a5436efef3b80397cbfc887fc8",
+    "private_log": "../macemu-private/evidence/mv001-restore-striped-nbd-2026-12-14-01.log",
+    "private_log_sha256": "21fb2211d9f9a135cb43dcdd8a5566f1d79b9b549c57d6db8876d53c6f84e925",
+    "source_sha256": {
+      "patches/reims-restore-striped-nbd-output.patch": "a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee",
+      "scripts/run-restore-validation-linux.sh": "6b4b5012c473ddc22ede038d5f3c38b0de48153dcd6b098c0c0ce57ebeb112c9",
+      "TODO.md": "60543c712a10511f937c8924ede76c75de64aac44b7e270ec5456c089fc5afbf",
+      "docs/PROGRESS.md": "013aee542bf74a29913e9acd4f48bf1ff41bd9418176f9b6fe1fdf77c8f2e749",
+      "docs/m0-inputs.md": "61623270b35ba7b3de69aec299e35554ea026243fe162480ae4a74ee0f93cbfe",
+      "docs/DECISIONS.md": "4a210d29997cd4715fce00529bae3e335bcf2c29d1434913e3cdb4ee8d5ba2d1"
+    },
+    "qualification_boundary": "Synthetic raw-NBD/QCOW2 restore plumbing only. No Apple IPSW restore, TSS ticket, image tuple/import, VM startup from the marker, macOS boot, guest SSH, or native execution. Go server lifecycle and descriptor-aware import/startup remain unimplemented; Apple image-use status is undetermined."
+  }
 }

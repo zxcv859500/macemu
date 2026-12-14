@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rebuild and verify the pinned ranged restore and compressed QCOW2 patches on Linux.
+# Rebuild and verify the pinned ranged restore, compressed QCOW2, and striped-NBD patches on Linux.
 # This uses only synthetic QCOW2 data; it never downloads or restores an IPSW.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,6 +24,7 @@ declare -a patch_names=(
   reims-restore-preflight-overflow.patch
   reims-restore-storage-progress.patch
   reims-restore-qcow2-adaptive-space-preflight.patch
+  reims-restore-striped-nbd-output.patch
 )
 declare -a patch_hashes=(
   13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb
@@ -33,6 +34,7 @@ declare -a patch_hashes=(
   2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1
   a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74
   4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659
+  a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee
 )
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
@@ -82,7 +84,7 @@ for index in "${!patch_names[@]}"; do
   patch --batch --forward -p1 -d "${source}" < "${patch_file}"
 done
 
-export CARGO_TARGET_DIR="${work}/cargo-target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${work}/cargo-target}"
 export TMPDIR="${scratch_root}"
 restore_manifest="${source}/crates/reims-restore/Cargo.toml"
 ctl_manifest="${source}/crates/reims-ctl/Cargo.toml"
@@ -92,6 +94,7 @@ cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --
 export MACEMU_QEMU_IMG MACEMU_QEMU_NBD
 cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qemu_compressed_nbd_export_round_trips_when_configured -- --nocapture
 cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib compressed_disk_file_round_trips_when_qemu_is_configured -- --nocapture
+cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_image_and_eacs_snapshot_round_trip_on_raw_nbd_when_qemu_is_configured -- --nocapture
 cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured -- --nocapture
 cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
 cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
