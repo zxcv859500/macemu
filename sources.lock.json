@@ -15175,5 +15175,56 @@
       "internal/restoreorchestrator/resume_lock_unix.go": "f1329c961dd9e379de43ab2789f154acd1062bffd05c2cfbf3f81b9a0a87f47e",
       "internal/restoreorchestrator/resume_lock_other.go": "ac6b030838941445d0392caa19312f46ebc46f112d14c4a00b9a3db2ff1413a5"
     }
+  },
+  "mv001_qemu_candidate_device_recheck_d246": {
+    "run_id": "mv001-qemu-candidate-device-recheck-d246-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-246",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "codex_cloud_linux",
+    "cloud_environment": {
+      "observed_at_utc": "2026-12-14 20:37–20:43",
+      "observed_phase": "running",
+      "connectivity": "connected",
+      "network_policy": "unrestricted_enforced",
+      "observations_current": true
+    },
+    "candidate": {
+      "path": "../macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-system-aarch64",
+      "qemu_sha256": "0513684f23c3adb2926e3374b02e72e94b436b90ce4f05c67a98471e06ad8d08",
+      "version": "11.1.50",
+      "machine": "vmapple",
+      "machine_graphics_property": true,
+      "available_devices": [
+        "virtio-net-pci",
+        "e1000",
+        "VGA",
+        "ramfb",
+        "virtio-gpu-pci"
+      ],
+      "missing_device": "reims-graphics-pci",
+      "macos_guest_execution": false
+    },
+    "assessment": {
+      "network_qemu_rebuild_required": false,
+      "existing_qualification_requires_reims_graphics": true,
+      "existing_qualification_networking": "disabled",
+      "next_path": "Implement an unverified headless qualification/bootstrap profile with graphics=off and the existing managed NIC; attempt actual Cloud guest boot before deciding whether REIMS is needed.",
+      "bootability_verified": false,
+      "apple_software_use_status": "undetermined"
+    },
+    "private_evidence_note": "../macemu-private/evidence/mv001-qemu-candidate-device-recheck-d246-2026-12-14-01.md",
+    "private_evidence_note_sha256": "5852065c94c1bfc1a6214b7b26831ee3aa573b9bc65358e8360af9c59d0007af",
+    "private_log": "../macemu-private/evidence/mv001-qemu-candidate-device-recheck-d246-2026-12-14-01.log",
+    "private_log_sha256": "01861b21bd85894976bebc9cc821992b9b6ea1f5fd192972dd718201c59538c8",
+    "source_sha256": {
+      "TODO.md": "c3572aee906890c47e4ac49ccbd7a3d1ad2945eb3c1a2581e1dc3c50ebab1d61",
+      "docs/DECISIONS.md": "6d0c09df941cedcfa6900a56f9d073f837ac24d4e6480201835c1f07e80d1a74",
+      "docs/PROGRESS.md": "9240dad31e3f0160cba66a88d5a1c58e785d97288c8997a80e89fba71e66e2b8",
+      "docs/cloud-restore.md": "e2f6a0d1519eb604682a7cc16b649550f0da0f15c0f9f53e0245b66762c5357a",
+      "docs/m0-inputs.md": "d775c33cb7e11686a6ac0d2747725a1608b15a06b490dfa464eabfe0939c459f",
+      "internal/runconfig/resolve.go": "13f5a9fc52b050f7c0125e1187c67cae21b7ea432f01a99ee9809befe54bf558",
+      "internal/supervisor/network.go": "d6a006be3d8a3cceb633fefd80646b4828422f18b9322844910e1af04a14776c"
+    }
   }
 }
