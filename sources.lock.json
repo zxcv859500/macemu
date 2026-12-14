@@ -13342,4 +13342,79 @@
     },
     "qualification_boundary": "Current CDN metadata and pinned range-backed manifest inspection only. The published SHA-256 was not recomputed; no TSS ticket, restore output, image tuple, or guest was produced. Available writable space is below QCOW2 preflight, and the previous explicit-CA TSS route returned upstream HTTP 503. Apple image-use status remains undetermined and separate."
   }
+,
+  "mv001_range_ignore_regression_d219": {
+    "run_id": "mv001-range-ignore-regression-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-219",
+    "related_spec": "SPEC §§4, 5, 18; T02",
+    "provider": "cloud",
+    "based_on_commit": "7ded66332a1ce9b8ab9bd9ec8037538918d52ba4",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "applied_patches": [
+        {
+          "path": "patches/reims-restore-conditional-range.patch",
+          "sha256": "13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb"
+        },
+        {
+          "path": "patches/reims-restore-extra-tss-ca.patch",
+          "sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87"
+        },
+        {
+          "path": "patches/reims-restore-qcow2-nbd.patch",
+          "sha256": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b"
+        },
+        {
+          "path": "patches/reims-restore-qcow2-output.patch",
+          "sha256": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa"
+        },
+        {
+          "path": "patches/reims-restore-preflight-overflow.patch",
+          "sha256": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1"
+        },
+        {
+          "path": "patches/reims-restore-storage-progress.patch",
+          "sha256": "a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74"
+        },
+        {
+          "path": "patches/reims-restore-qcow2-adaptive-space-preflight.patch",
+          "sha256": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
+        }
+      ]
+    },
+    "toolchain": {
+      "cargo": "1.101.0-nightly (31d3246e0 2026-10-27)",
+      "rustc": "1.101.0-nightly (1c3a65069 2026-11-02)",
+      "cargo_home": "/dev/shm/macemu-d178-cargo",
+      "rustup_home": "/dev/shm/macemu-d178-rustup"
+    },
+    "checks": {
+      "format": "cargo +nightly-2026-11-03 fmt --check passed",
+      "focused_test": "cargo +nightly-2026-11-03 test --locked --release --lib pinned_source_rejects_a_server_that_ignores_range -- --nocapture passed (1 passed, 0 failed)",
+      "test_behavior": "local server received Range: bytes=0-0 and If-Match, returned HTTP 200 with a small body; the client rejected it and sent exactly one request",
+      "shell_syntax": "bash -n passed for scripts/run-restore-validation-linux.sh, scripts/run-live-restore-macos.sh, scripts/run-live-restore-probes-macos.sh",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-range-ignore-regression-2026-12-14-01.md",
+    "private_evidence_sha256": "b4d5f11c338b5512312fe2ee8556bda28bfe989e0d83d5db3791358fa454f414",
+    "private_log": "../macemu-private/evidence/mv001-range-ignore-regression-2026-12-14-01.log",
+    "private_log_sha256": "ead929fa4bf9a32c7b2336f2ca5678582efbe5754b24e6ce9485da65fa9aaaff",
+    "source_sha256": {
+      "patches/reims-restore-conditional-range.patch": "13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb",
+      "scripts/run-restore-validation-linux.sh": "5360143ac1602d489036529cb6f2892d0df7809824b81fb6c46c7d0fa76843c5",
+      "scripts/run-live-restore-macos.sh": "95fffef350efb5c396c986263e419a0faf99f458d71539f254902fc312887593",
+      "scripts/run-live-restore-probes-macos.sh": "b2afcf2f98cebe1e211deb86fe367ab9f7569bbe0e1cc9a6ff7d2efa90ef3294",
+      "docs/DECISIONS.md": "5e46aa50af6cfa5a9cac8483924dd49cbf280fa0a84f9a1661698d01f0bae08d",
+      "docs/PROGRESS.md": "f14f2383c505388d8ffcd550add9bf4db4d6082bbffcf62addf4e7342003ca5e",
+      "TODO.md": "75f8cb097e361609bd3dc881dcf8053ba4f583f4dd2e63578c8b1600eaf3e778"
+    },
+    "qualification_boundary": "Local synthetic HTTP client regression only. No live Apple service, complete IPSW download, TSS ticket, restore output, image tuple, or guest was involved. IPSW digest verification and Apple image-use status remain undetermined."
+  }
 }

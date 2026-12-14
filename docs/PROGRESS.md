@@ -1315,3 +1315,11 @@ The current Cloud executor returned the pinned 14.6.1 IPSW HEAD metadata and all
 **Verification:** `bash -n scripts/probe-ipsw-object-metadata.sh` passed; the live metadata probe read three response-body bytes total. `reims-restore inspect` exited 0 with the exact pinned length and ETag. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-ipsw-range-inspection-2026-12-14-01.md` and `.log`.
 
 **Boundary:** the CDN digest remains a published claim, not a recomputed body hash. This did not contact TSS or create restore outputs. Current writable space remains below the QCOW2 preflight lower bound, and the previous TSS proxy attempt ended in upstream HTTP 503. Apple image-use status is undetermined and separate.
+
+### MV-001 · Reject a server that ignores the IPSW Range header (D-219)
+
+The pinned HTTP range reader now has a negative regression for a source that receives `Range: bytes=0-0` and the pinned `If-Match` value but answers HTTP 200 with a body. The reader rejects the response and makes exactly one request, so the pinned range path cannot silently retry through a full-file download.
+
+**Verification:** applied the seven-patch restore chain to pinned `reims-vgpu` source commit `a096219de829868f33d649270a6c69d62907efa1`. `cargo +nightly-2026-11-03 fmt --check` and the focused test passed (1 passed); `bash -n` passed for the three scripts whose expected patch hash changed, and `git diff --check` passed. Full details and hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-range-ignore-regression-2026-12-14-01.md` and `.log`.
+
+**Boundary:** the regression uses a local synthetic server. No Apple service, full IPSW body, TSS ticket, restore output, or guest was involved. It is client behavior evidence only; Apple image-use status remains undetermined and separate.

@@ -571,7 +571,7 @@
  }
  
  impl ReadAt for HttpRange {
-@@ -360,6 +447,106 @@
+@@ -360,6 +447,134 @@
      }
  
      #[test]
@@ -664,6 +664,34 @@
 +            };
 +            assert!(error.contains(expected_error), "{error}");
 +        }
++    }
++
++    #[test]
++    fn pinned_source_rejects_a_server_that_ignores_range() {
++        use crate::test_server::Server;
++
++        const ETAG: &str = "\"stable-object\"";
++        let s = Server::start(|_, req| {
++            assert_eq!(req.header("range"), Some("bytes=0-0"));
++            assert_eq!(req.header("if-match"), Some(ETAG));
++            (
++                200,
++                vec![("ETag".into(), ETAG.into())],
++                b"whole-archive-body".to_vec(),
++            )
++        });
++
++        let result = HttpRange::open_pinned_with(&s.url("/ipsw"), Client::local(), 18, ETAG.into());
++        let error = match result {
++            Ok(_) => panic!("server that ignored Range unexpectedly opened as a pinned source"),
++            Err(error) => format!("{error:#}"),
++        };
++        assert!(error.contains("answered 200"), "{error}");
++        assert_eq!(
++            s.requests().len(),
++            1,
++            "the client must not retry as a full download"
++        );
 +    }
 +
 +    #[test]
