@@ -13469,4 +13469,71 @@
       },
       "qualification_boundary": "D-220 records Cloud-specific engineering observations and changes in acceptance wording; no macOS execution or image-use determination. Tested failures do not establish general technical impossibility."
     }
+,
+    "mv001_striped_nbd_prototype_d221": {
+      "run_id": "mv001-striped-nbd-prototype-2026-12-14-01",
+      "work_item": "MV-001",
+      "decision": "D-221",
+      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+      "provider": "cloud",
+      "based_on_commit": "16a864389599ad3705faa5323912bda4890a442d",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "shard_roots": [
+          "/tmp",
+          "/dev/shm"
+        ],
+        "shard_roots_confirmed_distinct_filesystems": true
+      },
+      "backend": {
+        "qemu_version": "11.1.50",
+        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+      },
+      "implementation": {
+        "package": "internal/stripenbd",
+        "shard_count": 2,
+        "backing_size_bytes": 16777216,
+        "stripe_size_bytes": 65536,
+        "qcow2_virtual_size_bytes": 4194304,
+        "guest_data_write_bytes": 524288,
+        "nbd_negotiation": [
+          "fixed-newstyle EXPORT_NAME",
+          "INFO",
+          "GO"
+        ],
+        "operations": [
+          "READ",
+          "WRITE",
+          "FLUSH",
+          "TRIM",
+          "DISCONNECT"
+        ]
+      },
+      "checks": {
+        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 3 tests",
+        "qemu_integration": "QEMU 11.1.50 compressed QCOW2 over striped NBD read/write/flush/readback passed; both shard digests changed",
+        "qemu_img_check": "qemu-img check -f qcow2 on reassembled 16 MiB backing passed with no errors",
+        "go_vet": "go vet ./internal/stripenbd passed",
+        "git_diff_check": "passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.md",
+      "private_evidence_sha256": "49533bb3a901de4664ce72e81057ca1f86fb33276f5ad1d00177c58d21780487",
+      "private_log": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.log",
+      "private_log_sha256": "a211c559dbdda563d621fbe0288b6b31f8f67c669b03af2ad08115388440135d",
+      "source_sha256": {
+        "internal/stripenbd/store.go": "fd23bddc3297184427a9fbfecc21ab5e8f0ede0827ca3e6432f1dfc80aecd653",
+        "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867",
+        "internal/stripenbd/store_test.go": "0b05b101b71505f1b3646442fe6b586a395d1e385325f62a2c02c1803a29b46b",
+        "internal/stripenbd/qemu_integration_test.go": "5e7b67cdc0604c1c13c015ad3d8e241358b4dfc93cd0f405f8704096bc2d3e32",
+        "TODO.md": "35a92c2dd2255ca28e3f81499e73ee658375f4574ac54ce008f9c0139bfecf3b",
+        "docs/m0-inputs.md": "6ad23264401b1591f321a36c6f02c43b3cc152757e2ff5f1519cb0ccda4c61f1",
+        "docs/PROGRESS.md": "8ea7e18e804e06b8e8d737d86d175e5bab10ecf08e1c330d411e188637a1a09c",
+        "docs/DECISIONS.md": "bb5512ff9c09a2a4c20c2f740def9951a0424e0d80431da4230d44c348828226",
+        "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
+      },
+      "qualification_boundary": "Synthetic 4 MiB guest disk and 16 MiB QCOW2 backing only. No restore, image tuple, import, guest runtime lifecycle, macOS boot, or Apple service request."
+    }
 }
