@@ -242,3 +242,43 @@ func TestPlanSparseCapacitySeparatesLogicalSizeFromFreeBytes(t *testing.T) {
 		t.Fatalf("first sparse write = %d, %v", n, err)
 	}
 }
+
+func TestPlanSparseCapacityKeepsDiskOnOneDurableFilesystem(t *testing.T) {
+	root := t.TempDir()
+	const diskBytes = uint64(64 << 30)
+	const stripeBytes = uint64(64 << 10)
+	plan, err := PlanSparseCapacity([]string{root}, stripeBytes, diskBytes, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Shards) != 1 || plan.Shards[0].SizeBytes != diskBytes || plan.RetainedBytes != 1<<20 {
+		t.Fatalf("single-root sparse plan=%+v", plan)
+	}
+	store, err := CreateShards(plan.Shards, stripeBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptorPath := filepath.Join(root, "disk.stripes.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if store.Size() != diskBytes {
+		t.Fatalf("reopened single-shard logical size=%d, want %d", store.Size(), diskBytes)
+	}
+	want := bytes.Repeat([]byte{0xa5}, 512)
+	if n, err := store.WriteAt(want, 0); err != nil || n != len(want) {
+		t.Fatalf("write to reopened durable shard=%d, %v", n, err)
+	}
+	got := make([]byte, len(want))
+	if n, err := store.ReadAt(got, 0); err != nil || n != len(got) || !bytes.Equal(got, want) {
+		t.Fatalf("read from reopened durable shard=%d, %v, equal=%v", n, err, bytes.Equal(got, want))
+	}
+}

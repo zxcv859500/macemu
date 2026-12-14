@@ -102,12 +102,11 @@ func PlanCapacity(roots []string, stripeSize, minimumCapacity, retainedFloor uin
 }
 
 // PlanSparseCapacity plans a logical disk independently of the space currently
-// available on its backing filesystems. The shard files remain sparse; writes
-// are still bounded by each filesystem's persisted MinFreeBytes floor. This
-// allows a guest disk to advertise its required virtual size without
-// preallocating that size on the Cloud host.
+// available on its backing filesystems. A single root keeps the full disk on
+// one durable filesystem; multiple roots must be on distinct filesystems. The
+// shard files remain sparse and writes are bounded by each persisted reserve.
 func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64) (CapacityPlan, error) {
-	if len(roots) < 2 || len(roots) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
+	if len(roots) < 1 || len(roots) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
 		logicalCapacity == 0 || logicalCapacity%512 != 0 || uint64(len(roots)) > ^uint64(0)/stripeSize ||
 		logicalCapacity < stripeSize*uint64(len(roots)) {
 		return CapacityPlan{}, ErrInvalidCapacityRoots

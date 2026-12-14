@@ -78,7 +78,7 @@ func OpenShards(shards []Shard, stripeSize uint64) (*Store, error) {
 }
 
 func equalShards(paths []string, size, stripeSize uint64) ([]Shard, error) {
-	if len(paths) < 2 || len(paths) > 16 || size == 0 || stripeSize == 0 || uint64(len(paths)) > math.MaxUint64/stripeSize ||
+	if len(paths) < 1 || len(paths) > 16 || size == 0 || stripeSize == 0 || uint64(len(paths)) > math.MaxUint64/stripeSize ||
 		size%(stripeSize*uint64(len(paths))) != 0 {
 		return nil, ErrInvalidStore
 	}
@@ -91,7 +91,7 @@ func equalShards(paths []string, size, stripeSize uint64) ([]Shard, error) {
 }
 
 func openShards(shards []Shard, stripeSize uint64, create bool) (*Store, error) {
-	if len(shards) < 2 || len(shards) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 {
+	if len(shards) < 1 || len(shards) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 {
 		return nil, ErrInvalidStore
 	}
 	clean := make([]Shard, len(shards))

@@ -253,8 +253,8 @@ func validateRequest(request Request) error {
 	if request.UsageReviewRef != nil && (len(*request.UsageReviewRef) > 2048 || strings.ContainsAny(*request.UsageReviewRef, "\x00\r\n")) {
 		return errors.New("restore orchestrator: usage review reference is invalid")
 	}
-	if len(request.ShardRoots) < 2 || len(request.ShardRoots) > 16 {
-		return errors.New("restore orchestrator: 2 to 16 shard roots are required")
+	if len(request.ShardRoots) < 1 || len(request.ShardRoots) > 16 {
+		return errors.New("restore orchestrator: 1 to 16 shard roots are required")
 	}
 	for _, root := range request.ShardRoots {
 		if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {

@@ -14,20 +14,27 @@ export MACEMU_RESTORE_BINARY_OUTPUT=/workspace/zxcv859500/macemu-private/tools/r
 scripts/run-restore-validation-linux.sh
 ```
 
-The script's tests and executable build use synthetic data only. Building the restore program does not contact Apple or produce an image. The selected Cloud container must have Rustup/Cargo available on `PATH`; QEMU runtime libraries must be on `LD_LIBRARY_PATH` when they are not system-installed.
+The script's tests and executable build use synthetic data only. Building the restore program does not contact Apple or produce an image. With the pinned nightly toolchain already installed, build just the executable without reconstructing the multi-gigabyte test target:
+
+```sh
+export MACEMU_RESTORE_BUILD_ONLY=1
+export MACEMU_RESTORE_BINARY_OUTPUT=/workspace/zxcv859500/macemu-private/tools/reims-restore
+scripts/run-restore-validation-linux.sh
+```
+
+If Rustup is unavailable, the script uses the pinned nightly under `RUSTUP_HOME` (or `${HOME}/.rustup`) directly. QEMU runtime libraries must be on `LD_LIBRARY_PATH` when they are not system-installed. Full Rust tests and all-target checks run by default; build-only mode skips them.
 
 ## Prepare private output and shard roots
 
-Create a new empty restore output directory and owner-only empty shard roots on distinct filesystems. Keep both shard roots on storage that survives for the full life of the image tuple: the descriptor stores their absolute paths and the root QCOW2 data stays in those files. `/dev/shm` is useful for transient tests but is not durable across a Cloud restart.
+Create a new empty restore output directory and an owner-only empty shard root on durable workspace storage. A single shard keeps the entire tuple on that filesystem. If a restore needs more physical capacity than one durable filesystem provides, additional shard roots must be on distinct filesystems. `/dev/shm` is useful for same-session work but is not durable across a Cloud restart.
 
 ```sh
 install -d -m 700 /workspace/zxcv859500/macemu-private/restore/14.6.1 \
   /workspace/zxcv859500/macemu-private/shards/restore-a \
-  /dev/shm/macemu-restore-shard-b \
   /workspace/zxcv859500/macemu-private/images
 ```
 
-Use directories on distinct filesystems for `--shard-root`. Do not reuse a shard directory that already contains a planned shard file. Choose a durable second filesystem for actual tuples; the example's `/dev/shm` path is only suitable for a same-session experiment.
+Use one root when its durable filesystem has enough physical capacity. When multiple roots are needed, put each on a distinct filesystem. Do not reuse a shard directory that already contains a planned shard file. A shard on `/dev/shm` makes the resulting tuple session-local.
 
 ## Run a restore
 
@@ -50,7 +57,6 @@ macemu image restore \
   --retained-free-bytes 1073741824 \
   --image-retained-free-bytes 1073741824 \
   --shard-root /workspace/zxcv859500/macemu-private/shards/restore-a \
-  --shard-root /dev/shm/macemu-restore-shard-b \
   --json
 ```
 
@@ -60,4 +66,12 @@ The Go orchestrator writes `disk.stripes.json`, starts the NBD service, and hold
 
 Sparse shards provide the logical guest disk size without preallocating 32 GiB. Each NBD write is still checked against its shard's persisted minimum-free threshold. The local restore process separately preflights its auxiliary/EACS files and retained margin. If actual QCOW2 allocation exceeds available bytes, the write can stop at `ErrCapacityReserve` or filesystem `ENOSPC`; sparse sizing does not make those bytes fit. The command preserves partial outputs and shard roots on failure for diagnosis. Use new empty shard roots for a retry, and do not remove shard files after a successful import while the tuple refers to them.
 
-The current Cloud evidence still has two independent real blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the 3,288,334,336-byte QCOW2 lower bound. Those observations do not prove all routes or future Cloud capacity are impossible. No restore has yet completed through this command.
+The D-229 evidence snapshot had two independent blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the 3,288,334,336-byte QCOW2 lower bound. Those observations do not prove all routes or future Cloud capacity are impossible. No restore has yet completed through this command.
+
+## Current Cloud constraints (D-230)
+
+The latest post-cleanup snapshot has about 3.7 GB free on durable workspace overlay and 3.2 GB on /dev/shm tmpfs. A single-shard layout keeps the output on durable workspace storage; a shard on /dev/shm is session-local. The 14.79 GB IPSW is read through pinned HTTP ranges, so no full archive is stored. QCOW2 compression and direct striped NBD output avoid a second image staging copy. Full restore allocation has not been measured, so the persisted free-space reserve can still be reached and a write can still fail with ENOSPC.
+
+The older D-229 capacity figures are historical. The currently tested TSS proxy route returned HTTP 503 before an Apple response, while the tested direct route failed before HTTP. Those failures describe the routes attempted; they do not establish that Cloud-side personalization is technically impossible. No Apple ticket or restore output has been produced.
+
+A restored tuple is imported as unverified. Ordinary VM start still requires qualification and SSH credentials, so a private first-boot/qualification command must be implemented before this tuple can boot. That command should capture serial/QMP evidence and allow the guest to reach Setup Assistant without a pre-existing SSH key. In parallel, qualify CPU-only reims-vgpu or another Cloud-side headless input/bootstrap path. No external Mac is a prerequisite.

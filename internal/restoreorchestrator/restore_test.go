@@ -37,6 +37,7 @@ func TestRunKeepsStripedNBDAliveThroughRestoreThenImports(t *testing.T) {
 	request, cleanup := newTestRequest(t)
 	defer cleanup()
 	request.Timeout = time.Minute
+	request.ShardRoots = request.ShardRoots[:1]
 	program, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

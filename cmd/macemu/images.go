@@ -182,7 +182,7 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N --shard-root DIR --shard-root DIR --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N --shard-root DIR [--shard-root DIR ...] --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
@@ -295,8 +295,8 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 			return parsed, fmt.Errorf("%s is required; %s", required, usage)
 		}
 	}
-	if len(parsed.request.ShardRoots) < 2 {
-		return parsed, errors.New("at least two --shard-root values are required")
+	if len(parsed.request.ShardRoots) < 1 {
+		return parsed, errors.New("at least one --shard-root value is required")
 	}
 	return parsed, nil
 }

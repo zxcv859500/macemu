@@ -156,7 +156,7 @@ func validateDescriptorPath(path string) error {
 }
 
 func validateDescriptor(descriptor Descriptor) error {
-	if descriptor.Version != DescriptorVersion || len(descriptor.Shards) < 2 || len(descriptor.Shards) > 16 ||
+	if descriptor.Version != DescriptorVersion || len(descriptor.Shards) < 1 || len(descriptor.Shards) > 16 ||
 		descriptor.StripeSizeBytes < 4096 || descriptor.StripeSizeBytes > 64<<20 ||
 		descriptor.StripeSizeBytes&(descriptor.StripeSizeBytes-1) != 0 || descriptor.SizeBytes == 0 || descriptor.SizeBytes > math.MaxInt64 {
 		return ErrInvalidStore

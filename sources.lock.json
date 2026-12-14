@@ -13975,5 +13975,58 @@
       "internal/restoreorchestrator/restore_test.go": "24515b79ebf85bfd71cfb2fc8719a01d181a9deb903b2e8ee5b1eb9cf0279746"
     },
     "qualification_boundary": "Synthetic restore process and importer only. No Apple TSS response, IPSW restore, qualified image tuple, QEMU guest instructions, macOS boot, account/SSH setup, or native compile/run. Current TSS proxy failure and physical storage shortfall are concrete observations, not proof all routes or Cloud allocations are impossible. Apple image-use status is undetermined and separate."
+  },
+  "mv001_single_shard_restore_d230": {
+    "run_id": "mv001-single-shard-restore-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-230",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; M0, M2, M3; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "2fba06c",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "workspace_overlay_free_bytes": 3916107776,
+      "dev_shm_free_bytes": 3425308672,
+      "restore_qcow2_actual_allocation": "unmeasured"
+    },
+    "implementation": {
+      "storage": "one sparse durable shard supported; multiple shard roots require distinct filesystems",
+      "restore_input": "conditional HTTP range reads; full IPSW archive not stored",
+      "restore_output": "QCOW2 compressed writes through descriptor-backed striped NBD",
+      "build_only": "MACEMU_RESTORE_BUILD_ONLY=1 skips Rust test and all-target checks and supports direct use of pinned nightly without Rustup",
+      "restore_binary_sha256": "15fbb57307cd15cb76536ca48a33241930db4ed59af03761a1ff3510c146ecc6"
+    },
+    "checks": {
+      "go_packages": "go1.26.5 test ./cmd/macemu ./internal/restoreorchestrator ./internal/stripenbd passed",
+      "qemu_storage": "one-durable-shard and striped NBD QCOW2 integrations passed in internal/stripenbd package",
+      "build_script": "bash -n scripts/run-restore-validation-linux.sh passed; pinned release binary and build-only path recorded from the preceding build experiment",
+      "diff_check": "git diff --check passed",
+      "json": "python3 -m json.tool sources.lock.json passed after insertion"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-single-shard-restore-2026-12-14-01.md",
+    "private_evidence_sha256": "87c1587b08b500c61d93005228789bb15073b13a5d2b00def5efbc3cfaa31560",
+    "private_log": "../macemu-private/evidence/mv001-single-shard-restore-2026-12-14-01.log",
+    "private_log_sha256": "8107481eab5a102fdac7fd4efcc232edd9a632138a68e257142ec7e9344c2133",
+    "source_sha256": {
+      "AGENTS.md": "0b2c521744910ef876ec2c9712ff9f1b5d40442b87d7863775e835b3e8deba00",
+      "TODO.md": "80fe4597254e2dc108503e32b0777d584081601f7ea9379f954090743f8e55c4",
+      "cmd/macemu/images.go": "eb3e9f02e83e7c28c249dc38b387c3938d8978bb01164c8c44f0174400a87330",
+      "cmd/macemu/images_test.go": "4cec690283fbeb3caea225787b45d5b22b31897a2d0408f6be0cf45581ef2978",
+      "docs/DECISIONS.md": "ddf34e4bc3d07cd0dcebe4935453087e15bcce40002031fe9e151c81f8f39947",
+      "docs/PROGRESS.md": "9d9515b8395aea4da6a1043738f4e0834efd581f32281d69996cb3fe2671b559",
+      "docs/cloud-restore.md": "a6fcd90729ad009f80342880761bded2bd3c67156f493b1ef99b4a245bffbf29",
+      "docs/m0-inputs.md": "206e297afef30da6f130edc0d866df2c514a28df14378549a6ed74c37a27e1ff",
+      "internal/restoreorchestrator/restore.go": "a7fc9e636ae14edaa3753b3f955b7974c8839025f50f1762bbff73c7241efee5",
+      "internal/restoreorchestrator/restore_test.go": "9b84b3addf6309c78777cb9a0e0a470853fbf0361dd4898ddf83fcfe9db9ab99",
+      "internal/stripenbd/capacity.go": "0715cd3f641546a386d96e8e5e3cc9cd8036c25232958ed10de3bfc49798ca64",
+      "internal/stripenbd/descriptor.go": "d8d7820ddbb9348b21b6ee0a609248094fa37cc4a8814c33891f32825ddb3da2",
+      "internal/stripenbd/qemu_integration_test.go": "546ec0f8e44b77c6ed315877a0ac7912546252d7b299d1a40d749924775d35b3",
+      "internal/stripenbd/store.go": "e427f456c0ae9d9fecc3b0ee464a48b7e17c7658b27195c19b16c2f74c5c9029",
+      "internal/stripenbd/store_test.go": "fe1ada3ae62bb01e73b4c095feea51232068f188480bce88f67caaadf5a5e888",
+      "scripts/run-restore-validation-linux.sh": "ec8f21607d227fc5c0a84186a5c8b98908b6a7a44e41ad9edcb8ef4ccf82690b"
+    },
+    "qualification_boundary": "No Apple TSS response/ticket, IPSW restore output, imported tuple, QEMU guest instructions, macOS boot, first account, SSH, or native program. Sparse logical size does not establish physical restore capacity; compressed QCOW2 allocation remains unmeasured. The proxy HTTP 503 and failed direct route are route-specific technical observations. Apple image-use status is undetermined and separate."
   }
 }

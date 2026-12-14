@@ -12,6 +12,7 @@ qemu_img_sha256="d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d8
 qemu_nbd_sha256="62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d"
 scratch_root="${MACEMU_CLOUD_TMP:-${TMPDIR:-/tmp}}"
 restore_binary_output="${MACEMU_RESTORE_BINARY_OUTPUT:-}"
+build_binary_only="${MACEMU_RESTORE_BUILD_ONLY:-0}"
 if [[ -n "${CARGO_HOME:-}" ]]; then
   PATH="${CARGO_HOME}/bin:${PATH}"
   export PATH
@@ -57,7 +58,15 @@ if [[ -n "${restore_binary_output}" ]]; then
     exit 2
   fi
 fi
-for command in cargo rustup curl sha256sum tar patch grep; do
+if [[ "${build_binary_only}" != "0" && "${build_binary_only}" != "1" ]]; then
+  echo "MACEMU_RESTORE_BUILD_ONLY must be 0 or 1." >&2
+  exit 2
+fi
+if [[ "${build_binary_only}" == "1" && -z "${restore_binary_output}" ]]; then
+  echo "MACEMU_RESTORE_BUILD_ONLY=1 requires MACEMU_RESTORE_BINARY_OUTPUT." >&2
+  exit 2
+fi
+for command in curl sha256sum tar patch grep; do
   if ! command -v "${command}" >/dev/null 2>&1; then
     echo "Missing required command: ${command}" >&2
     exit 2
@@ -70,7 +79,32 @@ for name in MACEMU_QEMU_IMG MACEMU_QEMU_NBD; do
   fi
 done
 
-rustup toolchain install nightly-2026-11-03 --profile minimal --component rustfmt
+if command -v rustup >/dev/null 2>&1; then
+  rustup toolchain install nightly-2026-11-03 --profile minimal --component rustfmt
+else
+  rustup_home="${RUSTUP_HOME:-${HOME}/.rustup}"
+  pinned_toolchain_bin="${rustup_home}/toolchains/nightly-2026-11-03-x86_64-unknown-linux-gnu/bin"
+  if [[ ! -x "${pinned_toolchain_bin}/cargo" || ! -x "${pinned_toolchain_bin}/rustc" || ! -x "${pinned_toolchain_bin}/rustfmt" ]]; then
+    echo "Install rustup or provide the nightly-2026-11-03 Cargo, rustc, and rustfmt toolchain." >&2
+    exit 2
+  fi
+  PATH="${pinned_toolchain_bin}:${PATH}"
+  export PATH
+  if ! rustc --version | grep -q '^rustc 1\.101\.0-nightly'; then
+    echo "The available pinned toolchain does not report rustc 1.101.0-nightly." >&2
+    exit 2
+  fi
+  cargo() {
+    if [[ "${1:-}" == "+nightly-2026-11-03" ]]; then
+      shift
+    fi
+    "${pinned_toolchain_bin}/cargo" "$@"
+  }
+fi
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "Install Cargo for nightly-2026-11-03." >&2
+  exit 2
+fi
 printf '%s  %s\n' "${qemu_img_sha256}" "${MACEMU_QEMU_IMG}" | sha256sum --check --status
 printf '%s  %s\n' "${qemu_nbd_sha256}" "${MACEMU_QEMU_NBD}" | sha256sum --check --status
 if ! "${MACEMU_QEMU_IMG}" --version | grep -q 'version 11\.1\.50'; then
@@ -107,16 +141,20 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${work}/cargo-target}"
 export TMPDIR="${scratch_root}"
 restore_manifest="${source}/crates/reims-restore/Cargo.toml"
 ctl_manifest="${source}/crates/reims-ctl/Cargo.toml"
-cargo +nightly-2026-11-03 fmt --manifest-path "${restore_manifest}" --all -- --check
-cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib -- --test-threads=1
+if [[ "${build_binary_only}" == "0" ]]; then
+  cargo +nightly-2026-11-03 fmt --manifest-path "${restore_manifest}" --all -- --check
+  cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib -- --test-threads=1
 
-export MACEMU_QEMU_IMG MACEMU_QEMU_NBD
-cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qemu_compressed_nbd_export_round_trips_when_configured -- --nocapture
-cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib compressed_disk_file_round_trips_when_qemu_is_configured -- --nocapture
-cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_image_and_eacs_snapshot_round_trip_on_raw_nbd_when_qemu_is_configured -- --nocapture
-cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured -- --nocapture
-cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
-cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
+  export MACEMU_QEMU_IMG MACEMU_QEMU_NBD
+  cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qemu_compressed_nbd_export_round_trips_when_configured -- --nocapture
+  cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib compressed_disk_file_round_trips_when_qemu_is_configured -- --nocapture
+  cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_image_and_eacs_snapshot_round_trip_on_raw_nbd_when_qemu_is_configured -- --nocapture
+  cargo +nightly-2026-11-03 test --manifest-path "${restore_manifest}" --locked --lib qcow2_apfs_source_reads_eacs_state_when_qemu_is_configured -- --nocapture
+  cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
+  cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
+else
+  echo "Build-only mode skips formatting, tests, and all-target checks." >&2
+fi
 
 if [[ -n "${restore_binary_output}" ]]; then
   cargo +nightly-2026-11-03 build --manifest-path "${restore_manifest}" --locked --release --bin reims-restore

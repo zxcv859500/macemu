@@ -201,7 +201,7 @@ func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 		{name: "missing strong ETag", args: withoutArg(valid, "--ipsw-etag"), want: "--ipsw-etag is required"},
 		{name: "zero disk size", args: replaceArg(valid, "--disk-gib", "0"), want: "positive unsigned integer"},
 		{name: "timeout too short", args: append(append([]string(nil), valid[:len(valid)-1]...), "--timeout-seconds", "0", "--json"), want: "between 60"},
-		{name: "only one shard", args: withoutNthArg(valid, "--shard-root", 1), want: "at least two"},
+		{name: "no shard", args: withoutNthArg(withoutNthArg(valid, "--shard-root", 1), "--shard-root", 0), want: "at least one"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

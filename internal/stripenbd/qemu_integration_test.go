@@ -330,6 +330,63 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	}
 }
 
+func TestQEMUInitializesQCOW2OnOneDurableShard(t *testing.T) {
+	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
+	if qemuImg == "" {
+		t.Skip("set MACEMU_QEMU_IMG to run the single-shard QCOW2 integration")
+	}
+	if _, err := os.Stat(qemuImg); err != nil {
+		t.Fatalf("QEMU tool %q: %v", qemuImg, err)
+	}
+
+	root := t.TempDir()
+	store, err := CreateShards([]Shard{{Path: filepath.Join(root, "root.shard"), SizeBytes: 16 << 20}}, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(root, "stripe.sock")
+	server, err := Start(socketPath, store)
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	uri := "nbd+unix:///?socket=" + url.QueryEscape(socketPath)
+	create, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", uri, "4M").CombinedOutput()
+	if err != nil {
+		_ = server.Close()
+		_ = store.Close()
+		t.Fatalf("qemu-img create on one-shard NBD: %v: %s", err, create)
+	}
+	descriptorPath := filepath.Join(root, "disk.stripes.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		_ = server.Close()
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := server.Close(); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatalf("reopen one-shard descriptor: %v", err)
+	}
+	server, err = Start(socketPath, store)
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	defer server.Close()
+	defer store.Close()
+	check, err := exec.Command(qemuImg, "check", "-f", "qcow2", uri).CombinedOutput()
+	if err != nil || !bytes.Contains(check, []byte("No errors were found")) {
+		t.Fatalf("qemu-img check after descriptor reopen: %v: %s", err, check)
+	}
+}
+
 func TestCloudCapacityPlannerCombinesDistinctFilesystems(t *testing.T) {
 	configured := os.Getenv("MACEMU_STRIPE_TEST_ROOTS")
 	if configured == "" {

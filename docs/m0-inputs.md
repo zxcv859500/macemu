@@ -6,6 +6,14 @@
 
 M0 must resolve pinned sources, a matched image tuple, authentication and SSH preparation, network access, and storage estimates. Image-use status is undetermined and is not a technical M0 criterion. A documented supply route alone does not satisfy the gate. No full IPSW archive, restore image, or output tuple has been saved; bounded conditional ranges have read ZIP/build metadata, image prefixes, and APFS metadata. No guest has been booted, and no application or GUI run has been performed. The independent M1 backend build is recorded in [implementation progress](PROGRESS.md).
 
+## Current Cloud blockers and prerequisites (D-230)
+
+The workspace overlay currently has about 3.7 GB free and /dev/shm has about 3.2 GB free. They are separate filesystems; /dev/shm is session-local and must not hold durable tuple data. The inspected IPSW is 14.79 GB, but the Cloud path reads it by conditional HTTP ranges and does not save the archive. D-230 lets QCOW2 restore output use one sparse shard on durable workspace storage. The full restore's physical allocation through compressed QCOW2 has not been measured; reserve enforcement and ENOSPC remain live risks. Earlier 21.97 GB figures were conservative RAW estimates and are not a measured requirement for the QCOW2 path.
+
+Personalization is currently blocked at the tested network route: prior requests through the trusted Cloud proxy returned HTTP 503 before Apple responded, and the tested direct route failed before HTTP. CDN range reads work. This is a route-specific failure; explore a changed egress route or another technically compatible image source instead of treating the failure as a Mac dependency.
+
+The importer and supervisor have only been exercised with synthetic tuples up to QMP prelaunch. Normal VM start requires a qualified tuple and SSH material, which creates a first-boot cycle for a newly restored image. Add a qualification-only admission path for unverified tuples that captures QMP and serial evidence without requiring SSH. Independently test a headless Setup Assistant route: candidate CPU Vulkan/reims-vgpu on lavapipe, software input through QMP, or a restore-time bootstrap mechanism. Account creation, Remote Login, and SSH host-key enrollment must happen inside Cloud before M2/M3 acceptance. No actual macOS boot or native command is yet evidenced.
+
 ## Findings
 
 | Input | Finding | Evidence label | M0 status |
