@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1017,6 +1018,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || !args.qualification {
 		t.Fatalf("qualification start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "headless", "--bootstrap-host", "swscan.apple.com", "--bootstrap-host", "osrecovery.apple.com", "--json"})
+	if err != nil || !args.qualification || args.qualificationDisplay != "headless" || !reflect.DeepEqual(args.bootstrapHosts, []string{"swscan.apple.com", "osrecovery.apple.com"}) {
+		t.Fatalf("headless bootstrap args=%+v, err=%v", args, err)
+	}
 	if _, err := parseArgs([]string{"vm", "start", "--run", "run-001", "--json"}); err == nil {
 		t.Fatal("vm start accepted --run without a runtime config")
 	}
@@ -1031,6 +1036,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "status", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--json"},
 		{"vm", "status", "--run", "run-001", "--qualification", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification-display", "vga", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--bootstrap-host", "swscan.apple.com", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "unknown", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--bootstrap-host", "--json"},
 	} {
 		if _, err := parseArgs(invalid); err == nil {
 			t.Errorf("parseArgs(%q) accepted invalid provisioning flag use", invalid)

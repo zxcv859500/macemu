@@ -35,6 +35,11 @@ const (
 	provisioningIdleTimeout       = 4 * time.Hour
 )
 
+const (
+	QualificationDisplayHeadless = "headless"
+	QualificationDisplayREIMS    = "reims"
+)
+
 // Backend identifies the pinned executables and firmware for a trusted
 // backend profile. Digests are required so executable paths alone are never
 // treated as backend identity.
@@ -59,6 +64,7 @@ type Backend struct {
 type Request struct {
 	Runtime                       runtimeconfig.Runtime
 	Qualification                 bool
+	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	NetworkMode                   string
 	ProvisioningHosts             []string
@@ -234,16 +240,21 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		if request.Runtime.Storage.RetainForPromotion {
 			return Resolution{}, errors.New("run config: qualification runs cannot retain promotion candidates")
 		}
-		if len(request.ProvisioningHosts) != 0 || request.ProvisioningInputBytes != 0 {
-			return Resolution{}, errors.New("run config: qualification runs cannot use provisioning inputs")
+		if request.ProvisioningInputBytes != 0 {
+			return Resolution{}, errors.New("run config: qualification runs cannot reserve provisioning downloads")
 		}
 		if request.QualificationWriteBudgetBytes == 0 {
 			return Resolution{}, errors.New("run config: qualification writable-growth budget must be positive")
 		}
-		if networkMode != "" && networkMode != supervisor.NetworkModeDisabled {
-			return Resolution{}, errors.New("run config: qualification runs require disabled guest networking")
+		if networkMode == "" {
+			networkMode = supervisor.NetworkModeDisabled
 		}
-		networkMode = supervisor.NetworkModeDisabled
+		if networkMode != supervisor.NetworkModeDisabled && networkMode != supervisor.NetworkModeProvisioning {
+			return Resolution{}, errors.New("run config: qualification networking must be disabled or restricted provisioning")
+		}
+		if networkMode == supervisor.NetworkModeDisabled && len(request.ProvisioningHosts) != 0 {
+			return Resolution{}, errors.New("run config: disabled qualification networking does not accept bootstrap hosts")
+		}
 	}
 	if networkMode == "" {
 		networkMode = supervisor.NetworkModeOfflineValidation
@@ -381,8 +392,18 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		return Resolution{}, fmt.Errorf("run config: run directory: %w", err)
 	}
 	qmpPath := filepath.Join(runDir, "qmp.sock")
+	qualificationDisplay := request.QualificationDisplay
+	if qualificationDisplay == "" {
+		qualificationDisplay = QualificationDisplayHeadless
+	}
+	if !request.Qualification && request.QualificationDisplay != "" {
+		return Resolution{}, errors.New("run config: qualification display is only valid for an unverified qualification run")
+	}
+	if request.Qualification && qualificationDisplay != QualificationDisplayHeadless && qualificationDisplay != QualificationDisplayREIMS {
+		return Resolution{}, fmt.Errorf("run config: unsupported qualification display %q", qualificationDisplay)
+	}
 	graphicsMode := "off"
-	if request.Qualification {
+	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
 		graphicsMode = "on"
 	}
 	qemuArgs := []string{
@@ -394,7 +415,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		"-monitor", "none",
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
 	}
-	if request.Qualification {
+	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
 		if err := verifyQualificationVulkanRuntime(request.Backend.QEMURuntimeLibDir); err != nil {
 			return Resolution{}, err
 		}
@@ -502,7 +523,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		}
 		config.QEMU.Env = []string{libraryPathVariable + "=" + request.Backend.QEMURuntimeLibDir}
 	}
-	if request.Qualification {
+	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
 		vulkanManifest := filepath.Join(request.Backend.QEMURuntimeLibDir, "vulkan", "lvp_icd.json")
 		config.QEMU.Env = append(config.QEMU.Env,
 			"VK_ICD_FILENAMES="+vulkanManifest,

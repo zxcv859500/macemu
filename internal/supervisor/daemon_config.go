@@ -267,10 +267,11 @@ func validateDaemonConfig(config DaemonConfig) error {
 	}
 	if config.VMappleDisks != nil {
 		if config.VMappleDisks.Qualification {
-			if config.GuestReadiness != nil || config.ValidationReadiness != nil || config.Network.Mode != NetworkModeDisabled ||
+			if config.GuestReadiness != nil || config.ValidationReadiness != nil ||
+				(config.Network.Mode != NetworkModeDisabled && config.Network.Mode != NetworkModeProvisioning) ||
 				config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
 				config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
-				return errors.New("supervisor config: candidate qualification requires disabled networking, no guest credentials, and a bounded writable disk")
+				return errors.New("supervisor config: candidate qualification requires disabled or restricted provisioning networking, no guest credentials, and a bounded writable disk")
 			}
 		} else if config.GuestReadiness == nil {
 			return errors.New("supervisor config: managed VMapple guests require supervisor-owned OS_READY probing")

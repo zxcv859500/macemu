@@ -21,6 +21,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/provisioning"
+	"github.com/zxcv859500/macemu/internal/provisionproxy"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
@@ -43,6 +44,8 @@ type Inputs struct {
 	RuntimePath              string
 	ProvisioningManifestPath string
 	Qualification            bool
+	QualificationDisplay     string
+	BootstrapHosts           []string
 	GuestRunnerProgram       string
 	BackendProfilePath       string
 	ImageStoreDir            string
@@ -59,6 +62,7 @@ type Result struct {
 	ProcessRunning bool
 	Recovered      *supervisor.RecoveredRun
 	SupervisorPID  int
+	SSHHostPort    int
 	Provisioning   *ProvisioningStage
 	Qualification  bool
 	SerialLogPath  string
@@ -121,6 +125,14 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		provisioningManifest = &manifest
 	}
+	if len(inputs.BootstrapHosts) != 0 {
+		if !inputs.Qualification {
+			return Result{}, startError("INPUT_INVALID", 2, errors.New("bootstrap hosts are only supported by an unverified qualification run"))
+		}
+		if _, err := provisionproxy.New(inputs.BootstrapHosts); err != nil {
+			return Result{}, startError("INPUT_INVALID", 2, fmt.Errorf("bootstrap hosts: %w", err))
+		}
+	}
 	paths := map[string]string{
 		"backend profile": inputs.BackendProfilePath,
 		"image store":     inputs.ImageStoreDir,
@@ -169,7 +181,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	var portListener net.Listener
 	port := 0
-	if !inputs.Qualification {
+	if !inputs.Qualification || len(inputs.BootstrapHosts) != 0 {
 		portListener, err = net.Listen("tcp4", sshPortReservationAddress)
 		if err != nil {
 			return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, err)
@@ -202,10 +214,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 	}
 	if inputs.Qualification {
-		networkMode = supervisor.NetworkModeDisabled
+		if len(inputs.BootstrapHosts) == 0 {
+			networkMode = supervisor.NetworkModeDisabled
+		} else {
+			networkMode = supervisor.NetworkModeProvisioning
+			provisioningHosts = append([]string(nil), inputs.BootstrapHosts...)
+		}
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
-		Runtime: runtime, Qualification: inputs.Qualification,
+		Runtime: runtime, Qualification: inputs.Qualification, QualificationDisplay: inputs.QualificationDisplay,
 		QualificationWriteBudgetBytes: qualificationWriteBudget,
 		RunID:                         runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
@@ -242,7 +259,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		Program: supervisorProgram, ConfigPath: configPath,
 		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"),
 	})
-	result := Result{RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID}
+	result := Result{RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID, SSHHostPort: port}
 	result.Qualification = inputs.Qualification
 	if inputs.Qualification {
 		result.SerialLogPath = resolution.DaemonConfig.QEMU.SerialPath

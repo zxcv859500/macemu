@@ -96,6 +96,29 @@ func TestDaemonConfigAllowsProvisioningForManagedGuestButNotValidation(t *testin
 	}
 }
 
+func TestDaemonConfigAllowsRestrictedNetworkingForCandidateQualification(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.GuestReadiness = nil
+	config.ValidationReadiness = nil
+	config.Network = NetworkConfig{
+		Mode: NetworkModeProvisioning, SSHHostPort: 10022,
+		ProvisioningHosts: []string{"swscan.apple.com", "osrecovery.apple.com"},
+	}
+	if config.VMappleDisks == nil {
+		t.Fatal("candidate qualification fixture has no VMapple disks")
+	}
+	config.VMappleDisks.Qualification = true
+	config.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig restricted qualification: %v", err)
+	}
+	config.Network.Mode = NetworkModeOfflineValidation
+	config.Network.ProvisioningHosts = nil
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "candidate qualification requires disabled or restricted provisioning networking") {
+		t.Fatalf("ValidateDaemonConfig accepted unsupported qualification network: %v", err)
+	}
+}
+
 func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.Network = NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}

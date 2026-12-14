@@ -41,6 +41,7 @@ type cliResponse struct {
 	ArtifactExport    *artifactsexport.Result             `json:"artifact_export,omitempty"`
 	Provisioning      *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
 	QualificationMode bool                                `json:"qualification_mode,omitempty"`
+	SSHHostPort       int                                 `json:"ssh_host_port,omitempty"`
 	SerialLogPath     string                              `json:"serial_log_path,omitempty"`
 	EvidenceBoundary  string                              `json:"evidence_boundary,omitempty"`
 	Error             string                              `json:"error,omitempty"`
@@ -52,6 +53,8 @@ type controlArgs struct {
 	runID                string
 	provisioningManifest string
 	qualification        bool
+	qualificationDisplay string
+	bootstrapHosts       []string
 }
 
 func main() {
@@ -259,7 +262,8 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	}
 	result, err := vmstart.Start(ctx, vmstart.Inputs{
 		RuntimePath: parsed.config, ProvisioningManifestPath: parsed.provisioningManifest,
-		Qualification:      parsed.qualification,
+		Qualification: parsed.qualification, QualificationDisplay: parsed.qualificationDisplay,
+		BootstrapHosts:     append([]string(nil), parsed.bootstrapHosts...),
 		GuestRunnerProgram: os.Getenv("MACEMU_GUEST_RUNNER"),
 		BackendProfilePath: os.Getenv("MACEMU_BACKEND_PROFILE"),
 		ImageStoreDir:      os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
@@ -273,9 +277,10 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	response.ProcessRunning = boolPointer(result.ProcessRunning)
 	response.Provisioning = result.Provisioning
 	response.QualificationMode = result.Qualification
+	response.SSHHostPort = result.SSHHostPort
 	response.SerialLogPath = result.SerialLogPath
 	if result.Qualification {
-		response.EvidenceBoundary = "QMP process launch only; serial log is diagnostic output and does not establish macOS boot, identity, SSH, or native execution."
+		response.EvidenceBoundary = "QMP process launch only; serial log is diagnostic output and does not establish macOS boot, identity, authenticated SSH, or native execution."
 	}
 	if result.Recovered != nil {
 		applyRecoveredRun(&response, *result.Recovered)
@@ -295,7 +300,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification [--qualification-display headless|reims] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -329,6 +334,23 @@ func parseArgs(args []string) (controlArgs, error) {
 				return parsed, errors.New("--qualification may be provided only once")
 			}
 			parsed.qualification = true
+		case "--qualification-display":
+			if parsed.qualificationDisplay != "" || i+1 >= len(args) {
+				return parsed, errors.New("--qualification-display must be provided exactly once with headless or reims")
+			}
+			i++
+			switch args[i] {
+			case "headless", "reims":
+				parsed.qualificationDisplay = args[i]
+			default:
+				return parsed, errors.New("--qualification-display must be headless or reims")
+			}
+		case "--bootstrap-host":
+			if i+1 >= len(args) {
+				return parsed, errors.New("--bootstrap-host requires an exact hostname")
+			}
+			i++
+			parsed.bootstrapHosts = append(parsed.bootstrapHosts, args[i])
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -349,6 +371,12 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.qualification && parsed.operation != "start" {
 		return parsed, errors.New("--qualification is supported only by vm start")
+	}
+	if parsed.qualificationDisplay != "" && !parsed.qualification {
+		return parsed, errors.New("--qualification-display requires --qualification")
+	}
+	if len(parsed.bootstrapHosts) != 0 && (!parsed.qualification || parsed.operation != "start") {
+		return parsed, errors.New("--bootstrap-host requires vm start --qualification")
 	}
 	if parsed.qualification && parsed.provisioningManifest != "" {
 		return parsed, errors.New("qualification cannot be combined with --provisioning-manifest")

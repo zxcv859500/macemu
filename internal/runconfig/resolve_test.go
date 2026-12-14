@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -272,13 +273,74 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, and a 2 MiB growth cap", config.VMappleDisks, config.Storage.Budget)
 	}
 	args := strings.Join(config.QEMU.Args, " ")
-	if !strings.Contains(args, "vmapple,uuid=1,graphics=on") || !strings.Contains(args, "-device reims-graphics-pci") {
-		t.Fatalf("qualification QEMU args=%q; want REIMS graphics enabled", config.QEMU.Args)
+	if !strings.Contains(args, "vmapple,uuid=1,graphics=off") || strings.Contains(args, "reims-graphics-pci") || strings.Contains(args, "-device VGA") {
+		t.Fatalf("qualification QEMU args=%q; want default headless profile", config.QEMU.Args)
 	}
 	environment := strings.Join(config.QEMU.Env, "\n")
-	if !strings.Contains(environment, "VK_ICD_FILENAMES="+filepath.Join(fixture.request.Backend.QEMURuntimeLibDir, "vulkan", "lvp_icd.json")) ||
-		!strings.Contains(environment, "REIMS_VGPU_WINDOW=0") {
-		t.Fatalf("qualification QEMU environment=%q; want pinned lavapipe and headless window settings", config.QEMU.Env)
+	if strings.Contains(environment, "VK_ICD_FILENAMES=") || strings.Contains(environment, "REIMS_VGPU_WINDOW=") {
+		t.Fatalf("qualification QEMU environment=%q; headless profile must not require Lavapipe", config.QEMU.Env)
+	}
+}
+
+func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		display       string
+		wantArgs      []string
+		wantEnvSubstr string
+	}{
+		{name: "REIMS", display: QualificationDisplayREIMS, wantArgs: []string{"vmapple,uuid=1,graphics=on", "-device reims-graphics-pci"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newResolveFixture(t, "unverified")
+			fixture.request.Qualification = true
+			fixture.request.QualificationDisplay = test.display
+			fixture.request.QualificationWriteBudgetBytes = 2 << 20
+			fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+			fixture.request.SSHHostPort = 0
+			fixture.request.GuestSSH = guestprobe.Credentials{}
+			fixture.request.SecretRoot = ""
+			fixture.request.SecretIndexPath = ""
+			resolved, err := Resolve(context.Background(), fixture.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Join(resolved.DaemonConfig.QEMU.Args, " ")
+			for _, want := range test.wantArgs {
+				if !strings.Contains(args, want) {
+					t.Errorf("qualification args=%q, want %q", args, want)
+				}
+			}
+			environment := strings.Join(resolved.DaemonConfig.QEMU.Env, "\n")
+			if test.wantEnvSubstr != "" && !strings.Contains(environment, test.wantEnvSubstr) {
+				t.Errorf("qualification environment=%q, want %q", environment, test.wantEnvSubstr)
+			}
+		})
+	}
+}
+
+func TestResolveQualificationAllowsHostRestrictedBootstrapNetworking(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
+	fixture.request.ProvisioningHosts = []string{"swscan.apple.com", "osrecovery.apple.com"}
+	fixture.request.SSHHostPort = 22222
+	fixture.request.GuestSSH = guestprobe.Credentials{}
+	fixture.request.SecretRoot = ""
+	fixture.request.SecretIndexPath = ""
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.Network.Mode != supervisor.NetworkModeProvisioning || config.Network.SSHHostPort != 22222 ||
+		!reflect.DeepEqual(config.Network.ProvisioningHosts, fixture.request.ProvisioningHosts) ||
+		config.GuestReadiness != nil || config.VMappleDisks == nil || !config.VMappleDisks.Qualification {
+		t.Fatalf("headless bootstrap config=%+v; want host-restricted networking without SSH readiness credentials", config)
+	}
+	if config.IdleTimeoutSeconds != int(provisioningIdleTimeout.Seconds()) {
+		t.Fatalf("provisioning idle timeout=%d, want %d", config.IdleTimeoutSeconds, int(provisioningIdleTimeout.Seconds()))
 	}
 }
 
