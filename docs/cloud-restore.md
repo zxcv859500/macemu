@@ -26,13 +26,13 @@ If Rustup is unavailable, the script uses the pinned nightly under `RUSTUP_HOME`
 
 ## Prepare private output and shard roots
 
-Create a new empty restore output directory and owner-only empty shard roots. Each root must be on a distinct filesystem. `/dev/shm` and `/run` can add session-local capacity, but any tuple whose shards use them remains dependent on those filesystems until the guest has finished using the image or the shards have been migrated to durable storage. Reclaiming space and splitting writes across filesystems changes usable capacity; it does not make a session-local shard durable.
+Create a new empty restore output directory and owner-only empty shard roots. Each root must be on a distinct filesystem. `/dev/shm` and `/run` can add session-local capacity, but any tuple whose shards use them remains dependent on those filesystems until the guest has finished using the image or the shards have been migrated to durable storage. Reclaiming space and splitting writes across filesystems changes usable capacity; it does not make a session-local shard durable. In the current Cloud executor, `/run` itself is root-owned mode 0755, so the agent cannot create a child there; use an existing agent-owned private subtree such as `/run/codex-browser-auth`.
 
 ```sh
 install -d -m 700 /workspace/zxcv859500/macemu-private/restore/14.6.1 \
   /workspace/zxcv859500/macemu-private/shards/restore-a \
   /dev/shm/macemu-shards/restore-b \
-  /run/macemu-shards/restore-c \
+  /run/codex-browser-auth/macemu-shards/restore-c \
   /workspace/zxcv859500/macemu-private/images
 ```
 
@@ -61,7 +61,7 @@ macemu image restore \
   --image-retained-free-bytes 1073741824 \
   --shard-root /workspace/zxcv859500/macemu-private/shards/restore-a \
   --shard-root /dev/shm/macemu-shards/restore-b \
-  --shard-root /run/macemu-shards/restore-c \
+  --shard-root /run/codex-browser-auth/macemu-shards/restore-c \
   --json
 ```
 
@@ -73,13 +73,13 @@ The restore client defaults to HTTPS TSS. D-234 adds an explicit `MACEMU_TSS_URL
 
 Sparse shards provide the logical guest disk size without preallocating 32 GiB. Each NBD write is still checked against its shard's persisted minimum-free threshold. Multi-filesystem layout v3 weights stripe cycles by each filesystem's writable capacity after its reserve; descriptor v2 continues to use the original equal-stripe map. The planner also accounts for the image-store floor when that directory shares a backing filesystem. The local restore process separately preflights its auxiliary/EACS files and retained margin. If actual QCOW2 allocation exceeds available bytes, the write can stop at `ErrCapacityReserve` or filesystem `ENOSPC`; sparse sizing does not make those bytes fit. NBD write, flush, and trim failures now carry their underlying storage error through server shutdown and the restore result. The command preserves partial outputs and shard roots on failure for diagnosis. Use fresh output and empty shard paths for a retry, and do not remove shard files after a successful import while the tuple refers to them.
 
-The D-229 evidence snapshot had two independent blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the QCOW2 lower bound. D-234 changed the TSS route and the first live restore received valid Apple signatures, then terminated with `EIO` during Macintosh HD writes. At termination `/dev/shm` was at its 512 MiB per-shard reserve while workspace still had 1,186,557,952 bytes free; the old NBD server discarded the underlying cause. D-236 implements weighted shard allocation and preserves the underlying cause. Attempt 03 received Apple ticket/LocalPolicy signatures and failed at NBD offset `6,895,481,856`, length `4,608`, with `write would consume the retained filesystem reserve`. It allocated 6,895,493,120 shard bytes; the 49:207 weights matched observed allocation, and only 373,751,808 bytes remained above the workspace and `/dev/shm` floors. This is a capacity limit for the measured layout, not a TSS failure or proof that the image cannot fit with recovered space and another filesystem. D-238 keeps the floors, recovers reproducible private build/test artifacts, and adds the distinct 512 MiB `/run` tmpfs as a third shard candidate for attempt 04. The full IPSW was not saved and no tuple was imported.
+The D-229 evidence snapshot had two independent blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the QCOW2 lower bound. D-234 changed the TSS route and the first live restore received valid Apple signatures, then terminated with `EIO` during Macintosh HD writes. At termination `/dev/shm` was at its 512 MiB per-shard reserve while workspace still had 1,186,557,952 bytes free; the old NBD server discarded the underlying cause. D-236 implements weighted shard allocation and preserves the underlying cause. Attempt 03 received Apple ticket/LocalPolicy signatures and failed at NBD offset `6,895,481,856`, length `4,608`, with `write would consume the retained filesystem reserve`. It allocated 6,895,493,120 shard bytes; the 49:207 weights matched observed allocation, and only 373,751,808 bytes remained above the workspace and `/dev/shm` floors. This is a capacity limit for the measured layout, not a TSS failure or proof that the image cannot fit with recovered space and another filesystem. D-239 keeps the floors, removes the failed shards and generated QEMU build output, and preflights 8,395,884,032 writable bytes across workspace, `/dev/shm`, and a private writable subtree on the distinct 512 MiB `/run` tmpfs. This is a storage plan, not a completed restore. The full IPSW was not saved and no tuple was imported.
 
 ## D-230 capacity snapshot (superseded by D-233)
 
 The D-230 snapshot had about 3.7 GB free on durable workspace overlay and 3.2 GB on `/dev/shm`. A single-shard layout keeps the output on durable workspace storage; a shard on `/dev/shm` is session-local. The 14.79 GB IPSW is read through pinned HTTP ranges, so no full archive is stored. QCOW2 compression and direct NBD output avoid a second image staging copy. Full restore allocation had not been measured, so the persisted free-space reserve could still be reached and a write could fail with ENOSPC.
 
-## Current Cloud constraints (D-234–D-238)
+## Current Cloud constraints (D-234–D-239)
 
 The first live restore had 3,878,592,512 workspace bytes free and 3,384,483,840 `/dev/shm` bytes free. Equal 64 KiB striping allocated 2,663,714,816 bytes on workspace and 2,663,690,240 bytes on `/dev/shm`; the latter stopped at its 536,870,912-byte floor while workspace still had 1,186,557,952 bytes available. D-236 weights stripe cycles using measured per-filesystem writable capacity and includes the shared image-store floor. Attempt 03 matched its 49:207 weighted map, then hit the workspace 1 GiB floor after 6,895,493,120 allocated shard bytes. The next attempt needs additional physical capacity, not a different ratio. D-237 sums distinct filesystem capacity for the writable root overlay and stores its data on striped NBD. Recheck the aggregate retained floor and 1 GiB root-growth allowance after tuple import. Sparse files and persisted floors do not create or reserve physical blocks.
 

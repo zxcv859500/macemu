@@ -14520,5 +14520,94 @@
       "docs/m0-inputs.md": "11ed6d2ddc56218d7b9ed12d9c05df313dc8209b7f69522ef9512f69829d2316"
     },
     "qualification_boundary": "Apple ticket and LocalPolicy signatures succeeded, but restore stopped on the workspace reserve before producing/importing a tuple. This is neither macOS boot nor native-run evidence. No external Mac is a prerequisite; the Cloud capacity redesign is the next technical step."
+  },
+  "mv001_attempt04_capacity_preflight_d239": {
+    "run_id": "mv001-attempt04-capacity-preflight-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-239",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "deba4f1",
+    "status": "preflight_complete_live_restore_pending",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "qemu_mode": "TCG",
+      "workspace_free_bytes": 3162451968,
+      "dev_shm_free_bytes": 6486220800,
+      "run_tmpfs_free_bytes": 536780800,
+      "run_tmpfs_writable_root": "/run/codex-browser-auth",
+      "run_root_permissions": "/run is root:root mode 0755; the existing private /run/codex-browser-auth directory is agent-owned mode 0700"
+    },
+    "planner_input": {
+      "disk_bytes": 34359738368,
+      "stripe_size_bytes": 65536,
+      "aggregate_retained_floor_bytes": 1073741824,
+      "image_store_floor_bytes": 1073741824,
+      "restore_program": "/bin/false",
+      "purpose": "invoke the production planner, then stop before IPSW/TSS handling; no restore attempt"
+    },
+    "plan": {
+      "version": 3,
+      "roots": [
+        {
+          "filesystem": "workspace overlay",
+          "path": "/workspace/zxcv859500/macemu-private/shards/m0-http-shard-04",
+          "free_bytes": 3162451968,
+          "logical_shard_bytes": 8589934592,
+          "stripe_weight": 64,
+          "min_free_bytes": 1073741824,
+          "writable_capacity_bytes": 2088710144
+        },
+        {
+          "filesystem": "/dev/shm",
+          "path": "/dev/shm/macemu-m0-http-shard-04",
+          "free_bytes": 6486220800,
+          "logical_shard_bytes": 24964497408,
+          "stripe_weight": 186,
+          "min_free_bytes": 357914112,
+          "writable_capacity_bytes": 6128306688
+        },
+        {
+          "filesystem": "/run tmpfs",
+          "path": "/run/codex-browser-auth/macemu-m0-http-shard-04",
+          "free_bytes": 536780800,
+          "logical_shard_bytes": 805306368,
+          "stripe_weight": 6,
+          "min_free_bytes": 357913600,
+          "writable_capacity_bytes": 178867200
+        }
+      ],
+      "total_logical_shard_bytes": 34359738368,
+      "total_retained_floor_bytes": 1789569536,
+      "total_writable_capacity_bytes": 8395884032,
+      "attempt03_two_root_writable_capacity_bytes": 7269244928,
+      "capacity_increase_bytes": 1126639104,
+      "preflight_shards_allocated_bytes": 0
+    },
+    "result": {
+      "orchestrator_status": "failed as expected",
+      "error": "restore orchestrator: restore command failed: exit status 1",
+      "reason": "/bin/false deliberately exited after the production planner wrote the descriptor",
+      "ipsw_read": false,
+      "apple_tss_contacted": false,
+      "image_tuple_imported": false,
+      "macos_guest_execution_observed": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-attempt04-capacity-preflight-2026-12-14-01.md",
+    "private_evidence_sha256": "14844380cdd5de1ec206bd4745c3bd5889fc5e264e9121f239edf9a178a6e834",
+    "private_log": "../macemu-private/evidence/mv001-attempt04-capacity-preflight-2026-12-14-01.log",
+    "private_log_sha256": "c8b78602b6fd0a16da44503f98a6ce1d4f106afa91550615bc4c3be469a3bdce",
+    "descriptor": "../macemu-private/restore/m0-capacity-preflight-attempt04/disk.stripes.json",
+    "descriptor_sha256": "7f22643e625a32cb2a32ba5c2a943821cb91c66dac7ebfa55d5f5b842770960d",
+    "source_sha256": {
+      "README.md": "b3da7df76f3990c3e7e41f443fcc526cad2d258104621f312ba99ca302aef7d4",
+      "TODO.md": "badbeee394d5f65d220c31143369db3bb8ae1d318549868036f5c8c2b9ea7846",
+      "docs/DECISIONS.md": "24c47617fdca91f9dadcb6303c51fd877cc7708822413dc2b4b0b27ff973a8c3",
+      "docs/PROGRESS.md": "42555b5f27e9959088bbe0605524279e10b562f9fe5a0901593be369f0fb67e0",
+      "docs/cloud-restore.md": "ba2baad23e56d1011f475a1ff4c7052de3fe262cecafbe706b7ebec53067a401",
+      "docs/m0-inputs.md": "3dd9968ff416065575416fad22101b0e964a0e47b879ff36da5009c454ee95c7"
+    },
+    "qualification_boundary": "Storage capacity only. This is not a restore, imported image, macOS boot, account/SSH, or native build/run result. Apple image-use status remains undetermined and separate."
   }
 }
