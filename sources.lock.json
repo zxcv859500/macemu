@@ -13278,5 +13278,68 @@
       "TODO.md": "3477f6c445a114d80323d6a050cb33928adfa2e5af0b0878957fbe3e790b6343"
     },
     "qualification_boundary": "Synthetic Linux process, config, and journal only. This verifies same-host startup run-root scanning after supervisor death when PID namespaces are available. It does not establish Cloud executor/workspace survival, native Darwin recovery, full T19 acceptance, macOS execution, Apple service use, or Apple image-use authorization; Apple image-use status remains undetermined."
+  },
+  "mv001_current_ipsw_range_inspection_d218": {
+    "run_id": "mv001-current-ipsw-range-inspection-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-218",
+    "related_spec": "SPEC §§4, 5, 18; T02",
+    "provider": "cloud",
+    "based_on_commit": "05843d08304a491534bce92ccc3a4e4161d03613",
+    "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
+    "network": {
+      "connectivity": "connected",
+      "policy": "unrestricted",
+      "policy_state": "enforced"
+    },
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+    "artifact": {
+      "length_bytes": 14790601661,
+      "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "cdn_sha256_metadata": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
+      "digest_recomputed": false,
+      "saved_locally": false,
+      "inspector_result": "macOS 14.6.1 (23G93); restore identities and image members listed successfully",
+      "inspector_binary_sha256": "11757808da0b3ee85607a811e0539f51b146c38591dab17850c17b362a65b41c",
+      "range_patch_sha256": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c"
+    },
+    "checks": {
+      "metadata_probe": "scripts/probe-ipsw-object-metadata.sh exited 0; HEAD 200; three conditional one-byte ranges returned 206 with pinned Content-Range; exactly 3 response-body bytes read",
+      "range_inspect": "reims-restore inspect with pinned --ipsw-length 14790601661 and strong --ipsw-etag exited 0; parsed the pinned URL via the bounded Range/If-Match reader; no local IPSW archive created",
+      "script_syntax": "bash -n scripts/probe-ipsw-object-metadata.sh passed",
+      "capacity_bytes": {
+        "workspace_overlay_free": 2798215168,
+        "dev_shm_free": 2114203648,
+        "qcow2_preflight_lower_bound": 3288334336
+      },
+      "tss": "not attempted in this check; both writable targets were below the restore preflight lower bound; prior explicit-CA TSS calls returned upstream HTTP 503",
+      "metadata_log_sha256": "89d8fcfd36b91111c2741c39e927cbe2c0046d5e1e0448c0b2f8c942db923c15",
+      "inspect_log_sha256": "280947e1a427bbd8863c36cff11e06b273d3dae80de253b2eb18e06b06c8ffbc"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-current-ipsw-range-inspection-2026-12-14-01.md",
+    "private_evidence_sha256": "4277b59ab71cb18f66497333a3b3a8e19a50884a934094feffaaab901a752830",
+    "private_logs": [
+      {
+        "path": "../macemu-private/evidence/mv001-current-ipsw-range-metadata-2026-12-14-01.log",
+        "sha256": "89d8fcfd36b91111c2741c39e927cbe2c0046d5e1e0448c0b2f8c942db923c15"
+      },
+      {
+        "path": "../macemu-private/evidence/mv001-current-ipsw-range-inspect-2026-12-14-01.log",
+        "sha256": "280947e1a427bbd8863c36cff11e06b273d3dae80de253b2eb18e06b06c8ffbc"
+      }
+    ],
+    "source_sha256": {
+      "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8",
+      "patches/reims-restore-conditional-range.patch": "1c08667213917f4fe0694eafc66c8267df11d901a671907a9678451bf858406c",
+      "docs/DECISIONS.md": "94fe60e932446d67c66535b3a2fe6ac8b36657685f0791c4ad619cb7b1ca5db6",
+      "docs/PROGRESS.md": "2e1a738b1daeb84698794c73f67d43ffceb801d5304a070796ef5eec67cfd316",
+      "docs/m0-inputs.md": "637bd030449990cff226c999ca0d5853ec27e1d4f65a850803d2a6165afb1b2c",
+      "TODO.md": "3a11b98b94f9245f84791e6e1168f5bf2da42ed6fe67c1a1cbbaddb16561f6fd"
+    },
+    "qualification_boundary": "Current CDN metadata and pinned range-backed manifest inspection only. The published SHA-256 was not recomputed; no TSS ticket, restore output, image tuple, or guest was produced. Available writable space is below QCOW2 preflight, and the previous explicit-CA TSS route returned upstream HTTP 503. Apple image-use status remains undetermined and separate."
   }
 }

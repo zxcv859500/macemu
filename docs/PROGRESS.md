@@ -1307,3 +1307,11 @@ The namespace parent-death integration now stores a validated `daemon.json` sele
 **Verification:** the focused race integration and `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5. The uncached supervisor package completed in 90.381 seconds; `go vet`, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation also passed. Evidence and hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-pid-namespace-startup-recovery-2026-12-14-03.md` and `.log`.
 
 **Boundary:** synthetic Linux processes, config, and journal only. No guest or Apple service ran. Cloud executor/workspace survival, native Darwin recovery, full T19 acceptance, and Apple image-use authorization remain open or undetermined.
+
+### MV-001 · Revalidate current IPSW range inspection (D-218)
+
+The current Cloud executor returned the pinned 14.6.1 IPSW HEAD metadata and all three conditional one-byte probes with matching length, strong ETag, CDN-published SHA-256 metadata, and exact Content-Range. The patched `reims-restore inspect` then read the URL using the pinned range client and identified macOS 14.6.1 (23G93), its restore identities, and image members. The 14.79 GB archive was not saved.
+
+**Verification:** `bash -n scripts/probe-ipsw-object-metadata.sh` passed; the live metadata probe read three response-body bytes total. `reims-restore inspect` exited 0 with the exact pinned length and ETag. Evidence and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv001-current-ipsw-range-inspection-2026-12-14-01.md` and `.log`.
+
+**Boundary:** the CDN digest remains a published claim, not a recomputed body hash. This did not contact TSS or create restore outputs. Current writable space remains below the QCOW2 preflight lower bound, and the previous TSS proxy attempt ended in upstream HTTP 503. Apple image-use status is undetermined and separate.
