@@ -42,6 +42,7 @@ The pinned macOS 14.6.1 (23G93) IPSW metadata is a 14,790,601,661-byte object wi
 
 ```sh
 MACEMU_QEMU_IMG=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-img \
+MACEMU_TSS_URL='http://gs.apple.com/TSS/controller?action=2' \
 MACEMU_QEMU_NBD=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-nbd \
 LD_LIBRARY_PATH=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/runtime-libs \
 macemu image restore \
@@ -62,20 +63,22 @@ macemu image restore \
 
 The Go orchestrator writes `disk.stripes.json`, starts the NBD service, and holds the shard store until the Rust restore exits. It then syncs/closes the store and calls the existing importer. A successful result is always `unverified`; ordinary `vm start` still requires a qualified tuple and SSH references. Restore stdout and stderr remain in mode-0600 log files under the restore output directory.
 
+The restore client defaults to HTTPS TSS. D-234 adds an explicit `MACEMU_TSS_URL` override that accepts only the default HTTPS endpoint or Apple's exact `http://gs.apple.com/TSS/controller?action=2` endpoint; it rejects all other URLs and rejects combining HTTP with `MACEMU_TSS_EXTRA_CA_FILE`. In this Cloud environment, the HTTPS proxy route returned 503 before Apple, while the opt-in HTTP route reached Apple's TSS service and signed a live VM restore's tickets. Keep the override unset unless the caller intentionally selects that route.
+
 ## Physical storage and failure behavior
 
 Sparse shards provide the logical guest disk size without preallocating 32 GiB. Each NBD write is still checked against its shard's persisted minimum-free threshold. The local restore process separately preflights its auxiliary/EACS files and retained margin. If actual QCOW2 allocation exceeds available bytes, the write can stop at `ErrCapacityReserve` or filesystem `ENOSPC`; sparse sizing does not make those bytes fit. The command preserves partial outputs and shard roots on failure for diagnosis. Use new empty shard roots for a retry, and do not remove shard files after a successful import while the tuple refers to them.
 
-The D-229 evidence snapshot had two independent blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the 3,288,334,336-byte QCOW2 lower bound. Those observations do not prove all routes or future Cloud capacity are impossible. No restore has yet completed through this command.
+The D-229 evidence snapshot had two independent blockers: the trusted proxy route returned HTTP 503 before Apple TSS responded, and the recorded filesystems were below the 3,288,334,336-byte QCOW2 lower bound. D-234 changed the route and D-233 reclaimed durable space; the current real restore now passes Apple ticket signing and is still processing the system volume. That restore has not yet completed through this command.
 
 ## D-230 capacity snapshot (superseded by D-233)
 
 The D-230 snapshot had about 3.7 GB free on durable workspace overlay and 3.2 GB on `/dev/shm`. A single-shard layout keeps the output on durable workspace storage; a shard on `/dev/shm` is session-local. The 14.79 GB IPSW is read through pinned HTTP ranges, so no full archive is stored. QCOW2 compression and direct NBD output avoid a second image staging copy. Full restore allocation had not been measured, so the persisted free-space reserve could still be reached and a write could fail with ENOSPC.
 
-## Current Cloud constraints (D-233)
+## Current Cloud constraints (D-234)
 
 After removing only the generated REIMS static and shared library link outputs, durable workspace free space is 4,097,847,296 bytes. This clears the 3,288,334,336-byte QCOW2 lower bound by 809,512,960 bytes. The exact QEMU binary, source tree, headers, and runtime libraries remain. `/dev/shm` has 3,384,549,376 bytes free but remains session-local and is not the durable tuple shard. The QCOW2 lower bound is a preflight threshold, not a measured completed restore size; actual writes can still reach the retained floor or ENOSPC.
 
-The IPSW CDN still supports conditional range reads. TSS personalization remains blocked on the tested Cloud proxy route: the latest domain-pinned HTTPS probe returned HTTP 503 from the proxy before an Apple response, consistent with earlier real restore-client attempts. The direct route previously failed before HTTP. No Apple ticket or restore output has been produced; these observations do not prove every possible Apple route unavailable.
+The IPSW CDN still supports conditional range reads. Through the configured proxy, the domain-pinned HTTPS route returns HTTP 503 before Apple, and direct TCP/443 to the tested Apple address is refused. The allowlisted HTTP TSS endpoint now returns valid Apple signatures; the live restore passed ticket and LocalPolicy signing and is currently sealing/writing the system volume. No completed restore output or imported tuple has been observed yet.
 
 D-232 adds `macemu vm start --qualification` for an imported unverified tuple, with serial capture and no SSH prerequisite. It returns after QMP process startup, disables guest networking, and caps writable root growth; it is not macOS boot evidence. The REIMS QEMU process loads lavapipe, but the blank-firmware QMP screenshot was black. Guest display/input, any activation network, Setup Assistant automation, account creation, Remote Login, and host-key enrollment remain Cloud implementation work. No external Mac is a prerequisite.

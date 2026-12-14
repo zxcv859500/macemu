@@ -1,0 +1,84 @@
+--- a/crates/reims-restore/src/tss.rs
++++ b/crates/reims-restore/src/tss.rs
+@@ -49,6 +49,18 @@
+ 
+ /// TSS's endpoint for personalization requests.
+ pub const TSS_URL: &str = "https://gs.apple.com/TSS/controller?action=2";
++const TSS_HTTP_URL: &str = "http://gs.apple.com/TSS/controller?action=2";
++const TSS_URL_ENV: &str = "MACEMU_TSS_URL";
++
++fn configured_tss_url(configured: Option<&str>) -> Result<&'static str> {
++    match configured {
++        None | Some(TSS_URL) => Ok(TSS_URL),
++        Some(TSS_HTTP_URL) => Ok(TSS_HTTP_URL),
++        Some(_) => {
++            bail!("{TSS_URL_ENV} must be unset or exactly one of the pinned gs.apple.com TSS URLs")
++        }
++    }
++}
+ 
+ /// The client version the request names, as the community's TSS clients send it.
+ const VERSION_INFO: &str = "libauthinstall-1104.0.9";
+@@ -229,8 +241,24 @@
+     /// Certificate verification remains enabled; the extra root is intended for environments
+     /// whose HTTPS proxy re-signs the TSS endpoint with a locally provided CA.
+     pub fn from_environment() -> Result<Self> {
+-        let Some(path) = std::env::var_os("MACEMU_TSS_EXTRA_CA_FILE") else {
+-            return Ok(Self::new());
++        let configured_url = std::env::var_os(TSS_URL_ENV)
++            .map(|value| {
++                value
++                    .into_string()
++                    .map_err(|_| anyhow::anyhow!("{TSS_URL_ENV} must be valid UTF-8"))
++            })
++            .transpose()?;
++        let url = configured_tss_url(configured_url.as_deref())?.to_owned();
++        let extra_ca_path = std::env::var_os("MACEMU_TSS_EXTRA_CA_FILE");
++        if url == TSS_HTTP_URL {
++            ensure!(
++                extra_ca_path.is_none(),
++                "MACEMU_TSS_EXTRA_CA_FILE cannot be used with the explicit HTTP TSS endpoint"
++            );
++            return Ok(Self::with_extra_roots(url, Vec::new()));
++        }
++        let Some(path) = extra_ca_path else {
++            return Ok(Self::with_extra_roots(url, Vec::new()));
+         };
+         let path = Path::new(&path);
+         ensure!(
+@@ -258,7 +286,7 @@
+             "extra TSS CA file exceeds {MAX_EXTRA_CA_FILE_BYTES} bytes"
+         );
+         let extra_root = parse_extra_root_ca(&pem)?;
+-        Ok(Self::with_extra_roots(TSS_URL.to_owned(), vec![extra_root]))
++        Ok(Self::with_extra_roots(url, vec![extra_root]))
+     }
+ 
+     fn with_extra_roots(url: String, extra_roots: Vec<ureq::tls::Certificate<'static>>) -> Self {
+@@ -985,6 +1013,26 @@
+     use std::net::TcpListener;
+ 
+     use super::*;
++
++    #[test]
++    fn tss_endpoint_override_accepts_only_the_pinned_apple_endpoints() {
++        assert_eq!(configured_tss_url(None).unwrap(), TSS_URL);
++        assert_eq!(configured_tss_url(Some(TSS_URL)).unwrap(), TSS_URL);
++        assert_eq!(
++            configured_tss_url(Some(TSS_HTTP_URL)).unwrap(),
++            TSS_HTTP_URL
++        );
++        for endpoint in [
++            "",
++            "http://evil.example/TSS/controller?action=2",
++            "https://gs.apple.com.evil.example/TSS/controller?action=2",
++            "http://user@gs.apple.com/TSS/controller?action=2",
++            "http://gs.apple.com:80/TSS/controller?action=2",
++            "http://gs.apple.com/TSS/controller?action=2#fragment",
++        ] {
++            assert!(configured_tss_url(Some(endpoint)).is_err(), "{endpoint}");
++        }
++    }
+ 
+     #[test]
+     fn extra_root_ca_parser_accepts_one_certificate_and_rejects_ambiguous_pem() {

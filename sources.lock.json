@@ -2,16 +2,16 @@
   "schema_version": 1,
   "status": "backend_build_reproduced",
   "macos_guest_execution_status": {
-    "decision": "D-095",
-    "attempted": false,
-    "technical_readiness": "not_ready",
+    "decision": "D-234",
+    "attempted": true,
+    "technical_readiness": "restore_in_progress",
     "technical_blockers": [
-      "No QCOW2 restore output exists; the durable workspace now clears the 3,288,334,336-byte QCOW2 lower bound by 809,512,960 bytes, but actual restore allocation and reserve safety remain unmeasured",
-      "Cloud TSS personalization remains unresolved: real requests through the configured proxy previously returned HTTP 503 before an Apple application response; a domain-pinned HTTPS HEAD through the proxy also returned 503; the tested direct route failed before HTTP",
-      "The qualification start path has no guest display/input or activation network; account creation, Remote Login, and SSH host-key enrollment are unqualified"
+      "The live macOS 14.6.1 (23G93) restore has passed Apple ticket and LocalPolicy signing but has not yet produced a completed image tuple or import manifest",
+      "Actual QCOW2 allocation and per-filesystem reserve behavior remain unknown until the live restore terminates",
+      "Cloud first-boot display/input, activation requirements, account creation, Remote Login, SSH host-key enrollment, and native guest toolchain remain unverified"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "No guest attempt is recorded. Undetermined image-use status is separate and does not gate independent technical implementation or tests."
+    "qualification": "Apple signing from the Cloud process is reproduced. No macOS guest attempt or native execution is recorded; licensing is separate from this technical result."
   },
   "host": {
     "os": "linux",
@@ -14156,5 +14156,69 @@
     },
     "private_evidence": "../macemu-private/evidence/mv001-reclaim-durable-restore-space-2026-12-14-01.md",
     "private_log": "../macemu-private/evidence/mv001-reclaim-durable-restore-space-2026-12-14-01.log"
+  },
+  "mv001_tss_http_endpoint_d234": {
+    "run_id": "mv001-tss-http-endpoint-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-234",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "1a2de8f",
+    "source": {
+      "repository": "steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "patch": "patches/reims-restore-tss-http-endpoint.patch",
+      "patch_sha256": "ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8"
+    },
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "memory_limit_bytes": 17179869184,
+      "qemu_version": "11.1.50",
+      "rust": "1.101.0-nightly (2026-11-03)",
+      "go": "go1.26.5"
+    },
+    "artifacts": {
+      "restore_binary": "/workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-v2",
+      "restore_binary_sha256": "e17805de36d3c12405bfd78b044107f192b94ca9ec0ff32c04305c5274a7834d",
+      "go_cli": "/workspace/zxcv859500/macemu-private/tools/macemu-cloud",
+      "go_cli_sha256": "fe4b7d43b3b997b0c332ce0068ef1cb1469c088a2f13d288c9a04c0a06c598d1"
+    },
+    "checks": {
+      "endpoint_allowlist_test": "passed: 1 passed, 0 failed; 154 filtered out",
+      "formatting": "cargo fmt --check passed",
+      "patch_application_and_build": "scripts/run-restore-validation-linux.sh in build-only mode applied pinned patches and built the release binary"
+    },
+    "live_restore": {
+      "run_id": "m0-http-tss-attempt-01",
+      "status": "in_progress",
+      "guest_version": "14.6.1",
+      "guest_build": "23G93",
+      "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
+      "apple_tickets": "boot/SFR/Cryptex ticket and LocalPolicy signing completed; restore advanced to system-volume sealing/writing",
+      "disk": "32 GiB logical QCOW2 through striped raw NBD; shard roots on workspace and /dev/shm; 536870912-byte per-shard free-space floor",
+      "output_tuple_imported": false,
+      "macos_booted": false,
+      "native_execution": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-tss-http-endpoint-2026-12-14-01.md",
+    "private_evidence_sha256": "4779e2353ff04f05c034d4fca8687bee5b6a079e9b411d732227210e015cbf39",
+    "private_log": "../macemu-private/evidence/mv001-tss-http-endpoint-2026-12-14-01.log",
+    "private_log_sha256": "71a8dab86d385712dcd50b66e9391848b5c364c9871a4cee3f9f10b24ced376f",
+    "source_sha256": {
+      "AGENTS.md": "5df99edb0dead94efd4ef750720dc192f11f82b19b7e03b4d925c913a0ed5431",
+      "TODO.md": "ddc9d0b6221e8209a9cd31457965812d53e1945dd2520b3a95f4e2d51d9c7c8f",
+      "docs/DECISIONS.md": "54d7ed484d188bcfcff2e3d7e0f39f48cfc97d45b2161137f519740c4e2359fe",
+      "docs/PROGRESS.md": "169b4c2a773352ddf888d8e92f14290685ebd67afce3933ec2a3c1f99505345e",
+      "docs/cloud-restore.md": "7b67c575b28c519b2af47fbb461c519dd5181733388b21218ecc65d6d02e6c71",
+      "docs/m0-inputs.md": "a4bdb8fc211cb437914fd6a313c821d951c7a9eaffabbb50fb0dfdd4191b4328",
+      "scripts/run-restore-validation-linux.sh": "96bc6c55348310f09a2f23ccd48ccde812566f52997cbb5d33551d29f213f6a0",
+      "patches/reims-restore-tss-http-endpoint.patch": "ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8"
+    },
+    "qualification_boundary": "Live Apple signing is reproduced. Restore completion, tuple import, macOS boot, account/SSH, and native execution are pending. Apple image-use authorization is undetermined and separate."
   }
 }

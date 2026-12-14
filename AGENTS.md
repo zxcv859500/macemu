@@ -9,7 +9,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
 - This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
 - Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
-- Do not initialize Git, create branches, commit, push, open a PR, or merge merely because this file is named `AGENTS.md`. Use a repository workflow only when explicitly requested or required by an applicable workflow for the actual implementation workspace.
+- For this project, commit and push each completed implementation work unit. Preserve unrelated workspace files and never stage them accidentally. A user request to commit per work unit is standing authorization; do not defer all commits until an entire milestone is complete.
 - A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
 
 ## Mission and non-negotiable constraints
@@ -25,6 +25,15 @@ Build a Linux-hosted execution environment that boots **actual ARM macOS**, runs
 7. Do not claim physical Apple hardware behavior, encoding performance, GUI support, or security equivalence from headless emulation results.
 
 The original specification records **no macOS boot reproduction in this Cloud environment**. Check the implementation evidence ledger for subsequent results; do not assume either success or permanent impossibility.
+
+## Cloud-only product direction (SPEC R-001 and R-005)
+
+- The final product must boot actual macOS and build/run programs wholly inside Codex Cloud's Linux environment. Do not make a physical Mac, Apple Silicon host, external Mac server, or macOS CI runner a prerequisite for image preparation, restore, first boot, account setup, SSH, SDK/compiler installation, or acceptance.
+- Investigate Cloud storage, Apple TSS/image supply, VM bootstrap, activation networking, and headless input as engineering problems. Separate technical, Cloud-environment, and licensing facts; do not infer a licensing result from an unverified environment assumption.
+- Keep the critical path on M0 → M2 → M3: finish a Cloud-supplied image tuple, boot actual macOS in Cloud, create the first account and SSH path there, then install the guest toolchain and run native code. Do not substitute an external-Mac tool as the product goal.
+- Treat existing Apple Silicon scripts and builds as optional comparison/research artifacts only. They cannot satisfy a gate or be a completion condition.
+- Count only observed macOS guest execution in this Cloud environment as M2/M3 evidence. Linux cross-builds, synthetic fixtures, QEMU initialization, and QMP `prelaunch` are useful component evidence but are not guest boot or native execution.
+- When a blocker appears, state its measured cause and dependencies, test a materially different design or route, and continue independent work. Do not repeat regression suites, environmental snapshots, refactors, or documentation updates without a change that advances the boot path or validates new critical-path code.
 
 ## Start every implementation session
 
@@ -74,7 +83,7 @@ Record failures and partial progress. A gate is accepted only when its required 
 | M4 | Complete the V1 runner | Applicable T01–T27 evidence, three independent clean runs, reliable collection, cancellation, cleanup, and reset |
 | M5 | Qualify GUI capabilities | Actual CPU-only guest desktop, frames, input, and scenario-specific API evidence |
 
-- Follow the detailed dependency graph in specification section 19. Independent work may proceed when its own prerequisites are satisfied.
+- Follow the detailed dependency graph in specification section 19, with actual Cloud boot and native execution as the near-term priority. Independent work may proceed when its own prerequisites are satisfied.
 - Before M2, prioritize a narrow, reproducible boot experiment over a large product scaffold. Build only the host checks, image handling, and process controls needed to conduct that experiment safely and diagnose it.
 - Do not spend the entire effort implementing interfaces around an untested backend while calling boot feasibility complete.
 - Qualification mode may run an unqualified candidate to collect evidence. Ordinary V1 jobs require a qualified combination. Avoid a circular rule that demands a qualified image before its first qualification boot.
