@@ -13655,5 +13655,56 @@
         "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867"
       },
       "qualification_boundary": "Restartable striped storage component and synthetic QEMU graph only. The descriptor is host-local and not consumed by restore output, image import, or supervisor VM startup. No macOS guest boot or native execution is verified."
+    },
+    "mv001_striped_nbd_direct_qcow2_output_d224": {
+      "run_id": "mv001-striped-nbd-direct-qcow2-output-2026-12-14-01",
+      "work_item": "MV-001",
+      "decision": "D-224",
+      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+      "provider": "cloud",
+      "based_on_commit": "b937889539796cd29de5e893d3b8f83dafc23001",
+      "host": {
+        "os": "Linux",
+        "architecture": "x86_64",
+        "go": "go1.26.5",
+        "shard_roots": ["/tmp", "/dev/shm"],
+        "shard_roots_confirmed_distinct_filesystems": true
+      },
+      "backend": {
+        "qemu_version": "11.1.50",
+        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+      },
+      "implementation": {
+        "package": "internal/stripenbd",
+        "store_descriptor_reopened_before_target_init": true,
+        "qcow2_output_initialized_directly_on_nbd_uri": true,
+        "qcow2_virtual_disk_size_bytes": 4194304,
+        "direct_target_qemu_img_check": "passed with no errors",
+        "temporary_local_qcow2_seed": false,
+        "subsequent_compressed_qcow2_write_bytes": 524288,
+        "uneven_tail_qemu_io_bytes": 512
+      },
+      "checks": {
+        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
+        "qemu_integration": "QEMU 11.1.50 direct qemu-img create/info/check over striped NBD, then tail read/write, compressed QCOW2 access, read-only base export, and run-overlay access passed",
+        "qemu_img_check": "passed on direct NBD target, run overlay, and reconstructed 16 MiB test container",
+        "go_vet": "go vet ./internal/stripenbd passed",
+        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+        "git_diff_check": "passed"
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.md",
+      "private_evidence_sha256": "cf56694c2794829d0d5d24c756ed3b8f85144d0bed77fd5bce33220640ced920",
+      "private_log": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.log",
+      "private_log_sha256": "d57ee0f7d4f2a4d98891e24b3729bd2196b90859201e09976188658b1606cc53",
+      "source_sha256": {
+        "TODO.md": "196ea8600ba2fbd275c78addf89a5cb33a500f63e77cab772e3e535cf80a10a1",
+        "docs/m0-inputs.md": "b9bcc4ac9cccf4f83bd9f4042c8d3e52dabebb2f0f8a310847366346ee256afa",
+        "docs/PROGRESS.md": "736d0b5c56a62c262ac98b9ca38f25a8eaca1af8f8a6e82a586de2994c05ad46",
+        "docs/DECISIONS.md": "e76623d62467fd103f4c07805ed2a128a7056b4195097a8620407a63d80af8ca",
+        "internal/stripenbd/qemu_integration_test.go": "a6db33a3f3d76c86fbe21350a05645ba084b0147b0cfb403811b4fea05b74dc9"
+      },
+      "qualification_boundary": "QEMU output initialization and synthetic I/O only. The pinned restore application is not wired to this target; no Apple restore, image tuple, macOS boot, or native guest execution is verified."
     }
 }

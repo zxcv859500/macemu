@@ -47,19 +47,27 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-
-	seedPath := filepath.Join(root, "seed.qcow2")
-	output, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", seedPath, fmt.Sprint(guestDiskSize)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("qemu-img create: %v: %s", err, output)
-	}
-	seed, err := os.ReadFile(seedPath)
+	backingSocket := filepath.Join(root, "stripe.sock")
+	stripeServer, err := Start(backingSocket, store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed = append(seed, make([]byte, (512-len(seed)%512)%512)...)
-	if _, err := store.WriteAt(seed, 0); err != nil {
-		t.Fatalf("seed QCOW2 container on striped backing: %v", err)
+	t.Cleanup(func() { _ = stripeServer.Close() })
+	stripeURI := "nbd+unix:///?socket=" + url.QueryEscape(backingSocket)
+	output, err := exec.Command(qemuImg, "create", "-f", "qcow2", "-o", "cluster_size=4096,compression_type=zstd", stripeURI, fmt.Sprint(guestDiskSize)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("qemu-img create QCOW2 directly on striped NBD: %v: %s", err, output)
+	}
+	info, err := exec.Command(qemuImg, "info", "--output=json", "-f", "qcow2", stripeURI).CombinedOutput()
+	if err != nil {
+		t.Fatalf("qemu-img info on striped QCOW2 output: %v: %s", err, info)
+	}
+	if !bytes.Contains(info, []byte(`"virtual-size": 4194304`)) {
+		t.Fatalf("qemu-img info returned unexpected striped output: %s", info)
+	}
+	initialCheck, err := exec.Command(qemuImg, "check", "-f", "qcow2", stripeURI).CombinedOutput()
+	if err != nil || !bytes.Contains(initialCheck, []byte("No errors were found")) {
+		t.Fatalf("qemu-img check on directly created striped QCOW2: %v: %s", err, initialCheck)
 	}
 	beforeShardHashes := make([][32]byte, len(paths))
 	for i, path := range paths {
@@ -69,6 +77,9 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
 		t.Fatal(err)
 	}
+	if err := stripeServer.Close(); err != nil {
+		t.Fatalf("stop striped NBD before descriptor reopen: %v", err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("close striped store before descriptor reopen: %v", err)
 	}
@@ -76,14 +87,10 @@ func TestQEMUCompressedQCOW2OnStripedNBDBacking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen striped store from persistent descriptor: %v", err)
 	}
-
-	backingSocket := filepath.Join(root, "stripe.sock")
-	stripeServer, err := Start(backingSocket, store)
+	stripeServer, err = Start(backingSocket, store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = stripeServer.Close() })
-	stripeURI := "nbd+unix:///?socket=" + url.QueryEscape(backingSocket)
 	tailOffset := store.Size() - 512
 	tailIO := exec.Command(qemuIO, "-f", "raw", "-c", fmt.Sprintf("write -P 0xa5 %d 512", tailOffset), "-c", fmt.Sprintf("read -P 0xa5 %d 512", tailOffset), stripeURI)
 	if output, err := tailIO.CombinedOutput(); err != nil {

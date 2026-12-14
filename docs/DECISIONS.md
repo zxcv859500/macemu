@@ -2274,3 +2274,15 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** uneven-store unit coverage saved and reopened a descriptor, checked readback of the complete logical disk, rejected duplicate JSON keys, symlinks, invalid versions, and duplicate shard paths, and verified create-only semantics. The pinned QEMU test wrote the descriptor, closed the store, reopened it from the descriptor, then passed uneven-tail I/O, compressed-QCOW2 I/O, NBD-base reads, QCOW2 overlay reads, and `qemu-img check`. Race tests, vet, Darwin/arm64 compile-only validation, and diff checks are recorded in private evidence.
 - **Boundary:** the descriptor contains host-local absolute paths and is not a portable or signed image manifest. The restore writer and importer do not create/consume it, the supervisor still requires a regular root file, and there is no actual macOS boot evidence. Apple image-use status remains undetermined and separate.
 - **Evidence:** private evidence `../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.md` and `.log`; hashes are in `sources.lock.json`.
+
+
+## D-224 · Create QCOW2 restore output directly on striped NBD
+
+- **Date:** 2026-12-14
+- **Status:** pinned QEMU can initialize and validate a QCOW2 output directly on the cross-filesystem striped NBD target; the restore CLI remains file-path based.
+- **Decision:** use the striped NBD URI as the `qemu-img create` destination for QCOW2 restore output, with the Go userspace server backed by the persistent descriptor. Keep the existing compressed-QCOW2 filter graph for subsequent restore and guest writes.
+- **Reason:** copying a locally created QCOW2 output into striped shards would require an additional staging file and duplicate writes, defeating the capacity goal. Direct initialization proves the target can receive QEMU's actual QCOW2 container writes without that staging file.
+- **Affected contracts:** SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02 and T07.
+- **Verification:** with the descriptor-reopened uneven store, QEMU 11.1.50 ran `qemu-img create -f qcow2 -o cluster_size=4096,compression_type=zstd nbd+unix://... 4 MiB`, then `qemu-img info` reported a 4 MiB virtual size and `qemu-img check` reported no errors. The same store subsequently passed a direct NBD tail write/read, the compressed QCOW2 write/read/flush graph, read-only base export, QCOW2 run-overlay reads, and reconstructed-container check. The focused package race suite, vet, Darwin/arm64 compile-only check, and diff checks passed.
+- **Boundary:** this does not run `reims-restore` against the endpoint. The restore `Files` abstraction and EACS copy/finalize flow still assume local files, the image importer expects `disk.img`, and the VM supervisor does not serve descriptor-backed root disks. No Apple ticket, image tuple, macOS boot, or native execution was produced.
+- **Evidence:** private evidence `../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.md` and `.log`; hashes and tool identities are in `sources.lock.json`.
