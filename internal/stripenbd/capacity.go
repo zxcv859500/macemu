@@ -269,6 +269,104 @@ func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFlo
 	return plan, nil
 }
 
+// ReplanSparseDescriptor keeps an existing descriptor's logical-to-shard map
+// while recalculating each shard's retained-free floor from current capacity.
+// It is intended for an explicit whole-restore restart after a partial write.
+func ReplanSparseDescriptor(descriptor Descriptor, retainedFloor uint64, extraReserves ...FilesystemReserve) (CapacityPlan, error) {
+	if err := validateDescriptor(descriptor); err != nil {
+		return CapacityPlan{}, err
+	}
+	if retainedFloor == 0 {
+		return CapacityPlan{}, ErrInsufficientCapacity
+	}
+
+	plan := CapacityPlan{
+		Shards:         make([]Shard, len(descriptor.Shards)),
+		AvailableBytes: make([]uint64, len(descriptor.Shards)),
+		CapacityBytes:  descriptor.SizeBytes,
+	}
+	devices := make([]uint64, len(descriptor.Shards))
+	seenDevices := make(map[uint64]string, len(descriptor.Shards))
+	reserveByDevice := make(map[uint64]uint64)
+	for i, shard := range descriptor.Shards {
+		root := filepath.Dir(shard.Path)
+		info, err := os.Lstat(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect resume root %q: %w", root, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return CapacityPlan{}, fmt.Errorf("%w: resume root %q must be a private, non-symlink directory", ErrInvalidCapacityRoots, root)
+		}
+		device, err := filesystemDevice(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: identify resume root %q: %w", root, err)
+		}
+		if previous, duplicate := seenDevices[device]; duplicate {
+			return CapacityPlan{}, fmt.Errorf("%w: %q and %q share one filesystem", ErrInvalidCapacityRoots, previous, root)
+		}
+		seenDevices[device] = root
+		devices[i] = device
+		free, err := availableBytes(root)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect resume capacity in %q: %w", root, err)
+		}
+		plan.AvailableBytes[i] = alignDown(free, 512)
+		plan.Shards[i] = Shard{
+			Path: shard.Path, SizeBytes: shard.SizeBytes, StripeWeight: shard.StripeWeight,
+		}
+	}
+
+	for _, reserve := range extraReserves {
+		if reserve.Bytes == 0 || reserve.Path == "" || !filepath.IsAbs(reserve.Path) || filepath.Clean(reserve.Path) != reserve.Path {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		info, err := os.Lstat(reserve.Path)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: inspect reserved filesystem path %q: %w", reserve.Path, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return CapacityPlan{}, fmt.Errorf("%w: reserved path %q must be a private, non-symlink directory", ErrInvalidCapacityRoots, reserve.Path)
+		}
+		device, err := filesystemDevice(reserve.Path)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("striped NBD: identify reserved filesystem %q: %w", reserve.Path, err)
+		}
+		if reserveByDevice[device] > ^uint64(0)-reserve.Bytes {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		reserveByDevice[device] += reserve.Bytes
+	}
+
+	writeableFree := make([]uint64, len(descriptor.Shards))
+	for i, device := range devices {
+		extra := reserveByDevice[device]
+		free := plan.AvailableBytes[i]
+		if free <= extra || free-extra <= descriptor.StripeSizeBytes {
+			return CapacityPlan{}, fmt.Errorf("%w: filesystem for %q needs one writable stripe beyond its additional reserve", ErrInsufficientCapacity, descriptor.Shards[i].Path)
+		}
+		writeableFree[i] = free - extra - descriptor.StripeSizeBytes
+	}
+	reserves, err := allocateFairly(writeableFree, retainedFloor)
+	if err != nil {
+		return CapacityPlan{}, fmt.Errorf("%w: retained floor cannot fit across resume roots", ErrInsufficientCapacity)
+	}
+	for i, device := range devices {
+		reserve := max(reserves[i], reserveByDevice[device])
+		if plan.AvailableBytes[i] <= reserve || plan.AvailableBytes[i]-reserve < descriptor.StripeSizeBytes {
+			return CapacityPlan{}, fmt.Errorf("%w: filesystem for %q cannot retain its floor and one writable stripe", ErrInsufficientCapacity, descriptor.Shards[i].Path)
+		}
+		plan.Shards[i].MinFreeBytes = reserve
+		if reserve > ^uint64(0)-plan.RetainedBytes {
+			return CapacityPlan{}, ErrInvalidCapacityRoots
+		}
+		plan.RetainedBytes += reserve
+	}
+	if plan.RetainedBytes < retainedFloor {
+		return CapacityPlan{}, ErrInsufficientCapacity
+	}
+	return plan, nil
+}
+
 func stripeWeights(capacities []uint64, total uint32) ([]uint32, error) {
 	if len(capacities) < 2 || len(capacities) > 16 || uint64(total) < uint64(len(capacities)) || uint64(total) > maxTotalStripeWeight {
 		return nil, ErrInvalidCapacityRoots

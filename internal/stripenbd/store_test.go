@@ -467,3 +467,63 @@ func TestPlanSparseCapacityPreservesImageFloorOnSharedFilesystem(t *testing.T) {
 		t.Fatalf("shared image-store reserve was not retained: %+v", plan)
 	}
 }
+
+func TestReplanSparseDescriptorPreservesStripeMapAndAppliesCurrentFloors(t *testing.T) {
+	left, err := os.MkdirTemp("/tmp", "macemu-replan-left-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(left) })
+	right, err := os.MkdirTemp("/dev/shm", "macemu-replan-right-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(right) })
+
+	initial, err := PlanSparseCapacity(
+		[]string{left, right}, 64<<10, 1<<30, 1<<20,
+		FilesystemReserve{Path: left, Bytes: 4 << 20},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := CreateShards(initial.Shards, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := store.Descriptor()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	const requestedFloor uint64 = 2 << 20
+	replanned, err := ReplanSparseDescriptor(
+		descriptor, requestedFloor,
+		FilesystemReserve{Path: left, Bytes: 1 << 20},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replanned.CapacityBytes != descriptor.SizeBytes || replanned.RetainedBytes < requestedFloor {
+		t.Fatalf("replanned capacity=%d retained=%d, descriptor size=%d requested floor=%d", replanned.CapacityBytes, replanned.RetainedBytes, descriptor.SizeBytes, requestedFloor)
+	}
+	for i, shard := range replanned.Shards {
+		original := descriptor.Shards[i]
+		if shard.Path != original.Path || shard.SizeBytes != original.SizeBytes || shard.StripeWeight != original.StripeWeight {
+			t.Fatalf("replan changed shard mapping at index %d: got %+v, want %+v", i, shard, original)
+		}
+	}
+	if replanned.Shards[0].MinFreeBytes < 1<<20 {
+		t.Fatalf("shared image-store floor not retained: %+v", replanned.Shards)
+	}
+
+	reopened, err := OpenShards(replanned.Shards, descriptor.StripeSizeBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.Descriptor(); got.Shards[0].MinFreeBytes != replanned.Shards[0].MinFreeBytes ||
+		got.Shards[1].StripeWeight != descriptor.Shards[1].StripeWeight {
+		t.Fatalf("reopened descriptor=%+v, replanned=%+v", got, replanned)
+	}
+}

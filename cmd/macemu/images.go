@@ -182,7 +182,7 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE) --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE [--resume-replan-reserves]) --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
@@ -208,6 +208,14 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	jsonRequested := false
 	for i := 2; i < len(args); i++ {
 		flag := args[i]
+		if flag == "--resume-replan-reserves" {
+			if _, duplicate := seen[flag]; duplicate {
+				return parsed, errors.New("--resume-replan-reserves may be provided only once")
+			}
+			seen[flag] = struct{}{}
+			parsed.request.ReplanResumeReserves = true
+			continue
+		}
 		if flag == "--json" {
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -297,6 +305,9 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 		}
 	}
 	if parsed.request.ResumeDescriptorPath == "" {
+		if parsed.request.ReplanResumeReserves {
+			return parsed, errors.New("--resume-replan-reserves requires --resume-descriptor")
+		}
 		if len(parsed.request.ShardRoots) < 1 {
 			return parsed, errors.New("at least one --shard-root value is required")
 		}

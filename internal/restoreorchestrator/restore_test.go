@@ -121,6 +121,7 @@ func TestRunResumesPinnedRestoreOnExistingStripedShards(t *testing.T) {
 	defer cleanup()
 	request.Timeout = time.Minute
 	request.RestoreProgram, _ = os.Executable()
+	request.ReplanResumeReserves = true
 	oldShardRoots := request.ShardRoots
 	request.ShardRoots = nil
 	request.ResumeDescriptorPath = filepath.Join(filepath.Dir(request.RestoreOutputDir), "resume-disk.stripes.json")
@@ -166,6 +167,10 @@ func TestRunResumesPinnedRestoreOnExistingStripedShards(t *testing.T) {
 		if err != nil || descriptor.Shards[0].Path != shards[0].Path || descriptor.Shards[1].Path != shards[1].Path {
 			t.Fatalf("resumed descriptor=%+v error=%v", descriptor, err)
 		}
+		if descriptor.Shards[0].StripeWeight != shards[0].StripeWeight ||
+			descriptor.Shards[1].StripeWeight != shards[1].StripeWeight {
+			t.Fatalf("replanned descriptor changed the shard map: %+v", descriptor)
+		}
 		if err := os.WriteFile(filepath.Join(args[2], "disk.img"), []byte("MACEMU-STRIPED-QCOW2\n1073741824\n"), 0o600); err != nil {
 			return err
 		}
@@ -202,7 +207,7 @@ func TestRunResumesPinnedRestoreOnExistingStripedShards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.StoragePlan.CapacityBytes != 1<<30 || result.StoragePlan.RetainedBytes != 2<<20 || result.Image.Manifest.Status != "unverified" {
+	if result.StoragePlan.CapacityBytes != 1<<30 || result.StoragePlan.RetainedBytes < request.RetainedFreeBytes || result.Image.Manifest.Status != "unverified" {
 		t.Fatalf("resumed restore result=%+v", result)
 	}
 }

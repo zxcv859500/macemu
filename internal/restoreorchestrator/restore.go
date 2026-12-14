@@ -41,6 +41,9 @@ type Request struct {
 	// ResumeDescriptorPath reopens the backing shards from a prior failed restore.
 	// The restore starts over from the pinned IPSW and reinitializes the QCOW2 root.
 	ResumeDescriptorPath string
+	// ReplanResumeReserves explicitly recalculates per-filesystem floors while
+	// keeping the descriptor's logical-to-shard mapping unchanged.
+	ReplanResumeReserves bool
 	DiskGiB              uint64
 	RetainedFreeBytes    uint64
 	ImageFreeFloor       uint64
@@ -145,14 +148,23 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 		}
 		store, err = stripenbd.CreateShards(plan.Shards, qcow2StripeBytes)
 	} else {
-		plan, err = capacityPlanFromDescriptor(*resumeDescriptor)
-		if err != nil {
-			return Result{}, err
+		if request.ReplanResumeReserves {
+			plan, err = stripenbd.ReplanSparseDescriptor(
+				*resumeDescriptor, request.RetainedFreeBytes,
+				stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
+			)
+			if err == nil {
+				store, err = stripenbd.OpenShards(plan.Shards, resumeDescriptor.StripeSizeBytes)
+			}
+		} else {
+			plan, err = capacityPlanFromDescriptor(*resumeDescriptor)
+			if err == nil && plan.RetainedBytes < request.RetainedFreeBytes {
+				err = errors.New("restore orchestrator: resume descriptor retains less space than requested")
+			}
+			if err == nil {
+				store, err = stripenbd.OpenDescriptor(request.ResumeDescriptorPath)
+			}
 		}
-		if plan.RetainedBytes < request.RetainedFreeBytes {
-			return Result{}, errors.New("restore orchestrator: resume descriptor retains less space than requested")
-		}
-		store, err = stripenbd.OpenDescriptor(request.ResumeDescriptorPath)
 	}
 	if err != nil {
 		return Result{}, fmt.Errorf("restore orchestrator: open root storage: %w", err)
@@ -316,6 +328,9 @@ func validateRequest(request Request) error {
 		return errors.New("restore orchestrator: usage review reference is invalid")
 	}
 	if request.ResumeDescriptorPath == "" {
+		if request.ReplanResumeReserves {
+			return errors.New("restore orchestrator: resume reserve replanning requires a resume descriptor")
+		}
 		if len(request.ShardRoots) < 1 || len(request.ShardRoots) > 16 {
 			return errors.New("restore orchestrator: 1 to 16 shard roots are required")
 		}
