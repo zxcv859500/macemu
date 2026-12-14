@@ -295,7 +295,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
-		rootGrowthBudget, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes)
+		rootGrowthBudget, budgetErr := vmappleRootGrowthBudget(storageBudget, overlay.VirtualBytes, config.VMappleDisks.Qualification)
 		if budgetErr != nil {
 			prepareErr := fmt.Errorf("supervisor daemon: derive vmapple root growth budget: %w", budgetErr)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
@@ -313,7 +313,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
-		if err := initializeVMappleStorageProgress(storageMonitor, overlay, storageBudget); err != nil {
+		if err := initializeVMappleStorageProgress(storageMonitor, overlay, storageBudget, config.VMappleDisks.Qualification); err != nil {
 			code := storageReasonCode(err)
 			reason := fmt.Sprintf("vmapple disk storage accounting blocked startup (%s): %v", code, err)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})

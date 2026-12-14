@@ -252,6 +252,27 @@ func TestResolveCarriesNativeReadinessProfileAndDeadline(t *testing.T) {
 	}
 }
 
+func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+	fixture.request.SSHHostPort = 0
+	fixture.request.GuestSSH = guestprobe.Credentials{}
+	fixture.request.SecretRoot = ""
+	fixture.request.SecretIndexPath = ""
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.GuestReadiness != nil || config.Network.Mode != supervisor.NetworkModeDisabled || config.VMappleDisks == nil ||
+		!config.VMappleDisks.Qualification || config.Storage.Budget.RunWritableGrowthBytes.Bytes != 2<<20 ||
+		config.Storage.Budget.JobArtifactBytes.Bytes != 0 {
+		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, and a 2 MiB growth cap", config.VMappleDisks, config.Storage.Budget)
+	}
+}
+
 func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")
 	fixture.request.Runtime.Storage.RetainForPromotion = true

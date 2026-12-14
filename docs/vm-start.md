@@ -59,6 +59,27 @@ values describe the schema, not a usable backend tuple. The resolver checks
 the executable, firmware, and data-directory hashes against the profile before
 creating a run.
 
+## Start an unverified image for first-boot qualification
+
+A restore import is deliberately `unverified`, and a new guest has no SSH
+identity yet. Use qualification mode to start that image inside Cloud:
+
+```sh
+MACEMU_BACKEND_PROFILE=/private/macemu/backend.json \
+MACEMU_IMAGE_STORE=/private/macemu/images \
+MACEMU_RUN_ROOT=/private/macemu/runs \
+macemu vm start --config /private/macemu/runtime.json --qualification --json
+```
+
+This mode requires an unverified macOS/arm64 tuple with an ECID. It does not
+read SSH secrets, enable guest networking, or wait for OS readiness. It caps
+root-overlay growth at 1 GiB and returns the run ID plus the private serial-log
+path after QMP process startup. Inspect it with `vm status --run RUN_ID --json`
+and stop it with `vm stop --run RUN_ID --json`. The response states that QMP
+startup is the evidence boundary. It does not claim macOS boot, OS identity,
+account creation, SSH, or native execution. Guest display/input, any network
+needed for activation, and automated Setup Assistant/bootstrap remain open.
+
 ## Response and exit status
 
 `--json` writes one versioned JSON object to stdout. On success it includes the

@@ -41,6 +41,7 @@ type Request struct {
 	ImageStoreDir string
 	ImageID       string
 	BackendID     string
+	Qualification bool
 	RunDir        string
 	QEMUImg       string
 	Timeout       time.Duration
@@ -139,7 +140,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: load private image manifest: %w", err)
 	}
-	if err := imagemanifest.CheckUsable(manifest, request.BackendID); err != nil {
+	if request.Qualification {
+		if manifest.Status != "unverified" || manifest.Qualification != nil || manifest.Guest.OS != "macos" ||
+			manifest.Guest.Arch != "arm64" || manifest.Machine.ECIDDecimal == nil {
+			return Overlay{}, errors.New("qcow2 overlay: qualification requires an unverified macOS arm64 tuple with an ECID")
+		}
+	} else if err := imagemanifest.CheckUsable(manifest, request.BackendID); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 	imageDir := filepath.Join(storeDir, request.ImageID)

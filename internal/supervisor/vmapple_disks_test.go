@@ -75,19 +75,37 @@ func TestVMappleStorageBudgetsCoverStagingAndFullRootGrowth(t *testing.T) {
 	if prepared.RunRootAuxCopyBytes.Bytes != 32<<20 || !prepared.RunRootAuxCopyBytes.Known {
 		t.Fatalf("vmapple preparation AUX budget=%+v, want at least 32 MiB", prepared.RunRootAuxCopyBytes)
 	}
-	rootBudget, err := vmappleRootGrowthBudget(prepared, 64<<20)
+	rootBudget, err := vmappleRootGrowthBudget(prepared, 64<<20, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rootBudget.RunWritableGrowthBytes.Bytes != 96<<20 || rootBudget.RetainedFreeSpaceBytes.Bytes != 8<<20 {
 		t.Fatalf("runtime root budget=%+v, want preserved larger growth bound and reserve", rootBudget)
 	}
-	rootBudget, err = vmappleRootGrowthBudget(prepared, 128<<20)
+	rootBudget, err = vmappleRootGrowthBudget(prepared, 128<<20, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rootBudget.RunWritableGrowthBytes.Bytes != 128<<20 || rootBudget.RunRootAuxCopyBytes.Bytes != 0 {
 		t.Fatalf("runtime root budget=%+v, want full root virtual size without re-counting staged AUX", rootBudget)
+	}
+}
+
+func TestVMappleQualificationKeepsExplicitWritableGrowthCap(t *testing.T) {
+	input := storage.Inputs{
+		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
+		RetainedFreeSpaceBytes: storage.Bound{Bytes: 1 << 30, Known: true},
+	}
+	budget, err := vmappleRootGrowthBudget(input, 32<<30, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := budget.RunWritableGrowthBytes.Bytes; got != 512<<20 {
+		t.Fatalf("qualification growth budget=%d, want capped at 512 MiB", got)
+	}
+	input.RunWritableGrowthBytes.Bytes = 0
+	if _, err := vmappleRootGrowthBudget(input, 32<<30, true); err == nil {
+		t.Fatal("zero qualification growth budget was accepted")
 	}
 }
 
@@ -133,7 +151,7 @@ func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	overlay := &qcow2overlay.Overlay{Path: overlayPath, AuxPath: auxPath, VirtualBytes: 32 << 10}
-	if err := initializeVMappleStorageProgress(monitor, overlay, budget); err != nil {
+	if err := initializeVMappleStorageProgress(monitor, overlay, budget, true); err != nil {
 		t.Fatalf("initialize storage progress: %v", err)
 	}
 	if _, err := monitor.ReportAllocated(storage.ComponentRunRootAuxCopy, 0); !errors.Is(err, storage.ErrInvalidProgress) {

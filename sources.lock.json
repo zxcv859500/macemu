@@ -6,9 +6,9 @@
     "attempted": false,
     "technical_readiness": "not_ready",
     "technical_blockers": [
-      "No QCOW2 restore output exists; the available 3,468,087,296 bytes passed the 3,288,334,336-byte lower bound by only 179,752,960 bytes, and actual compressed allocation may hit the retained 1 GiB floor",
-      "Cloud TSS is unresolved: default Apple-root-only trust returns UnknownIssuer; explicitly adding the installed proxy CA verifies TLS but the proxy returns HTTP 503 upstream failures, while direct DNS times out",
-      "Headless account and SSH bootstrap is unqualified"
+      "No QCOW2 restore output exists; the durable workspace now clears the 3,288,334,336-byte QCOW2 lower bound by 809,512,960 bytes, but actual restore allocation and reserve safety remain unmeasured",
+      "Cloud TSS personalization remains unresolved: real requests through the configured proxy previously returned HTTP 503 before an Apple application response; a domain-pinned HTTPS HEAD through the proxy also returned 503; the tested direct route failed before HTTP",
+      "The qualification start path has no guest display/input or activation network; account creation, Remote Login, and SSH host-key enrollment are unqualified"
     ],
     "apple_image_use_status": "undetermined",
     "qualification": "No guest attempt is recorded. Undetermined image-use status is separate and does not gate independent technical implementation or tests."
@@ -14028,5 +14028,133 @@
       "scripts/run-restore-validation-linux.sh": "ec8f21607d227fc5c0a84186a5c8b98908b6a7a44e41ad9edcb8ef4ccf82690b"
     },
     "qualification_boundary": "No Apple TSS response/ticket, IPSW restore output, imported tuple, QEMU guest instructions, macOS boot, first account, SSH, or native program. Sparse logical size does not establish physical restore capacity; compressed QCOW2 allocation remains unmeasured. The proxy HTTP 503 and failed direct route are route-specific technical observations. Apple image-use status is undetermined and separate."
+  },
+  "mv001_qemu_lavapipe_runtime_d231": {
+    "run_id": "mv001-qemu-lavapipe-runtime-2026-12-14-01",
+    "decision": "D-231",
+    "evidence": "reproduced",
+    "qemu": {
+      "version": "11.1.50",
+      "path": "../macemu-private/build/qemu-rvgpu-tcg-cpu/qemu-system-aarch64",
+      "sha256": "0ea89d22dcdd71ab84358e216a248dd9f1a4542e809083ce3265f7fa3ae46c40",
+      "machine": "vmapple,uuid=1,graphics=on,memory-backend=ram",
+      "accelerator": "tcg",
+      "device": "reims-graphics-pci"
+    },
+    "host_runtime": {
+      "kvm_device_present": false,
+      "dri_device_present": false,
+      "udmabuf_device_present": false,
+      "vulkan_icd": "/dev/shm/macemu-lavapipe/lvp_icd.json",
+      "vulkan_icd_sha256": "aa6c2f675259e93b159e964f7d37cb7791f3874624b8456435dee39c81f96af9",
+      "vulkan_driver": "Mesa lavapipe / llvmpipe CPU",
+      "vulkan_driver_sha256": "0004262f4dc95585492d55925face67a79a7c869ad8760b42ae01bd0bdb807a2",
+      "live_process_maps_contained": [
+        "libvulkan.so.1.4.309",
+        "libvulkan_lvp.so"
+      ],
+      "reims_runtime_diagnostic": "Private 32 MiB allocated; rt-host-bytes-most 16777216",
+      "vulkan_icd_lifetime": "session-local; diagnostic only"
+    },
+    "qmp_probe": {
+      "paused_status": "prelaunch",
+      "running": false,
+      "qemu_exit_code": 0,
+      "guest_instructions_executed": false
+    },
+    "blank_firmware_screendump": {
+      "status": "passed",
+      "width": 1920,
+      "height": 1080,
+      "format": "PPM P6",
+      "unique_rgb_colors": 1,
+      "rgb": "000000",
+      "macos_guest_execution": false,
+      "key_input_verified": false
+    },
+    "macos_guest_execution": false,
+    "private_evidence": "../macemu-private/evidence/mv001-qemu-lavapipe-runtime-2026-12-14-01.md",
+    "private_log": "../macemu-private/evidence/mv001-qemu-lavapipe-runtime-2026-12-14-01.log"
+  },
+  "mv001_first_boot_qualification_entry_d232": {
+    "run_id": "mv001-first-boot-qualification-entry-2026-12-14-01",
+    "decision": "D-232",
+    "evidence": "implemented_and_focused_tests_passed",
+    "cli": "macemu vm start --config CONFIG --qualification --json",
+    "tuple_policy": "unverified macOS arm64 with ECID",
+    "ssh_required": false,
+    "guest_network": "disabled",
+    "root_writable_growth_budget_bytes": 1073741824,
+    "job_artifact_budget_bytes": 0,
+    "serial_capture": true,
+    "start_return_boundary": "supervisor QMP process launch only",
+    "ordinary_start_policy": "qualified tuple and supervisor-owned SSH readiness remain required",
+    "go_version": "1.26.5",
+    "tests": {
+      "command": "go test -count=1 ./internal/runconfig ./internal/vmstart ./internal/supervisor ./internal/qcow2overlay ./cmd/macemu",
+      "packages_passed": [
+        "internal/runconfig",
+        "internal/vmstart",
+        "internal/supervisor",
+        "internal/qcow2overlay",
+        "cmd/macemu"
+      ],
+      "synthetic_fixtures_only": true
+    },
+    "macos_guest_execution": false,
+    "open": [
+      "actual restore output and boot attempt",
+      "guest display and key input",
+      "activation network requirements",
+      "Setup Assistant and account creation",
+      "Remote Login and host-key enrollment"
+    ],
+    "private_evidence": "../macemu-private/evidence/mv001-first-boot-qualification-entry-2026-12-14-01.md",
+    "private_log": "../macemu-private/evidence/mv001-first-boot-qualification-entry-2026-12-14-01.log"
+  },
+  "mv001_durable_restore_capacity_d233": {
+    "run_id": "mv001-reclaim-durable-restore-space-2026-12-14-01",
+    "decision": "D-233",
+    "evidence": "reproduced",
+    "workspace_available_before_bytes": 3128848384,
+    "workspace_available_after_bytes": 4097847296,
+    "workspace_space_reclaimed_bytes": 968998912,
+    "qcow2_restore_lower_bound_bytes": 3288334336,
+    "post_cleanup_headroom_bytes": 809512960,
+    "dev_shm_available_bytes": 3384549376,
+    "dev_shm_durable": false,
+    "removed_generated_build_outputs": [
+      {
+        "path": "../macemu-private/tools/reims-vgpu-dist/lib/libreims_vgpu.a",
+        "bytes": 795026184,
+        "sha256": "e57a1b204674bbaec408bb57fd474afc056fa19091b2243e3b68c6e6d261c6c5"
+      },
+      {
+        "path": "../macemu-private/tools/reims-vgpu-dist/lib/libreims_vgpu.so",
+        "bytes": 173960008,
+        "sha256": "b9515e29d2c05f6068be335d5fbc13d5162e231e466626604416f701f6a4ee40"
+      }
+    ],
+    "retained": [
+      "REIMS source trees",
+      "QEMU 11.1.50 executable and its statically linked REIMS implementation",
+      "reims_vgpu.h and pkg-config metadata",
+      "Ambrosia firmware and QEMU runtime libraries",
+      "pinned reims-restore executable"
+    ],
+    "qemu_binary_sha256": "0ea89d22dcdd71ab84358e216a248dd9f1a4542e809083ce3265f7fa3ae46c40",
+    "qemu_after_removal": "QMP launch and lavapipe mapping passed; exit code 0",
+    "restore_actual_allocation_bytes": null,
+    "tss_route_probe": {
+      "type": "HTTPS HEAD reachability probe, not a TSS signing request",
+      "host": "gs.apple.com",
+      "connect_to_ip": "17.137.162.1",
+      "proxy_used": true,
+      "http_status": 503,
+      "curl_remote_ip": "172.31.0.173",
+      "apple_application_response": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-reclaim-durable-restore-space-2026-12-14-01.md",
+    "private_log": "../macemu-private/evidence/mv001-reclaim-durable-restore-space-2026-12-14-01.log"
   }
 }

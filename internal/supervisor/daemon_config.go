@@ -78,6 +78,7 @@ type VMappleDiskConfig struct {
 	ImageID            string `json:"image_id"`
 	BackendID          string `json:"backend_id"`
 	QEMUImg            string `json:"qemu_img"`
+	Qualification      bool   `json:"qualification,omitempty"`
 	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
 }
 
@@ -265,7 +266,13 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
-		if config.GuestReadiness == nil {
+		if config.VMappleDisks.Qualification {
+			if config.GuestReadiness != nil || config.ValidationReadiness != nil || config.Network.Mode != NetworkModeDisabled ||
+				config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
+				config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
+				return errors.New("supervisor config: candidate qualification requires disabled networking, no guest credentials, and a bounded writable disk")
+			}
+		} else if config.GuestReadiness == nil {
 			return errors.New("supervisor config: managed VMapple guests require supervisor-owned OS_READY probing")
 		}
 		if !filepath.IsAbs(config.VMappleDisks.ImageStoreDir) || !filepath.IsAbs(config.VMappleDisks.QEMUImg) {

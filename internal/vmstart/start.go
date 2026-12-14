@@ -34,6 +34,7 @@ const (
 	readinessPollInterval     = 250 * time.Millisecond
 	bootDeadlineGrace         = 60 * time.Second
 	artifactAllocationSlack   = uint64(1) << 20
+	qualificationWriteBudget  = uint64(1) << 30
 )
 
 // Inputs names non-secret configuration for one run. The actual SSH private
@@ -41,6 +42,7 @@ const (
 type Inputs struct {
 	RuntimePath              string
 	ProvisioningManifestPath string
+	Qualification            bool
 	GuestRunnerProgram       string
 	BackendProfilePath       string
 	ImageStoreDir            string
@@ -58,6 +60,8 @@ type Result struct {
 	Recovered      *supervisor.RecoveredRun
 	SupervisorPID  int
 	Provisioning   *ProvisioningStage
+	Qualification  bool
+	SerialLogPath  string
 }
 
 // ProvisioningStage records host-side downloads and their guest-side verified
@@ -105,6 +109,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	var provisioningManifest *provisioning.Manifest
 	if inputs.ProvisioningManifestPath != "" {
+		if inputs.Qualification {
+			return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("qualification runs do not accept provisioning manifests"))
+		}
 		manifest, err := readProvisioningManifest(inputs.ProvisioningManifestPath)
 		if err != nil {
 			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
@@ -114,13 +121,16 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		provisioningManifest = &manifest
 	}
-	for name, value := range map[string]string{
+	paths := map[string]string{
 		"backend profile": inputs.BackendProfilePath,
 		"image store":     inputs.ImageStoreDir,
 		"run root":        inputs.RunRoot,
-		"secret root":     inputs.SecretRoot,
-		"secret index":    inputs.SecretIndexPath,
-	} {
+	}
+	if !inputs.Qualification {
+		paths["secret root"] = inputs.SecretRoot
+		paths["secret index"] = inputs.SecretIndexPath
+	}
+	for name, value := range paths {
 		if value == "" || !filepath.IsAbs(value) {
 			return Result{}, startError("RUN_INPUT_UNAVAILABLE", 3, fmt.Errorf("%s must be configured as an absolute path", name))
 		}
@@ -137,35 +147,44 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if err != nil {
 		return Result{}, startError("IMAGE_TUPLE_UNAVAILABLE", 3, err)
 	}
-	credentials, err := secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
-	if err != nil {
-		return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
-	}
+	var credentials guestprobe.Credentials
 	var promotionCredentials guestprobe.Credentials
-	if runtime.Storage.RetainForPromotion {
-		promotionCredentials, err = secretrefs.ResolveCredential(
-			manifest, runtime.Storage.PromotionBootstrapCredentialRef, inputs.SecretRoot, inputs.SecretIndexPath,
-		)
+	if !inputs.Qualification {
+		credentials, err = secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
 		if err != nil {
 			return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
+		}
+		if runtime.Storage.RetainForPromotion {
+			promotionCredentials, err = secretrefs.ResolveCredential(
+				manifest, runtime.Storage.PromotionBootstrapCredentialRef, inputs.SecretRoot, inputs.SecretIndexPath,
+			)
+			if err != nil {
+				return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
+			}
 		}
 	}
 	supervisorProgram, err := resolveSupervisorProgram(inputs.SupervisorProgram)
 	if err != nil {
 		return Result{}, startError("SUPERVISOR_UNAVAILABLE", 3, err)
 	}
-	portListener, err := net.Listen("tcp4", sshPortReservationAddress)
-	if err != nil {
-		return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, err)
-	}
-	port := portListener.Addr().(*net.TCPAddr).Port
-	if port < 1024 || port > 65535 {
-		_ = portListener.Close()
-		return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, errors.New("OS did not allocate a valid loopback SSH port"))
+	var portListener net.Listener
+	port := 0
+	if !inputs.Qualification {
+		portListener, err = net.Listen("tcp4", sshPortReservationAddress)
+		if err != nil {
+			return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, err)
+		}
+		port = portListener.Addr().(*net.TCPAddr).Port
+		if port < 1024 || port > 65535 {
+			_ = portListener.Close()
+			return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, errors.New("OS did not allocate a valid loopback SSH port"))
+		}
 	}
 	runID, err := newRunID()
 	if err != nil {
-		_ = portListener.Close()
+		if portListener != nil {
+			_ = portListener.Close()
+		}
 		return Result{}, startError("RUN_ID_UNAVAILABLE", 4, err)
 	}
 	networkMode := ""
@@ -176,19 +195,29 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		provisioningHosts = append([]string(nil), provisioningManifest.SourceHosts...)
 		provisioningBytes, err = provisioningStorageReservationBytes(*provisioningManifest)
 		if err != nil {
-			_ = portListener.Close()
+			if portListener != nil {
+				_ = portListener.Close()
+			}
 			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
 		}
 	}
+	if inputs.Qualification {
+		networkMode = supervisor.NetworkModeDisabled
+	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
-		Runtime: runtime, RunID: runID, RunRoot: inputs.RunRoot,
+		Runtime: runtime, Qualification: inputs.Qualification,
+		QualificationWriteBudgetBytes: qualificationWriteBudget,
+		RunID:                         runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
-		ImageStoreDir: inputs.ImageStoreDir, SecretRoot: filepath.Clean(inputs.SecretRoot),
-		SecretIndexPath: filepath.Clean(inputs.SecretIndexPath), SSHHostPort: port,
+		ImageStoreDir:   inputs.ImageStoreDir,
+		SecretRoot:      optionalCleanPath(inputs.SecretRoot, inputs.Qualification),
+		SecretIndexPath: optionalCleanPath(inputs.SecretIndexPath, inputs.Qualification), SSHHostPort: port,
 		GuestSSH: credentials, PromotionBootstrap: promotionCredentials, Backend: backend,
 	})
 	if err != nil {
-		_ = portListener.Close()
+		if portListener != nil {
+			_ = portListener.Close()
+		}
 		if errors.Is(err, runevidence.ErrWriteFailed) {
 			return Result{RunID: runID}, startError("RUN_EVIDENCE_WRITE_FAILED", 4, err)
 		}
@@ -196,11 +225,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {
-		_ = portListener.Close()
+		if portListener != nil {
+			_ = portListener.Close()
+		}
 		return Result{RunID: runID}, startError("RUN_CONFIG_WRITE_FAILED", 4, err)
 	}
-	if err := portListener.Close(); err != nil {
-		return Result{RunID: runID}, startError("SSH_PORT_UNAVAILABLE", 3, err)
+	if portListener != nil {
+		if err := portListener.Close(); err != nil {
+			return Result{RunID: runID}, startError("SSH_PORT_UNAVAILABLE", 3, err)
+		}
 	}
 	bootAndReadiness := time.Duration(runtime.Timeouts.Boot+runtime.Timeouts.Readiness)*time.Second + bootDeadlineGrace
 	bootCtx, cancelBoot := context.WithTimeout(ctx, bootAndReadiness)
@@ -210,6 +243,10 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"),
 	})
 	result := Result{RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID}
+	result.Qualification = inputs.Qualification
+	if inputs.Qualification {
+		result.SerialLogPath = resolution.DaemonConfig.QEMU.SerialPath
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, stopAfterCallerCancellation(resolution.DaemonConfig, err, runID, inputs.RunRoot)
@@ -221,6 +258,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return recoveredResult, recoveredErr
 		}
 		return result, startError("SUPERVISOR_LAUNCH_FAILED", 4, err)
+	}
+	if inputs.Qualification {
+		return result, nil
 	}
 	readinessProfile := runtime.Readiness.Profile
 	if provisioningManifest != nil {
@@ -372,6 +412,13 @@ func newRunID() (string, error) {
 		return "", err
 	}
 	return "run-" + time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
+func optionalCleanPath(path string, omit bool) string {
+	if omit {
+		return ""
+	}
+	return filepath.Clean(path)
 }
 
 func startErrorForOutcome(recovered supervisor.RecoveredRun) error {

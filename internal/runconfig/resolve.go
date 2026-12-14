@@ -57,9 +57,11 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime           runtimeconfig.Runtime
-	NetworkMode       string
-	ProvisioningHosts []string
+	Runtime                       runtimeconfig.Runtime
+	Qualification                 bool
+	QualificationWriteBudgetBytes uint64
+	NetworkMode                   string
+	ProvisioningHosts             []string
 	// ProvisioningInputBytes is the download allocation reservation, including
 	// per-artifact filesystem allocation slack.
 	ProvisioningInputBytes uint64
@@ -228,10 +230,29 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		return Resolution{}, fmt.Errorf("run config: establish QEMU process containment: %w", err)
 	}
 	networkMode := request.NetworkMode
+	if request.Qualification {
+		if request.Runtime.Storage.RetainForPromotion {
+			return Resolution{}, errors.New("run config: qualification runs cannot retain promotion candidates")
+		}
+		if len(request.ProvisioningHosts) != 0 || request.ProvisioningInputBytes != 0 {
+			return Resolution{}, errors.New("run config: qualification runs cannot use provisioning inputs")
+		}
+		if request.QualificationWriteBudgetBytes == 0 {
+			return Resolution{}, errors.New("run config: qualification writable-growth budget must be positive")
+		}
+		if networkMode != "" && networkMode != supervisor.NetworkModeDisabled {
+			return Resolution{}, errors.New("run config: qualification runs require disabled guest networking")
+		}
+		networkMode = supervisor.NetworkModeDisabled
+	}
 	if networkMode == "" {
 		networkMode = supervisor.NetworkModeOfflineValidation
 	}
 	switch networkMode {
+	case supervisor.NetworkModeDisabled:
+		if !request.Qualification {
+			return Resolution{}, errors.New("run config: disabled networking is reserved for qualification runs")
+		}
 	case supervisor.NetworkModeOfflineValidation:
 		if len(request.ProvisioningHosts) != 0 {
 			return Resolution{}, errors.New("run config: offline-validation does not accept provisioning hosts")
@@ -261,11 +282,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err := requirePrivateDirectory(request.RunRoot); err != nil {
 		return Resolution{}, fmt.Errorf("run config: run root: %w", err)
 	}
-	if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
-		return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
-	}
-	if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
-		return Resolution{}, fmt.Errorf("run config: guest readiness credentials: %w", err)
+	if !request.Qualification {
+		if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
+			return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
+		}
+		if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
+			return Resolution{}, fmt.Errorf("run config: guest readiness credentials: %w", err)
+		}
 	}
 	if (request.SecretRoot == "") != (request.SecretIndexPath == "") {
 		return Resolution{}, errors.New("run config: private secret root and index must be configured together")
@@ -288,7 +311,14 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err != nil {
 		return Resolution{}, fmt.Errorf("run config: load image tuple: %w", err)
 	}
-	if err := imagemanifest.CheckUsable(manifest, request.Backend.ID); err != nil {
+	if request.Qualification {
+		if manifest.Status != "unverified" || manifest.Qualification != nil {
+			return Resolution{}, errors.New("run config: qualification requires an unverified image tuple")
+		}
+		if manifest.Guest.OS != "macos" || manifest.Guest.Arch != "arm64" || manifest.Machine.ECIDDecimal == nil {
+			return Resolution{}, errors.New("run config: qualification requires a macOS arm64 tuple with an ECID")
+		}
+	} else if err := imagemanifest.CheckUsable(manifest, request.Backend.ID); err != nil {
 		return Resolution{}, fmt.Errorf("run config: image is not usable: %w", err)
 	}
 	var promotionBootstrap *supervisor.PromotionBootstrapConfig
@@ -376,12 +406,21 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if request.ProvisioningInputBytes != 0 {
 		downloadBound = storage.Bound{Bytes: request.ProvisioningInputBytes, Known: true}
 	}
+	runWritableGrowthBytes := uint64(verified.RootVirtualBytes)
+	jobArtifactBytes := uint64(job.DefaultPolicy().MaxArtifactLimitMiB) << 20
+	if request.Qualification {
+		if request.QualificationWriteBudgetBytes > uint64(verified.RootVirtualBytes) {
+			return Resolution{}, errors.New("run config: qualification writable-growth budget exceeds root virtual size")
+		}
+		runWritableGrowthBytes = request.QualificationWriteBudgetBytes
+		jobArtifactBytes = 0
+	}
 	budget := storage.Inputs{
 		BaseImageDataBytes: promotionCopyBytes, DownloadExtractionPeakBytes: downloadBound, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
-		RunWritableGrowthBytes: storage.Bound{Bytes: uint64(verified.RootVirtualBytes), Known: true},
+		RunWritableGrowthBytes: storage.Bound{Bytes: runWritableGrowthBytes, Known: true},
 		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero,
-		JobArtifactBytes:       storage.Bound{Bytes: uint64(job.DefaultPolicy().MaxArtifactLimitMiB) << 20, Known: true},
+		JobArtifactBytes:       storage.Bound{Bytes: jobArtifactBytes, Known: true},
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
 	}
 	idleTimeoutSeconds := request.Runtime.Timeouts.Idle
@@ -398,17 +437,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			Mode: networkMode, SSHHostPort: request.SSHHostPort,
 			ProvisioningHosts: append([]string(nil), request.ProvisioningHosts...),
 		},
-		GuestReadiness: &supervisor.GuestReadinessConfig{
-			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
-			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
-			HostKeyAlias:   request.GuestSSH.HostKeyAlias,
-			TimeoutSeconds: request.Runtime.Timeouts.Boot,
-		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
 			ImageStoreDir:      request.ImageStoreDir,
 			ImageID:            request.Runtime.ImageID,
 			BackendID:          request.Backend.ID,
 			QEMUImg:            request.Backend.QEMUImg,
+			Qualification:      request.Qualification,
 			RetainForPromotion: request.Runtime.Storage.RetainForPromotion,
 		},
 		PromotionBootstrap: promotionBootstrap,
@@ -431,12 +465,19 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			KILLTimeout:         3 * time.Second,
 		},
 	}
+	if !request.Qualification {
+		config.GuestReadiness = &supervisor.GuestReadinessConfig{
+			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
+			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
+			HostKeyAlias: request.GuestSSH.HostKeyAlias, TimeoutSeconds: request.Runtime.Timeouts.Boot,
+		}
+	}
 	if request.SecretRoot != "" {
 		config.JobSecretStore = &supervisor.JobSecretStoreConfig{
 			Root: request.SecretRoot, IndexPath: request.SecretIndexPath,
 		}
 	}
-	if request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID && networkMode != supervisor.NetworkModeProvisioning {
+	if !request.Qualification && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID && networkMode != supervisor.NetworkModeProvisioning {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
 			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
 			TimeoutSeconds: request.Runtime.Timeouts.Readiness,

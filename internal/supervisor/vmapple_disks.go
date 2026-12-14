@@ -23,10 +23,10 @@ func vmapplePreparationBudget(input storage.Inputs) storage.Inputs {
 	return input
 }
 
-// vmappleRootGrowthBudget checks the remaining run growth after the aux copy
-// and overlay metadata have been staged. It conservatively reserves the whole
-// root virtual size plus the configured emergency margin.
-func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64) (storage.Inputs, error) {
+// vmappleRootGrowthBudget checks remaining run growth after the aux copy and
+// overlay metadata are staged. Normal jobs reserve the full virtual disk;
+// qualification runs keep their explicit cap and stop when it is reached.
+func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64, qualification bool) (storage.Inputs, error) {
 	if rootVirtualBytes <= 0 {
 		return storage.Inputs{}, errors.New("supervisor storage: vmapple root virtual size must be positive")
 	}
@@ -38,19 +38,24 @@ func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64) (stor
 		RetainedFreeSpaceBytes: input.RetainedFreeSpaceBytes,
 	}
 	rootBound := uint64(rootVirtualBytes)
-	if input.RunWritableGrowthBytes.Bytes > rootBound {
+	if qualification {
+		rootBound = input.RunWritableGrowthBytes.Bytes
+		if rootBound == 0 || rootBound > uint64(rootVirtualBytes) {
+			return storage.Inputs{}, errors.New("supervisor storage: candidate qualification writable-growth bound must be positive and no larger than the root")
+		}
+	} else if input.RunWritableGrowthBytes.Bytes > rootBound {
 		rootBound = input.RunWritableGrowthBytes.Bytes
 	}
 	result.RunWritableGrowthBytes.Bytes = rootBound
 	return result, storage.Validate(result)
 }
 
-func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs) error {
+func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs, qualification bool) error {
 	if monitor == nil || overlay == nil || overlay.VirtualBytes <= 0 {
 		return errors.New("supervisor storage: monitor and verified vmapple overlay are required")
 	}
 	growthLimit := budget.RunWritableGrowthBytes.Bytes
-	if virtualBytes := uint64(overlay.VirtualBytes); virtualBytes > growthLimit {
+	if virtualBytes := uint64(overlay.VirtualBytes); !qualification && virtualBytes > growthLimit {
 		growthLimit = virtualBytes
 	}
 	auxAllocated, err := storage.AllocatedBytes(overlay.AuxPath)
@@ -155,6 +160,7 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		ImageStoreDir: diskConfig.ImageStoreDir,
 		ImageID:       diskConfig.ImageID,
 		BackendID:     diskConfig.BackendID,
+		Qualification: diskConfig.Qualification,
 		RunDir:        filepath.Dir(config.QEMU.QMPPath),
 		QEMUImg:       diskConfig.QEMUImg,
 		LibraryPath:   qemuRuntimeLibraryPath(config.QEMU.Env),

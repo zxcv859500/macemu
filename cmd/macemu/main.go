@@ -40,6 +40,9 @@ type cliResponse struct {
 	GarbageCollection *supervisor.GarbageCollectionResult `json:"garbage_collection,omitempty"`
 	ArtifactExport    *artifactsexport.Result             `json:"artifact_export,omitempty"`
 	Provisioning      *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
+	QualificationMode bool                                `json:"qualification_mode,omitempty"`
+	SerialLogPath     string                              `json:"serial_log_path,omitempty"`
+	EvidenceBoundary  string                              `json:"evidence_boundary,omitempty"`
 	Error             string                              `json:"error,omitempty"`
 }
 
@@ -48,6 +51,7 @@ type controlArgs struct {
 	config               string
 	runID                string
 	provisioningManifest string
+	qualification        bool
 }
 
 func main() {
@@ -255,6 +259,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	}
 	result, err := vmstart.Start(ctx, vmstart.Inputs{
 		RuntimePath: parsed.config, ProvisioningManifestPath: parsed.provisioningManifest,
+		Qualification:      parsed.qualification,
 		GuestRunnerProgram: os.Getenv("MACEMU_GUEST_RUNNER"),
 		BackendProfilePath: os.Getenv("MACEMU_BACKEND_PROFILE"),
 		ImageStoreDir:      os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
@@ -267,6 +272,11 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	response.SupervisorPID = result.SupervisorPID
 	response.ProcessRunning = boolPointer(result.ProcessRunning)
 	response.Provisioning = result.Provisioning
+	response.QualificationMode = result.Qualification
+	response.SerialLogPath = result.SerialLogPath
+	if result.Qualification {
+		response.EvidenceBoundary = "QMP process launch only; serial log is diagnostic output and does not establish macOS boot, identity, SSH, or native execution."
+	}
 	if result.Recovered != nil {
 		applyRecoveredRun(&response, *result.Recovered)
 	}
@@ -285,7 +295,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -314,6 +324,11 @@ func parseArgs(args []string) (controlArgs, error) {
 			}
 			i++
 			parsed.provisioningManifest = args[i]
+		case "--qualification":
+			if parsed.qualification {
+				return parsed, errors.New("--qualification may be provided only once")
+			}
+			parsed.qualification = true
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -331,6 +346,12 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.provisioningManifest != "" && parsed.operation != "start" {
 		return parsed, errors.New("--provisioning-manifest is supported only by vm start")
+	}
+	if parsed.qualification && parsed.operation != "start" {
+		return parsed, errors.New("--qualification is supported only by vm start")
+	}
+	if parsed.qualification && parsed.provisioningManifest != "" {
+		return parsed, errors.New("qualification cannot be combined with --provisioning-manifest")
 	}
 	if parsed.provisioningManifest != "" && (!filepath.IsAbs(parsed.provisioningManifest) || filepath.Clean(parsed.provisioningManifest) != parsed.provisioningManifest) {
 		return parsed, errors.New("--provisioning-manifest must name an absolute clean path")
