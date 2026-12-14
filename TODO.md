@@ -143,3 +143,4 @@
 - Do not count skipped or unavailable requirements as passes. A Linux fake guest can validate controller behavior only.
 - Preserve unresolved inputs and external-environment requirements. Do not mark a gate or work item complete until its completion evidence is recorded.
 - D-212 recovers unfinished runs without `daemon.json` only from a valid private QEMU identity record, leaves unknown control-socket paths untouched, and preserves fail-closed behavior when identity is absent. See [D-212](docs/DECISIONS.md#d-212--recover-unfinished-runs-without-daemon-configuration).
+- D-213 pins the configless-recovery trust boundary: present malformed config never triggers fallback, and unsafe Linux QEMU identity records cannot authorize recovery. See [D-213](docs/DECISIONS.md#d-213--fail-closed-on-untrusted-recovery-records).

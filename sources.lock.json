@@ -13066,5 +13066,46 @@
       "docs/PROGRESS.md": "a11f2cb0caf313aa75e01869d83ab642fe406986a272de78695749cc2f692964"
     },
     "qualification_boundary": "Synthetic Linux process and journal fixtures only. Darwin is cross-compiled but not natively executed; no macOS guest or Apple service ran. Cloud executor/workspace survival and Apple image-use status remain undetermined."
+  },
+  "mv006_untrusted_recovery_records_d213": {
+    "run_id": "mv006-untrusted-recovery-records-2026-12-14-01",
+    "work_item": "MV-006",
+    "decision": "D-213",
+    "related_spec": "SPEC §14.2; T19",
+    "provider": "cloud",
+    "based_on_commit": "0a8b2ab60aaf272bb7d19352ae22efbb33102311",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm"
+    },
+    "checks": {
+      "focused_race_tests": "go test -race -count=1 ./internal/supervisor -run 'TestRecordedQEMUProcessIdentityQMPPathRejectsUntrustedRecords|TestRecoverRunRoot' passed",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; uncached supervisor race suite completed in 89.237s; vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "unknown and trailing JSON fields are rejected",
+        "oversized, permissively readable, and symlinked identity files are rejected",
+        "QMP paths outside the private run directory are rejected",
+        "active control socket with an unrecorded path is left untouched during configless QEMU recovery",
+        "malformed present daemon config blocks fallback and leaves QEMU and journal unchanged"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.md",
+    "private_evidence_sha256": "3ea92707204b6c43b1c57a049cd3082720296639741f93b3c0f26ef6666fc71d",
+    "private_log": "../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.log",
+    "private_log_sha256": "70e97680b2841927d1e625ac9884f4f7d43b789e513f7b51b389e14041c8bc69",
+    "source_sha256": {
+      "internal/supervisor/process_identity_linux_test.go": "e71f2ceb825cf8d630dfcd90b93bb65a1d16852ecc29f2294b6b24523938b750",
+      "internal/supervisor/recovery_linux_test.go": "32077679b7938d9b34dcf08240a17f089fe382371575d7c34fcac35624459946",
+      "TODO.md": "1897f5f8f9f482f13bd2c3bfd828f11aeb197de0b3cdb7c5ea32c0e5729425c4",
+      "docs/DECISIONS.md": "26e30ff424693146504151a3e687ced42ff6f219705412ab036c6107447e06c6",
+      "docs/PROGRESS.md": "d626d958a7a8462cfe58851c8d3cba96c2c52ba95b23f6a70ed54866596a34dc"
+    },
+    "qualification_boundary": "Linux synthetic process/filesystem tests only. No macOS guest or Apple service ran; Cloud executor survival and Apple image-use status remain undetermined."
   }
 }

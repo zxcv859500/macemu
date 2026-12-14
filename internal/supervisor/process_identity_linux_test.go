@@ -255,3 +255,94 @@ func TestQEMUProcessIdentityRejectsWrongQMPPath(t *testing.T) {
 		t.Fatal("accepted a process identity for a different QMP socket")
 	}
 }
+
+func TestRecordedQEMUProcessIdentityQMPPathRejectsUntrustedRecords(t *testing.T) {
+	tests := []struct {
+		name      string
+		mutate    func(string, []byte) error
+		wantError string
+	}{
+		{
+			name: "unknown field",
+			mutate: func(path string, data []byte) error {
+				text := strings.TrimSuffix(string(data), "}") + `,"extra":true}`
+				return os.WriteFile(path, []byte(text), 0o600)
+			},
+			wantError: "unknown field",
+		},
+		{
+			name: "trailing json",
+			mutate: func(path string, data []byte) error {
+				return os.WriteFile(path, append(data, []byte(` {}`)...), 0o600)
+			},
+			wantError: "trailing data",
+		},
+		{
+			name: "oversized record",
+			mutate: func(path string, data []byte) error {
+				oversized := make([]byte, maxLinuxIdentitySize+1)
+				copy(oversized, data)
+				return os.WriteFile(path, oversized, 0o600)
+			},
+			wantError: "bounded private regular file",
+		},
+		{
+			name: "permissive mode",
+			mutate: func(path string, data []byte) error {
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					return err
+				}
+				return os.Chmod(path, 0o644)
+			},
+			wantError: "bounded private regular file",
+		},
+		{
+			name: "symlink",
+			mutate: func(path string, data []byte) error {
+				target := path + ".target"
+				if err := os.WriteFile(target, data, 0o600); err != nil {
+					return err
+				}
+				return os.Symlink(target, path)
+			},
+			wantError: "bounded private regular file",
+		},
+		{
+			name: "QMP path outside run",
+			mutate: func(path string, data []byte) error {
+				var identity qemuProcessIdentity
+				if err := json.Unmarshal(data, &identity); err != nil {
+					return err
+				}
+				identity.QMPPath = filepath.Join(filepath.Dir(filepath.Dir(path)), "outside.sock")
+				return os.WriteFile(path, mustJSON(t, identity), 0o600)
+			},
+			wantError: "not bound to its run directory",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runDir := filepath.Join(t.TempDir(), "run")
+			if err := os.Mkdir(runDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			identity := qemuProcessIdentity{
+				Version: qemuProcessIdentityVersion, PID: 1, ProcessGroup: 1,
+				StartTimeTicks: 1, BootID: "boot", Executable: "/qemu",
+				ArgumentsSHA256: strings.Repeat("a", 64), QMPPath: filepath.Join(runDir, "qmp.sock"),
+			}
+			data, err := json.Marshal(identity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(runDir, qemuProcessIdentityFilename)
+			if err := test.mutate(path, data); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := recordedQEMUProcessIdentityQMPPath(runDir); err == nil || !strings.Contains(err.Error(), test.wantError) {
+				t.Fatalf("untrusted identity error=%v; want %q", err, test.wantError)
+			}
+		})
+	}
+}

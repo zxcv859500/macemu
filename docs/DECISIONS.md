@@ -2159,3 +2159,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006; T19.
 - **Verification:** focused race tests prove an active identity-bound QEMU orphan is stopped through its recorded QMP path and finalized as `HOST_INTERRUPTED` without claiming guest shutdown, an unknown control socket is reported without cleanup, and a missing identity leaves the journal unchanged. The final Cloud suite passed with Go 1.26.5: repository race tests, vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation; the uncached supervisor package completed in 89.400 seconds. Exact logs and source hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01.md` and `.log`.
 - **Boundary:** the tests use a synthetic private run directory and a test process identity. Darwin behavior was cross-compiled but not executed natively. This does not prove Cloud executor/workspace survival, start macOS, process Apple services, or determine Apple image-use authorization.
+
+## D-213 · Fail closed on untrusted recovery records
+
+- **Date:** 2026-12-14
+- **Status:** regression coverage now pins the fallback boundary for absent daemon configs and the Linux process-identity file trust checks.
+- **Decision:** use configless QEMU recovery only when `daemon.json` is actually absent and a bounded, private, owner-matched identity record has strict JSON with a run-owned QMP path. A malformed or present-but-unreadable config must remain an error. Unknown, trailing, oversized, permissively readable, or symlinked identity records must not supply recovery paths.
+- **Reason:** D-212 added recovery from independently persisted process identity. Negative tests ensure that damaged configuration or attacker-controlled file shapes cannot silently become valid recovery authority, while an unrecorded live control socket remains untouched.
+- **Affected contracts:** SPEC §14.2; MV-006; T19.
+- **Verification:** focused race tests pass for active orphan recovery with a live unknown control socket preserved, invalid daemon config leaving QEMU active and the journal unfinished, and rejection of unknown/trailing JSON, oversized or permissive files, symlinks, and out-of-run QMP paths. The complete Cloud suite is recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.md` and `.log`.
+- **Boundary:** Linux synthetic fixtures only; no guest or Apple service ran, and Apple image-use status remains undetermined and separate.

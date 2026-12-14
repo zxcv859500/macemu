@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-14 (UTC)
-**Active work item:** MV-006 safe recovery of unfinished runs without daemon configuration (D-212)
+**Active work item:** MV-006 fail-closed recovery record validation (D-213)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -1267,3 +1267,11 @@ The system `environment-proxy-ca.crt` verifies the Cloud proxy when added explic
 **Verification:** focused race tests cover stopping an active configless QEMU orphan through its recorded QMP path, preservation of an unfinished journal when its identity is missing, explicit `HOST_INTERRUPTED` without inferred guest shutdown, and unknown control-socket reporting. `scripts/run-full-suite-cloud.sh` passed with Go 1.26.5; the supervisor package ran uncached in 89.400 seconds, and the suite passed vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor-test compilation.
 
 **Boundary:** synthetic Linux process/journal fixtures only. Darwin recovery was cross-compiled but not run on Apple Silicon; no guest, Apple service, or license determination was involved. See [D-212](DECISIONS.md#d-212--recover-unfinished-runs-without-daemon-configuration) and private evidence `../macemu-private/evidence/mv006-configless-run-recovery-2026-12-14-01.md` and `.log`.
+
+### MV-006 · Fail-closed recovery record validation (D-213)
+
+Regression tests now exercise the configless-recovery trust boundary. Active QEMU recovery uses the persisted QMP path only after identity validation; a live control socket whose path is not in that record remains untouched and cleanup is marked unverified. A malformed `daemon.json` cannot activate the missing-config fallback. Linux process identity input rejects unknown or trailing JSON, oversized/permissive files, symlinks, and QMP paths outside the run directory.
+
+**Verification:** focused race tests passed for each negative record shape, active orphan recovery, active unknown control-socket preservation, and malformed-config fail-closed behavior. Full Cloud validation and exact evidence hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.md` and `.log`.
+
+**Boundary:** Linux synthetic process and filesystem fixtures only. No macOS guest or Apple service ran, and Apple image-use status remains undetermined.

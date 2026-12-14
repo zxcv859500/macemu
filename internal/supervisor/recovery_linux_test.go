@@ -87,6 +87,16 @@ func TestRecoverRunRootStopsVerifiedOrphanWithoutDaemonConfig(t *testing.T) {
 	createRecoveryJournal(t, runDir, runID, StateBooting)
 	command := startRecoveryIdentityHelper(t, runDir, qmpPath, true)
 	defer reapRecoveryHelper(command)
+	controlPath := filepath.Join(runDir, "control.sock")
+	controlListener, err := net.Listen("unix", controlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlListener.(*net.UnixListener).SetUnlinkOnClose(false)
+	defer func() {
+		_ = controlListener.Close()
+		_ = os.Remove(controlPath)
+	}()
 	lock, err := acquireActiveRunRootLock(root)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +120,9 @@ func TestRecoverRunRootStopsVerifiedOrphanWithoutDaemonConfig(t *testing.T) {
 	if recovered.run.Result.Cleanup.PortCleanupVerified == nil || *recovered.run.Result.Cleanup.PortCleanupVerified ||
 		len(recovered.run.Result.Cleanup.Errors) != 1 || !strings.Contains(recovered.run.Result.Cleanup.Errors[0], "control socket path was not recorded") {
 		t.Fatalf("configless cleanup evidence=%+v; want unknown control socket reported", recovered.run.Result.Cleanup)
+	}
+	if info, err := os.Lstat(controlPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("unrecorded active control socket info=%v error=%v; want path left untouched", info, err)
 	}
 	if _, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath); inspectErr != nil || status != qemuProcessGone {
 		t.Fatalf("configless recovered process status=%q error=%v; want gone", status, inspectErr)
@@ -142,6 +155,46 @@ func TestRecoverRunRootWithoutDaemonConfigFailsClosedWithoutIdentity(t *testing.
 	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
 	if err != nil || snapshot.State != StateBooting || snapshot.Finalization != "in_progress" {
 		t.Fatalf("journal after rejected recovery=%+v error=%v; want unfinished evidence preserved", snapshot, err)
+	}
+}
+
+func TestRecoverRunRootDoesNotFallbackFromInvalidDaemonConfig(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "mr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	const runID = "run-invalid-config-001"
+	runDir := filepath.Join(root, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qmpPath := filepath.Join(runDir, "qmp.sock")
+	createRecoveryJournal(t, runDir, runID, StateBooting)
+	command := startRecoveryIdentityHelper(t, runDir, qmpPath, true)
+	defer reapRecoveryHelper(command)
+	if err := os.WriteFile(filepath.Join(runDir, "daemon.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireActiveRunRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recoveryErr := recoverRunRoot(context.Background(), root, runID)
+	closeErr := lock.Close()
+	if recoveryErr == nil || !strings.Contains(recoveryErr.Error(), "read config for unfinished run") ||
+		strings.Contains(recoveryErr.Error(), "without daemon config") {
+		t.Fatalf("invalid-config recovery error=%v; want direct config failure without identity fallback", recoveryErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if _, status, inspectErr := inspectQEMUProcessIdentity(runDir, qmpPath); inspectErr != nil || status != qemuProcessActive {
+		t.Fatalf("QEMU identity after rejected config status=%q error=%v; want active orphan left untouched", status, inspectErr)
+	}
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil || snapshot.State != StateBooting || snapshot.Finalization != "in_progress" {
+		t.Fatalf("journal after rejected config=%+v error=%v; want unfinished evidence preserved", snapshot, err)
 	}
 }
 
