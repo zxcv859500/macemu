@@ -2169,3 +2169,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC §14.2; MV-006; T19.
 - **Verification:** focused race tests pass for active orphan recovery with a live unknown control socket preserved, invalid daemon config leaving QEMU active and the journal unfinished, and rejection of unknown/trailing JSON, oversized or permissive files, symlinks, and out-of-run QMP paths. The complete Cloud suite is recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.md` and `.log`.
 - **Boundary:** Linux synthetic fixtures only; no guest or Apple service ran, and Apple image-use status remains undetermined and separate.
+
+## D-214 · Check cgroup delegation for Cloud orphan containment
+
+- **Date:** 2026-12-14
+- **Status:** cgroup v2 is mounted in the Cloud executor, but its root is not delegated to the current UID; per-run cgroup containment cannot be used in this instance.
+- **Decision:** preserve the process-group and verified PID/start-time recovery paths. Treat cgroup containment as unavailable for this executor unless a future environment grants a writable delegated subtree. Do not generalize this permission result to other Linux hosts; Darwin uses a separate process API.
+- **Reason:** D-175 leaves a gap if the supervisor exits before it durably records a newly adopted detached child. A per-run cgroup could provide kernel-maintained membership, but only if MacEmu can create a cgroup and attach QEMU to it.
+- **Affected contracts:** SPEC §§14.2, 18; MV-006; T19.
+- **Verification:** the executor runs as UID 1000; `/sys/fs/cgroup` is cgroup v2 with `cpuset`, `cpu`, `io`, `memory`, `hugetlb`, and `pids` controllers, but is root-owned mode 0755. The uniquely named child-cgroup creation attempt returned `Permission denied`; write checks for the mount root and `cgroup.procs` both failed. No cgroup file was changed and no process was moved or signaled. Exact output and evidence hashes are in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-cgroup-delegation-check-2026-12-14-01.md` and `.log`.
+- **Boundary:** this rules out cgroup delegation only in the current Cloud instance. It does not establish executor-wide restart behavior, close the descendant sampling gap, prove other Linux hosts lack cgroup permissions, or determine Apple image-use authorization.

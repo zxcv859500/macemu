@@ -1,7 +1,7 @@
 # Implementation progress
 
 **Updated:** 2026-12-14 (UTC)
-**Active work item:** MV-006 fail-closed recovery record validation (D-213)
+**Active work item:** MV-006 Cloud process-containment boundary (D-214)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -1275,3 +1275,11 @@ Regression tests now exercise the configless-recovery trust boundary. Active QEM
 **Verification:** focused race tests passed for each negative record shape, active orphan recovery, active unknown control-socket preservation, and malformed-config fail-closed behavior. Full Cloud validation and exact evidence hashes are recorded in `sources.lock.json` and private evidence `../macemu-private/evidence/mv006-untrusted-recovery-records-2026-12-14-01.md` and `.log`.
 
 **Boundary:** Linux synthetic process and filesystem fixtures only. No macOS guest or Apple service ran, and Apple image-use status remains undetermined.
+
+### MV-006 · Check cgroup delegation for Cloud orphan containment (D-214)
+
+The current Cloud executor uses Linux cgroup v2, but the mount root is owned by root and UID 1000 cannot create a child cgroup or write `cgroup.procs`. This executor therefore cannot use a per-run cgroup to preserve kernel process membership after the supervisor exits. The evidence is specific to this instance; other Linux hosts may delegate cgroups. Darwin's process-table recovery remains a separate path.
+
+**Verification:** the child-cgroup creation probe returned `Permission denied`; write checks for `/sys/fs/cgroup` and `/sys/fs/cgroup/cgroup.procs` both failed. The attempt created no directory and changed no cgroup state. Exact output is in private evidence `../macemu-private/evidence/mv006-cgroup-delegation-check-2026-12-14-01.md` and `.log`.
+
+**Boundary:** this identifies a Cloud permission constraint. It does not solve the adopted-descendant gap after supervisor exit, establish process survival across executor restart, or determine Apple image-use authorization.

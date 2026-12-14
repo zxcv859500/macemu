@@ -13107,5 +13107,35 @@
       "docs/PROGRESS.md": "d626d958a7a8462cfe58851c8d3cba96c2c52ba95b23f6a70ed54866596a34dc"
     },
     "qualification_boundary": "Linux synthetic process/filesystem tests only. No macOS guest or Apple service ran; Cloud executor survival and Apple image-use status remain undetermined."
+  },
+  "mv006_cgroup_delegation_d214": {
+    "run_id": "mv006-cgroup-delegation-check-2026-12-14-01",
+    "work_item": "MV-006",
+    "decision": "D-214",
+    "related_spec": "SPEC §§14.2, 18; T19",
+    "provider": "cloud",
+    "based_on_commit": "5dc2ffc0a81cfbc3c7e3d62d26ba36245cbfa25e",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "checks": {
+      "identity": "uid=1000(agent) gid=1000(agent)",
+      "cgroup_mount": "cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate",
+      "controllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids"],
+      "child_creation": "mkdir /sys/fs/cgroup/macemu-probe-<pid> returned Permission denied; no directory created",
+      "write_access": "/sys/fs/cgroup and cgroup.procs are not writable by the current UID",
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-cgroup-delegation-check-2026-12-14-01.md",
+    "private_evidence_sha256": "b4caf8ada0233c0a9a5610056358cd63260aded3d981374b591a4fcbc1795b67",
+    "private_log": "../macemu-private/evidence/mv006-cgroup-delegation-check-2026-12-14-01.log",
+    "private_log_sha256": "aa06f46133669684ef5e05b6ca958d7813a9605f412a428056e1e206eca1296c",
+    "source_sha256": {
+      "TODO.md": "a6eaf0b8fb37cc9d8b6cca45272a55a602305dc4b67f3843865bafab1d0c2068",
+      "docs/DECISIONS.md": "a77d79b6ae8ea86117f7656853afc411074bb255c0b42fad17a4f90659538999",
+      "docs/PROGRESS.md": "84901525b2eb0f8f6de24dbf463db7fb09b2fb9639a5e6206e98fe223b616ed6"
+    },
+    "qualification_boundary": "Environment capability observation for this Cloud instance only. No code path was enabled, no process was attached or signaled, and Apple image-use status remains undetermined."
   }
 }
