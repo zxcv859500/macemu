@@ -14974,7 +14974,7 @@
     "decision": "D-244",
     "provider": "codex_cloud_linux",
     "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
-    "status": "attempt10_failed_run_reserve_attempt11_active_sealed_system_volume",
+    "status": "attempt10_failed_run_reserve_attempt11_active_main_container_writes",
     "attempt10": {
       "image": "macOS 14.6.1 (23G93)",
       "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
@@ -15035,12 +15035,13 @@
       "descriptor_sha256": "4122c455db69b27a82aaebf145f9880d970620d7977414bb7858291584150fdb",
       "tss_ticket_and_localpolicy_signed": true,
       "disk_setup_succeeded": true,
-      "stage_at_checkpoint": "Sealing the system volume and writing the main container",
-      "elapsed_seconds_at_checkpoint": 1215,
-      "rss_kib_at_checkpoint": 856368,
+      "stage_at_checkpoint": "Sealing the system volume and writing the main container; bulk physical writes active",
+      "elapsed_seconds_at_checkpoint": 1857,
+      "rss_kib_at_checkpoint": 821560,
       "allocated_shard_bytes_at_checkpoint": {
-        "workspace": 147456,
-        "dev_shm": 0
+        "workspace": 222502912,
+        "dev_shm": 355590144,
+        "total": 578093056
       },
       "proxy_read_sample": {
         "duration_seconds": 3,
@@ -15057,21 +15058,34 @@
         "bytes_received": 35742201,
         "log": "../macemu-private/evidence/mv001-attempt11-range-read-sample-02-2026-12-14-01.log",
         "log_sha256": "79dccff39829e510cfcd21272341d73ee6762387d7a76e4f097c505ff05bed66"
-      }
+      },
+      "previous_checkpoint": {
+        "elapsed_seconds": 1215,
+        "allocated_shard_bytes": {
+          "workspace": 147456,
+          "dev_shm": 0
+        }
+      },
+      "available_filesystem_bytes_at_checkpoint": {
+        "workspace": 5537763328,
+        "dev_shm": 7902380032
+      },
+      "main_container_write_checkpoint_log": "../macemu-private/evidence/mv001-attempt11-main-container-write-started-2026-12-14-01.log",
+      "main_container_write_checkpoint_log_sha256": "4c8ffe3e4a65e20b98f786b203d1314ae4643b75035f8d529a0854dbb27adacd"
     },
     "private_evidence_note": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.md",
-    "private_evidence_note_sha256": "3a9b13201e2d1abdf2500628d08b53150a04266be54f28ec6ac3eea6b79ebd0f",
+    "private_evidence_note_sha256": "6ac723d9825340e75c3717dac233cfcd7c90f219b0a4b098cd0783d1ac0bdbeb",
     "private_evidence_log": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.log",
     "private_evidence_log_sha256": "4be650a078606ffe75ea853485bae132bee34c676a3b0ed07665509980aaaab8",
     "source_sha256": {
-      "README.md": "fab67900012b0629d4ceba8991944510c7f9f99d9299c53a13d18a1b70101bd3",
-      "TODO.md": "fd9158da7ec929354b337aaceae2b6e2188c933afeb7889218b6e06f75b0dab8",
-      "docs/DECISIONS.md": "a81cd4371cbf49886fb3ce8ab25f83af5de898412b65ac868fb9a449115e165d",
-      "docs/PROGRESS.md": "c255df32bcf3f127347c1f615bd1180774e50690b5a0c28cf5059177125772d0",
-      "docs/cloud-restore.md": "0a63c015e13eb06b6f3e05c8922959c2787a10c73d49ab0760147dd9e6deff69",
-      "docs/m0-inputs.md": "3e07ea0da1ad4688f3e9db018c289e63223605c1eb8fe67029abc42c07384eb9"
+      "README.md": "710ba8541d6606cfaa749140607f0f86a3354eb03204d9fd29f74cfd10dbc2c3",
+      "TODO.md": "13096b5f5d4146795b3b6c08761a5769d05120f8da720b959486ab6409d20ed3",
+      "docs/DECISIONS.md": "a7134555014d2c3117be491971ad4a7be3780ff92adee20dd9df2ac1711b217a",
+      "docs/PROGRESS.md": "dfb48a0ea8b263cd5b59a038a24617171609e8dca9f572461aeacc23e04081ed",
+      "docs/cloud-restore.md": "d1da64dea3a49e5a55bdc7688a1e6b9457c6054d65b2bff792a44aa9c8a341b7",
+      "docs/m0-inputs.md": "c84370cf1482a5d22e3612c844da2c0f808b7971226a629017b8a9dfb8f4c217"
     },
-    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 is actively sealing the system volume and receiving range data, but no tuple is imported and no macOS instruction has executed. The qualification QEMU artifact is missing; its available candidate lacks REIMS graphics and the managed SSH NIC. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
+    "qualification_boundary": "Attempt 10 failed on a measured /run capacity limit. Attempt 11 has moved from range-data reads into main-container writes but has not produced an imported tuple or macOS guest execution. The qualification QEMU artifact is missing and the available candidate lacks REIMS graphics and the managed SSH NIC. Continue restore/import, then actual boot, first-account/SSH setup, and native guest build/run inside Codex Cloud. No external Mac prerequisite is established; Apple image-use status is undetermined.",
     "qualification_backend_blocker": {
       "profile": "/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-qualification/backend.json",
       "expected_qemu_path": "/workspace/zxcv859500/macemu-private/build/qemu-rvgpu-tcg-cpu/qemu-system-aarch64",
