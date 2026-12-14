@@ -282,27 +282,72 @@ func stripeWeights(capacities []uint64, total uint32) ([]uint32, error) {
 		}
 		sum += capacity
 	}
-	remaining := uint64(total) - uint64(len(capacities))
 	shares := make([]uint64, len(capacities))
-	type fraction struct {
-		index     int
-		remainder uint64
+	active := make([]bool, len(capacities))
+	for i := range active {
+		active[i] = true
 	}
-	fractions := make([]fraction, len(capacities))
-	var assigned uint64
-	for i, capacity := range capacities {
-		hi, lo := bits.Mul64(capacity, remaining)
-		share, rem := bits.Div64(hi, lo, sum)
-		shares[i] = share
-		assigned += share
-		fractions[i] = fraction{index: i, remainder: rem}
-	}
-	sort.SliceStable(fractions, func(i, j int) bool { return fractions[i].remainder > fractions[j].remainder })
-	for i := uint64(0); i < remaining-assigned; i++ {
-		shares[fractions[i].index]++
+	remaining := uint64(total)
+	activeCount := len(capacities)
+	for activeCount != 0 {
+		if remaining == uint64(activeCount) {
+			for i, isActive := range active {
+				if isActive {
+					shares[i] = 1
+				}
+			}
+			break
+		}
+		var activeCapacity uint64
+		for i, isActive := range active {
+			if isActive {
+				activeCapacity += capacities[i]
+			}
+		}
+		minimum := make([]int, 0, activeCount)
+		for i, isActive := range active {
+			if !isActive {
+				continue
+			}
+			hi, lo := bits.Mul64(capacities[i], remaining)
+			share, _ := bits.Div64(hi, lo, activeCapacity)
+			if share == 0 {
+				minimum = append(minimum, i)
+			}
+		}
+		if len(minimum) != 0 {
+			for _, i := range minimum {
+				shares[i] = 1
+				active[i] = false
+				activeCount--
+				remaining--
+			}
+			continue
+		}
+		type fraction struct {
+			index     int
+			remainder uint64
+		}
+		fractions := make([]fraction, 0, activeCount)
+		var assigned uint64
+		for i, isActive := range active {
+			if !isActive {
+				continue
+			}
+			hi, lo := bits.Mul64(capacities[i], remaining)
+			share, rem := bits.Div64(hi, lo, activeCapacity)
+			shares[i] = share
+			assigned += share
+			fractions = append(fractions, fraction{index: i, remainder: rem})
+		}
+		sort.SliceStable(fractions, func(i, j int) bool { return fractions[i].remainder > fractions[j].remainder })
+		for i := uint64(0); i < remaining-assigned; i++ {
+			shares[fractions[i].index]++
+		}
+		break
 	}
 	for i, share := range shares {
-		weights[i] = uint32(share + 1)
+		weights[i] = uint32(share)
 	}
 	return weights, nil
 }

@@ -284,6 +284,40 @@ func TestStripeWeightsFollowUsableFilesystemCapacity(t *testing.T) {
 	}
 }
 
+func TestStripeWeightsUseFullCapacityProportions(t *testing.T) {
+	capacities := []uint64{2_088_710_144, 6_128_306_688, 178_867_200}
+	weights, err := stripeWeights(capacities, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []uint32{64, 187, 5}
+	for i := range want {
+		if weights[i] != want[i] {
+			t.Fatalf("stripe weights = %v, want %v", weights, want)
+		}
+	}
+	var sustainable uint64 = ^uint64(0)
+	for i, weight := range weights {
+		limit := capacities[i] * 256 / uint64(weight)
+		if limit < sustainable {
+			sustainable = limit
+		}
+	}
+	if sustainable < 8_350_000_000 {
+		t.Fatalf("capacity-proportional weights use only %d of the available logical bytes", sustainable)
+	}
+}
+
+func TestStripeWeightsKeepTinyRootsPositiveWithoutOverweightingThem(t *testing.T) {
+	weights, err := stripeWeights([]uint64{255, 1, 1}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if weights[0] != 254 || weights[1] != 1 || weights[2] != 1 {
+		t.Fatalf("stripe weights with minimum positive roots = %v, want [254 1 1]", weights)
+	}
+}
+
 func TestPlanSparseCapacitySeparatesLogicalSizeFromFreeBytes(t *testing.T) {
 	left, err := os.MkdirTemp("/tmp", "macemu-sparse-left-")
 	if err != nil {

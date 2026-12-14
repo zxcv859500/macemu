@@ -14609,5 +14609,91 @@
       "docs/m0-inputs.md": "3dd9968ff416065575416fad22101b0e964a0e47b879ff36da5009c454ee95c7"
     },
     "qualification_boundary": "Storage capacity only. This is not a restore, imported image, macOS boot, account/SSH, or native build/run result. Apple image-use status remains undetermined and separate."
+  },
+  "mv001_attempt04_weighted_capacity_mismatch_d240": {
+    "run_id": "mv001-attempt04-shard-capacity-mismatch-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-240",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "504a50c",
+    "status": "weight_fix_verified_live_attempt05_pending",
+    "attempt04": {
+      "image": "macOS 14.6.1 (23G93)",
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "archive_saved": false,
+      "apple_tss_tickets_and_localpolicy_signed": true,
+      "descriptor_version": 3,
+      "stripe_size_bytes": 65536,
+      "stripe_weights": [
+        64,
+        186,
+        6
+      ],
+      "failed_logical_offset_bytes": 7633580032,
+      "failed_write_length_bytes": 4608,
+      "allocated_shard_bytes": 7633592320,
+      "free_bytes_above_floors": {
+        "workspace": 176680960,
+        "dev_shm": 581995008,
+        "run": 3072,
+        "total": 758679040
+      },
+      "image_tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "nbd_error": "striped NBD: write would consume the retained filesystem reserve"
+    },
+    "correction": {
+      "cause": "The apportioner reserved one stripe weight for every root before distributing the remainder, which biased the small /run root.",
+      "weights": [
+        64,
+        187,
+        5
+      ],
+      "usable_capacities_bytes": [
+        2088710144,
+        6128306688,
+        178867200
+      ],
+      "modeled_sustainable_bytes": 8354840576,
+      "aggregate_writable_capacity_bytes": 8395884032,
+      "unused_capacity_due_to_integer_ratio_bytes": 41043456,
+      "attempt04_failure_offset_headroom_bytes": 721260544,
+      "configured_floors_lowered": false
+    },
+    "verification": {
+      "go_version": "go1.26.5 linux/amd64",
+      "command": "go test ./internal/stripenbd ./internal/restoreorchestrator ./cmd/macemu",
+      "result": "passed",
+      "cli_binary": "../macemu-private/tools/macemu-cloud-d240",
+      "cli_binary_sha256": "cbee8dae129f9212300b12485efcb29694075581868624801b8c39724b7a3592"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-attempt04-shard-capacity-mismatch-2026-12-14-01.md",
+    "private_evidence_sha256": "6f119690c4580a4abbab5dd69914f4796a0239d820c6da34e2384ca8f89e5371",
+    "private_log": "../macemu-private/evidence/mv001-attempt04-shard-capacity-mismatch-2026-12-14-01.log",
+    "private_log_sha256": "76a43b919bb11a8a52f38100f20304515729e8a40f541d4734e81f3644551562",
+    "preserved_descriptor": "../macemu-private/restore/m0-http-tss-attempt-04/disk.stripes.json",
+    "descriptor_sha256": "7f22643e625a32cb2a32ba5c2a943821cb91c66dac7ebfa55d5f5b842770960d",
+    "preserved_restore_stderr": "../macemu-private/restore/m0-http-tss-attempt-04/restore.stderr.log",
+    "restore_stderr_sha256": "870101c64fee5c1cb75761d823e573b1c7346434ccfed3ffa0ac1e9c1524ad73",
+    "evidence_artifact_sha256": {
+      "summary_md": "6f119690c4580a4abbab5dd69914f4796a0239d820c6da34e2384ca8f89e5371",
+      "summary_log": "76a43b919bb11a8a52f38100f20304515729e8a40f541d4734e81f3644551562",
+      "descriptor": "7f22643e625a32cb2a32ba5c2a943821cb91c66dac7ebfa55d5f5b842770960d",
+      "restore_stderr": "870101c64fee5c1cb75761d823e573b1c7346434ccfed3ffa0ac1e9c1524ad73",
+      "restore_stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "source_sha256": {
+      "README.md": "9aa7527ce485780b51e92aa995b79a594cb883430605a75b940a18467ffd5990",
+      "TODO.md": "82e69fcb1a235a1cf2587bedec18f62d0d96019bd0c36bb57cc192e7cec78d1d",
+      "docs/DECISIONS.md": "cf217e6dd37749a418680e8cc6eb9edf7bf15b62631398118273cfe00d7f0130",
+      "docs/PROGRESS.md": "cdca6f5b54a133021eb0c951b20a92ce4cb5c17d38a5d5c725acb49f4639df5a",
+      "docs/cloud-restore.md": "483b2e47243642db06970c2cae9ba6a68f1f3e83f1ae4d1ce72ca029b4c60175",
+      "docs/m0-inputs.md": "4d4a4f498ccba5b2c34aa90f7a3a488f4bd418f63e5c83c4c5f72f23edd4b692",
+      "internal/stripenbd/capacity.go": "81ad3fe29da85cbff9c59337bf23baa13fc72342d5edaae7bc78988975e9cb0a",
+      "internal/stripenbd/store_test.go": "1a3693249f77ca71a7d53dc874115ca01e962fed79d3c08b59a42e31d539c67b"
+    },
+    "qualification_boundary": "Attempt 04 is an incomplete restore. D-240 tests and rebuilds the storage apportioner but does not claim a complete tuple, macOS boot, account/SSH, or native build/run. Apple image-use status remains undetermined and separate. No external Mac is a prerequisite."
   }
 }
