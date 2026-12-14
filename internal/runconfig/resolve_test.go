@@ -271,6 +271,15 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 		config.Storage.Budget.JobArtifactBytes.Bytes != 0 {
 		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, and a 2 MiB growth cap", config.VMappleDisks, config.Storage.Budget)
 	}
+	args := strings.Join(config.QEMU.Args, " ")
+	if !strings.Contains(args, "vmapple,uuid=1,graphics=on") || !strings.Contains(args, "-device reims-graphics-pci") {
+		t.Fatalf("qualification QEMU args=%q; want REIMS graphics enabled", config.QEMU.Args)
+	}
+	environment := strings.Join(config.QEMU.Env, "\n")
+	if !strings.Contains(environment, "VK_ICD_FILENAMES="+filepath.Join(fixture.request.Backend.QEMURuntimeLibDir, "vulkan", "lvp_icd.json")) ||
+		!strings.Contains(environment, "REIMS_VGPU_WINDOW=0") {
+		t.Fatalf("qualification QEMU environment=%q; want pinned lavapipe and headless window settings", config.QEMU.Env)
+	}
 }
 
 func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
@@ -582,6 +591,18 @@ func newResolveFixture(t *testing.T, status string) resolveFixture {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(runtimeLibDir, "libfdt.so.1"), []byte("synthetic libfdt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vulkanDir := filepath.Join(runtimeLibDir, "vulkan")
+	if err := os.Mkdir(vulkanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	vulkanDriver := filepath.Join(vulkanDir, "libvulkan_lvp.so")
+	if err := os.WriteFile(vulkanDriver, []byte("synthetic lavapipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vulkanManifest := `{"file_format_version":"1.0.0","ICD":{"api_version":"1.4.305","library_path":"` + vulkanDriver + `"}}`
+	if err := os.WriteFile(filepath.Join(vulkanDir, "lvp_icd.json"), []byte(vulkanManifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runRoot := filepath.Join(base, "runs")

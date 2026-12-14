@@ -14,7 +14,9 @@ var explicitQEMUEnvironmentAllowlist = map[string]struct{}{
 	"LANG":              {},
 	"LC_ALL":            {},
 	"LD_LIBRARY_PATH":   {},
+	"REIMS_VGPU_WINDOW": {},
 	"TZ":                {},
+	"VK_ICD_FILENAMES":  {},
 }
 
 // qemuEnvironment builds a small, deterministic environment for QEMU. It

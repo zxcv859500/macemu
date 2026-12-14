@@ -14192,15 +14192,20 @@
     },
     "live_restore": {
       "run_id": "m0-http-tss-attempt-01",
-      "status": "in_progress",
+      "status": "failed_eio_during_macos_hd_writes",
       "guest_version": "14.6.1",
       "guest_build": "23G93",
       "ipsw_url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
       "ipsw_length_bytes": 14790601661,
       "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
       "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
-      "apple_tickets": "boot/SFR/Cryptex ticket and LocalPolicy signing completed; restore advanced to system-volume sealing/writing",
+      "apple_tickets": "boot/SFR/Cryptex ticket and LocalPolicy signing completed; subsequent Macintosh HD file writes terminated with EIO",
       "disk": "32 GiB logical QCOW2 through striped raw NBD; shard roots on workspace and /dev/shm; 536870912-byte per-shard free-space floor",
+      "shard_allocated_bytes": [2663714816, 2663690240],
+      "shard_allocated_total_bytes": 5327405056,
+      "filesystem_free_at_termination_bytes": {"workspace": 1186557952, "dev_shm": 536870912},
+      "restore_error": "Error: write Macintosh HD's files; caused by Input/output error (os error 5)",
+      "failure_assessment": "Evidence points to the /dev/shm shard hitting its configured 536870912-byte floor while workspace retained 1186557952 bytes. The NBD server did not persist the exact underlying error; confirm reserve rejection before retry.",
       "output_tuple_imported": false,
       "macos_booted": false,
       "native_execution": false
@@ -14220,5 +14225,52 @@
       "patches/reims-restore-tss-http-endpoint.patch": "ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8"
     },
     "qualification_boundary": "Live Apple signing is reproduced. Restore completion, tuple import, macOS boot, account/SSH, and native execution are pending. Apple image-use authorization is undetermined and separate."
+  },
+  "mv001_qemu_qualification_graphics_d235": {
+    "run_id": "mv001-qemu-qualification-graphics-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-235",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2; MV-001, MV-003; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "1c092d9",
+    "backend": {
+      "id": "ambrosia-vmapple-tcg-qualification",
+      "profile_sha256": "b27c48e5c0d7cf5a59a6888952b5f6a1141f833ba36b0ea452f22f0af6f9ef2b",
+      "qemu_sha256": "0ea89d22dcdd71ab84358e216a248dd9f1a4542e809083ce3265f7fa3ae46c40",
+      "runtime_directory_sha256": "0b96e693d630b316438bddea298478b3841f1096695af50cdd4e2094bc318486",
+      "lavapipe_sha256": "0004262f4dc95585492d55925face67a79a7c869ad8760b42ae01bd0bdb807a2",
+      "lavapipe_icd_sha256": "a6e8fc53fd979c93495a0be8b1cfa1d6efa6150c55ba74511c1d002d3abc2ef1"
+    },
+    "implementation": {
+      "qualification_machine": "vmapple,uuid=1,graphics=on",
+      "graphics_device": "reims-graphics-pci",
+      "vulkan_icd": "pinned lavapipe in hash-verified backend runtime directory",
+      "qemu_display": "none; QMP screenshot capture",
+      "qmp_input": "input-send-event key-down/key-up",
+      "qualification_network": "disabled",
+      "ordinary_control_profile": "unchanged"
+    },
+    "checks": {
+      "go_tests": "go test -run 'TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth|TestQEMUEnvironmentAllowsPinnedLavapipeSettingsOnly' ./internal/runconfig ./internal/supervisor passed",
+      "qmp_running_vm": "query-status running=true; input-send-event accepted two key events; query-pci passed; QMP quit; QEMU exit 0",
+      "blank_firmware_screendump": "1920x1080 PPM; all pixels black",
+      "macos_guest_execution": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-qemu-qualification-graphics-2026-12-14-01.md",
+    "private_evidence_sha256": "282ec93bbfac02a2d67269c8e40ba57faa650b37a3686da4809305775d69f36c",
+    "private_log": "../macemu-private/evidence/mv001-qemu-qualification-graphics-2026-12-14-01.log",
+    "private_log_sha256": "dbad2ba454671d4ac12c1f066c901758f75f3e4796ab57cae2ea281ea00fae8b",
+    "source_sha256": {
+      "TODO.md": "82f33087a46650aa8ed43123135b970f211f908d0a9553b75a89d54416bb3b5c",
+      "docs/DECISIONS.md": "19f01c525194cb901564426163f59ec987e58ce097eddd02bc263f4dfe124631",
+      "docs/PROGRESS.md": "6ebd851aa2fb838341117500592559aa59a5a62076e6ffa896a055aa1f2b56f0",
+      "docs/cloud-restore.md": "e2e1c642dbf07be3e40d3efe4f264ffeab60dcb1ecdac5a910b40af68171881c",
+      "docs/m0-inputs.md": "8e793f10ff3b1b220ad0ba33bb089113a119535de00d0352e4a7c5f07c7bf762",
+      "internal/runconfig/resolve.go": "13f5a9fc52b050f7c0125e1187c67cae21b7ea432f01a99ee9809befe54bf558",
+      "internal/runconfig/resolve_test.go": "b1e86c7c7f70b87b053c2ec230a1a5f267146b7d937d0e6a8eecdb5c102c4c6c",
+      "internal/supervisor/environment.go": "2e5a2e39275570e2786ae16c2296625df304233672dd5662e75442d3793a16ef",
+      "internal/supervisor/environment_test.go": "9d56b7bd0fbb29c264b46ca911ab8290984943676a77340d9801983241a696f9"
+    },
+    "qualification_boundary": "QEMU-side Lavapipe initialization, headless screendump, and QMP key-event delivery only. Blank firmware screenshot is black. No macOS image, guest frame, guest input response, account/SSH, or native run. Apple image-use status is undetermined and separate."
   }
 }

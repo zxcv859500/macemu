@@ -381,14 +381,24 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		return Resolution{}, fmt.Errorf("run config: run directory: %w", err)
 	}
 	qmpPath := filepath.Join(runDir, "qmp.sock")
+	graphicsMode := "off"
+	if request.Qualification {
+		graphicsMode = "on"
+	}
 	qemuArgs := []string{
 		"-L", request.Backend.QEMUDataDir,
-		"-machine", "vmapple,uuid=1,graphics=off",
+		"-machine", "vmapple,uuid=1,graphics=" + graphicsMode,
 		"-accel", "tcg",
 		"-bios", request.Backend.Firmware,
 		"-display", "none",
 		"-monitor", "none",
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
+	}
+	if request.Qualification {
+		if err := verifyQualificationVulkanRuntime(request.Backend.QEMURuntimeLibDir); err != nil {
+			return Resolution{}, err
+		}
+		qemuArgs = append(qemuArgs, "-device", "reims-graphics-pci")
 	}
 	zero := storage.Bound{Known: true}
 	auxCopyBytes := uint64(verified.AuxBytes)
@@ -492,6 +502,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		}
 		config.QEMU.Env = []string{libraryPathVariable + "=" + request.Backend.QEMURuntimeLibDir}
 	}
+	if request.Qualification {
+		vulkanManifest := filepath.Join(request.Backend.QEMURuntimeLibDir, "vulkan", "lvp_icd.json")
+		config.QEMU.Env = append(config.QEMU.Env,
+			"VK_ICD_FILENAMES="+vulkanManifest,
+			"REIMS_VGPU_WINDOW=0",
+		)
+	}
 	if err := supervisor.ValidateDaemonConfig(config); err != nil {
 		return Resolution{}, fmt.Errorf("run config: generated daemon config is invalid: %w", err)
 	}
@@ -529,6 +546,54 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	keepRunDir = true
 	return resolution, nil
+}
+
+// verifyQualificationVulkanRuntime requires the CPU Vulkan driver and ICD manifest to live
+// inside the backend's already-hashed runtime library tree. This keeps first-boot graphics
+// reproducible without inheriting host Vulkan settings or using a host GPU.
+func verifyQualificationVulkanRuntime(runtimeLibDir string) error {
+	if runtimeLibDir == "" {
+		return errors.New("run config: qualification graphics requires a pinned QEMU runtime library directory with lavapipe")
+	}
+	manifestPath := filepath.Join(runtimeLibDir, "vulkan", "lvp_icd.json")
+	manifestInfo, err := os.Lstat(manifestPath)
+	if err != nil {
+		return fmt.Errorf("run config: inspect qualification Vulkan ICD manifest: %w", err)
+	}
+	if manifestInfo.Mode()&os.ModeSymlink != 0 || !manifestInfo.Mode().IsRegular() || manifestInfo.Size() > 16<<10 {
+		return errors.New("run config: qualification Vulkan ICD manifest must be a small regular file inside the pinned runtime directory")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return fmt.Errorf("run config: read qualification Vulkan ICD manifest: %w", err)
+	}
+	var manifest struct {
+		FileFormatVersion string `json:"file_format_version"`
+		ICD               struct {
+			APIVersion  string `json:"api_version"`
+			LibraryPath string `json:"library_path"`
+		} `json:"ICD"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil {
+		return fmt.Errorf("run config: decode qualification Vulkan ICD manifest: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("run config: qualification Vulkan ICD manifest has trailing data")
+	}
+	driverPath := filepath.Join(runtimeLibDir, "vulkan", "libvulkan_lvp.so")
+	if manifest.FileFormatVersion != "1.0.0" || manifest.ICD.APIVersion == "" || manifest.ICD.LibraryPath != driverPath {
+		return errors.New("run config: qualification Vulkan ICD must select the pinned lavapipe library inside the runtime directory")
+	}
+	driverInfo, err := os.Lstat(driverPath)
+	if err != nil {
+		return fmt.Errorf("run config: inspect qualification lavapipe library: %w", err)
+	}
+	if driverInfo.Mode()&os.ModeSymlink != 0 || !driverInfo.Mode().IsRegular() || driverInfo.Size() == 0 {
+		return errors.New("run config: qualification lavapipe library must be a non-empty regular file inside the pinned runtime directory")
+	}
+	return nil
 }
 
 func runPathIsWithin(directory, filename string) bool {
