@@ -53,6 +53,40 @@ func TestGarbageCollectDeletesOnlyExplicitFinalizedRun(t *testing.T) {
 	}
 }
 
+func TestGarbageCollectUsesFinalizedJournalsWithoutDaemonConfig(t *testing.T) {
+	root := privateRunRoot(t)
+	finalizedDir := writeGarbageCollectionRun(t, root, "run-gc-final-without-config", true, nil)
+	incompleteDir := writeGarbageCollectionRun(t, root, "run-gc-incomplete-without-config", false, nil)
+	for _, runDir := range []string{finalizedDir, incompleteDir} {
+		if err := os.Remove(filepath.Join(runDir, "daemon.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := GarbageCollect(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, run := range result.Runs {
+		statuses[run.RunID] = run.Status
+	}
+	if statuses["run-gc-final-without-config"] != "eligible" || statuses["run-gc-incomplete-without-config"] != "not_finalized" {
+		t.Fatalf("journal-only run statuses=%v", statuses)
+	}
+
+	result, err = GarbageCollect(root, "run-gc-final-without-config")
+	if err != nil || result.DryRun || len(result.Deleted) != 1 || result.Deleted[0] != "run-gc-final-without-config" {
+		t.Fatalf("journal-only selected delete result=%+v err=%v", result, err)
+	}
+	if _, err := os.Lstat(finalizedDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("finalized journal-only run still exists: %v", err)
+	}
+	if _, err := os.Stat(incompleteDir); err != nil {
+		t.Fatalf("incomplete journal-only run was removed: %v", err)
+	}
+}
+
 func TestGarbageCollectRefusesActiveRunRoot(t *testing.T) {
 	root := privateRunRoot(t)
 	runDir := writeGarbageCollectionRun(t, root, "run-gc-active", true, nil)
@@ -70,6 +104,9 @@ func TestGarbageCollectPreservesReferencedRun(t *testing.T) {
 	root := privateRunRoot(t)
 	candidateDir := filepath.Join(root, "run-gc-base")
 	writeGarbageCollectionRun(t, root, "run-gc-base", true, nil)
+	if err := os.Remove(filepath.Join(candidateDir, "daemon.json")); err != nil {
+		t.Fatal(err)
+	}
 	writeGarbageCollectionRun(t, root, "run-gc-reference", true, []string{"-name", candidateDir})
 
 	result, err := GarbageCollect(root, "")

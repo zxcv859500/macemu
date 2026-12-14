@@ -93,21 +93,21 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 			return result, fmt.Errorf("gc: run directory %q is not a private real directory", entry.Name())
 		}
 		configName := filepath.Join(entry.Name(), "daemon.json")
-		if _, err := root.Lstat(configName); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		var encoded []byte
+		if _, err := root.Lstat(configName); err == nil {
+			config, err := ReadDaemonConfig(filepath.Join(runRoot, configName))
+			if err != nil {
+				return result, fmt.Errorf("gc: validate run config %q: %w", entry.Name(), err)
+			}
+			if config.RunID != entry.Name() {
+				return result, fmt.Errorf("gc: run directory %q contains config for %q", entry.Name(), config.RunID)
+			}
+			encoded, err = json.Marshal(config)
+			if err != nil {
+				return result, fmt.Errorf("gc: encode run config %q: %w", entry.Name(), err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return result, fmt.Errorf("gc: inspect run config %q: %w", entry.Name(), err)
-		}
-		config, err := ReadDaemonConfig(filepath.Join(runRoot, configName))
-		if err != nil {
-			return result, fmt.Errorf("gc: validate run config %q: %w", entry.Name(), err)
-		}
-		if config.RunID != entry.Name() {
-			return result, fmt.Errorf("gc: run directory %q contains config for %q", entry.Name(), config.RunID)
-		}
-		encoded, err := json.Marshal(config)
-		if err != nil {
-			return result, fmt.Errorf("gc: encode run config %q: %w", entry.Name(), err)
 		}
 		state := gcRunState{
 			id: entry.Name(), directory: filepath.Join(runRoot, entry.Name()), info: info,

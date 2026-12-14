@@ -12978,5 +12978,47 @@
       "docs/PROGRESS.md": "c76f75b63673b56604f1731b08e5c717db0e9e226fda41fe477e48346bdc2162"
     },
     "qualification_boundary": "Synthetic private run evidence only. Does not establish Cloud workspace persistence, QEMU survival across executor restart, native Darwin behavior, or macOS guest execution. Apple image-use status remains undetermined and separate."
+  },
+  "mv006_journal_only_gc_d211": {
+    "run_id": "mv006-journal-only-garbage-collection-2026-12-14-01",
+    "work_item": "MV-006/MV-007",
+    "decision": "D-211",
+    "related_spec": "SPEC §§14.2–14.3; T19",
+    "provider": "cloud",
+    "based_on_commit": "fbe16bdfc2952b8b19dda17ceeefbabf5167815b",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64"
+    },
+    "toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "selected_binary": "/dev/shm/macemu-go1.26.5/bin/go",
+      "scratch_root": "/dev/shm"
+    },
+    "checks": {
+      "focused_race_tests": "go test -race -count=1 ./internal/supervisor ./cmd/macemu passed; supervisor 88.998s, CLI 1.742s",
+      "full_cloud_suite": "scripts/run-full-suite-cloud.sh exited 0; supervisor ran uncached in 88.052s, CLI ran in 2.023s; vet, Linux build, Darwin/arm64 cross-build, and Darwin supervisor test-binary compilation passed",
+      "scenarios": [
+        "finalized journal-only run appears eligible in dry-run",
+        "explicitly selected finalized journal-only run is deleted",
+        "incomplete journal-only run remains ineligible and preserved",
+        "managed config reference protects journal-only target",
+        "CLI dry-run and explicit delete succeed after daemon config removal"
+      ],
+      "diff_check": "git diff --check passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv006-journal-only-garbage-collection-2026-12-14-01.md",
+    "private_evidence_sha256": "f857fa64001cf82706e7b823f1fc20a3bd46010ab5f99cf89a534a9da592d11a",
+    "private_log": "../macemu-private/evidence/mv006-journal-only-garbage-collection-2026-12-14-01.log",
+    "private_log_sha256": "d352a56fa0822639bef2a7a3e2f18986189aeb3f726a77d0ab86528ebdb4babd",
+    "source_sha256": {
+      "internal/supervisor/gc.go": "975ca152162d6362373473e2e26b801a6a00170ea80d02ddab1968c73007d9fc",
+      "internal/supervisor/gc_test.go": "ed5fa1388fa8470f13d050709f3fca562acb6c28ee6b839851801b566ad5b71b",
+      "cmd/macemu/main_test.go": "f6a219408660b7a92380dea01704f25c1e1b3a49003c2b456273ba42846e70da",
+      "TODO.md": "f81d92bb776ffa765e36873091788f6bb8b3357272f3174a1c69ed24adb3fcbf",
+      "docs/DECISIONS.md": "8ab0d498db9257dcb6f258aa65978cff8929330e8592f360e62ef2a868008cb9",
+      "docs/PROGRESS.md": "2b190ab714205a8568cb440eabf71b4c3767420f5793d6989126b21d43ff7541"
+    },
+    "qualification_boundary": "Synthetic private run directories and journals. Does not establish Cloud workspace persistence, executor restart survival, native Darwin behavior, or macOS execution. Apple image-use status remains undetermined and separate."
   }
 }

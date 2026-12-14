@@ -631,7 +631,7 @@ func TestParseGarbageCollectionArgs(t *testing.T) {
 	}
 }
 
-func TestRunGarbageCollectionDefaultsToDryRunAndDeletesOnlySelectedRun(t *testing.T) {
+func TestRunGarbageCollectionDefaultsToDryRunAndDeletesOnlySelectedFinalizedRunWithoutConfig(t *testing.T) {
 	config, root, journal := testCLIValidationReadyRun(t)
 	if err := journal.Transition(supervisor.StateStopping, "gc CLI finalized fixture"); err != nil {
 		t.Fatal(err)
@@ -640,6 +640,9 @@ func TestRunGarbageCollectionDefaultsToDryRunAndDeletesOnlySelectedRun(t *testin
 		t.Fatal(err)
 	}
 	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MACEMU_RUN_ROOT", root)

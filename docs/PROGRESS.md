@@ -1,7 +1,7 @@
 # Implementation progress
 
-**Updated:** 2026-12-13 (UTC)
-**Active work item:** MV-006/MV-007 resilient artifact lookup (D-210)
+**Updated:** 2026-12-14 (UTC)
+**Active work item:** MV-006 safe GC of journal-only runs (D-211)
 **Status:** `in_progress`
 **D-089 boundary:** Apple host identity and applicable image-use authorization remain unknown. This external status is not a prerequisite for technical implementation, IPSW analysis, restore-protocol work, or tests. Any constraint established for actual macOS execution is scoped to that step.
 **D-090 local validation:** `scripts/run-full-suite-macos.sh` runs the full Go race suite and vet on Darwin/arm64 with Go 1.26.5. It has not been run on Apple Silicon in this Cloud environment, and local host results do not count as Cloud guest evidence.
@@ -22,6 +22,7 @@
 **D-208 Go symlink handling:** the Cloud script resolves an explicitly selected executable symlink before prepending its directory to `PATH`. The explicit-symlink full suite passed, including vet and both platform build checks. See [D-208](DECISIONS.md#d-208--resolve-go-toolchain-symlinks-before-updating-path).
 **D-209 run-evidence availability:** `macemu vm ... --run RUN_ID --json` now returns stable error codes when the configured run root is absent, the run directory is absent beneath an accessible root, or the daemon config is missing. If the daemon config is missing but the durable journal is valid and finalized, status/stop can still return the final result. An absent configured root is explicitly not treated as proof that workspace data was destroyed. Focused CLI tests and the full Cloud suite pass. This classifies the files visible to the current executor; it does not establish Cloud workspace identity or restart persistence. See [D-209](DECISIONS.md#d-209--classify-run-evidence-availability).
 **D-210 resilient artifact lookup:** `artifacts export` now uses a verified finalized journal to build the allowlisted archive if `daemon.json` is missing; an unfinished journal does not imply a live process. Artifact export and `gc` share stable run-root availability errors, and GC reports an unmatched run as `RUN_NOT_MANAGED`. Focused race and full Cloud checks pass. This does not demonstrate Cloud workspace or process survival. See [D-210](DECISIONS.md#d-210--preserve-artifact-access-from-final-journals).
+**D-211 journal-only garbage collection:** GC now lists journal-only private run directories and allows explicit deletion only when their journal/result is finalized and the target is unreferenced. Missing or unfinished journals remain ineligible; the shared run-root lock still guards deletion. Race tests cover journal-only finalized, incomplete, and referenced runs. See [D-211](DECISIONS.md#d-211--collect-finalized-journal-only-runs).
 **D-096 interruption result:** aligned the final result validator with SPEC §14.2; `HOST_INTERRUPTED` is now a valid run outcome, while ambiguous guest-job completion still resolves to `RESULT_UNKNOWN`.
 **D-097/D-103 process identity:** Linux QEMU starts persist a private, fsynced PID/start-time/boot-ID/executable/argv/QMP identity record. `/proc/PID/cmdline` reads retry the short exec/exit transition; malformed persistent state and PID reuse fail closed. Pinned QEMU active, orphan-exit, and resume probes pass.
 **D-098/D-100 scope wording:** removed Cloud host-authorization investigation as an implementation instruction and removed host-identity/terms verification from the M0 technical checklist. Image-use status remains undetermined and outside M0 technical acceptance.
