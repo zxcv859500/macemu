@@ -15497,10 +15497,24 @@
     "attempt17_startup_preflight_note": "../macemu-private/evidence/mv001-attempt17-startup-output-dir-collision-2026-12-15-01.md",
     "attempt17_startup_preflight_note_sha256": "337117f2d331f18f3fd7006d54a07ece343a205cb9adf4bfc3fa3e2a582e678e",
     "attempt17_live_checkpoint": "../macemu-private/evidence/mv001-attempt17-seal-stage-live-2026-12-15-02.md",
-    "attempt17_live_checkpoint_sha256": "05241f7ed7cc12592453644ab1d51211f1010ef2268f5cc4650544a2256c90d7",
+    "attempt17_live_checkpoint_sha256": "4238f4172bd43da4ad16cbf5c581fb67967c3045924d24987edb23b894ba892b",
     "attempt17_live_stage": "Sealing the system volume and writing the main container",
     "attempt17_live_network_sample_bytes_per_10s": 23128032,
     "attempt17_live_workspace_shard_allocated_bytes": 143360,
-    "attempt17_live_dev_shm_shard_allocated_bytes": 0
+    "attempt17_live_dev_shm_shard_allocated_bytes": 0,
+    "attempt17_direct_cdn_probe": {
+      "status": "DNS timeout after 5.000642 seconds",
+      "bytes": 0,
+      "command": "curl range with --noproxy *",
+      "conclusion_boundary": "single probe only; does not establish general direct-network impossibility"
+    },
+    "attempt17_proxy_cdn_probe": {
+      "http_status": 206,
+      "range_bytes": 1048576,
+      "seconds": 1.365649,
+      "reported_bytes_per_second": 767822,
+      "url": "pinned Apple CDN IPSW URL",
+      "ipsw_saved": false
+    }
   }
 }
