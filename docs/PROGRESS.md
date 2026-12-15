@@ -1473,7 +1473,7 @@ D-245 adds `macemu image restore --resume-descriptor FILE`. It reopens the retai
 
 The SHA-verified QEMU 11.1.50 candidate includes `vmapple`, `virtio-net-pci`, `e1000`, generic VGA, `ramfb`, and `virtio-gpu-pci`; `reims-graphics-pci` is absent. This corrects the earlier statement that SSH networking requires a new QEMU build. D-247 supersedes this entry's old qualification description: the current code defaults to `graphics=off` and can opt into the existing managed NIC and restricted Cloud bootstrap proxy. The REIMS-enabled build remains necessary for `reims-ctl view` Setup Assistant interaction; no GUI is treated as a guest boot result.
 
-**Restore status (updated 2026-12-15):** attempt 16 received TSS ticket/LocalPolicy signatures, then its helper exited 1 with NBD EIO during main-container writes after the Go CLI owner was SIGKILLed across executor reconnect. The CLI-owned NBD listener disappeared; manual rebind did not recover the existing qemu-nbd backend. No tuple exists. Attempt 17 uses a detached whole-CLI supervisor with an atomic exit-status file. See D-253 and private evidence `../macemu-private/evidence/mv001-attempt16-nbd-parent-loss-2026-12-15-01.md`.
+**Restore status (updated 2026-12-15):** attempt 16 received TSS ticket/LocalPolicy signatures, then its helper exited 1 with NBD EIO during main-container writes after the Go CLI owner was SIGKILLed across executor reconnect. The CLI-owned NBD listener disappeared; manual rebind did not recover the existing qemu-nbd backend. No tuple exists. Attempt 17 uses a detached whole-CLI supervisor with an atomic exit-status file and remains in system-volume sealing with active TLS transport receives; see D-253–D-254. See D-253 and private evidence `../macemu-private/evidence/mv001-attempt16-nbd-parent-loss-2026-12-15-01.md`.
 
 **Boundary:** this QEMU inspection is not a guest test. No tuple, macOS guest instruction, account, SSH session, or native command is evidenced yet. Keep the SPEC R-001/R-005 Cloud-only objective active. Private evidence is `../macemu-private/evidence/mv001-qemu-candidate-device-recheck-d246-2026-12-14-01.md` and `.log`.
 
@@ -1491,7 +1491,7 @@ Added `stripenbd.ReplanSparseDescriptor`, which recomputes per-filesystem reserv
 
 **Verification:** targeted Go tests passed for the new descriptor replan, orchestrator resume wiring, and restore CLI parser; `go vet` passed for `internal/stripenbd`, `internal/restoreorchestrator`, and `cmd/macemu`. The new CLI built as `/dev/shm/macemu-cloud-attempt13` (SHA-256 `85baead6850c5a06a23d3e0ca88083c22d7a4ce8c697dc93f432be880ae83a89`).
 
-**Next:** run attempt 15; import only if restore and hash validation pass. Then proceed to actual Cloud macOS boot, first account/SSH, and native SDK/compiler run. No external Mac is a prerequisite. Private attempt 12–14 evidence is in `../macemu-private/evidence/`.
+**Historical next step (superseded by D-253):** run attempt 15; import only if restore and hash validation pass. Current attempt 17 and the Cloud boot sequence are tracked at the top of this file and in D-253–D-254. No external Mac is a prerequisite. Private attempt 12–14 evidence is in `../macemu-private/evidence/`.
 
 ### MV-001 · Attempt 13 output preflight and attempt 14 clean restart (D-249–D-250)
 

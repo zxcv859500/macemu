@@ -15487,9 +15487,9 @@
       "README.md": "416f1b3e9b7374139ca5b53cd7c4d34c4990f1b60caa2776da0bc459319f22c2",
       "TODO.md": "0681f9a35655d9309878d9e8bc6825a60d4d83e3fdc3b8a2b3aa46f15938a87c",
       "docs/DECISIONS.md": "9a181b89e1039cf77a82b425dfc5362546afc553355d44f66377290cd4fc8ecc",
-      "docs/PROGRESS.md": "1e7a02dca833a97d16b6b0b845e74981a51701a552375014dbd5dee0bc42006f",
-      "docs/cloud-restore.md": "950b4c6b2579e6092361d0f262bc27e53265b46e56b68c5265fafbbd6d956a60",
-      "docs/m0-inputs.md": "c7c31958294c894d3a1b85ceca35210db3ad1c7113989d38171dae0fe0216ba6",
+      "docs/PROGRESS.md": "80633cb912d56db8f058bd5e7b73db018d843ca1d3cfd2c8f6393f0c7d67977d",
+      "docs/cloud-restore.md": "ac6fb0c0ee296f083b9f0d61a6e77dbc36203fed64ced13513a9763a2e831b5d",
+      "docs/m0-inputs.md": "1d1646ccc0ce7b72c3d0e1a800f610746474081c4c1d19660373695d22b39d22",
       "scripts/run-cloud-restore-supervisor.sh": "8ed7459779ed8cc8b4f41396e30451bc9649106f3598cfb8bc8e55f9240dc0e0"
     },
     "committed_supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
