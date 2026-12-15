@@ -2660,3 +2660,15 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001 and R-005; M2 and M3.
 - **Boundary and next work:** M0 restore/import and post-restore storage preflight remain dependencies. The RAM disk, package streaming, SDK/compiler installation, and native build/run must be validated in the actual Cloud guest; a design or host-side check is not M3 evidence.
 - **Evidence:** private `../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md`; runtime identity and pending M0 state in `sources.lock.json`.
+
+## D-258 · Fall back to headless TCG when REIMS is absent
+
+- **Date:** 2026-12-15
+- **Status:** device-gated watcher prepared; attempt 17 restore remains active and no guest has launched.
+- **Finding:** the pinned Cloud candidate QEMU advertises `vmapple-virtio-blk-pci`, `virtio-net-pci`, `e1000`, and `usb-vmapple-tablet`, but not `reims-graphics-pci`. The existing M2 watcher required that missing device and would fail before starting QEMU.
+- **Decision:** probe the selected QEMU's device inventory after the restore succeeds. Request REIMS only when `reims-graphics-pci` is present; otherwise use the existing `graphics=off` headless qualification default to attempt actual TCG boot and capture serial evidence. Keep the same bootstrap allowlist, write ceiling, and restore-success gate. Build the pinned REIMS-enabled QEMU in Cloud after restore capacity is safe if Setup Assistant screen/input is needed.
+- **Reason:** this prevents a known host-side device-selection failure from blocking the first real guest boot attempt while keeping first-account configuration and SSH as explicit remaining M2 work.
+- **Verification:** the pinned QEMU `-device help` output confirmed the available/missing devices; `bash -n` passed on the updated watcher. This is host capability and syntax evidence only. No guest launch or macOS boot is claimed.
+- **Affected contracts:** SPEC R-001 and R-005; MV-001; M2 and M3.
+- **Boundary and next work:** attempt 17 must finish, validate, and import before the watcher can launch. The headless path may reach Setup Assistant without offering screen input. Preserve that serial evidence, then build/requalify the pinned REIMS path in Cloud to create the account, enable Remote Login, enroll the generated host key, verify SSH/file I/O, and continue to native M3.
+- **Evidence:** private `../macemu-private/evidence/mv001-qemu-display-capability-fallback-2026-12-15-01.md`; watcher SHA-256 `7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534`.

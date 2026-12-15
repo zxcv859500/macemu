@@ -15612,9 +15612,9 @@
       "vcs_metadata": "disabled; source commit is recorded separately"
     },
     "m2_handoff": {
-      "watcher_pid": 7096,
+      "watcher_pid": 8063,
       "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
-      "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
+      "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
       "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
@@ -15633,12 +15633,14 @@
       "run_root": "../macemu-private/runs; striped overlay spans the image descriptor filesystems per D-237",
       "launch_gate": "restore supervisor state=finished and exit_code=0; vm start validates the imported tuple before launch",
       "guest_boot_observed": false,
-      "display": "reims",
+      "display": "reims_if_supported_else_headless_graphics_off",
       "qemu_host_display": "none",
       "qmp_console": "../macemu-private/tools/qmp-console.py",
       "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
       "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6",
-      "superseding_decision": "D-257"
+      "superseding_decision": "D-257",
+      "status": "device_gated_headless_boot_handoff_waiting_for_attempt17",
+      "display_probe": "pinned qemu-system-aarch64 -device help; observed reims-graphics-pci absent"
     },
     "cloud_capacity_sample": {
       "cgroup_memory_max_bytes": 17179869184,
@@ -15665,14 +15667,14 @@
     "work_item": "MV-001",
     "decision": "D-256",
     "provider": "codex_cloud_linux",
-    "status": "reims_qmp_bootstrap_prepared_waiting_for_attempt17",
-    "qualification_display": "reims",
+    "status": "reims_input_requires_cloud_qemu_rebuild_headless_boot_fallback_waiting_for_attempt17",
+    "qualification_display": "reims_if_supported_else_headless_graphics_off",
     "qemu_host_display": "none",
     "graphics_backend": "pinned lavapipe CPU Vulkan runtime; no host GPU",
     "qmp_console": "../macemu-private/tools/qmp-console.py",
     "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
-    "watcher_pid": 7096,
-    "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
+    "watcher_pid": 8063,
+    "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
     "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
     "bootstrap_hosts": [
       "albert.apple.com",
@@ -15682,14 +15684,15 @@
       "swcdn.apple.com"
     ],
     "purpose": "first-account Setup Assistant screen/key input and exact-source access for pinned Swift/macOS SDK packages",
-    "validation": "private QMP console py_compile and shell syntax checks passed; D-235 previously verified QMP key/screendump with blank synthetic disks",
-    "attempt17_restore_state": "running_at_system_volume_seal_last_observed",
+    "validation": "Pinned QEMU device inventory contains vmapple-virtio-blk-pci, virtio-net-pci, e1000, and usb-vmapple-tablet but lacks reims-graphics-pci; watcher bash -n passed. No guest launch observed.",
+    "attempt17_restore_state": "running_at_main_container_write_stage_last_observed",
     "tuple_imported": false,
     "macos_guest_execution_observed": false,
-    "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0",
+    "private_evidence": "../macemu-private/evidence/mv001-qemu-display-capability-fallback-2026-12-15-01.md",
+    "private_evidence_sha256": "29d22aee3eb67c56479193f0e7ad2428fc10e5adcd50781eb4faa803be009369",
     "guest_memory_mib": 6144,
-    "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05"
+    "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05",
+    "superseding_decision": "D-258"
   },
   "mv001_guest_ramdisk_toolchain_stream_d257": {
     "run_id": "mv001-guest-ramdisk-toolchain-stream-2026-12-15-01",
@@ -15708,10 +15711,45 @@
     "apple_sdk_declared_install_kb": 663132,
     "design": "Stream pinned package bytes over authenticated host SSH into a temporary guest RAM disk; verify exact size/SHA-256 and package signature, install, detach the RAM disk; keep package bytes out of host and guest APFS storage.",
     "required_evidence": "Cloud guest RAM-disk creation, streamed bytes and hashes, pkgutil/signature and receipt verification, Swift/SDK identity, native ARM64 build/run",
-    "attempt17_restore_state": "running_at_system_volume_seal_last_observed",
+    "attempt17_restore_state": "running_at_main_container_write_stage_last_observed",
     "guest_ramdisk_tested": false,
     "native_macOS_build_run_observed": false,
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
     "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0"
+  },
+  "mv001_cloud_headless_device_gated_boot_d258": {
+    "decision": "D-258",
+    "work_item": "MV-001",
+    "provider": "codex_cloud_linux",
+    "status": "headless_fallback_prepared_waiting_for_restore",
+    "restore_supervisor_state": "running",
+    "watcher": "../macemu-private/tools/run-attempt17-m2-headless.sh",
+    "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
+    "watcher_shell_syntax": "passed",
+    "qemu_device_inventory": [
+      "vmapple-virtio-blk-pci",
+      "virtio-net-pci",
+      "e1000",
+      "usb-vmapple-tablet"
+    ],
+    "missing_qemu_device": "reims-graphics-pci",
+    "display_policy": "reims if advertised by pinned QEMU; otherwise default graphics=off headless qualification",
+    "bootstrap_hosts": [
+      "albert.apple.com",
+      "osrecovery.apple.com",
+      "swscan.apple.com",
+      "download.swift.org",
+      "swcdn.apple.com"
+    ],
+    "qualification_write_budget_bytes": 7516192768,
+    "workspace_available_bytes_at_observation": 3199770624,
+    "dev_shm_available_bytes_at_observation": 5496606720,
+    "tuple_imported": false,
+    "macos_guest_execution_observed": false,
+    "setup_assistant_input_observed": false,
+    "authenticated_ssh_observed": false,
+    "private_evidence": "../macemu-private/evidence/mv001-qemu-display-capability-fallback-2026-12-15-01.md",
+    "private_evidence_sha256": "29d22aee3eb67c56479193f0e7ad2428fc10e5adcd50781eb4faa803be009369",
+    "watcher_pid": 8063
   }
 }
