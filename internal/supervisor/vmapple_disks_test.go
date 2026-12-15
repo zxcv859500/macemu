@@ -211,8 +211,9 @@ func TestVMappleQualificationAccountingBudgetAllowsPerFilesystemBlockSlack(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := input.RunWritableGrowthBytes.Bytes + unit; budget.RunWritableGrowthBytes.Bytes != want {
-		t.Fatalf("qualification accounting bound=%d, want guest cap %d plus one filesystem allocation unit %d", budget.RunWritableGrowthBytes.Bytes, input.RunWritableGrowthBytes.Bytes, unit)
+	want := input.RunWritableGrowthBytes.Bytes + qcow2overlay.EACSSnapshotReserveBytes + unit
+	if budget.RunWritableGrowthBytes.Bytes != want {
+		t.Fatalf("qualification accounting bound=%d, want guest cap %d plus EACS snapshot reserve %d and filesystem allocation unit %d", budget.RunWritableGrowthBytes.Bytes, input.RunWritableGrowthBytes.Bytes, qcow2overlay.EACSSnapshotReserveBytes, unit)
 	}
 	if input.RunWritableGrowthBytes.Bytes != 512<<20 {
 		t.Fatalf("helper mutated caller's guest-visible write cap: %d", input.RunWritableGrowthBytes.Bytes)

@@ -67,6 +67,24 @@ func TestPreparePreservesQCOW2BackingFormat(t *testing.T) {
 	}
 }
 
+func TestPrepareCreatesPreEACSSnapshotForQualificationRuns(t *testing.T) {
+	request, _, qemuImg := overlayFixture(t, "raw", false)
+	request.Qualification = true
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer overlay.RemoveAfterQEMUExit()
+
+	calls, err := os.ReadFile(qemuImg + ".calls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "snapshot -c macemu-pre-eacs -f qcow2 ") {
+		t.Fatalf("qualification overlay did not create its pre-EACS recovery point; qemu-img calls:\n%s", calls)
+	}
+}
+
 func TestRetainAfterQEMUExitKeepsRunDisks(t *testing.T) {
 	request, _, _ := overlayFixture(t, "raw", true)
 	overlay, err := Prepare(context.Background(), request)
@@ -224,6 +242,10 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if overlay.Path != "" || !strings.HasPrefix(overlay.NBDURI, "nbd+unix://") {
 		t.Fatalf("striped overlay transport path=%q URI=%q", overlay.Path, overlay.NBDURI)
 	}
+	snapshotList, err := runQEMUImg(ctx, qemuImg, runDir, libraryPath, "snapshot", "-l", "-f", "qcow2", overlay.NBDURI)
+	if err != nil || !strings.Contains(string(snapshotList), eacsSnapshotName) {
+		t.Fatalf("pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
+	}
 	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096", overlay.NBDURI)
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
 	if libraryPath != "" {
@@ -266,6 +288,10 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("read retained overlay after NBD reopen: %v: %s", err, output)
 	}
+	snapshotList, err = runQEMUImg(ctx, qemuImg, runDir, libraryPath, "snapshot", "-l", "-f", "qcow2", reopened.NBDURI)
+	if err != nil || !strings.Contains(string(snapshotList), eacsSnapshotName) {
+		t.Fatalf("reopened pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
+	}
 	if err := reopened.RetainAfterQEMUExit(); err != nil {
 		t.Fatalf("retain reopened EACS overlay: %v", err)
 	}
@@ -285,6 +311,10 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 			t.Errorf("remove expanded test overlay: %v", err)
 		}
 	}()
+	snapshotList, err = runQEMUImg(ctx, qemuImg, expandedRunDir, libraryPath, "snapshot", "-l", "-f", "qcow2", expanded.NBDURI)
+	if err != nil || !strings.Contains(string(snapshotList), eacsSnapshotName) {
+		t.Fatalf("expanded pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
+	}
 	expandedDescriptor, err := stripenbd.ReadDescriptor(filepath.Join(expandedRunDir, "root-overlay.shards.json"))
 	if err != nil || expandedDescriptor.SizeBytes != 32<<20 {
 		t.Fatalf("expanded root descriptor size=%d err=%v, want %d", expandedDescriptor.SizeBytes, err, 32<<20)
@@ -643,6 +673,8 @@ func fakeQEMUImgScript(virtualBytes int64, basePath, baseFormat, overlayPath, ba
 		"format-specific":         map[string]any{"type": "qcow2", "data": map[string]any{"compression-type": "zstd", "corrupt": false}},
 	})
 	return "#!/bin/sh\nset -eu\n" +
+		"printf '%s\\n' \"$*\" >> \"$0.calls\"\n" +
+		"if [ \"$1\" = snapshot ]; then exit 0; fi\n" +
 		"if [ \"$1\" = create ]; then shift 9; printf '%s' 'synthetic qcow2' > \"$1\"; exit 0; fi\n" +
 		"if [ \"$1\" = info ]; then if [ \"$3\" = " + shellQuote(basePath) + " ]; then printf '%s\\n' " + shellQuote(string(baseInfo)) +
 		"; else printf '%s\\n' " + shellQuote(string(overlayInfo)) + "; fi; exit 0; fi\nexit 2\n"

@@ -4,8 +4,8 @@
 
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
-- Status: implementation in progress; M1 backend build accepted, M0 inputs and M2 guest boot still blocked.
-- Runtime status: **macOS boot, SSH, native compilation, and GUI execution have not been reproduced in this Cloud environment.**
+- Status: implementation in progress; the M0 image tuple is imported and an actual Cloud guest kernel/system-services boot is reproduced, while first-boot bootstrap and M2/M3 acceptance remain open.
+- Runtime status: **Darwin 23.6 ARM64_VMAPPLE kernel, launchd, WindowServer, and loginwindow have run in the Cloud guest; authenticated SSH, guest file I/O, native compilation, and completed Setup Assistant have not been reproduced.**
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
 - This English document is the authoritative implementation specification for this version.
@@ -1059,7 +1059,7 @@ The following sources informed the 2026-12-10 investigation. Mutable external pa
 - **[S17] Third-party macOS 14.6.1 IPSW URL/size metadata:** <https://github.com/Leviidev/Henge/blob/7b557301195f130f900b1b4cd105c9ecf0fbc109/ios/Henge/Installer.swift\>. This is source metadata, not an Apple response verified in this Cloud instance.
 - **[S18] Official macOS Sonoma Software License Agreement:** <https://www.apple.com/legal/sla/docs/macOSSonoma.pdf>. The PDF was downloaded and source-inspected; its digest and relevant provisions are recorded in [sources.lock.json](sources.lock.json). Applicability to the selected Cloud host remains unresolved.
 
-The original design research and the subsequent implementation status are distinguished in [implementation progress](docs/PROGRESS.md). The pinned Linux QEMU/Ambrosia builds and paused machine initialization were reproduced for M1. No macOS image was downloaded; no macOS guest was booted; no native application build/run or GUI test was performed.
+The original design research and the subsequent implementation status are distinguished in [implementation progress](docs/PROGRESS.md). A range-backed macOS 14.6.1 (23G93) image was restored and imported in Cloud, and a real ARM64_VMAPPLE Darwin kernel plus core services ran under QEMU TCG. The run did not complete EACS/Setup Assistant or establish authenticated SSH, guest file I/O, native compilation, or GUI interaction. No external Mac is a technical prerequisite; Apple software-use applicability remains undetermined and separate from implementation feasibility.
 
 ## Change history
 
@@ -1091,3 +1091,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-109 makes `job cancel` wait for terminal job evidence and run finalization within the bounded shutdown wait.
 - **2026-12-12:** D-110 lets bounded artifact collection continue after user job cancellation while preserving the global job deadline and supervisor shutdown cancellation.
 - **2026-12-12:** D-111 records regression coverage that passes job cleanup failure to run finalization while retaining the observed guest outcome; full run-journal integration remains unqualified.
+- **2026-12-15:** D-274 records the first Cloud run with Darwin 23.6 ARM64_VMAPPLE and core services executing without root-disk I/O errors, while keeping M2 acceptance open. It adds the missing per-run QCOW2 pre-EACS snapshot and accounts for its metadata before qualification boot. External-Mac execution remains outside the product requirements; account/SSH provisioning and native M3 execution remain to be completed inside Cloud.

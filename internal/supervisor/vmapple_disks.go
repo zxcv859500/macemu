@@ -56,10 +56,10 @@ func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64, quali
 }
 
 // vmappleRootAllocationAccountingBudget keeps the guest-visible NBD capacity
-// unchanged while reserving one host filesystem allocation unit per backing
-// filesystem. Some filesystems report st_blocks one allocation unit above a
-// sparse shard's logical capacity, so the monitor and preflight need room for
-// that measured host-side accounting overhead.
+// unchanged while reserving the pre-EACS QCOW2 snapshot metadata and one host
+// filesystem allocation unit per backing filesystem. Some filesystems report
+// st_blocks one allocation unit above a sparse shard's logical capacity, so
+// the monitor and preflight need room for that measured host-side overhead.
 func vmappleRootAllocationAccountingBudget(input storage.Inputs, filesystems []string) (storage.Inputs, error) {
 	if !input.RunWritableGrowthBytes.Known || len(filesystems) == 0 {
 		return storage.Inputs{}, fmt.Errorf("%w: writable-root bound and backing filesystems are required", storage.ErrResourceEstimateRequired)
@@ -75,6 +75,10 @@ func vmappleRootAllocationAccountingBudget(input storage.Inputs, filesystems []s
 		}
 		slack += unit
 	}
+	if qcow2overlay.EACSSnapshotReserveBytes > ^uint64(0)-slack {
+		return storage.Inputs{}, fmt.Errorf("%w: EACS snapshot allocation budget overflowed", storage.ErrResourceEstimateRequired)
+	}
+	slack += qcow2overlay.EACSSnapshotReserveBytes
 	if slack > ^uint64(0)-input.RunWritableGrowthBytes.Bytes {
 		return storage.Inputs{}, fmt.Errorf("%w: writable-root allocation budget overflowed", storage.ErrResourceEstimateRequired)
 	}

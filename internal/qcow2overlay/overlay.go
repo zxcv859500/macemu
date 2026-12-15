@@ -33,6 +33,11 @@ const (
 	clusterBytes     = 4096
 	auxBytes         = 32 << 20
 	auxProgressBytes = 1 << 20
+	// EACSSnapshotReserveBytes bounds the QCOW2 metadata added by the
+	// pre-first-boot recovery snapshot. A 32 GiB local QEMU probe used 135168
+	// bytes; keep a 1 MiB margin for different root sizes and allocation units.
+	EACSSnapshotReserveBytes = 1 << 20
+	eacsSnapshotName         = "macemu-pre-eacs"
 )
 
 // Request identifies a verified base tuple, its pinned qemu-img utility, and
@@ -443,6 +448,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		if growthLimit == 0 {
 			growthLimit = uint64(verification.RootVirtualBytes)
 		}
+		if request.Qualification {
+			if growthLimit > ^uint64(0)-EACSSnapshotReserveBytes {
+				return Overlay{}, errors.New("qcow2 overlay: EACS snapshot growth reserve overflow")
+			}
+			growthLimit += EACSSnapshotReserveBytes
+		}
 		var baseDescriptor stripenbd.Descriptor
 		baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 		baseDescriptor, err = stripenbd.ReadDescriptor(baseDescriptorPath)
@@ -480,6 +491,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 	if err := validateOverlayInfo(infoOutput, outputTarget, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
 		return Overlay{}, err
+	}
+	if request.Qualification {
+		if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath,
+			"snapshot", "-c", eacsSnapshotName, "-f", "qcow2", outputTarget); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: create pre-EACS recovery snapshot: %w", err)
+		}
 	}
 	if err := syncDirectory(runDir); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: sync private run directory: %w", err)
