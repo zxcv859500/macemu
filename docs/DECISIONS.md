@@ -2795,3 +2795,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001/R-005; MV-001; MV-004.
 - **Boundary and next work:** build the updated CLI/supervisor and run another bounded Cloud guest using the existing attempt-2 root/AUX state. Capture serial and result, then call `finish-eacs` again. If keys still are absent, change the boot hypothesis using the new evidence; do not replace the goal with an external-Mac workflow.
 - **Evidence:** `../macemu-private/evidence/mv001-attempt21-eacs-retained-resume-2026-12-15-01.md`.
+
+
+## D-269 · Expand retained EACS storage and attach the personalized kernel bundle
+
+- **Date:** 2026-12-15
+- **Status:** storage migration and restore-config attachment are implemented and QEMU-integration tested; the next Cloud guest launch is pending.
+- **Finding:** the Cloud kernel/launchd run used an NBD root export capped at 256 MiB. The guest then reported `disk3s2: I/O error` and QMP recorded root writes failing with `nospace=false`; the specific rejected offset was not preserved. The same imported root identity is available in a metadata-only tuple revision that includes the restore-produced personalized kernel-patch bundle and serial boot arguments.
+- **Decision:** preserve and hash the optional `restore_config` bundle during image import, load it into QEMU through the supervisor's `loader` device, and copy a retained QCOW2 container into a larger sparse striped NBD export before the next EACS boot. Copy only the old container's raw bytes and the 32 MiB writable AUX; never copy or flatten the 32 GiB immutable root. Select shard filesystems with measured writable headroom and retain the configured free-space floor. Report NBD requests that exceed an export's byte range with their exact range and export size.
+- **Reason:** a stopped EACS boot cannot be resumed in place after QEMU shuts down its NBD endpoints. Reusing the old descriptor also preserves its obsolete capacity limit, while discarding it loses first-boot state. A larger new run-owned container gives the same disk state more Cloud-local writable capacity without requiring a larger Cloud volume or an external Mac.
+- **Verification:** all changed Go packages passed once with the pinned QEMU runtime libraries supplied. The pinned QEMU overlay integration copied a retained 16 MiB QCOW2 container into a 32 MiB striped export, passed `qemu-img info/check`, and wrote/read 20 MiB through QEMU, exceeding the old container capacity. This does not prove macOS readiness or explain the prior I/O error beyond the observed export limit.
+- **Affected contracts:** SPEC R-001/R-005; MV-001 M0; MV-004 M2.
+- **Boundary and next work:** launch the updated Cloud CLI against the retained run, capture serial/QMP and storage evidence, and inspect whether macOS reaches OS_READY or needs another EACS finish pass. No guest identity, account, SSH, or native build/run is claimed. The supported headless candidate cannot interact with Setup Assistant; build and use the REIMS-enabled QEMU inside Cloud after the guest reaches that stage.
+- **Evidence:** pinned-QEMU `TestPrepareBuildsWritableOverlayOnStripedNBD`, full changed-package test output in the current task execution, and the existing private serial capture `../macemu-private/evidence/mv001-kernel-serial-debug-2026-12-15-01/`.

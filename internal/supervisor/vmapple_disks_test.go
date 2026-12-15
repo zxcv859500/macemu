@@ -53,6 +53,21 @@ func TestPrepareVMappleDisksWithoutOptInIsNoop(t *testing.T) {
 	}
 }
 
+func TestRetainEACSOverlayAfterQEMUExitDoesNotFallBackToRemoval(t *testing.T) {
+	overlay := &qcow2overlay.Overlay{}
+	config := DaemonConfig{VMappleDisks: &VMappleDiskConfig{Qualification: true, RetainForEACS: true}}
+	handled, retained, err := retainEACSOverlayAfterQEMUExit(config, &overlay)
+	if !handled || retained || err == nil || overlay != nil {
+		t.Fatalf("EACS retention failure: handled=%t retained=%t overlay=%v error=%v; want handled error with no destructive-cleanup handle", handled, retained, overlay, err)
+	}
+
+	overlay = &qcow2overlay.Overlay{}
+	handled, retained, err = retainEACSOverlayAfterQEMUExit(DaemonConfig{}, &overlay)
+	if handled || retained || err != nil || overlay == nil {
+		t.Fatalf("non-EACS run retention: handled=%t retained=%t overlay=%v error=%v; want untouched handle", handled, retained, overlay, err)
+	}
+}
+
 func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.T) {
 	sourceConfig, sourceConfigPath := testDaemonConfig(t)
 	rootDir := filepath.Dir(filepath.Dir(sourceConfigPath))
@@ -121,7 +136,7 @@ func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.
 		t.Fatalf("validate finalized same-tuple EACS source: %v", err)
 	}
 	currentConfig.VMappleDisks.ImageID = "different-image"
-	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same retained image tuple") {
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same imported root, AUX") {
 		t.Fatalf("EACS resume accepted a different image tuple: %v", err)
 	}
 }

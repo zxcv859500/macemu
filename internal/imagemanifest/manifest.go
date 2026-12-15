@@ -38,6 +38,7 @@ type Manifest struct {
 	Guest         Guest          `json:"guest"`
 	Root          Root           `json:"root"`
 	Aux           Aux            `json:"aux"`
+	RestoreConfig *Artifact      `json:"restore_config,omitempty"`
 	Machine       Machine        `json:"machine"`
 	Bootstrap     Bootstrap      `json:"bootstrap"`
 	Capabilities  Capabilities   `json:"capabilities"`
@@ -108,6 +109,15 @@ type Root struct {
 	Format                string  `json:"format"`
 	SHA256                *string `json:"sha256"`
 	StorageDescriptorPath *string `json:"storage_descriptor_path,omitempty"`
+}
+
+// Artifact identifies an immutable, hashed file produced by the restore flow.
+// RestoreConfig is the cpio bundle containing boot-policy patches from IPSW
+// personalization; it must travel with the root/AUX tuple into the QEMU guest.
+type Artifact struct {
+	Path   string  `json:"path"`
+	Format string  `json:"format"`
+	SHA256 *string `json:"sha256"`
 }
 
 // Aux identifies the normalized CHRP NVRAM disk and its normalization lineage.
@@ -251,6 +261,24 @@ func (m Manifest) Validate() error {
 	}
 	if m.Root.StorageDescriptorPath != nil && *m.Root.StorageDescriptorPath == m.Aux.Path {
 		return errors.New("image manifest: root storage descriptor and aux paths must be distinct")
+	}
+	if m.RestoreConfig != nil {
+		if err := validateRelativePath(m.RestoreConfig.Path, "restore_config.path"); err != nil {
+			return err
+		}
+		if m.RestoreConfig.Format != "cpio" {
+			return fmt.Errorf("image manifest: unsupported restore_config.format %q", m.RestoreConfig.Format)
+		}
+		if err := validateOptionalSHA256(m.RestoreConfig.SHA256, "restore_config.sha256"); err != nil {
+			return err
+		}
+		if m.RestoreConfig.SHA256 == nil {
+			return errors.New("image manifest: restore_config.sha256 is required")
+		}
+		if m.RestoreConfig.Path == m.Root.Path || m.RestoreConfig.Path == m.Aux.Path ||
+			(m.Root.StorageDescriptorPath != nil && m.RestoreConfig.Path == *m.Root.StorageDescriptorPath) {
+			return errors.New("image manifest: restore config path must be distinct from root, aux, and root descriptor paths")
+		}
 	}
 	if m.Aux.Format != "normalized-chrp-nvram" {
 		return fmt.Errorf("image manifest: unsupported aux.format %q", m.Aux.Format)
@@ -497,6 +525,20 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 	if !strings.EqualFold(auxHash, *manifest.Aux.SHA256) {
 		return FileVerification{}, errors.New("image manifest: aux disk SHA-256 mismatch")
 	}
+	if manifest.RestoreConfig != nil {
+		configFile, _, err := openRegular(root, manifest.RestoreConfig.Path, "restore config bundle")
+		if err != nil {
+			return FileVerification{}, err
+		}
+		configHash, _, hashErr := hashFile(ctx, configFile)
+		closeErr := configFile.Close()
+		if hashErr != nil || closeErr != nil {
+			return FileVerification{}, errors.Join(fmt.Errorf("image manifest: verify restore config bundle: %w", hashErr), closeErr)
+		}
+		if !strings.EqualFold(configHash, *manifest.RestoreConfig.SHA256) {
+			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
+		}
+	}
 	return FileVerification{
 		RootFormat: rootFormat, RootSHA256: rootHash, RootBytes: rootBytes, RootVirtualBytes: rootVirtualBytes,
 		AuxSHA256: auxHash, AuxBytes: auxBytes,
@@ -543,6 +585,23 @@ func CheckUsable(manifest Manifest, backendID string) error {
 		}
 	}
 	return fmt.Errorf("image manifest: image is not qualified for backend %q", backendID)
+}
+
+// SameRestoredDiskIdentity reports whether two imported manifests identify the
+// same root bytes, normalized AUX state, ECID, and guest build. It supports
+// resuming retained first-boot state after adding restore metadata to a new
+// immutable image tuple; an image ID or metadata-only change cannot silently
+// redirect the resume to a different guest disk.
+func SameRestoredDiskIdentity(left, right Manifest) bool {
+	if left.Validate() != nil || right.Validate() != nil ||
+		left.Guest.OS != right.Guest.OS || left.Guest.Version != right.Guest.Version ||
+		left.Guest.Arch != right.Guest.Arch || stringValue(left.Guest.Build) != stringValue(right.Guest.Build) ||
+		left.Root.Format != right.Root.Format || left.Root.SHA256 == nil || right.Root.SHA256 == nil ||
+		left.Aux.SHA256 == nil || right.Aux.SHA256 == nil || left.Machine.ECIDDecimal == nil || right.Machine.ECIDDecimal == nil {
+		return false
+	}
+	return strings.EqualFold(*left.Root.SHA256, *right.Root.SHA256) &&
+		strings.EqualFold(*left.Aux.SHA256, *right.Aux.SHA256) && *left.Machine.ECIDDecimal == *right.Machine.ECIDDecimal
 }
 
 // SavePrivate creates an immutable mode-0600 manifest under a mode-0700 image directory.
@@ -652,7 +711,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if err := decodeStrictObjectOptional(data, &value,
-		[]string{"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"}, []string{"lineage", "qualification"}); err != nil {
+		[]string{"schema_version", "image_id", "status", "source", "guest", "root", "aux", "machine", "bootstrap", "capabilities"}, []string{"lineage", "qualification", "restore_config"}); err != nil {
 		return err
 	}
 	*m = Manifest(value)
@@ -714,6 +773,16 @@ func (r *Root) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = Root(value)
+	return nil
+}
+
+func (a *Artifact) UnmarshalJSON(data []byte) error {
+	type wire Artifact
+	var value wire
+	if err := decodeStrictObject(data, &value, "path", "format", "sha256"); err != nil {
+		return err
+	}
+	*a = Artifact(value)
 	return nil
 }
 

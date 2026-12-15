@@ -136,7 +136,13 @@ func readMemoryAvailable(root, meminfoPath string) (uint64, string, error) {
 		if current >= limit {
 			return 0, "cgroup v2 memory", nil
 		}
-		return limit - current, "cgroup v2 memory", nil
+		available := limit - current
+		reclaimable, ok := readCgroupV2Reclaimable(filepath.Join(root, "memory.stat"))
+		if !ok {
+			return capCgroupMemoryByMemAvailable(available, meminfoPath, "cgroup v2 memory")
+		}
+		available = addSaturating(available, reclaimable)
+		return capCgroupMemoryByMemAvailable(available, meminfoPath, "cgroup v2 memory including reclaimable cache and slab")
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return 0, "", err
@@ -166,6 +172,72 @@ func readMemoryAvailable(root, meminfoPath string) (uint64, string, error) {
 	}
 	available, err := readMemAvailable(meminfoPath)
 	return available, "MemAvailable", err
+}
+
+// readCgroupV2Reclaimable reports clean file-backed cache (excluding tmpfs and
+// shared memory) plus reclaimable slab. Those pages count in memory.current,
+// but Linux can evict them before satisfying a guest allocation. Dirty and
+// writeback pages stay excluded so capacity admission remains conservative.
+func readCgroupV2Reclaimable(path string) (uint64, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer file.Close()
+	values := make(map[string]uint64, 5)
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) != 2 {
+			continue
+		}
+		switch fields[0] {
+		case "file", "shmem", "file_dirty", "file_writeback", "slab_reclaimable":
+			value, parseErr := strconv.ParseUint(fields[1], 10, 64)
+			if parseErr != nil {
+				return 0, false
+			}
+			if _, duplicate := values[fields[0]]; duplicate {
+				return 0, false
+			}
+			values[fields[0]] = value
+		}
+	}
+	if scanner.Err() != nil {
+		return 0, false
+	}
+	fileBytes, hasFile := values["file"]
+	shmemBytes, hasShmem := values["shmem"]
+	if !hasFile || !hasShmem || shmemBytes > fileBytes {
+		return 0, false
+	}
+	cleanFileCache := fileBytes - shmemBytes
+	if dirty := values["file_dirty"]; dirty < cleanFileCache {
+		cleanFileCache -= dirty
+	} else {
+		cleanFileCache = 0
+	}
+	if writeback := values["file_writeback"]; writeback < cleanFileCache {
+		cleanFileCache -= writeback
+	} else {
+		cleanFileCache = 0
+	}
+	return addSaturating(cleanFileCache, values["slab_reclaimable"]), true
+}
+
+func capCgroupMemoryByMemAvailable(available uint64, meminfoPath, source string) (uint64, string, error) {
+	memAvailable, err := readMemAvailable(meminfoPath)
+	if err == nil && memAvailable < available {
+		available = memAvailable
+	}
+	return available, source, nil
+}
+
+func addSaturating(left, right uint64) uint64 {
+	if math.MaxUint64-left < right {
+		return math.MaxUint64
+	}
+	return left + right
 }
 
 func readMemAvailable(path string) (uint64, error) {

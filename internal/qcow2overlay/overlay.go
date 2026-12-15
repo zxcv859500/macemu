@@ -60,19 +60,20 @@ type Request struct {
 // The pflash reader must use BasePath read-only; the guest virtio root disk
 // must use Path through QEMU's compress filter.
 type Overlay struct {
-	ImageID        string
-	ECIDDecimal    string
-	Path           string
-	NBDURI         string
-	AuxPath        string
-	BasePath       string
-	BaseNBDURI     string
-	BaseFormat     string
-	BaseSHA256     string
-	VirtualBytes   int64
-	runDir         string
-	stripedBase    *stripedBaseEndpoint
-	stripedOverlay *stripedOverlayEndpoint
+	ImageID           string
+	ECIDDecimal       string
+	Path              string
+	NBDURI            string
+	AuxPath           string
+	RestoreConfigPath string
+	BasePath          string
+	BaseNBDURI        string
+	BaseFormat        string
+	BaseSHA256        string
+	VirtualBytes      int64
+	runDir            string
+	stripedBase       *stripedBaseEndpoint
+	stripedOverlay    *stripedOverlayEndpoint
 }
 
 type stripedBaseEndpoint struct {
@@ -476,7 +477,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 				return stripedOverlay.uri
 			}
 			return ""
-		}(), AuxPath: auxPath, BasePath: basePath,
+		}(), AuxPath: auxPath, RestoreConfigPath: restoreConfigPath(imageDir, manifest), BasePath: basePath,
 		BaseNBDURI: func() string {
 			if stripedBase != nil {
 				return stripedBase.uri
@@ -665,7 +666,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 			}
 			return ""
 		}(),
-		AuxPath: runDir + string(filepath.Separator) + "aux.img.trimmed", BasePath: basePath,
+		AuxPath: runDir + string(filepath.Separator) + "aux.img.trimmed", RestoreConfigPath: restoreConfigPath(imageDir, manifest), BasePath: basePath,
 		BaseNBDURI: func() string {
 			if baseEndpoint != nil {
 				return baseEndpoint.uri
@@ -676,6 +677,197 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
 		stripedBase: baseEndpoint, stripedOverlay: overlayEndpoint,
 	}, nil
+}
+
+func restoreConfigPath(imageDir string, manifest imagemanifest.Manifest) string {
+	if manifest.RestoreConfig == nil {
+		return ""
+	}
+	return filepath.Join(imageDir, filepath.FromSlash(manifest.RestoreConfig.Path))
+}
+
+// ExpandRetained copies the raw bytes of a retained QCOW2 container into a
+// larger run-owned striped NBD file. The guest disk remains a QCOW2 overlay on
+// the same verified base; only the host-side container capacity grows. Sparse
+// conversion skips unused zero ranges, so the 32 GiB base is never copied.
+func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (_ Overlay, retErr error) {
+	if ctx == nil || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(targetRunDir) || filepath.Clean(targetRunDir) != targetRunDir ||
+		request.RunDir == targetRunDir || filepath.Dir(request.RunDir) != filepath.Dir(targetRunDir) || request.RootGrowthLimitBytes == 0 {
+		return Overlay{}, errors.New("qcow2 overlay: expanding EACS requires distinct sibling run directories and a positive root capacity")
+	}
+	if err := requirePrivateDirectory(targetRunDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+
+	source, err := ReopenRetained(ctx, request)
+	if err != nil {
+		return Overlay{}, err
+	}
+	cleanupSource := true
+	defer func() {
+		if cleanupSource {
+			retErr = errors.Join(retErr, source.stripedOverlay.close(), source.stripedBase.close())
+		}
+	}()
+	if source.stripedOverlay == nil || source.stripedBase == nil || source.NBDURI == "" {
+		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped source and verified striped base")
+	}
+
+	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: load root storage layout for expansion: %w", err)
+	}
+	if manifest.Root.StorageDescriptorPath == nil {
+		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped immutable root")
+	}
+	baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+	baseDescriptor, err := stripenbd.ReadDescriptor(baseDescriptorPath)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: read root storage layout for expansion: %w", err)
+	}
+	baseDescriptor, err = writableOverlayDescriptor(baseDescriptor)
+	if err != nil {
+		return Overlay{}, err
+	}
+
+	targetDescriptor := filepath.Join(targetRunDir, "root-overlay.shards.json")
+	if _, err := os.Lstat(targetDescriptor); err == nil {
+		return Overlay{}, errors.New("qcow2 overlay: expanded root descriptor already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded root descriptor: %w", err)
+	}
+	capacity := request.RootGrowthLimitBytes
+	if source.stripedOverlay.store.Size() > capacity {
+		capacity = source.stripedOverlay.store.Size()
+	}
+
+	auxPath := filepath.Join(targetRunDir, "aux.img.trimmed")
+	if err := copyRetainedAux(ctx, source.AuxPath, auxPath, request.Progress); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX state: %w", err)
+	}
+	targetEndpoint, err := createStripedOverlay(ctx, targetRunDir, targetDescriptor, baseDescriptor, capacity, request.RetainedFreeBytes)
+	if err != nil {
+		_ = removePartial(auxPath)
+		return Overlay{}, fmt.Errorf("qcow2 overlay: allocate expanded writable root: %w", err)
+	}
+	cleanupTarget := true
+	defer func() {
+		if cleanupTarget {
+			retErr = errors.Join(retErr, targetEndpoint.close(), targetEndpoint.removeFiles(), removePartial(auxPath))
+		}
+	}()
+
+	timeout := request.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath,
+		"convert", "-n", "-f", "raw", "-O", "raw", "-S", "4096", source.NBDURI, targetEndpoint.uri); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: expand sparse QCOW2 container: %w", err)
+	}
+	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath,
+		"info", "--output=json", "-f", "qcow2", targetEndpoint.uri)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded QCOW2 container: %w", err)
+	}
+	if err := validateOverlayInfo(infoOutput, targetEndpoint.uri, source.BaseNBDURI, manifest.Root.Format, source.VirtualBytes); err != nil {
+		return Overlay{}, err
+	}
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath, "check", "-f", "qcow2", targetEndpoint.uri); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: expanded QCOW2 check failed: %w", err)
+	}
+	if err := syncDirectory(targetRunDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: sync expanded run disks: %w", err)
+	}
+	if err := source.stripedOverlay.close(); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: close source retained NBD export after expansion: %w", err)
+	}
+	cleanupSource = false // transfer the verified base endpoint to the returned run handle
+	cleanupTarget = false
+	return Overlay{
+		ImageID: source.ImageID, ECIDDecimal: source.ECIDDecimal,
+		NBDURI: targetEndpoint.uri, AuxPath: auxPath, RestoreConfigPath: source.RestoreConfigPath,
+		BasePath: source.BasePath, BaseNBDURI: source.BaseNBDURI, BaseFormat: source.BaseFormat,
+		BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes, runDir: targetRunDir,
+		stripedBase: source.stripedBase, stripedOverlay: targetEndpoint,
+	}, nil
+}
+
+func writableOverlayDescriptor(base stripenbd.Descriptor) (stripenbd.Descriptor, error) {
+	const minimumHeadroom = uint64(64 << 20)
+	filtered := base
+	filtered.Shards = nil
+	for _, shard := range base.Shards {
+		available, err := storage.AvailableBytes(filepath.Dir(shard.Path))
+		if err != nil {
+			return stripenbd.Descriptor{}, fmt.Errorf("qcow2 overlay: measure shard filesystem before expansion: %w", err)
+		}
+		if shard.MinFreeBytes > ^uint64(0)-minimumHeadroom || available <= shard.MinFreeBytes+minimumHeadroom {
+			continue
+		}
+		filtered.Shards = append(filtered.Shards, shard)
+	}
+	if len(filtered.Shards) == 0 {
+		return stripenbd.Descriptor{}, errors.New("qcow2 overlay: no root shard filesystem has 64 MiB of writable headroom beyond its retained floor")
+	}
+	return filtered, nil
+}
+
+func copyRetainedAux(ctx context.Context, sourcePath, destination string, progress func(uint64) error) (retErr error) {
+	before, err := os.Lstat(sourcePath)
+	if err != nil {
+		return err
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Size() != auxBytes || before.Mode().Perm()&0o077 != 0 {
+		return errors.New("retained AUX source is not a private 32 MiB regular file")
+	}
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	opened, err := source.Stat()
+	if err != nil || !os.SameFile(before, opened) || opened.Size() != auxBytes {
+		return errors.New("retained AUX source changed while opening")
+	}
+	destinationFile, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			retErr = errors.Join(retErr, destinationFile.Close())
+		}
+		if retErr != nil {
+			retErr = errors.Join(retErr, removePartial(destination))
+		}
+	}()
+	sourceHash, targetHash := sha256.New(), sha256.New()
+	reader := &contextReader{ctx: ctx, reader: io.TeeReader(io.LimitReader(source, auxBytes+1), sourceHash)}
+	var writer io.Writer = io.MultiWriter(destinationFile, targetHash)
+	if progress != nil {
+		writer = &auxAllocationProgressWriter{writer: writer, path: destination, progress: progress}
+	}
+	written, err := io.CopyBuffer(writer, reader, make([]byte, auxProgressBytes))
+	if err != nil {
+		return err
+	}
+	if written != auxBytes || !bytes.Equal(sourceHash.Sum(nil), targetHash.Sum(nil)) {
+		return errors.New("retained AUX copy did not preserve the full source bytes")
+	}
+	if err := destinationFile.Sync(); err != nil {
+		return err
+	}
+	if err := destinationFile.Close(); err != nil {
+		closed = true
+		return err
+	}
+	closed = true
+	return nil
 }
 
 func openStripedBaseEndpoint(descriptorPath string) (*stripedBaseEndpoint, error) {

@@ -249,6 +249,42 @@ func TestStripedRootDescriptorRequiresSchemaVersionTwo(t *testing.T) {
 	}
 }
 
+func TestSameRestoredDiskIdentityAllowsMetadataOnlyTupleRevision(t *testing.T) {
+	left, err := Decode([]byte(exampleManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	left.Root.SHA256 = &digest
+	left.Aux.SHA256 = &digest
+	left.Aux.SourceSHA256 = &digest
+	header := uint64(16 << 10)
+	left.Aux.HeaderRemovedBytes = &header
+	normalizer := "chrp-v1"
+	left.Aux.NormalizerVersion = &normalizer
+	ecid := "123456789"
+	left.Machine.ECIDDecimal = &ecid
+	build := "23G93"
+	left.Guest.Build = &build
+	if err := left.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	right := left
+	right.ImageID = "restore-config-revision"
+	right.RestoreConfig = &Artifact{Path: "config.cpio", Format: "cpio", SHA256: &digest}
+	if err := right.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !SameRestoredDiskIdentity(left, right) {
+		t.Fatal("metadata-only tuple revision did not preserve disk identity")
+	}
+	otherAux := strings.Repeat("b", 64)
+	right.Aux.SHA256 = &otherAux
+	if SameRestoredDiskIdentity(left, right) {
+		t.Fatal("different AUX bytes were accepted as the same disk identity")
+	}
+}
+
 func TestValidateECIDIsLosslessUint64Decimal(t *testing.T) {
 	if err := ValidateECID("18446744073709551615"); err != nil {
 		t.Fatalf("max uint64 ECID: %v", err)

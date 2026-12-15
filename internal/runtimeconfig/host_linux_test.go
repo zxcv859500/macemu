@@ -5,6 +5,7 @@ package runtimeconfig
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,18 +15,70 @@ func TestProbeLinuxCgroupV2Limits(t *testing.T) {
 	writeFixture(t, filepath.Join(root, "cpuset.cpus.effective"), "0-4\n")
 	writeFixture(t, filepath.Join(root, "memory.max"), "17179869184\n")
 	writeFixture(t, filepath.Join(root, "memory.current"), "2147483648\n")
+	writeFixture(t, filepath.Join(root, "memory.stat"), "file 0\nshmem 0\n")
 	meminfo := filepath.Join(root, "meminfo")
-	writeFixture(t, meminfo, "MemAvailable: 999 kB\n")
+	writeFixture(t, meminfo, "MemAvailable: 20971520 kB\n")
 
 	limits, err := probeLinuxLimits(root, meminfo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if limits.EffectiveVCPUs != 4 || limits.AvailableMemoryBytes != 17179869184-2147483648 || limits.Source != "cgroup v2 CPU quota; cgroup v2 memory" {
+	if limits.EffectiveVCPUs != 4 || limits.AvailableMemoryBytes != 17179869184-2147483648 || limits.Source != "cgroup v2 CPU quota; cgroup v2 memory including reclaimable cache and slab" {
 		t.Fatalf("limits=%+v, want quota-limited CPU and cgroup memory", limits)
 	}
 	if err := validRuntime().ValidateHost(limits); err != nil {
 		t.Fatalf("ValidateHost: %v", err)
+	}
+}
+
+func TestCgroupV2MemoryCapacityIncludesOnlyReclaimablePages(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, filepath.Join(root, "memory.max"), "17179869184\n")
+	writeFixture(t, filepath.Join(root, "memory.current"), "12884901888\n")
+	writeFixture(t, filepath.Join(root, "memory.stat"), strings.Join([]string{
+		"file 8589934592",          // 8 GiB file cache, including shared memory.
+		"shmem 6442450944",         // 6 GiB cannot be evicted without losing image data.
+		"file_dirty 536870912",     // 512 MiB is not clean yet.
+		"file_writeback 268435456", // 256 MiB is still being written.
+		"slab_reclaimable 1073741824",
+	}, "\n")+"\n")
+	meminfo := filepath.Join(root, "meminfo")
+	writeFixture(t, meminfo, "MemAvailable: 8388608 kB\n")
+
+	available, source, err := readMemoryAvailable(root, meminfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4 GiB cgroup slack + (8 - 6 - .5 - .25) GiB clean cache + 1 GiB slab.
+	const want = uint64(6*1024*1024*1024 + 256*1024*1024)
+	if available != want || source != "cgroup v2 memory including reclaimable cache and slab" {
+		t.Fatalf("available=%d source=%q, want %d bytes including only reclaimable pages", available, source, want)
+	}
+
+	writeFixture(t, meminfo, "MemAvailable: 5 kB\n")
+	available, _, err = readMemoryAvailable(root, meminfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available != 5*1024 {
+		t.Fatalf("available=%d, want global MemAvailable cap %d", available, 5*1024)
+	}
+}
+
+func TestCgroupV2MemoryFallsBackWithoutCompleteStat(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, filepath.Join(root, "memory.max"), "10737418240\n")
+	writeFixture(t, filepath.Join(root, "memory.current"), "2147483648\n")
+	writeFixture(t, filepath.Join(root, "memory.stat"), "file 8589934592\n")
+	meminfo := filepath.Join(root, "meminfo")
+	writeFixture(t, meminfo, "MemAvailable: 20971520 kB\n")
+
+	available, source, err := readMemoryAvailable(root, meminfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available != 8589934592 || source != "cgroup v2 memory" {
+		t.Fatalf("available=%d source=%q, want conservative limit-current fallback", available, source)
 	}
 }
 

@@ -42,10 +42,9 @@ func finalizeInterruptedRun(config DaemonConfig, snapshot RecoveredRun, stopped 
 	}
 	if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
 		retainedDir := filepath.Dir(config.QEMU.QMPPath)
-		if config.VMappleDisks.EACSResumeRunDir != "" {
-			retainedDir = config.VMappleDisks.EACSResumeRunDir
-		}
 		if err := qcow2overlay.VerifyRetainedRun(retainedDir); err == nil {
+			cleanup.EACSOverlayRetained = true
+		} else if config.VMappleDisks.EACSResumeRunDir != "" && qcow2overlay.VerifyRetainedRun(config.VMappleDisks.EACSResumeRunDir) == nil {
 			cleanup.EACSOverlayRetained = true
 		} else {
 			cleanup.Errors = appendUniqueString(cleanup.Errors, "requested EACS overlay retention could not be verified: "+err.Error())

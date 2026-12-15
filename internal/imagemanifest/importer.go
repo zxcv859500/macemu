@@ -20,6 +20,7 @@ import (
 const (
 	maxRestoreRootBytes          = int64(256) << 30
 	maxMachineIdentifierFileSize = 1 << 20
+	maxRestoreConfigBytes        = int64(64) << 20
 	importCopyChunk              = 1 << 20
 )
 
@@ -296,6 +297,44 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		return ImportResult{}, fmt.Errorf("image importer: report machine identifier allocation: %w", err)
 	}
 
+	var restoreConfig *Artifact
+	if _, statErr := source.Lstat("config.cpio"); statErr == nil {
+		configFile, configInfo, openErr := openRegular(source, "config.cpio", "restore config bundle")
+		if openErr != nil {
+			return ImportResult{}, openErr
+		}
+		defer configFile.Close()
+		if configInfo.Size() <= 0 || configInfo.Size() > maxRestoreConfigBytes {
+			return ImportResult{}, fmt.Errorf("image importer: restore config bundle size %d is outside (0,%d] bytes", configInfo.Size(), maxRestoreConfigBytes)
+		}
+		configHash, _, err := hashFile(ctx, configFile)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: hash restore config bundle: %w", err)
+		}
+		if _, err := configFile.Seek(0, io.SeekStart); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: rewind restore config bundle: %w", err)
+		}
+		configTarget := filepath.Join(imageDir, "config.cpio")
+		moved, err := moveRestoreOutput(sourceDir, "config.cpio", configTarget, configInfo, request.ConsumeRestoreOutput, &movedOutputs)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: move restore config bundle: %w", err)
+		}
+		if moved {
+			allocationProgress.exclude("config.cpio")
+		} else if _, err := copyCreate(ctx, configFile, configInfo, configTarget, allocationProgress.callback()); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: import restore config bundle: %w", err)
+		}
+		if err := os.Chmod(configTarget, 0o400); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: make restore config bundle read-only: %w", err)
+		}
+		if err := allocationProgress.report(); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: report restore config allocation: %w", err)
+		}
+		restoreConfig = &Artifact{Path: "config.cpio", Format: "cpio", SHA256: &configHash}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return ImportResult{}, fmt.Errorf("image importer: inspect restore config bundle: %w", statErr)
+	}
+
 	manifestSchema := SchemaVersion
 	if stripedRoot {
 		manifestSchema = StripedSchemaVersion
@@ -309,8 +348,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			Digest:         nil,
 			UsageReviewRef: copyOptionalString(request.UsageReviewRef),
 		},
-		Guest: Guest{OS: "macos", Version: request.GuestVersion, Build: copyOptionalString(request.GuestBuild), Arch: "arm64"},
-		Root:  Root{Path: rootFilename, Format: rootFormat, SHA256: &rootHash},
+		Guest:         Guest{OS: "macos", Version: request.GuestVersion, Build: copyOptionalString(request.GuestBuild), Arch: "arm64"},
+		Root:          Root{Path: rootFilename, Format: rootFormat, SHA256: &rootHash},
+		RestoreConfig: restoreConfig,
 		Aux: Aux{
 			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxResult.NormalizedSHA256,
 			SourceSHA256: &auxResult.SourceSHA256, HeaderRemovedBytes: &auxResult.HeaderRemovedBytes,
@@ -366,6 +406,7 @@ func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *imp
 			filepath.Join(imageDir, "aux.img"),
 			filepath.Join(imageDir, "aux.img.trimmed"),
 			filepath.Join(imageDir, "machine-identifier.bin"),
+			filepath.Join(imageDir, "config.cpio"),
 			filepath.Join(imageDir, "manifest.json"),
 		},
 	}

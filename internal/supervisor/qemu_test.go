@@ -174,12 +174,19 @@ func TestQEMUHelperProcess(t *testing.T) {
 					}
 				}
 			}
-			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "graceful-delay" || mode == "guest-false" || mode == "host-shutdown" || mode == "guest-shutdown-exit-failure") {
+			if request.Execute == "qmp_capabilities" && mode == "guest-crashloaded" {
+				if err := encoder.Encode(map[string]any{"event": "GUEST_CRASHLOADED", "data": map[string]any{"action": "run"}}); err != nil {
+					return
+				}
+			}
+			if request.Execute == "system_powerdown" && (mode == "graceful" || mode == "graceful-delay" || mode == "guest-false" || mode == "host-shutdown" || mode == "guest-shutdown-exit-failure" || mode == "guest-crashloaded") {
 				reason := "guest-shutdown"
-				if mode == "host-shutdown" {
+				guest := mode != "guest-false"
+				if mode == "host-shutdown" || mode == "guest-crashloaded" {
+					guest = false
 					reason = "host-qmp-quit"
 				}
-				_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": mode != "guest-false", "reason": reason}})
+				_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": guest, "reason": reason}})
 				if mode == "guest-shutdown-exit-failure" {
 					_ = os.Remove(qmpPath)
 					os.Exit(1)
@@ -335,6 +342,18 @@ func TestStopObservesGuestShutdownAndIsIdempotent(t *testing.T) {
 	}
 	if second := p.Stop(context.Background()); second != result {
 		t.Fatalf("second Stop=%+v, want cached result %+v", second, result)
+	}
+}
+
+func TestQMPLogCapturesGuestDiagnosticEvents(t *testing.T) {
+	p := newHelperProcess(t, "guest-crashloaded")
+	result := p.Stop(context.Background())
+	if result.GuestShutdown {
+		t.Fatalf("Stop result=%+v, want diagnostic event without guest shutdown evidence", result)
+	}
+	trace := readFile(p.conf.QMPLogPath)
+	if !strings.Contains(trace, `"name":"GUEST_CRASHLOADED"`) || !strings.Contains(trace, `"name":"SHUTDOWN"`) {
+		t.Fatalf("QMP log must preserve guest diagnostics and shutdown: %s", trace)
 	}
 }
 

@@ -15,11 +15,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
@@ -41,12 +43,16 @@ func TestRunDaemonWithPreparedVMappleDisks(t *testing.T) {
 		stripedRoot bool
 	}{{name: "local-qcow2"}, {name: "descriptor-backed-qcow2", stripedRoot: true}} {
 		t.Run(test.name, func(t *testing.T) {
-			runDaemonWithPreparedVMappleDisks(t, test.stripedRoot)
+			runDaemonWithPreparedVMappleDisks(t, test.stripedRoot, false)
 		})
 	}
 }
 
-func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
+func TestRunDaemonRetainsEACSDiskPairAfterUnexpectedQEMUExit(t *testing.T) {
+	runDaemonWithPreparedVMappleDisks(t, false, true)
+}
+
+func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot, retainEACS bool) {
 	if runtime.GOOS != "linux" {
 		t.Skip("pinned QEMU vmapple daemon probe is Linux-only")
 	}
@@ -194,10 +200,14 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 		descriptorName := "root.stripes.json"
 		rootManifest = imagemanifest.Root{Path: "disk.img", Format: "qcow2", SHA256: &rootHash, StorageDescriptorPath: &descriptorName}
 	}
+	manifestStatus := "qualified"
+	if retainEACS {
+		manifestStatus = "unverified"
+	}
 	manifest := imagemanifest.Manifest{
 		SchemaVersion: manifestSchema,
 		ImageID:       imageID,
-		Status:        "qualified",
+		Status:        manifestStatus,
 		Source:        imagemanifest.Source{Digest: &sourceDigest},
 		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
 		Root:          rootManifest,
@@ -211,7 +221,11 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 			NativeToolchain: "unknown", GUISession: "unknown",
 		},
 	}
-	fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
+	if retainEACS {
+		manifest.Bootstrap = imagemanifest.Bootstrap{}
+	} else {
+		fixtureQualification(&manifest, "ambrosia-vmapple-tcg")
+	}
 	manifestBytes, err := manifest.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +279,7 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 		},
 		VMappleDisks: &VMappleDiskConfig{
 			ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", QEMUImg: qemuImg,
+			Qualification: retainEACS, RetainForEACS: retainEACS,
 		},
 		Storage: StoragePreflightConfig{Directory: runDir, Budget: budget},
 		QEMU: Config{
@@ -283,6 +298,10 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 			GracefulStopTimeout: 2 * time.Second, QMPQuitTimeout: 2 * time.Second,
 			TERMTimeout: 2 * time.Second, KILLTimeout: 2 * time.Second,
 		},
+	}
+	if retainEACS {
+		config.Network = NetworkConfig{Mode: NetworkModeDisabled}
+		config.GuestReadiness = nil
 	}
 	configPath := filepath.Join(runDir, "daemon.json")
 	if err := WriteDaemonConfig(configPath, config); err != nil {
@@ -317,9 +336,30 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot bool) {
 	if !strings.Contains(string(commandLine), "vmapple,graphics=off,uuid=1") {
 		t.Errorf("QEMU machine UUID was not bound to the image ECID: %q", commandLine)
 	}
-	if !strings.Contains(string(commandLine), fmt.Sprintf("user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22", sshHostPort)) ||
-		!strings.Contains(string(commandLine), "virtio-net-pci,netdev=macemu-net0,romfile=") {
-		t.Errorf("QEMU command line does not contain the managed offline-validation network: %q", commandLine)
+	if !retainEACS {
+		if !strings.Contains(string(commandLine), fmt.Sprintf("user,id=macemu-net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22", sshHostPort)) ||
+			!strings.Contains(string(commandLine), "virtio-net-pci,netdev=macemu-net0,romfile=") {
+			t.Errorf("QEMU command line does not contain the managed offline-validation network: %q", commandLine)
+		}
+	}
+	if retainEACS {
+		if err := syscall.Kill(qemuPID, syscall.SIGTERM); err != nil {
+			t.Fatalf("signal QEMU for unexpected-exit retention probe: %v", err)
+		}
+		select {
+		case <-daemonDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("RunDaemon did not finalize after the unexpected QEMU exit")
+		}
+		completed, err := ReadJournal(filepath.Join(runDir, "journal"), config.RunID)
+		if err != nil || completed.State != StateFinished || completed.Result == nil ||
+			!completed.Result.Cleanup.EACSOverlayRetained || completed.Result.Cleanup.RunDisksRetained {
+			t.Fatalf("unexpected-exit EACS journal=%+v error=%v", completed, err)
+		}
+		if err := qcow2overlay.VerifyRetainedRun(runDir); err != nil {
+			t.Fatalf("unexpected-exit EACS root/AUX pair was not retained: %v", err)
+		}
+		return
 	}
 	stop, err := Control(ctx, config.ControlSocketPath, ControlRequest{
 		Version: controlProtocolVersion, RunID: config.RunID, Operation: "stop",

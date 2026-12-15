@@ -22,6 +22,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/provisionproxy"
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
@@ -364,8 +365,15 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 	}
 	if previous.RunID != runID || previous.VMappleDisks == nil || !previous.VMappleDisks.Qualification ||
 		!previous.VMappleDisks.RetainForEACS || previous.VMappleDisks.ImageStoreDir != current.ImageStoreDir ||
-		previous.VMappleDisks.ImageID != current.ImageID || previous.VMappleDisks.BackendID != current.BackendID {
+		previous.VMappleDisks.BackendID != current.BackendID {
 		return "", errors.New("prior run did not retain the same qualified image tuple for EACS")
+	}
+	if previous.VMappleDisks.ImageID != current.ImageID {
+		previousManifest, previousErr := imagemanifest.LoadPrivate(current.ImageStoreDir, previous.VMappleDisks.ImageID)
+		currentManifest, currentErr := imagemanifest.LoadPrivate(current.ImageStoreDir, current.ImageID)
+		if previousErr != nil || currentErr != nil || !imagemanifest.SameRestoredDiskIdentity(previousManifest, currentManifest) {
+			return "", errors.New("prior EACS run does not identify the same imported root, AUX, ECID, and guest build")
+		}
 	}
 	recovered, err := supervisor.ReadJournal(filepath.Join(previousDir, "journal"), runID)
 	if err != nil {
@@ -376,7 +384,8 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 		return "", errors.New("prior run has no finalized retained EACS overlay evidence")
 	}
 	retainedDir := previousDir
-	if previous.VMappleDisks.EACSResumeRunDir != "" {
+	localOverlayErr := qcow2overlay.VerifyRetainedRun(previousDir)
+	if previous.VMappleDisks.EACSResumeRunDir != "" && localOverlayErr != nil {
 		retainedDir = previous.VMappleDisks.EACSResumeRunDir
 	}
 	if !filepath.IsAbs(retainedDir) || filepath.Clean(retainedDir) != retainedDir || filepath.Dir(retainedDir) != runRoot {

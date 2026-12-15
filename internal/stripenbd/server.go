@@ -388,7 +388,7 @@ func (s *Server) execute(command, flags uint16, offset uint64, length uint32, pa
 		return uint32(syscall.EINVAL), nil
 	}
 	if offset > s.store.Size() || uint64(length) > s.store.Size()-offset {
-		return uint32(syscall.EINVAL), nil
+		return uint32(syscall.EINVAL), fmt.Errorf("request range [%d,%d) exceeds %d-byte export", offset, offset+uint64(length), s.store.Size())
 	}
 	switch command {
 	case nbdCommandRead:

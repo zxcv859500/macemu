@@ -58,6 +58,22 @@ func TestDiskArgsUsesNBDForWritableRootOverlay(t *testing.T) {
 	}
 }
 
+func TestRestoreConfigArgsLoadsPersonalizedKernelPatchBundle(t *testing.T) {
+	args, err := RestoreConfigArgs("/private/images/config.cpio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-device", "loader,file=/private/images/config.cpio,addr=0x120000000,force-raw=on"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("RestoreConfigArgs() = %#v, want %#v", args, want)
+	}
+	for _, invalid := range []string{"config.cpio", "/private/config\x00.cpio"} {
+		if _, err := RestoreConfigArgs(invalid); err == nil {
+			t.Errorf("RestoreConfigArgs(%q) unexpectedly succeeded", invalid)
+		}
+	}
+}
+
 func TestDiskArgsEscapesQEMUOptionDelimiters(t *testing.T) {
 	args, err := DiskArgs(DiskConfig{
 		AuxPath:         "/private/run/aux,one.img",

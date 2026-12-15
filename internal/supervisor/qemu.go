@@ -556,18 +556,20 @@ func (p *Process) drainEvents() {
 }
 
 func (p *Process) recordEvent(event qmp.Event) {
-	if event.Name != "SHUTDOWN" {
-		return
+	if event.Name == "SHUTDOWN" {
+		var data struct {
+			Guest  bool   `json:"guest"`
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(event.Data, &data) == nil && data.Guest && data.Reason == "guest-shutdown" {
+			p.eventMu.Lock()
+			p.guestShutdown = true
+			p.eventMu.Unlock()
+		}
 	}
-	var data struct {
-		Guest  bool   `json:"guest"`
-		Reason string `json:"reason"`
-	}
-	if json.Unmarshal(event.Data, &data) == nil && data.Guest && data.Reason == "guest-shutdown" {
-		p.eventMu.Lock()
-		p.guestShutdown = true
-		p.eventMu.Unlock()
-	}
+	// Preserve all QMP lifecycle and guest diagnostic events. SHUTDOWN is the
+	// only event that currently affects lifecycle evidence, but dropping other
+	// events hid VMapple's GUEST_CRASHLOADED signal during Cloud boot analysis.
 	p.writeQMPLog("event", map[string]any{"name": event.Name, "data": event.Data, "timestamp": event.Timestamp})
 }
 

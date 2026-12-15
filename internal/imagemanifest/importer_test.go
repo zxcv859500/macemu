@@ -52,6 +52,10 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), identifier, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	restoreConfig := []byte("personalized restore kernel patches")
+	if err := os.WriteFile(filepath.Join(restoreDir, "config.cpio"), restoreConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sourceURI := "file:///restore/14.6.1"
 	usageRef := "research-review-2026-01"
 	build := "23G93"
@@ -72,6 +76,10 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	if manifest.Aux.HeaderRemovedBytes == nil || *manifest.Aux.HeaderRemovedBytes != 16<<10 ||
 		manifest.Aux.NormalizerVersion == nil || *manifest.Aux.NormalizerVersion != auxnormalize.Version {
 		t.Fatalf("aux normalization provenance=%+v", manifest.Aux)
+	}
+	if manifest.RestoreConfig == nil || manifest.RestoreConfig.Path != "config.cpio" ||
+		manifest.RestoreConfig.Format != "cpio" || manifest.RestoreConfig.SHA256 == nil {
+		t.Fatalf("restore config manifest=%+v", manifest.RestoreConfig)
 	}
 	verified, err := VerifyFiles(context.Background(), result.Directory, manifest)
 	if err != nil {
@@ -105,7 +113,11 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	if err != nil || !bytes.Equal(identifierOut, identifier) {
 		t.Fatalf("machine identifier was not preserved: err=%v", err)
 	}
-	for _, name := range []string{"disk.raw", "aux.img", "aux.img.trimmed", "machine-identifier.bin"} {
+	configOut, err := os.ReadFile(filepath.Join(result.Directory, "config.cpio"))
+	if err != nil || !bytes.Equal(configOut, restoreConfig) {
+		t.Fatalf("restore config bundle was not preserved: err=%v", err)
+	}
+	for _, name := range []string{"disk.raw", "aux.img", "aux.img.trimmed", "machine-identifier.bin", "config.cpio"} {
 		info, err := os.Stat(filepath.Join(result.Directory, name))
 		if err != nil || info.Mode().Perm() != 0o400 {
 			t.Errorf("%s mode=%v err=%v, want 0400", name, info, err)

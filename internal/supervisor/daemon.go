@@ -203,6 +203,12 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			retErr = errors.Join(retErr, errors.New("supervisor daemon: retained run disks because QEMU exit is unconfirmed"))
 			return
 		}
+		if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
+			if err := overlay.RetainAfterQEMUExit(); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: retain EACS disks after QEMU exit: %w", err))
+			}
+			return
+		}
 		if err := overlay.RemoveAfterQEMUExit(); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: remove run disks after QEMU exit: %w", err))
 		}
@@ -590,33 +596,39 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		var baseIntegrityVerified *bool
 		runDisksRetained := false
+		eacsOverlayRetained := false
 		if overlay != nil && shutdownErr.ProcessExited {
 			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
 			var verified bool
 			var diskCleanupErr error
-			if canRetainRunDisksForPromotion(config, shutdownErr, document, jobErr, readyEvidence, nativeReadiness, baselineHandoff) {
-				verifyErr := verifyRunBaseIntegrity(baseContext, config, *overlay)
-				if verifyErr == nil {
-					verifyErr = verifyRetainedRunDisks(config, *overlay)
+			if handled, retained, retentionErr := retainEACSOverlayAfterQEMUExit(config, &overlay); handled {
+				eacsOverlayRetained = retained
+				diskCleanupErr = errors.Join(diskCleanupErr, retentionErr)
+			} else {
+				if canRetainRunDisksForPromotion(config, shutdownErr, document, jobErr, readyEvidence, nativeReadiness, baselineHandoff) {
+					verifyErr := verifyRunBaseIntegrity(baseContext, config, *overlay)
+					if verifyErr == nil {
+						verifyErr = verifyRetainedRunDisks(config, *overlay)
+					}
+					if verifyErr == nil {
+						verified = true
+						runDisksRetained = true
+						overlay = nil
+					} else {
+						diskCleanupErr = fmt.Errorf("run disk retention check: %w", verifyErr)
+					}
 				}
-				if verifyErr == nil {
-					verified = true
-					runDisksRetained = true
-					overlay = nil
-				} else {
-					diskCleanupErr = fmt.Errorf("run disk retention check: %w", verifyErr)
+				if !runDisksRetained {
+					removed, baseVerified, cleanupErr := cleanupVMappleRunDisks(baseContext, config, overlay, true)
+					verified = baseVerified != nil && *baseVerified
+					diskCleanupErr = errors.Join(diskCleanupErr, cleanupErr)
+					if removed {
+						overlay = nil
+					}
 				}
-			}
-			if !runDisksRetained {
-				removed, baseVerified, cleanupErr := cleanupVMappleRunDisks(baseContext, config, overlay, true)
-				verified = baseVerified != nil && *baseVerified
-				diskCleanupErr = errors.Join(diskCleanupErr, cleanupErr)
-				if removed {
-					overlay = nil
-				}
+				baseIntegrityVerified = &verified
 			}
 			baseCancel()
-			baseIntegrityVerified = &verified
 			jobErr = errors.Join(jobErr, diskCleanupErr)
 		}
 		if jobService != nil {
@@ -626,6 +638,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			outcome: OutcomeInfrastructureError, reasonCode: "JOB_RESULT_UNAVAILABLE",
 			reason: "guest job result was not durably produced", jobResult: document,
 			baseIntegrityVerified: baseIntegrityVerified, runDisksRetained: runDisksRetained,
+			eacsOverlayRetained: eacsOverlayRetained,
 		}
 		if document != nil {
 			pending.outcome = RunOutcome(document.Outcome)
@@ -993,6 +1006,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			return fmt.Errorf("supervisor daemon: run-owned QEMU descendants remain; leaving the journal unfinished for recovery: %w", err)
 		}
 	}
+	var eacsOverlayRetained bool
+	var eacsRetentionErr error
+	if result.ProcessExited {
+		_, eacsOverlayRetained, eacsRetentionErr = retainEACSOverlayAfterQEMUExit(config, &overlay)
+	}
 	stopMu.Lock()
 	if pendingFinalization != nil && journal.State() != StateFinished {
 		pending := pendingFinalization
@@ -1087,7 +1105,8 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		} else {
 			terminationReason = describeStop(terminationReason, result)
 		}
-		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result)))
+		cleanup := daemonCleanupEvidence(config, result, true, errors.Join(shutdownErr, stopResultError(result), eacsRetentionErr))
+		cleanup.EACSOverlayRetained = eacsOverlayRetained
 		evidence = phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
@@ -1112,6 +1131,12 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			} else {
 				evidence.InfrastructureError = nil
 			}
+		}
+		if eacsRetentionErr != nil {
+			outcome = OutcomeInfrastructureError
+			evidence.PrimaryReasonCode = "EACS_RETENTION_FAILED"
+			evidence.InfrastructureError = stringPointer(eacsRetentionErr.Error())
+			terminationReason = describeStop(terminationReason+"; EACS disk retention failed: "+eacsRetentionErr.Error(), result)
 		}
 		if storageCapacityError != nil {
 			evidence.PrimaryReasonCode = storageReasonCode(storageCapacityError)

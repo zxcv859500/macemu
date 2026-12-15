@@ -91,6 +91,16 @@ func DiskArgs(config DiskConfig) ([]string, error) {
 	}, nil
 }
 
+// RestoreConfigArgs loads the hashed cpio bundle emitted by IPSW
+// personalization into VMapple's restore configuration address. Those kernel
+// patches establish the personalized Apple boot-policy trust anchors.
+func RestoreConfigArgs(path string) ([]string, error) {
+	if !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
+		return nil, errors.New("vmapple restore config: bundle path must be absolute and contain no NUL bytes")
+	}
+	return []string{"-device", "loader,file=" + qemuOptionValue(path) + ",addr=0x120000000,force-raw=on"}, nil
+}
+
 func unixSocketPath(value string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme != "nbd+unix" || parsed.Host != "" || parsed.Path != "/" || parsed.Fragment != "" {

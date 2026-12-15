@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -76,5 +78,22 @@ func TestServerClosePreservesBackingWriteFailure(t *testing.T) {
 	}
 	if err := server.Close(); !errors.Is(err, ErrCapacityReserve) {
 		t.Fatalf("server close error = %v, want the backing reserve error", err)
+	}
+}
+
+func TestOutOfBoundsWriteReturnsCapacityDetails(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := CreateShards([]Shard{{Path: filepath.Join(dir, "disk"), SizeBytes: 4096}}, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := &Server{store: store}
+	errno, err := server.execute(nbdCommandWrite, 0, 4096, 512, make([]byte, 512))
+	if errno != uint32(syscall.EINVAL) || err == nil || !strings.Contains(err.Error(), "request range [4096,4608) exceeds 4096-byte export") {
+		t.Fatalf("out-of-bounds write errno=%d err=%v", errno, err)
 	}
 }

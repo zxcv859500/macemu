@@ -200,11 +200,12 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err := os.Mkdir(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	overlay, err := Prepare(ctx, Request{
+	request := Request{
 		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
 		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
 		RootGrowthLimitBytes: overlayCapacityBytes,
-	})
+	}
+	overlay, err := Prepare(ctx, request)
 	if err != nil {
 		t.Fatalf("prepare writable striped QCOW2 overlay: %v", err)
 	}
@@ -269,6 +270,37 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("retain reopened EACS overlay: %v", err)
 	}
 	reopenedOverlay = nil
+	expandedRunDir := filepath.Join(filepath.Dir(runDir), "run-expanded")
+	if err := os.Mkdir(expandedRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request.RunDir = runDir
+	request.RootGrowthLimitBytes = 32 << 20
+	expanded, err := ExpandRetained(ctx, request, expandedRunDir)
+	if err != nil {
+		t.Fatalf("expand retained QCOW2 container: %v", err)
+	}
+	defer func() {
+		if err := expanded.RemoveAfterQEMUExit(); err != nil {
+			t.Errorf("remove expanded test overlay: %v", err)
+		}
+	}()
+	expandedDescriptor, err := stripenbd.ReadDescriptor(filepath.Join(expandedRunDir, "root-overlay.shards.json"))
+	if err != nil || expandedDescriptor.SizeBytes != 32<<20 {
+		t.Fatalf("expanded root descriptor size=%d err=%v, want %d", expandedDescriptor.SizeBytes, err, 32<<20)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 0 20M", "-c", "read -P 0xa5 0 20M", expanded.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + expandedRunDir, "TMPDIR=" + expandedRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("write/read beyond old retained container capacity: %v: %s", err, output)
+	}
+	allocated, err = expanded.WritableAllocatedBytes()
+	if err != nil || allocated <= overlayCapacityBytes || allocated > 32<<20 {
+		t.Fatalf("expanded root allocation=%d err=%v, want >%d and <=%d", allocated, err, overlayCapacityBytes, 32<<20)
+	}
 	if err := createdOverlay.RemoveAfterQEMUExit(); err != nil {
 		t.Fatalf("remove test EACS overlay: %v", err)
 	}
