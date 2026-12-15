@@ -7,12 +7,12 @@
     "technical_readiness": "restore_in_progress",
     "technical_blockers": [
       "Attempt 14 failed when the Rust output monitor imposed a duplicate 1 GiB local free-space floor; D-251 makes that threshold an explicit Cloud request while keeping NBD reserves independent",
-      "Attempt 15 received Apple ticket and LocalPolicy signatures and remained in System-volume sealing at 2026-12-15 00:32 UTC; a bounded four-second trace saw 36,793,655 bytes on the proxy TLS socket while shard allocation remained at 4 KiB auxiliary output (workspace) and zero on /dev/shm; no complete/imported tuple exists",
+      "Attempt 15 received Apple ticket and LocalPolicy signatures, then was interrupted across executor reconnect; at 2026-12-15 01:03 UTC its CLI/helper were absent, runner JSONL was empty, stderr ended at System-volume sealing, the workspace shard held 143,360 allocated bytes, and the /dev/shm shard was missing; no complete/imported tuple exists",
       "The available QEMU candidate has virtio-net-pci and e1000 but lacks reims-graphics-pci; D-247 provides headless qualification and restricted --bootstrap-host proxying, while the locked REIMS-enabled build is needed for the in-Cloud reims-ctl view Setup Assistant path",
       "Actual guest boot, activation, first account, Remote Login, authenticated SSH, native guest toolchain, and native execution remain unverified Cloud engineering work"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 15 passed Cloud TSS signing and remained in System-volume sealing at 2026-12-15 00:32 UTC; a four-second trace saw 36,793,655 bytes received over the proxy TLS socket, but shard allocation remained at 4 KiB auxiliary output and zero on /dev/shm. No completed tuple or guest execution is established. The available candidate has a managed NIC but lacks REIMS graphics. Use the in-Cloud locked REIMS-enabled QEMU and reims-ctl view for Setup Assistant/account setup after restore/import. Apple image-use status remains undetermined and separate."
+    "qualification": "Attempt 15 passed Cloud TSS signing and was later interrupted across executor reconnect. At 2026-12-15 01:03 UTC its CLI/helper were absent, its outer JSONL was empty, stderr ended at System-volume sealing, the workspace shard held 143,360 allocated bytes, and the /dev/shm shard was missing. Exact termination cause is unknown. No completed tuple or guest execution is established. Attempt 16 is the next whole restore. The available candidate has a managed NIC but lacks REIMS graphics. Use the in-Cloud locked REIMS-enabled QEMU and reims-ctl view for Setup Assistant/account setup after restore/import. Apple image-use status remains undetermined and separate."
   },
   "host": {
     "os": "linux",
@@ -15329,7 +15329,7 @@
     "provider": "codex_cloud_linux",
     "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
     "based_on_commit": "d5b64a4",
-    "status": "output_floor_fix_verified_attempt15_active",
+    "status": "output_floor_fix_verified_attempt15_interrupted",
     "attempt14_failure": {
       "stage": "write Preboot files",
       "rust_output_monitor_free_bytes": 1072803840,
@@ -15368,6 +15368,23 @@
         "shard_bulk_output_observed": false
       }
     },
+    "attempt15_reconnect_observation": {
+      "observed_at_utc": "2026-12-15 01:03",
+      "cli_and_helper_processes_present": false,
+      "runner_jsonl_bytes": 0,
+      "runner_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "restore_stderr_bytes": 544,
+      "restore_stderr_sha256": "fe193480a2e83c07d74591b38da62b6b95b41aafee2e746d3f249768f7f8d1ca",
+      "restore_stderr_last_stage": "System-volume sealing; no error or completion",
+      "workspace_shard_logical_bytes": 13019119616,
+      "workspace_shard_allocated_bytes": 143360,
+      "dev_shm_shard_present": false,
+      "workspace_free_bytes": 5565911040,
+      "dev_shm_free_bytes": 9441304576,
+      "tuple_imported": false,
+      "guest_execution_observed": false,
+      "termination_cause": "unknown"
+    },
     "validation": {
       "rust_library_tests": "153 passed; 2 Apple-service tests ignored",
       "qemu_synthetic_integrations": "3 passed: compressed NBD export, compressed disk round-trip, QCOW2/EACS block graph",
@@ -15403,6 +15420,34 @@
       "scripts/run-live-restore-macos.sh": "ef156102818b04443a44e50b635a0e3a28bbfdcce7b8b3c874ed0be2ddb4ed5b",
       "scripts/run-live-restore-probes-macos.sh": "02afdfbd66c3811fcb9d80f7d3ec0628e8b569d438b10b3fe45204b495ff253d"
     },
-    "qualification_boundary": "The configurable retained-space threshold and Cloud process wiring were validated with Linux tests and synthetic QEMU fixtures only. Attempt 15 has not yet run; no complete Apple restore output, imported tuple, macOS guest instruction, account, SSH session, or native program exists. Apple image-use authorization remains undetermined and separate from technical feasibility."
+    "qualification_boundary": "The configurable retained-space threshold and Cloud process wiring were validated with Linux tests and synthetic QEMU fixtures only. Attempt 15 received Apple signatures but was interrupted across executor reconnect before a final result; no complete Apple restore output, imported tuple, macOS guest instruction, account, SSH session, or native program exists. Attempt 16 is the next whole restore. Apple image-use authorization remains undetermined and separate from technical feasibility."
+  },
+  "mv001_attempt15_interrupted_d252": {
+    "run_id": "mv001-attempt15-interrupted-2026-12-15-01",
+    "work_item": "MV-001",
+    "decision": "D-252",
+    "provider": "codex_cloud_linux",
+    "status": "interrupted_no_final_restore_result",
+    "observed_at_utc": "2026-12-15 01:03",
+    "attempt": 15,
+    "final_cli_result_present": false,
+    "cli_and_helper_processes_present": false,
+    "runner_jsonl_bytes": 0,
+    "runner_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "restore_stderr_bytes": 544,
+    "restore_stderr_sha256": "fe193480a2e83c07d74591b38da62b6b95b41aafee2e746d3f249768f7f8d1ca",
+    "restore_stderr_last_stage": "System-volume sealing; no error or completion",
+    "workspace_shard_logical_bytes": 13019119616,
+    "workspace_shard_allocated_bytes": 143360,
+    "dev_shm_shard_present": false,
+    "workspace_free_bytes_after_reconnect": 5565911040,
+    "dev_shm_free_bytes_after_reconnect": 9441304576,
+    "termination_cause": "unknown",
+    "tuple_imported": false,
+    "macos_guest_execution_observed": false,
+    "next_attempt": "16",
+    "execution_mode": "attached foreground in Cloud",
+    "private_evidence_note": "../macemu-private/evidence/mv001-attempt15-interrupted-2026-12-15-01.md",
+    "private_evidence_note_sha256": "a6c91487f09fcaac64572350c602e7676eca749dad3f876bad3029e181bc53f8"
   }
 }
