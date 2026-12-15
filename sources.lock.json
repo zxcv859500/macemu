@@ -15527,17 +15527,19 @@
     "attempt17_live_dev_shm_free_bytes": 9441304576,
     "attempt17_live_source_stage_explanation": "canon::sealed_set reads source file streams to compute file_info hashes; containers::write_container forms the sealed volume before the pipeline writes formed blocks to NBD. No shard growth during this stage is expected.",
     "attempt17_m2_autostart": {
-      "state_at_checkpoint": "waiting_for_attempt17_success_with_bounded_growth_budget",
-      "watcher_pid": 6888,
+      "state_at_checkpoint": "waiting_for_attempt17_success_with_bounded_growth_budget_reims_input",
+      "watcher_pid": 7096,
       "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
-      "watcher_script_sha256": "6ef19865522e62f58830083892c3fbb5ddf9fa3d6eb0003cf54fa47ed7e855d4",
+      "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
       "watcher_output_dir": "../macemu-private/evidence/m0-http-tss-attempt-17-m2",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
       "runtime_config_sha256": "3fd1db14998ddf09c84054e8dbfdc2456ae1e91b8db1c26fc09756e1b27ad3f8",
       "bootstrap_hosts": [
         "albert.apple.com",
         "osrecovery.apple.com",
-        "swscan.apple.com"
+        "swscan.apple.com",
+        "download.swift.org",
+        "swcdn.apple.com"
       ],
       "guard": "Only launch after restore supervisor state=finished and exit_code=0; vm start validates the imported tuple, storage preflight and runtime growth monitoring remain active",
       "guest_boot_observed": false,
@@ -15546,7 +15548,12 @@
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
       "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
       "guest_memory_mib": 4096,
-      "qualification_write_budget_bytes": 7516192768
+      "qualification_write_budget_bytes": 7516192768,
+      "qmp_console": "../macemu-private/tools/qmp-console.py",
+      "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+      "qualification_display": "reims",
+      "qemu_host_display": "none",
+      "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
     }
   },
   "mv001_cloud_qualification_growth_budget_d255": {
@@ -15554,7 +15561,7 @@
     "work_item": "MV-001",
     "decision": "D-255",
     "provider": "codex_cloud_linux",
-    "status": "cli_verified_m2_handoff_waiting_for_attempt17",
+    "status": "cli_verified_reims_qmp_handoff_waiting_for_attempt17",
     "source_commit": "1804a7296efca9e7b01f575764dc7ccf1ab37db0",
     "source_sha256": {
       "cmd/macemu/main.go": "5c5fd087b916fc19be7594031638729da308fc6fe754f72a79325e54a244500b",
@@ -15579,9 +15586,9 @@
       "vcs_metadata": "disabled; source commit is recorded separately"
     },
     "m2_handoff": {
-      "watcher_pid": 6888,
+      "watcher_pid": 7096,
       "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
-      "watcher_script_sha256": "6ef19865522e62f58830083892c3fbb5ddf9fa3d6eb0003cf54fa47ed7e855d4",
+      "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
       "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
@@ -15593,11 +15600,18 @@
       "bootstrap_hosts": [
         "albert.apple.com",
         "osrecovery.apple.com",
-        "swscan.apple.com"
+        "swscan.apple.com",
+        "download.swift.org",
+        "swcdn.apple.com"
       ],
       "run_root": "../macemu-private/runs; striped overlay spans the image descriptor filesystems per D-237",
       "launch_gate": "restore supervisor state=finished and exit_code=0; vm start validates the imported tuple before launch",
-      "guest_boot_observed": false
+      "guest_boot_observed": false,
+      "display": "reims",
+      "qemu_host_display": "none",
+      "qmp_console": "../macemu-private/tools/qmp-console.py",
+      "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+      "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
     },
     "cloud_capacity_sample": {
       "cgroup_memory_max_bytes": 17179869184,
@@ -15617,6 +15631,35 @@
       "macos_guest_execution_observed": false
     },
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "c22890587f6d00102029b61434a68aa219ca8223fa44db23dc36459f592ac4e8"
+    "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
+  },
+  "mv001_cloud_setup_assistant_qmp_d256": {
+    "run_id": "mv001-qualification-input-reims-2026-12-15-01",
+    "work_item": "MV-001",
+    "decision": "D-256",
+    "provider": "codex_cloud_linux",
+    "status": "reims_qmp_bootstrap_prepared_waiting_for_attempt17",
+    "qualification_display": "reims",
+    "qemu_host_display": "none",
+    "graphics_backend": "pinned lavapipe CPU Vulkan runtime; no host GPU",
+    "qmp_console": "../macemu-private/tools/qmp-console.py",
+    "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+    "watcher_pid": 7096,
+    "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
+    "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
+    "bootstrap_hosts": [
+      "albert.apple.com",
+      "osrecovery.apple.com",
+      "swscan.apple.com",
+      "download.swift.org",
+      "swcdn.apple.com"
+    ],
+    "purpose": "first-account Setup Assistant screen/key input and exact-source access for pinned Swift/macOS SDK packages",
+    "validation": "private QMP console py_compile and shell syntax checks passed; D-235 previously verified QMP key/screendump with blank synthetic disks",
+    "attempt17_restore_state": "running_at_system_volume_seal_last_observed",
+    "tuple_imported": false,
+    "macos_guest_execution_observed": false,
+    "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
+    "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
   }
 }

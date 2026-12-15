@@ -2636,3 +2636,15 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** Go 1.26.5 was downloaded from the official release URL and its SHA-256 matched the official `go.dev` release metadata. `gofmt` and focused tests for `cmd/macemu`, `internal/vmstart`, and `internal/runconfig` passed. No macOS guest has booted from attempt 17 yet.
 - **Affected contracts:** SPEC R-001 and R-005; MV-001, M2, and M3.
 - **Evidence:** private `../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md`; attempt 17 remains the active image-supply dependency.
+
+## D-256 · Keep first-account input and M3 downloads inside the Cloud boot
+
+- **Date:** 2026-12-15
+- **Status:** REIMS/QMP and restricted-network handoff prepared; no actual macOS guest has started.
+- **Finding:** the `graphics=off` qualification configuration can capture serial output but cannot display or drive Setup Assistant, so it does not provide a route to create the first account and enable Remote Login. D-235 already implements CPU-only REIMS rendering and QMP screen/input; prior evidence covered blank synthetic disks only.
+- **Decision:** launch the restored candidate using `--qualification-display reims`, with QEMU's host display still set to `none`. Use the pinned lavapipe runtime and QMP for screenshots/key input, with no host GPU or external desktop. Extend the exact-host bootstrap allowlist to `download.swift.org` and `swcdn.apple.com` so official pinned compiler/SDK artifacts can be fetched from inside the same Cloud guest after SSH is enabled.
+- **Reason:** this keeps Setup Assistant, account creation, SSH activation, and the eventual M3 download route inside the Cloud guest while preserving the no-GPU constraint and exact-host egress policy.
+- **Verification:** the private QMP console utility passes Python syntax compilation; the M2 watcher passes Bash syntax validation. The pinned QEMU/REIMS path previously passed QMP key and screenshot component checks under D-235, but this candidate image has not booted yet.
+- **Affected contracts:** SPEC R-001 and R-005; M2 and M3.
+- **Boundary and next work:** QMP launch/screenshot plumbing is not guest execution. After attempt 17 restores and imports, inspect actual guest serial and REIMS output, use the screen/key path to complete Setup Assistant, enroll a Cloud-generated SSH key, verify guest identity/file I/O, then install the pinned toolchain and run a native macOS binary. Apple image-use status remains undetermined and separate.
+- **Evidence:** private `../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md` and the M2 watcher/QMP tool hashes in `sources.lock.json`.
