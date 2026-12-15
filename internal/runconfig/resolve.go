@@ -426,7 +426,10 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	qemuArgs := []string{
 		"-L", request.Backend.QEMUDataDir,
-		"-machine", "vmapple,uuid=1,graphics=" + graphicsMode,
+		// The supervisor binds vmapple's UUID to this image's verified ECID.
+		// A placeholder here would reject every real imported tuple whose ECID
+		// is not the synthetic value 1.
+		"-machine", "vmapple,graphics=" + graphicsMode,
 		"-accel", "tcg",
 		"-bios", request.Backend.Firmware,
 		"-display", "none",

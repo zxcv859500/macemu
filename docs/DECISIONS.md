@@ -2758,3 +2758,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001/R-005; MV-001 M0/M2/M3.
 - **Boundary and next work:** finish M0 and inspect the persisted dynamic budget as part of the actual launch. A selected budget is not evidence of guest boot; capture serial/OS/build/ARM64, then continue Setup Assistant/account/SSH and native M3 entirely in Cloud. If the measured post-restore budget is too small, preserve the precise capacity result and recover or redesign Cloud-local storage rather than requiring an external Mac.
 - **Evidence:** `../macemu-private/evidence/mv001-attempt21-dynamic-m2-budget-2026-12-15-01.md` (SHA-256 `ffe84fa699abee9f8a467b4db4554165a76e8c680fcfbf0bec68dd1b48580dd4`).
+
+## D-266 · Bind the Cloud first boot to the imported ECID
+
+- **Date:** 2026-12-15
+- **Status:** the imported attempt-21 tuple is ready for another Cloud launch; no QEMU process or guest instruction ran in the first attempt.
+- **Finding:** run `run-20261215T103145Z-474852859086e010` passed the 3 GiB host-capacity admission, image verification, and supervisor startup, then failed during VMapple disk preparation. `internal/runconfig.Resolve` had emitted the synthetic argument `vmapple,uuid=1,graphics=off`, while the imported macOS 14.6.1 tuple carries ECID `8140061464105067638`. The supervisor correctly rejected this mismatch before launching QEMU. Separately, the earlier 20-second launcher default had cancelled verification of the 32 GiB logical root; D-264's startup-timeout fix allowed this run to reach the actual identity error.
+- **Decision:** omit the UUID property from resolved machine arguments. Keep `internal/vmapple.BindMachineECID` in the supervisor as the single authority that binds the selected tuple's verified ECID immediately before QEMU launch. Reject any explicit mismatching UUID. Preserve the imported image and do not edit its identity or lower the check to make the experiment pass.
+- **Reason:** `uuid=1` was valid only for synthetic fixtures and prevented actual restore output from reaching QEMU. The imported ECID is already verified as part of the root/AUX/ECID tuple, and the existing supervisor binding path provides the correct source of launch identity.
+- **Verification:** `go test ./internal/runconfig ./internal/supervisor ./internal/vmapple` passed with Go 1.26.5; the Cloud CLI rebuilt successfully. This first attempt did not launch QEMU and provides no macOS boot evidence. The next step is another bounded Cloud launch using the same attempt-21 tuple and capture of QEMU process/serial evidence.
+- **Affected contracts:** SPEC R-001/R-005; MV-001 M0; MV-004 M2.
+- **Boundary and next work:** a corrected UUID argument fixes only a pre-launch configuration defect. It does not establish successful QEMU launch, EACS reset, macOS identity, account/SSH, or native execution. Continue the first-boot/EACS path inside Cloud and keep those acceptance gates open.

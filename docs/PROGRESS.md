@@ -1525,3 +1525,7 @@ The native-smoke plan pins a 1,727,023,063-byte Swift installer with a 6,377,511
 ### MV-001 · Select only available QEMU display devices (D-258)
 
 The attempt-17 watcher previously required `reims-graphics-pci`, but a direct inventory of the pinned QEMU confirms that device is absent. Updated the watcher to request REIMS only when the selected binary advertises the device; otherwise it uses the supported headless `graphics=off` qualification path and preserves serial collection. The watcher waited for the restore, then recorded the supervisor's exit code 4 and no-launch result. Setup Assistant input, account creation, SSH, and M3 remain open; build REIMS inside Cloud after restore storage is safe. Evidence: `../macemu-private/evidence/mv001-qemu-display-capability-fallback-2026-12-15-01.md` (SHA-256 `29d22aee3eb67c56479193f0e7ad2428fc10e5adcd50781eb4faa803be009369`).
+
+### MV-001 · Bind the first Cloud boot to the restored ECID (D-266)
+
+The first launch of restored tuple `macos-14.6.1-23G93-cloud-attempt-21` passed the 3 GiB host-capacity preflight, root verification, and supervisor startup, then was rejected before QEMU because resolved arguments contained synthetic `uuid=1` while the imported ECID was `8140061464105067638`. The runtime resolver now omits UUID and relies on the supervisor's existing ECID binding. Focused `runconfig`, `supervisor`, and `vmapple` tests passed and the Cloud CLI rebuilt. This was a host configuration failure, not macOS boot evidence; retry the same tuple inside Cloud.

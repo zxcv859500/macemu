@@ -273,8 +273,8 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, and a 2 MiB growth cap", config.VMappleDisks, config.Storage.Budget)
 	}
 	args := strings.Join(config.QEMU.Args, " ")
-	if !strings.Contains(args, "vmapple,uuid=1,graphics=off") || strings.Contains(args, "reims-graphics-pci") || strings.Contains(args, "-device VGA") {
-		t.Fatalf("qualification QEMU args=%q; want default headless profile", config.QEMU.Args)
+	if !strings.Contains(args, "vmapple,graphics=off") || strings.Contains(args, "uuid=") || strings.Contains(args, "reims-graphics-pci") || strings.Contains(args, "-device VGA") {
+		t.Fatalf("qualification QEMU args=%q; want headless profile with ECID binding deferred to the supervisor", config.QEMU.Args)
 	}
 	environment := strings.Join(config.QEMU.Env, "\n")
 	if strings.Contains(environment, "VK_ICD_FILENAMES=") || strings.Contains(environment, "REIMS_VGPU_WINDOW=") {
@@ -309,7 +309,7 @@ func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 		wantArgs      []string
 		wantEnvSubstr string
 	}{
-		{name: "REIMS", display: QualificationDisplayREIMS, wantArgs: []string{"vmapple,uuid=1,graphics=on", "-device reims-graphics-pci"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
+		{name: "REIMS", display: QualificationDisplayREIMS, wantArgs: []string{"vmapple,graphics=on", "-device reims-graphics-pci"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newResolveFixture(t, "unverified")
