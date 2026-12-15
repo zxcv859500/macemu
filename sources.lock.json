@@ -7,12 +7,12 @@
     "technical_readiness": "restore_in_progress",
     "technical_blockers": [
       "Attempt 14 failed when the Rust output monitor imposed a duplicate 1 GiB local free-space floor; D-251 makes that threshold an explicit Cloud request while keeping NBD reserves independent",
-      "Attempt 15 received Apple ticket and LocalPolicy signatures and is active in System-volume sealing; at the 2026-12-15 00:23 UTC observation only 4 KiB of auxiliary output was allocated, with no completed/imported tuple",
+      "Attempt 15 received Apple ticket and LocalPolicy signatures and remained in System-volume sealing at 2026-12-15 00:32 UTC; a bounded four-second trace saw 36,793,655 bytes on the proxy TLS socket while shard allocation remained at 4 KiB auxiliary output (workspace) and zero on /dev/shm; no complete/imported tuple exists",
       "The available QEMU candidate has virtio-net-pci and e1000 but lacks reims-graphics-pci; D-247 provides headless qualification and restricted --bootstrap-host proxying, while the locked REIMS-enabled build is needed for the in-Cloud reims-ctl view Setup Assistant path",
       "Actual guest boot, activation, first account, Remote Login, authenticated SSH, native guest toolchain, and native execution remain unverified Cloud engineering work"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 15 passed Cloud TSS signing and remains in System-volume sealing; at the 2026-12-15 00:23 UTC observation only 4 KiB of auxiliary output was allocated, so no completed tuple or guest execution is established. The available candidate has a managed NIC but lacks REIMS graphics. Use the in-Cloud locked REIMS-enabled QEMU and reims-ctl view for Setup Assistant/account setup after restore/import. Apple image-use status remains undetermined and separate."
+    "qualification": "Attempt 15 passed Cloud TSS signing and remained in System-volume sealing at 2026-12-15 00:32 UTC; a four-second trace saw 36,793,655 bytes received over the proxy TLS socket, but shard allocation remained at 4 KiB auxiliary output and zero on /dev/shm. No completed tuple or guest execution is established. The available candidate has a managed NIC but lacks REIMS graphics. Use the in-Cloud locked REIMS-enabled QEMU and reims-ctl view for Setup Assistant/account setup after restore/import. Apple image-use status remains undetermined and separate."
   },
   "host": {
     "os": "linux",
@@ -1291,7 +1291,7 @@
       "evidence": "source-inspected",
       "repository": "https://github.com/yaelliethy/orchard",
       "path": "README.md",
-      "reason": "The documented image is macOS 13 Ventura and uses Orchard\u2019s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
+      "reason": "The documented image is macOS 13 Ventura and uses Orchard’s apple-vm/AVPBooter contract, not the target macOS 14.6.1 Ambrosia vmapple tuple; use conditions still require review."
     }
   ],
   "m0_source_access": {
@@ -1339,7 +1339,7 @@
   },
   "apple_usage_terms": {
     "source": "https://www.apple.com/legal/sla/docs/macOSSonoma.pdf",
-    "title": "Software License Agreement for macOS Sonoma \u2014 For use on Apple-branded Systems",
+    "title": "Software License Agreement for macOS Sonoma — For use on Apple-branded Systems",
     "evidence": "source-inspected",
     "pdf_sha256": "de1aae74276a3e9879160fdf5c3155bef91fb4cf414430ddc4ee1c2aacde6f5f",
     "pdf_bytes": 4535842,
@@ -1348,10 +1348,10 @@
     "private_text": "../macemu-private/evidence/apple-macos-sonoma-sla.txt",
     "private_inspection_log": "../macemu-private/evidence/m0-apple-sla-inspection-2026-12-10-01.log",
     "relevant_sections": {
+      "3": "Permitted developer-service lease has stated conditions including a 24-consecutive-hour minimum, end-user exclusive use/control of the Apple Software and Apple-branded hardware, acceptance of applicable terms, and advance notice to Apple Developer Relations.",
       "2A": "Single-copy license for one Apple-branded computer at a time.",
       "2Biii": "Up to two additional virtual instances on each Apple-branded computer owned or controlled that is already running Apple Software, for the listed purposes.",
-      "2J": "Prohibits installing, using, or running Apple Software on non-Apple-branded computers or enabling others to do so.",
-      "3": "Permitted developer-service lease has stated conditions including a 24-consecutive-hour minimum, end-user exclusive use/control of the Apple Software and Apple-branded hardware, acceptance of applicable terms, and advance notice to Apple Developer Relations."
+      "2J": "Prohibits installing, using, or running Apple Software on non-Apple-branded computers or enabling others to do so."
     },
     "cloud_host_and_use_authorization": "unresolved"
   },
@@ -3077,7 +3077,7 @@
     "run_id": "mv-007-run-result-2026-12-11-01",
     "work_item": "MV-007",
     "evidence": "reproduced",
-    "scope": "schema-version-1 SPEC \u00a713.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
+    "scope": "schema-version-1 SPEC §13.2 run-level result envelope, atomic journal finalization, evidence validation, and nested job-result projection",
     "policy": {
       "schema_version": 1,
       "max_result_bytes": 4194304,
@@ -3446,13 +3446,13 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-035",
     "evidence": "reproduced",
-    "scope": "require a complete SPEC \u00a75.3 budget in daemon config v2 and measure storage before QEMU startup",
+    "scope": "require a complete SPEC §5.3 budget in daemon config v2 and measure storage before QEMU startup",
     "config": {
       "version": 2,
       "required_fields": [
         "absolute storage directory",
         "private storage directory (mode 0700 or stricter)",
-        "known upper bound for every SPEC \u00a75.3 component"
+        "known upper bound for every SPEC §5.3 component"
       ],
       "validation": "config validation enforces directory privacy; storage.Validate rejects unknown bounds and sum overflow"
     },
@@ -6238,7 +6238,7 @@
     "work_item": "MV-007",
     "decision": "D-081",
     "evidence": "reproduced",
-    "scope": "Materialize the SPEC \u00a713.4 per-job archive from finalized host results, aggregate digest-verified command logs, and represent collection state when execution never started.",
+    "scope": "Materialize the SPEC §13.4 per-job archive from finalized host results, aggregate digest-verified command logs, and represent collection state when execution never started.",
     "source_sha256": {
       "cmd/macemu/main_test.go": "a100371c39a3189d36f34438c03455c5b34cc25735182b39caa3d2d29636ad1a",
       "docs/DECISIONS.md": "1f5e6d5bd8e32b321cc8762eefbbe5222fba47b40dce54f451ae8c56273ca058",
@@ -6359,7 +6359,7 @@
     "work_item": "MV-006/MV-007",
     "decision": "D-083",
     "evidence": "reproduced",
-    "scope": "Persist sanitized build/runtime identities and measured host preflight data, then materialize all four SPEC \u00a713.4 top-level run evidence records during archive export.",
+    "scope": "Persist sanitized build/runtime identities and measured host preflight data, then materialize all four SPEC §13.4 top-level run evidence records during archive export.",
     "source_sha256": {
       "internal/runevidence/records.go": "2d3b3ef58e8cf1d073dcf6ada4ecfe3bfd286347a5157b2c143bfbdc99b6c064",
       "internal/runevidence/records_test.go": "763a6718573074a30da38fe8d173bb1b346dfda95de54cc791f3e0c53ac25e6b",
@@ -8648,7 +8648,7 @@
     "run_id": "mv006-qemu-guest-poweroff-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-125",
-    "related_spec": "SPEC \u00a7\u00a714.1/16.1; T24 backend shutdown path only",
+    "related_spec": "SPEC §§14.1/16.1; T24 backend shutdown path only",
     "evidence": "reproduced",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8711,7 +8711,7 @@
     "run_id": "mv006-qemu-guest-poweroff-flush-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-126",
-    "related_spec": "SPEC \u00a7\u00a714.1/16.1; backend clean-shutdown evidence relevant to T24",
+    "related_spec": "SPEC §§14.1/16.1; backend clean-shutdown evidence relevant to T24",
     "evidence": "reproduced",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8797,7 +8797,7 @@
     "run_id": "mv006-qemu-flush-profile-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-127",
-    "related_spec": "SPEC \u00a7\u00a710, 11, 14.1, 16.1; backend clean-shutdown evidence relevant to T24",
+    "related_spec": "SPEC §§10, 11, 14.1, 16.1; backend clean-shutdown evidence relevant to T24",
     "evidence": "implemented_and_reproduced",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8862,7 +8862,7 @@
     "run_id": "mv006-run-disk-retention-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-128",
-    "related_spec": "SPEC \u00a7\u00a711.1, 14.3, 16.1; MV-006; T24",
+    "related_spec": "SPEC §§11.1, 14.3, 16.1; MV-006; T24",
     "evidence": "implemented_and_host_validated",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8921,7 +8921,7 @@
     "run_id": "mv006-image-snapshot-2026-12-12-01",
     "work_item": "MV-006",
     "decision": "D-129",
-    "related_spec": "SPEC \u00a7\u00a76.3, 6.5, 14.3, 16.1; MV-006; T24",
+    "related_spec": "SPEC §§6.3, 6.5, 14.3, 16.1; MV-006; T24",
     "evidence": "implemented_and_host_validated",
     "provider": "cloud",
     "environment_id": "ccarenv_b64_Y2NhcmVudl84N2NkOGRiODFiZDQ4MTkxODczMjMyMzVmMGVkNDBlZQ",
@@ -8963,7 +8963,7 @@
     "private_evidence_sha256": "f6207d464c37c4ba5589ffc77568b2c31cc42c53d7517882fd428a297bc0ae29",
     "private_log": "../macemu-private/evidence/mv006-image-snapshot-2026-12-12-01.log",
     "private_log_sha256": "9c6572f1ca2578b3fdb3e8ac1726e16fafc702a93101a072b58e388a0d270d01",
-    "qualification_boundary": "No macOS guest or actual macOS root/AUX pair was booted or qualified. D-127 covers Linux Alpine and a synthetic disk. Snapshot remains unverified; SPEC \u00a716.1 sealing, T24/M2/M4, and Apple-use status are not established. Apple image-use status remains undetermined, separate from technical implementation.",
+    "qualification_boundary": "No macOS guest or actual macOS root/AUX pair was booted or qualified. D-127 covers Linux Alpine and a synthetic disk. Snapshot remains unverified; SPEC §16.1 sealing, T24/M2/M4, and Apple-use status are not established. Apple image-use status remains undetermined, separate from technical implementation.",
     "source_sha256": {
       "AGENTS.md": "f2ff00e9246ea524f9052cd9fd016cc781fb1205fc1f9adf287bdbedd5bb4a11",
       "TODO.md": "1f1d4ff9bfb7f9df8f2de6dff76c250feb9d9dc97c7dd761ba5aeab61915ca38",
@@ -8986,7 +8986,7 @@
     "run_id": "mv006-qualified-manifest-provenance-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-130",
-    "related_spec": "SPEC \u00a7\u00a76.3, 6.5, 16.1; MV-006; T24",
+    "related_spec": "SPEC §§6.3, 6.5, 16.1; MV-006; T24",
     "evidence": "implemented_and_host_validated",
     "provider": "cloud",
     "based_on_commit": "c9a160a",
@@ -9020,7 +9020,7 @@
     "private_evidence_sha256": "9b1ba9f4f9eaa25a6f8042109942f787f0de9dfdee077fd5fc19afb592ede7ad",
     "private_log": "../macemu-private/evidence/mv006-qualified-manifest-provenance-2026-12-13-01.log",
     "private_log_sha256": "05723ef91fa977c6922957ae6fc48b3003a3f284ca66a177efdca21a755707b2",
-    "qualification_boundary": "The image manifest carries unsigned provenance references only; evidence-file verification and the SPEC \u00a716.1 sealing operation remain open. No macOS guest or real macOS root/AUX pair was booted. T24/M2/M4 and Apple image-use status are not established; Apple image-use status remains undetermined, separate from technical implementation.",
+    "qualification_boundary": "The image manifest carries unsigned provenance references only; evidence-file verification and the SPEC §16.1 sealing operation remain open. No macOS guest or real macOS root/AUX pair was booted. T24/M2/M4 and Apple image-use status are not established; Apple image-use status remains undetermined, separate from technical implementation.",
     "source_sha256": {
       "TODO.md": "a00f7c7a98b36868c6bbc11d8bd3e1dacc1168474a55c2653ff1723ad587fd8c",
       "docs/DECISIONS.md": "e350cf96a3c148f33e80e8b1aa706ef2da28c8e635330ca9fd5d0edc8733903a",
@@ -9046,7 +9046,7 @@
     "run_id": "mv006-auth-rotation-evidence-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-131",
-    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 16.1; MV-006; T23",
+    "related_spec": "SPEC §§6.3, 9.3, 16.1; MV-006; T23",
     "evidence": "implemented_and_host_validated",
     "provider": "cloud",
     "based_on_commit": "8c860b3",
@@ -9102,7 +9102,7 @@
     "run_id": "mv006-snapshot-auth-provenance-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-132",
-    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
     "evidence": "implemented_and_host_validated",
     "provider": "cloud",
     "based_on_commit": "59ab347",
@@ -9159,7 +9159,7 @@
     "run_id": "mv006-baseline-seal-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-133/D-134",
-    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
     "evidence": "seal_implemented_backend_profile_blocks_promotion",
     "provider": "cloud",
     "based_on_commit": "9ba0175cd7a10b524e0632f172268dd8dbbb1c4e",
@@ -9215,7 +9215,7 @@
     "run_id": "mv006-baseline-seal-2026-12-13-03",
     "work_item": "MV-006",
     "decision": "D-135",
-    "related_spec": "SPEC \u00a7\u00a76.3, 14.1, 14.3, 16.1; MV-006; T24",
+    "related_spec": "SPEC §§6.3, 14.1, 14.3, 16.1; MV-006; T24",
     "evidence": "run_bound_qmp_shutdown_and_root_aux_snapshot_report",
     "provider": "cloud",
     "based_on_commit": "5598bba",
@@ -9277,7 +9277,7 @@
     "run_id": "mv006-image-seal-integration-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-136",
-    "related_spec": "SPEC \u00a7\u00a76.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§6.3, 9.3, 14.3, 16.1; MV-006; T23/T24",
     "evidence": "synthetic_end_to_end_seal_publication_and_qmp_mismatch_rejection",
     "provider": "cloud",
     "based_on_commit": "7fefa43",
@@ -9328,7 +9328,7 @@
     "run_id": "mv006-bootstrap-key-separation-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-137",
-    "related_spec": "SPEC \u00a7\u00a79.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§9.3, 16.1; MV-006; T23/T24",
     "evidence": "schema2_distinct_previous_per_run_and_replacement_baseline_keys",
     "provider": "cloud",
     "based_on_commit": "6f82207",
@@ -9381,7 +9381,7 @@
     "run_id": "mv006-baseline-key-handoff-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-138",
-    "related_spec": "SPEC \u00a7\u00a79.3, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§9.3, 16.1; MV-006; T23/T24",
     "evidence": "guest_side_baseline_ssh_key_handoff_protocol",
     "provider": "cloud",
     "based_on_commit": "d70de00",
@@ -9438,7 +9438,7 @@
     "run_id": "mv006-retained-run-key-handoff-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-139",
-    "related_spec": "SPEC \u00a7\u00a79.3, 11.1, 14.2, 16.1; MV-006; T23/T24",
+    "related_spec": "SPEC §§9.3, 11.1, 14.2, 16.1; MV-006; T23/T24",
     "evidence": "retained_run_baseline_key_handoff_and_audit_production",
     "provider": "cloud",
     "based_on_commit": "ed8b578",
@@ -9500,7 +9500,7 @@
     "run_id": "mv001-restore-linux-validation-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-140",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6\u20138, 14; MV-001, MV-003; T02/T04",
+    "related_spec": "SPEC §§5.3, 6–8, 14; MV-001, MV-003; T02/T04",
     "evidence": "pinned_restore_patch_chain_and_synthetic_qcow2_validation_on_linux",
     "provider": "cloud",
     "based_on_commit": "ffc8868",
@@ -9578,7 +9578,7 @@
     "run_id": "mv001-range-restore-space-preflight-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-141",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
     "evidence": "live_range_backed_restore_capacity_gate",
     "provider": "cloud",
     "based_on_commit": "2c044d1",
@@ -9635,7 +9635,7 @@
     "run_id": "mv001-exact-restore-space-shortfall-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-142",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14; MV-001; T02",
     "evidence": "exact_capacity_shortfall_report_and_live_range_preflight",
     "provider": "cloud",
     "based_on_commit": "d89768d",
@@ -9733,7 +9733,7 @@
     "run_id": "mv006-host-memory-shortfall-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-143",
-    "related_spec": "SPEC \u00a7\u00a75.1, 5.2, 8; MV-006; T02",
+    "related_spec": "SPEC §§5.1, 5.2, 8; MV-006; T02",
     "evidence": "synthetic_one_byte_host_memory_admission_shortfall",
     "provider": "cloud",
     "based_on_commit": "20cfe0f",
@@ -9792,7 +9792,7 @@
     "run_id": "mv006-host-preflight-memory-capacity-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-144",
-    "related_spec": "SPEC \u00a7\u00a75.1, 5.2, 8, 13.2; MV-006; T02",
+    "related_spec": "SPEC §§5.1, 5.2, 8, 13.2; MV-006; T02",
     "evidence": "structured_memory_capacity_in_sanitized_host_preflight",
     "provider": "cloud",
     "based_on_commit": "0ed7c18",
@@ -9854,7 +9854,7 @@
     "run_id": "mv006-offline-network-control-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-145",
-    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
     "evidence": "restricted_and_unrestricted_qemu_egress_compared_with_host_control",
     "provider": "cloud",
     "based_on_commit": "844a8c4",
@@ -10219,7 +10219,7 @@
     "run_id": "mv006-provisioning-network-integration-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-149",
-    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
     "evidence": "supervisor_owned_exact_host_proxy_guestfwd_network_and_restricted_guest_connect_roundtrip",
     "provider": "cloud",
     "based_on_commit": "52ddf08",
@@ -10461,7 +10461,7 @@
     "run_id": "mv006-provisioning-start-stage-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-154",
-    "related_spec": "SPEC \u00a7\u00a75.3, 7.4, 8, 9.4, 12.2, 15.1\u201315.2; MV-005, MV-006; T20",
+    "related_spec": "SPEC §§5.3, 7.4, 8, 9.4, 12.2, 15.1–15.2; MV-005, MV-006; T20",
     "evidence": "public_vm_start_provisioning_and_verified_artifact_staging",
     "provider": "cloud",
     "based_on_commit": "8a922dc",
@@ -10506,7 +10506,7 @@
     "run_id": "mv006-provisioning-signed-package-install-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-155",
-    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 16.1; MV-005, MV-006; T02, T20",
+    "related_spec": "SPEC §§9.4, 12.2, 16.1; MV-005, MV-006; T02, T20",
     "evidence": "manifest_bound_signed_macos_package_install_and_receipt_verification",
     "provider": "cloud",
     "based_on_commit": "4e42993",
@@ -10556,7 +10556,7 @@
     "run_id": "mv005-swift-toolchain-source-2026-12-13-01",
     "work_item": "MV-005",
     "decision": "D-156",
-    "related_spec": "SPEC \u00a7\u00a75.3, 9.4, 12.2, 16.1; MV-001, MV-005; T11",
+    "related_spec": "SPEC §§5.3, 9.4, 12.2, 16.1; MV-001, MV-005; T11",
     "evidence": "stream_verified_public_swift_macos_toolchain_source_and_receipt_pins",
     "provider": "cloud",
     "based_on_commit": "8b64748",
@@ -10612,7 +10612,7 @@
     "run_id": "mv005-native-smoke-toolchain-selection-2026-12-13-01",
     "work_item": "MV-005",
     "decision": "D-157",
-    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2; MV-005; T11",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2; MV-005; T11",
     "evidence": "fixed_native_smoke_prefers_pinned_swift_toolchain_and_records_selection",
     "provider": "cloud",
     "based_on_commit": "59beaba",
@@ -10654,7 +10654,7 @@
     "run_id": "mv005-swift-toolchain-sdk-audit-2026-12-13-01",
     "work_item": "MV-005",
     "decision": "D-158",
-    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 16.1; MV-005; T11",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11",
     "evidence": "complete_pinned_swift_toolchain_payload_scan_found_no_macos_sdk",
     "provider": "cloud",
     "based_on_commit": "f1ad86b",
@@ -10709,7 +10709,7 @@
     "run_id": "mv005-apple-macos15.5-sdk-source-2026-12-13-01",
     "work_item": "MV-005",
     "decision": "D-159",
-    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 16.1; MV-005, MV-006; T11",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2, 16.1; MV-005, MV-006; T11",
     "evidence": "pinned_apple_catalog_package_signature_and_sdk_payload_verified",
     "provider": "cloud",
     "based_on_commit": "65a911d",
@@ -10801,7 +10801,7 @@
     "run_id": "mv005-apple-sdk-signer-provisioning-2026-12-13-01",
     "work_item": "MV-005",
     "decision": "D-160",
-    "related_spec": "SPEC \u00a7\u00a79.4, 12.2, 13.2, 15.1\u201315.2, 16.1; MV-005, MV-006; T11",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2, 15.1–15.2, 16.1; MV-005, MV-006; T11",
     "evidence": "apple_xar_leaf_certificate_pin_enforced_in_provisioning",
     "provider": "cloud",
     "based_on_commit": "3a55d7e",
@@ -10885,147 +10885,147 @@
     },
     "qualification_boundary": "Go XAR certificate extraction matched the verified Apple SDK package; Gatekeeper/pkgutil and installer behavior are covered by command-shim tests only. No macOS guest install, xcrun, compile, native smoke or M3; Cloud is Linux. Apple image-use authorization remains undetermined and separate."
   },
-    "mv005_native_smoke_pinned_sdk_d161": {
-      "run_id": "mv005-native-smoke-pinned-sdk-2026-12-13-01",
-      "work_item": "MV-005",
-      "decision": "D-161",
-      "related_spec": "SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11",
-      "evidence": "native_smoke_requires_exact_pinned_macos_15_5_sdk",
-      "provider": "cloud",
-      "based_on_commit": "1dc23dc",
-      "host": {
-        "os": "Linux",
-        "architecture": "amd64",
-        "go": "1.26.5",
-        "scratch": "/dev/shm"
-      },
-      "sdk": {
-        "version": "15.5",
-        "path": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
-        "package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
-      },
-      "checks": {
-        "focused_tests": "go test -count=1 ./cmd/macemu ./internal/readiness ./internal/guestprobe ./internal/supervisor ./internal/vmstart ./internal/imagesnapshot passed",
-        "focused_log_sha256": "67e387d5c760b1d5c3c4b73db65e218a595abd1b360d848a66b23a129f6800a8",
-        "native_smoke_script_syntax": "/bin/bash -n scripts/run-native-smoke-macos.sh passed",
-        "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
-        "full_suite_log_sha256": "f51f33b0a0134e42ceca05f9ac2ee15ee8e47132f82ccf0d6f55a9acbc3c7264",
-        "format_and_diff": "gofmt and git diff --check passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.md",
-      "private_evidence_sha256": "f96a135d3c8d0d22355a1971cf216ed53de5b25a5a39ff816569fc6298f7c956",
-      "private_log": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.log",
-      "private_log_sha256": "d060a78d4193e418ec3e59d67af0a5a0886145054f0c3d13305ed0bf76cd6230",
-      "source_sha256": {
-        "TODO.md": "426e7f94fc03eedd455ca152176f06d6e69b78bdef12cb7ad4ffe327be27ae70",
-        "docs/DECISIONS.md": "fffe94b34a0e048cb7e4c972387651d74e41aa6cde45884d32000419e1b5476a",
-        "docs/PROGRESS.md": "d5cb14b3d700d42f0367b6b5cc1c752c784e011aec4874393d2913d2007bb7c0",
-        "internal/readiness/native_smoke_v1.go": "32026a5fcb0fd6f98b0f5809f5cdea0d81994a8f394f7d4298139da5d2eff425",
-        "internal/readiness/native_smoke_v1_test.go": "89a1dd10420a3fdd52a0902995c4b6ed10d297d9f4cb5521c14d86abc017cf15",
-        "internal/guestprobe/native_smoke.go": "48b8768783340a451803f6962120b80371a1af763ae5fb3cac6c228f7d9d094e",
-        "internal/guestprobe/native_smoke_test.go": "d206c2447d449f381d232e167dfb14e3e1ee19286d2adf1b66f43faccc5a5615",
-        "internal/supervisor/native_ready_test.go": "5453ec4ed305c2ee84ea933bf003282f7ecfb1824665c5472f0f5e4140064d13",
-        "internal/vmstart/start_test.go": "33f337fa67aff28e4b811442efe60209c1ee8ff0136f2492ab01d4942ee86166",
-        "internal/imagesnapshot/snapshot_test.go": "289485989354b9fa9330e153be9f4801e6af1f113c3209958c4584f5beb08945",
-        "cmd/macemu/main_test.go": "7616e969568733f48db7495dd438de0741c124f34c9ad5eb1b3d7d83ffe6f0a3",
-        "profiles/toolchains/README.md": "6d1f810458bf6c569bf3679db97c32c3e69a20894ad6962679122d657c20e7f8",
-        "scripts/run-native-smoke-macos.sh": "c391636f4912382398bb200af3099991e368a4d512cf7f9aa9514c5e9c3b911d"
-      },
-      "qualification_boundary": "Cloud Linux verified code and command construction only; no macOS guest, PlistBuddy, xcrun, Apple SDK installation, Swift compile, native smoke, or M3. Apple image-use authorization remains undetermined and separate."
+  "mv005_native_smoke_pinned_sdk_d161": {
+    "run_id": "mv005-native-smoke-pinned-sdk-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-161",
+    "related_spec": "SPEC §§9.4, 12.2, 13.2, 16.1; MV-005; T11",
+    "evidence": "native_smoke_requires_exact_pinned_macos_15_5_sdk",
+    "provider": "cloud",
+    "based_on_commit": "1dc23dc",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
     },
-    "mv001_current_range_capacity_recheck_d162": {
-      "run_id": "mv001-current-range-capacity-recheck-2026-12-13-01",
-      "work_item": "MV-001",
-      "decision": "D-162",
-      "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
-      "evidence": "current_pinned_range_access_and_restore_space_gate",
-      "provider": "cloud",
-      "based_on_commit": "13f8f67",
-      "host": {
-        "os": "Linux",
-        "architecture": "amd64",
-        "network_policy": "unrestricted_enforced",
-        "scratch": "/dev/shm",
-        "scratch_free_bytes": 8272969728,
-        "workspace_overlay_free_bytes": 5849088
-      },
-      "input": {
-        "ipsw_length_bytes": 14790601661,
-        "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
-        "cdn_published_sha256": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
-        "body_sha256_recomputed": false,
-        "metadata_probe_body_bytes": 3
-      },
-      "restore_preflight": {
-        "minimum_bytes": 21965008714,
-        "available_bytes": 8272969728,
-        "shortfall_bytes": 13692038986,
-        "ipsw_resolved_os": "macOS 14.6.1 (23G93)",
-        "binary_sha256": "11757808da0b3ee85607a811e0539f51b146c38591dab17850c17b362a65b41c",
-        "exit_status": 1,
-        "output_directory": "empty_then_removed",
-        "ipsw_archive_saved": false,
-        "tss_requested": false,
-        "qemu_started": false
-      },
-      "checks": {
-        "metadata_probe": "scripts/probe-ipsw-object-metadata.sh passed: HTTP 200 HEAD, three HTTP 206 one-byte ranges, pinned metadata matched",
-        "restore_input_probe": "range-backed CLI opened the System-image path then stopped before TSS and output writes",
-        "capacity_report": "CLI output rounded GiB; exact byte shortfall calculated from pinned minimum and contemporaneous df snapshot",
-        "log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md",
-      "private_evidence_sha256": "1e85a47d9d8f7a40eedea3cd869c77193a00d5e19cd5587fc32b27f7eedd83cb",
-      "private_log": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.log",
-      "private_log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8",
-      "source_sha256": {
-        "TODO.md": "f23dd89d855923fe5019e684a9cd0367c12abc7f195090a07185b0551b0eb792",
-        "docs/DECISIONS.md": "99c293e70d23c40cde420b9bf649f840785bd8c125e80c9322b824c4616154f8",
-        "docs/PROGRESS.md": "b3837d9ba59a21b2503921e5343ea50e9adb65e3909815ca82b993a824822787",
-        "docs/m0-inputs.md": "481f36361a4ae76145707d1e635b0953ce4d3f93269c9e918e50d548084e30e2",
-        "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
-      },
-      "qualification_boundary": "This is a live metadata/range and capacity-gate recheck only. It did not recompute the full IPSW digest, fetch Apple TSS tickets, produce restore output, qualify an image tuple, or boot macOS. Apple image-use authorization remains undetermined and separate."
+    "sdk": {
+      "version": "15.5",
+      "path": "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
+      "package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
     },
-    "mv005_native_smoke_capability_blocked_d163": {
-      "run_id": "mv005-native-smoke-capability-blocked-2026-12-13-01",
-      "work_item": "MV-005",
-      "decision": "D-163",
-      "related_spec": "SPEC §§9.4, 12.1–12.2, 13.2, 18; MV-005; T11",
-      "evidence": "missing_compiler_or_sdk_returns_blocked_native_readiness_evidence",
-      "provider": "cloud",
-      "based_on_commit": "bc69450",
-      "host": {
-        "os": "Linux",
-        "architecture": "amd64",
-        "go": "1.26.5",
-        "scratch": "/dev/shm"
-      },
-      "checks": {
-        "focused_tests": "go test -count=1 ./internal/guestprobe ./internal/readiness ./internal/supervisor passed",
-        "guest_script_syntax": "generated native-smoke script passed /bin/sh -n in its Go test",
-        "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
-        "full_suite_log_sha256": "5a617940e985c84396cd50edaf47e62651783e86a8bbde40699697c1ee0f04f3",
-        "git_diff_check": "passed"
-      },
-      "failure_handling": {
-        "missing_compiler": "returns empty compiler version, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
-        "missing_sdk": "returns empty SDK identity, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
-        "supervisor_outcome": "blocked through the existing failed native-readiness assertion path"
-      },
-      "private_evidence": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md",
-      "private_evidence_sha256": "9366ec3f7c3e676e4944ad22da5eb9fbebd7b6ac44fdce7226e17859b51dfec9",
-      "private_log": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.log",
-      "private_log_sha256": "ea7379dd931a023552cf2d67f9fabfcbe0f58f606c6e452c6d68bfad48f6cf0a",
-      "source_sha256": {
-        "TODO.md": "e8a8d9efff35ef92ebc2888394a54e1bae97d74825eae89f13e6885057f99c3b",
-        "docs/DECISIONS.md": "4401466c9f7b95515bfb80db08e1d2af47d7f7854b983eb58e02beb83645f466",
-        "docs/PROGRESS.md": "f3aa09f5d72b74b3fd770efe6737ce29e251dac4b4740c498898f8aef5a15143",
-        "internal/guestprobe/native_smoke.go": "78020bfb712ed2168d8e827de2a0686746ce43f925ecd3d1e82ea6b50f0d56d3",
-        "internal/guestprobe/native_smoke_test.go": "b7176b4ecf0fac2b5e4024d4415bea34e3dd3fec6d6c4a99e0e25a5059cb67ba"
-      },
-      "qualification_boundary": "Synthetic guest responses and Linux controller tests only. No macOS xcrun, PlistBuddy, SDK, compiler, guest install, compile/run, or M3. Apple image-use authorization remains undetermined and separate."
+    "checks": {
+      "focused_tests": "go test -count=1 ./cmd/macemu ./internal/readiness ./internal/guestprobe ./internal/supervisor ./internal/vmstart ./internal/imagesnapshot passed",
+      "focused_log_sha256": "67e387d5c760b1d5c3c4b73db65e218a595abd1b360d848a66b23a129f6800a8",
+      "native_smoke_script_syntax": "/bin/bash -n scripts/run-native-smoke-macos.sh passed",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "full_suite_log_sha256": "f51f33b0a0134e42ceca05f9ac2ee15ee8e47132f82ccf0d6f55a9acbc3c7264",
+      "format_and_diff": "gofmt and git diff --check passed"
     },
+    "private_evidence": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.md",
+    "private_evidence_sha256": "f96a135d3c8d0d22355a1971cf216ed53de5b25a5a39ff816569fc6298f7c956",
+    "private_log": "../macemu-private/evidence/mv005-native-smoke-pinned-sdk-2026-12-13-01.log",
+    "private_log_sha256": "d060a78d4193e418ec3e59d67af0a5a0886145054f0c3d13305ed0bf76cd6230",
+    "source_sha256": {
+      "TODO.md": "426e7f94fc03eedd455ca152176f06d6e69b78bdef12cb7ad4ffe327be27ae70",
+      "docs/DECISIONS.md": "fffe94b34a0e048cb7e4c972387651d74e41aa6cde45884d32000419e1b5476a",
+      "docs/PROGRESS.md": "d5cb14b3d700d42f0367b6b5cc1c752c784e011aec4874393d2913d2007bb7c0",
+      "internal/readiness/native_smoke_v1.go": "32026a5fcb0fd6f98b0f5809f5cdea0d81994a8f394f7d4298139da5d2eff425",
+      "internal/readiness/native_smoke_v1_test.go": "89a1dd10420a3fdd52a0902995c4b6ed10d297d9f4cb5521c14d86abc017cf15",
+      "internal/guestprobe/native_smoke.go": "48b8768783340a451803f6962120b80371a1af763ae5fb3cac6c228f7d9d094e",
+      "internal/guestprobe/native_smoke_test.go": "d206c2447d449f381d232e167dfb14e3e1ee19286d2adf1b66f43faccc5a5615",
+      "internal/supervisor/native_ready_test.go": "5453ec4ed305c2ee84ea933bf003282f7ecfb1824665c5472f0f5e4140064d13",
+      "internal/vmstart/start_test.go": "33f337fa67aff28e4b811442efe60209c1ee8ff0136f2492ab01d4942ee86166",
+      "internal/imagesnapshot/snapshot_test.go": "289485989354b9fa9330e153be9f4801e6af1f113c3209958c4584f5beb08945",
+      "cmd/macemu/main_test.go": "7616e969568733f48db7495dd438de0741c124f34c9ad5eb1b3d7d83ffe6f0a3",
+      "profiles/toolchains/README.md": "6d1f810458bf6c569bf3679db97c32c3e69a20894ad6962679122d657c20e7f8",
+      "scripts/run-native-smoke-macos.sh": "c391636f4912382398bb200af3099991e368a4d512cf7f9aa9514c5e9c3b911d"
+    },
+    "qualification_boundary": "Cloud Linux verified code and command construction only; no macOS guest, PlistBuddy, xcrun, Apple SDK installation, Swift compile, native smoke, or M3. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv001_current_range_capacity_recheck_d162": {
+    "run_id": "mv001-current-range-capacity-recheck-2026-12-13-01",
+    "work_item": "MV-001",
+    "decision": "D-162",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
+    "evidence": "current_pinned_range_access_and_restore_space_gate",
+    "provider": "cloud",
+    "based_on_commit": "13f8f67",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "network_policy": "unrestricted_enforced",
+      "scratch": "/dev/shm",
+      "scratch_free_bytes": 8272969728,
+      "workspace_overlay_free_bytes": 5849088
+    },
+    "input": {
+      "ipsw_length_bytes": 14790601661,
+      "ipsw_etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "cdn_published_sha256": "e387251e63387150ba76cf784bdb97d2016e5d43c6f809c90a115eb067a097b8",
+      "body_sha256_recomputed": false,
+      "metadata_probe_body_bytes": 3
+    },
+    "restore_preflight": {
+      "minimum_bytes": 21965008714,
+      "available_bytes": 8272969728,
+      "shortfall_bytes": 13692038986,
+      "ipsw_resolved_os": "macOS 14.6.1 (23G93)",
+      "binary_sha256": "11757808da0b3ee85607a811e0539f51b146c38591dab17850c17b362a65b41c",
+      "exit_status": 1,
+      "output_directory": "empty_then_removed",
+      "ipsw_archive_saved": false,
+      "tss_requested": false,
+      "qemu_started": false
+    },
+    "checks": {
+      "metadata_probe": "scripts/probe-ipsw-object-metadata.sh passed: HTTP 200 HEAD, three HTTP 206 one-byte ranges, pinned metadata matched",
+      "restore_input_probe": "range-backed CLI opened the System-image path then stopped before TSS and output writes",
+      "capacity_report": "CLI output rounded GiB; exact byte shortfall calculated from pinned minimum and contemporaneous df snapshot",
+      "log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.md",
+    "private_evidence_sha256": "1e85a47d9d8f7a40eedea3cd869c77193a00d5e19cd5587fc32b27f7eedd83cb",
+    "private_log": "../macemu-private/evidence/mv001-current-range-capacity-recheck-2026-12-13-01.log",
+    "private_log_sha256": "34181e2fef439e7199a1fe4db4713a4f8cfa464f0dacdf52f228714c403811a8",
+    "source_sha256": {
+      "TODO.md": "f23dd89d855923fe5019e684a9cd0367c12abc7f195090a07185b0551b0eb792",
+      "docs/DECISIONS.md": "99c293e70d23c40cde420b9bf649f840785bd8c125e80c9322b824c4616154f8",
+      "docs/PROGRESS.md": "b3837d9ba59a21b2503921e5343ea50e9adb65e3909815ca82b993a824822787",
+      "docs/m0-inputs.md": "481f36361a4ae76145707d1e635b0953ce4d3f93269c9e918e50d548084e30e2",
+      "scripts/probe-ipsw-object-metadata.sh": "b2337d8426e8f022a38c5004472574becc7265fcc1a256ff4f078e72261482e8"
+    },
+    "qualification_boundary": "This is a live metadata/range and capacity-gate recheck only. It did not recompute the full IPSW digest, fetch Apple TSS tickets, produce restore output, qualify an image tuple, or boot macOS. Apple image-use authorization remains undetermined and separate."
+  },
+  "mv005_native_smoke_capability_blocked_d163": {
+    "run_id": "mv005-native-smoke-capability-blocked-2026-12-13-01",
+    "work_item": "MV-005",
+    "decision": "D-163",
+    "related_spec": "SPEC §§9.4, 12.1–12.2, 13.2, 18; MV-005; T11",
+    "evidence": "missing_compiler_or_sdk_returns_blocked_native_readiness_evidence",
+    "provider": "cloud",
+    "based_on_commit": "bc69450",
+    "host": {
+      "os": "Linux",
+      "architecture": "amd64",
+      "go": "1.26.5",
+      "scratch": "/dev/shm"
+    },
+    "checks": {
+      "focused_tests": "go test -count=1 ./internal/guestprobe ./internal/readiness ./internal/supervisor passed",
+      "guest_script_syntax": "generated native-smoke script passed /bin/sh -n in its Go test",
+      "full_suite": "scripts/run-full-suite-cloud.sh exited 0: full Go race suite, vet, Linux build, Darwin/arm64 cross-build, Darwin/arm64 supervisor test-binary compilation",
+      "full_suite_log_sha256": "5a617940e985c84396cd50edaf47e62651783e86a8bbde40699697c1ee0f04f3",
+      "git_diff_check": "passed"
+    },
+    "failure_handling": {
+      "missing_compiler": "returns empty compiler version, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
+      "missing_sdk": "returns empty SDK identity, nonzero compile status, diagnostic output, no executable; readiness assertion fails",
+      "supervisor_outcome": "blocked through the existing failed native-readiness assertion path"
+    },
+    "private_evidence": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.md",
+    "private_evidence_sha256": "9366ec3f7c3e676e4944ad22da5eb9fbebd7b6ac44fdce7226e17859b51dfec9",
+    "private_log": "../macemu-private/evidence/mv005-native-smoke-capability-blocked-2026-12-13-01.log",
+    "private_log_sha256": "ea7379dd931a023552cf2d67f9fabfcbe0f58f606c6e452c6d68bfad48f6cf0a",
+    "source_sha256": {
+      "TODO.md": "e8a8d9efff35ef92ebc2888394a54e1bae97d74825eae89f13e6885057f99c3b",
+      "docs/DECISIONS.md": "4401466c9f7b95515bfb80db08e1d2af47d7f7854b983eb58e02beb83645f466",
+      "docs/PROGRESS.md": "f3aa09f5d72b74b3fd770efe6737ce29e251dac4b4740c498898f8aef5a15143",
+      "internal/guestprobe/native_smoke.go": "78020bfb712ed2168d8e827de2a0686746ce43f925ecd3d1e82ea6b50f0d56d3",
+      "internal/guestprobe/native_smoke_test.go": "b7176b4ecf0fac2b5e4024d4415bea34e3dd3fec6d6c4a99e0e25a5059cb67ba"
+    },
+    "qualification_boundary": "Synthetic guest responses and Linux controller tests only. No macOS xcrun, PlistBuddy, SDK, compiler, guest install, compile/run, or M3. Apple image-use authorization remains undetermined and separate."
+  },
   "mv006_recovery_discovery_boundary_d164": {
     "run_id": "mv006-recovery-discovery-boundary-2026-12-13-01",
     "work_item": "MV-006",
@@ -11147,7 +11147,7 @@
     "run_id": "mv006-persist-linux-descendants-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-167",
-    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "related_spec": "SPEC §14.2; MV-006; T19",
     "evidence": "best_effort_durable_linux_qemu_descendant_pid_starttime_snapshots",
     "provider": "cloud",
     "based_on_commit": "b4e9651",
@@ -11192,7 +11192,7 @@
     "run_id": "mv001-direct-tss-route-check-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-168",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 18; MV-001; T02",
     "evidence": "proxy_dns_resolution_and_direct_tss_tcp_route_probe",
     "provider": "cloud",
     "based_on_commit": "8512d9c",
@@ -11225,7 +11225,7 @@
     "run_id": "mv006-qemu-parent-death-signal-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-169",
-    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "related_spec": "SPEC §14.2; MV-006; T19",
     "evidence": "linux_supervisor_parent_death_terminates_owned_qemu",
     "provider": "cloud",
     "based_on_commit": "6f58ab9",
@@ -11271,7 +11271,7 @@
     "run_id": "mv006-pinned-qemu-crash-recovery-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-170",
-    "related_spec": "SPEC \u00a7\u00a714.2, 18; MV-006; T19",
+    "related_spec": "SPEC §§14.2, 18; MV-006; T19",
     "evidence": "pinned_qemu_parent_death_followed_by_interrupted_run_recovery",
     "provider": "cloud",
     "based_on_commit": "6c99a33",
@@ -11311,7 +11311,7 @@
     "run_id": "mv006-parent-death-descendant-recovery-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-171",
-    "related_spec": "SPEC \u00a7\u00a714.2, 18; MV-006; T19",
+    "related_spec": "SPEC §§14.2, 18; MV-006; T19",
     "evidence": "parent_death_with_recorded_descendant_blocks_then_recovers",
     "provider": "cloud",
     "based_on_commit": "3b34ac4",
@@ -11353,7 +11353,7 @@
     "run_id": "mv006-ssh-restricted-egress-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-172",
-    "related_spec": "SPEC \u00a7\u00a77.4, 8, 15.2; MV-006; T20",
+    "related_spec": "SPEC §§7.4, 8, 15.2; MV-006; T20",
     "evidence": "ephemeral_key_authenticated_ssh_and_host_local_egress_restriction",
     "provider": "cloud",
     "based_on_commit": "143f118",
@@ -11399,7 +11399,7 @@
     "run_id": "mv007-provisioning-download-progress-2026-12-13-01",
     "work_item": "MV-006/MV-007",
     "decision": "D-173",
-    "related_spec": "SPEC \u00a7\u00a75.3, 15.2, 18; MV-006/MV-007; T20",
+    "related_spec": "SPEC §§5.3, 15.2, 18; MV-006/MV-007; T20",
     "evidence": "provisioning_artifact_download_storage_progress",
     "provider": "cloud",
     "based_on_commit": "3fddfd2b78838d29f42e6a7fb18ef39d3de8d850",
@@ -11442,7 +11442,7 @@
     "run_id": "mv007-vmapple-aux-copy-progress-2026-12-13-01",
     "work_item": "MV-006/MV-007",
     "decision": "D-174",
-    "related_spec": "SPEC \u00a7\u00a75.3, 9.2, 18; MV-006/MV-007; T20",
+    "related_spec": "SPEC §§5.3, 9.2, 18; MV-006/MV-007; T20",
     "evidence": "bounded_vmapple_aux_copy_allocation_monitoring",
     "provider": "cloud",
     "based_on_commit": "e524ec952a1726842ec5684d14a8bb642a925956",
@@ -11568,7 +11568,7 @@
     "run_id": "mv007-snapshot-flatten-progress-2026-12-13-01",
     "work_item": "MV-003/MV-006",
     "decision": "D-177",
-    "related_spec": "SPEC \u00a7\u00a75.3, 16.1; MV-003/MV-006; T20",
+    "related_spec": "SPEC §§5.3, 16.1; MV-003/MV-006; T20",
     "evidence": "monitored_image_snapshot_root_flatten_and_aux_output_allocation",
     "provider": "cloud",
     "based_on_commit": "237e5ad319dc0c7e63952724f6f7216a51d09a3e",
@@ -11683,7 +11683,7 @@
     "run_id": "mv001-current-retained-floor-range-preflight-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-180",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
     "evidence": "current_range_backed_restore_retained_floor_preflight",
     "provider": "cloud",
     "based_on_commit": "6b76600748cd6434e340df15b8d53208cecb81c0",
@@ -11726,7 +11726,7 @@
     "run_id": "mv006-baseline-seal-path-audit-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-181",
-    "related_spec": "SPEC \u00a7\u00a79.3, 14.1, 16.1; MV-006; T24",
+    "related_spec": "SPEC §§9.3, 14.1, 16.1; MV-006; T24",
     "evidence": "baseline_seal_host_implementation_and_cloud_validation_audit",
     "provider": "cloud",
     "based_on_commit": "272cc167d324e22f9907fd7555faf6dfcd3ad883",
@@ -11758,7 +11758,7 @@
     "run_id": "mv001-writable-storage-capacity-recheck-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-182",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
     "evidence": "current_writable_capacity_inventory_and_cleanup_assessment",
     "provider": "cloud",
     "based_on_commit": "2c7e278",
@@ -11799,7 +11799,7 @@
     "run_id": "mv001-restore-chain-linux-revalidation-2026-12-13-01",
     "work_item": "MV-001/MV-007",
     "decision": "D-183",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001/MV-007; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001/MV-007; T02",
     "evidence": "pinned_linux_restore_chain_revalidation",
     "provider": "cloud",
     "based_on_commit": "4de02b5e5c71e44b4da72ff19b163af48a3c1f9e",
@@ -11850,7 +11850,7 @@
     "run_id": "mv006-darwin-process-identity-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-186",
-    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "related_spec": "SPEC §14.2; MV-006; T19",
     "evidence": "Darwin QEMU process identity foundation",
     "provider": "cloud",
     "based_on_commit": "ba367ab",
@@ -11884,7 +11884,7 @@
     "run_id": "mv006-darwin-recovery-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-187",
-    "related_spec": "SPEC \u00a7\u00a714.1\u201314.2; MV-006; T19/T24",
+    "related_spec": "SPEC §§14.1–14.2; MV-006; T19/T24",
     "evidence": "Darwin interrupted-run recovery and process-group verification",
     "provider": "cloud",
     "based_on_commit": "e84039d",
@@ -11927,7 +11927,7 @@
     "run_id": "mv006-darwin-descendant-recovery-2026-12-14-01",
     "work_item": "MV-006",
     "decision": "D-188",
-    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "related_spec": "SPEC §14.2; MV-006; T19",
     "evidence": "Darwin QEMU descendant recording and interrupted-run cleanup",
     "provider": "cloud",
     "based_on_commit": "a21621c",
@@ -11963,7 +11963,7 @@
     "run_id": "mv006-darwin-descendant-recorder-failclosed-2026-12-14-02",
     "work_item": "MV-006",
     "decision": "D-189",
-    "related_spec": "SPEC \u00a714.2; MV-006; T19",
+    "related_spec": "SPEC §14.2; MV-006; T19",
     "evidence": "Fail-closed Darwin descendant capture errors",
     "provider": "cloud",
     "based_on_commit": "6a2602b",
@@ -12100,7 +12100,7 @@
     "run_id": "mv001-qcow2-adaptive-space-preflight-2026-12-13-01",
     "work_item": "MV-001/MV-007",
     "decision": "D-193",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001/MV-007; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001/MV-007; T02",
     "evidence": "content_independent_qcow2_restore_preflight",
     "provider": "cloud",
     "based_on_commit": "e223efc",
@@ -12174,7 +12174,7 @@
     "run_id": "m0-tss-proxy-ca-recheck-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-194",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
     "evidence": "cloud_tss_proxy_ca_and_direct_route_recheck",
     "provider": "cloud",
     "based_on_commit": "9549145",
@@ -12232,7 +12232,7 @@
     "run_id": "mv001-apple-silicon-live-restore-runner-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-195",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
     "evidence": "local_apple_silicon_pinned_range_restore_runner",
     "provider": "cloud",
     "based_on_commit": "a4e8bb0",
@@ -12302,7 +12302,7 @@
     "run_id": "mv001-pinned-macos-qemu-tools-2026-12-13-01",
     "work_item": "MV-001",
     "decision": "D-196",
-    "related_spec": "SPEC \u00a7\u00a75.3, 6, 14, 18; MV-001; T02",
+    "related_spec": "SPEC §§5.3, 6, 14, 18; MV-001; T02",
     "evidence": "pinned_darwin_arm64_restore_qemu_tools",
     "provider": "cloud",
     "based_on_commit": "c81aed1",
@@ -12322,10 +12322,23 @@
       "path": "scripts/build-restore-qemu-tools-macos.sh",
       "sha256": "288e4da7b9867e221668802f46fac4ad4ceb9b311168fbcd9c42dec6b74217a0",
       "required_environment": "MACEMU_QEMU_TOOLS_DIR: absolute output path that does not already exist",
-      "builds": ["qemu-img", "qemu-nbd"],
-      "enabled_features": ["tools", "zstd"],
+      "builds": [
+        "qemu-img",
+        "qemu-nbd"
+      ],
+      "enabled_features": [
+        "tools",
+        "zstd"
+      ],
       "manifest": "source archive identity, host OS/architecture, QEMU version, and both tool hashes",
-      "dependencies": ["Xcode Command Line Tools", "Python 3", "Ninja", "pkg-config", "glib", "zstd"]
+      "dependencies": [
+        "Xcode Command Line Tools",
+        "Python 3",
+        "Ninja",
+        "pkg-config",
+        "glib",
+        "zstd"
+      ]
     },
     "restore_runner": {
       "path": "scripts/run-live-restore-macos.sh",
@@ -12368,16 +12381,30 @@
     "run_id": "mv006-backend-profile-discovery-2026-12-13-01",
     "work_item": "MV-006",
     "decision": "D-197",
-    "related_spec": "SPEC \u00a7\u00a77, 8, 11, 16; MV-006",
+    "related_spec": "SPEC §§7, 8, 11, 16; MV-006",
     "evidence": "safe_backend_profile_discovery_and_verification",
     "provider": "cloud",
     "based_on_commit": "f6d40f2",
     "operation": {
       "command": "macemu backend profile list --directory ABSOLUTE_PRIVATE_DIR --json",
       "enumeration": "direct .json children, sorted by filename",
-      "directory_requirements": ["absolute", "private mode", "non-symlink"],
-      "verified_entry_fields": ["profile filename", "backend ID", "profile SHA-256", "verified status"],
-      "invalid_entry_reason_codes": ["PROFILE_UNSAFE_FILE", "PROFILE_UNAVAILABLE", "PROFILE_INVALID", "PROFILE_ARTIFACT_MISSING"],
+      "directory_requirements": [
+        "absolute",
+        "private mode",
+        "non-symlink"
+      ],
+      "verified_entry_fields": [
+        "profile filename",
+        "backend ID",
+        "profile SHA-256",
+        "verified status"
+      ],
+      "invalid_entry_reason_codes": [
+        "PROFILE_UNSAFE_FILE",
+        "PROFILE_UNAVAILABLE",
+        "PROFILE_INVALID",
+        "PROFILE_ARTIFACT_MISSING"
+      ],
       "absolute_paths_and_parser_details_returned": false,
       "empty_list": "profiles: []"
     },
@@ -12386,7 +12413,17 @@
       "focused_result": "passed",
       "full_command": "scripts/run-full-suite-cloud.sh",
       "full_result": "exit 0: Linux race suite, go vet, Linux build, Darwin/arm64 cross-build, Darwin supervisor test-binary compile",
-      "coverage": ["verified profile and referenced artifacts", "sorted list", "malformed JSON", "symlink profile", "shared directory rejection", "symlink directory rejection", "empty list", "invalid arguments", "private path omission"],
+      "coverage": [
+        "verified profile and referenced artifacts",
+        "sorted list",
+        "malformed JSON",
+        "symlink profile",
+        "shared directory rejection",
+        "symlink directory rejection",
+        "empty list",
+        "invalid arguments",
+        "private path omission"
+      ],
       "verification_toolchain": {
         "version": "go1.26.5 linux/amd64",
         "archive_url": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
@@ -13123,7 +13160,14 @@
     "checks": {
       "identity": "uid=1000(agent) gid=1000(agent)",
       "cgroup_mount": "cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate",
-      "controllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids"],
+      "controllers": [
+        "cpuset",
+        "cpu",
+        "io",
+        "memory",
+        "hugetlb",
+        "pids"
+      ],
       "child_creation": "mkdir /sys/fs/cgroup/macemu-probe-<pid> returned Permission denied; no directory created",
       "write_access": "/sys/fs/cgroup and cgroup.procs are not writable by the current UID",
       "diff_check": "git diff --check passed"
@@ -13342,8 +13386,7 @@
       "TODO.md": "3a11b98b94f9245f84791e6e1168f5bf2da42ed6fe67c1a1cbbaddb16561f6fd"
     },
     "qualification_boundary": "Current CDN metadata and pinned range-backed manifest inspection only. The published SHA-256 was not recomputed; no TSS ticket, restore output, image tuple, or guest was produced. Available writable space is below QCOW2 preflight, and the previous explicit-CA TSS route returned upstream HTTP 503. Apple image-use status remains undetermined and separate."
-  }
-,
+  },
   "mv001_range_ignore_regression_d219": {
     "run_id": "mv001-range-ignore-regression-2026-12-14-01",
     "work_item": "MV-001",
@@ -13417,345 +13460,377 @@
       "TODO.md": "75f8cb097e361609bd3dc881dcf8053ba4f583f4dd2e63578c8b1600eaf3e778"
     },
     "qualification_boundary": "Local synthetic HTTP client regression only. No live Apple service, complete IPSW download, TSS ticket, restore output, image tuple, or guest was involved. IPSW digest verification and Apple image-use status remain undetermined."
-  }
-,
-    "d220_cloud_p0_direction": {
-      "run_id": "mv001-cloud-p0-direction-2026-12-14-01",
-      "work_item": "MV-001 / MV-004 / MV-005",
-      "decision": "D-220",
-      "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3",
-      "provider": "cloud",
-      "based_on_commit": "7ce2a25ef3edb9aa95d37b94424a7f69430ac4df",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "qemu_machine": "vmapple present; apple-vm absent",
-        "overlay_available_bytes": 2379100160,
-        "dev_shm_available_bytes": 2114203648,
-        "combined_available_bytes": 4493303808,
-        "memory_limit_bytes": 17179869184,
-        "kvm": false,
-        "dri": false,
-        "nbd_device": false,
-        "fuse_device_present": true,
-        "fuse_mount_permitted": false
-      },
-      "storage_experiments": {
-        "qcow2_lower_bound_bytes": 3288334336,
-        "external_data_file_direct_qemu_io": "passed",
-        "external_data_file_qemu_img_check_errors": 0,
-        "external_data_file_with_restore_compress_nbd_filter": "failed: Operation not supported",
-        "fuse_mount": "failed: Operation not permitted",
-        "tmpfs_mount_in_unprivileged_user_mount_namespace": "failed: permission denied"
-      },
-      "image_supply_and_network": {
-        "trusted_proxy_tls": "verified",
-        "tss_proxy_response": "HTTP 503 upstream connection failure before Apple application response",
-        "direct_tss_tls": "failed before HTTP response",
-        "ventura_oci_disk_layers_compressed_bytes": 22583748803,
-        "ventura_oci_disk_body_downloaded": false,
-        "ventura_candidate_machine_compatible_with_current_qemu": false
-      },
-      "result": "Cloud-only work plan recorded. Storage/image supply/headless bootstrap remain technical blockers. No restore output, tuple, TSS ticket, or guest boot produced.",
-      "private_evidence": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.md",
-      "private_evidence_sha256": "a896a8d19a2fb8b1a53ad58ce05c7bdf6fd762b03ae58d3b17716c2835a6caa5",
-      "private_log": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.log",
-      "private_log_sha256": "fa27d7a01dd538849a8534ebbc8f3db64f44b5e202a94a0e462d830fedcf06dd",
-      "source_sha256": {
-        "TODO.md": "0f9cdd559d073c20aad7f76a66899236ee0a2b8da14f868001063690a4b7a7b4",
-        "docs/m0-inputs.md": "5940ac01a5f914eab8c609b251d904080eb2bb613b25fdc586eb9f0e12162e3b",
-        "docs/PROGRESS.md": "061230097f4dd896869e5bef83739a49c53baba279fa326d0fbc24d03d0cb0c6",
-        "docs/DECISIONS.md": "13ac9390349a4976f772c3ae2c8a3bbe548351acd0b1ed3a9285550c8ca5a412",
-        "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
-      },
-      "qualification_boundary": "D-220 records Cloud-specific engineering observations and changes in acceptance wording; no macOS execution or image-use determination. Tested failures do not establish general technical impossibility."
-    }
-,
-    "mv001_striped_nbd_prototype_d221": {
-      "run_id": "mv001-striped-nbd-prototype-2026-12-14-01",
-      "work_item": "MV-001",
-      "decision": "D-221",
-      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
-      "provider": "cloud",
-      "based_on_commit": "16a864389599ad3705faa5323912bda4890a442d",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "shard_roots": [
-          "/tmp",
-          "/dev/shm"
-        ],
-        "shard_roots_confirmed_distinct_filesystems": true
-      },
-      "backend": {
-        "qemu_version": "11.1.50",
-        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
-        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
-        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
-      },
-      "implementation": {
-        "package": "internal/stripenbd",
-        "shard_count": 2,
-        "backing_size_bytes": 16777216,
-        "stripe_size_bytes": 65536,
-        "qcow2_virtual_size_bytes": 4194304,
-        "guest_data_write_bytes": 524288,
-        "nbd_negotiation": [
-          "fixed-newstyle EXPORT_NAME",
-          "INFO",
-          "GO"
-        ],
-        "operations": [
-          "READ",
-          "WRITE",
-          "FLUSH",
-          "TRIM",
-          "DISCONNECT"
-        ]
-      },
-      "checks": {
-        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 3 tests",
-        "qemu_integration": "QEMU 11.1.50 compressed QCOW2 over striped NBD read/write/flush/readback passed; both shard digests changed",
-        "qemu_img_check": "qemu-img check -f qcow2 on reassembled 16 MiB backing passed with no errors",
-        "go_vet": "go vet ./internal/stripenbd passed",
-        "git_diff_check": "passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.md",
-      "private_evidence_sha256": "49533bb3a901de4664ce72e81057ca1f86fb33276f5ad1d00177c58d21780487",
-      "private_log": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.log",
-      "private_log_sha256": "a211c559dbdda563d621fbe0288b6b31f8f67c669b03af2ad08115388440135d",
-      "source_sha256": {
-        "internal/stripenbd/store.go": "fd23bddc3297184427a9fbfecc21ab5e8f0ede0827ca3e6432f1dfc80aecd653",
-        "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867",
-        "internal/stripenbd/store_test.go": "0b05b101b71505f1b3646442fe6b586a395d1e385325f62a2c02c1803a29b46b",
-        "internal/stripenbd/qemu_integration_test.go": "5e7b67cdc0604c1c13c015ad3d8e241358b4dfc93cd0f405f8704096bc2d3e32",
-        "TODO.md": "35a92c2dd2255ca28e3f81499e73ee658375f4574ac54ce008f9c0139bfecf3b",
-        "docs/m0-inputs.md": "6ad23264401b1591f321a36c6f02c43b3cc152757e2ff5f1519cb0ccda4c61f1",
-        "docs/PROGRESS.md": "8ea7e18e804e06b8e8d737d86d175e5bab10ecf08e1c330d411e188637a1a09c",
-        "docs/DECISIONS.md": "bb5512ff9c09a2a4c20c2f740def9951a0424e0d80431da4230d44c348828226",
-        "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
-      },
-      "qualification_boundary": "Synthetic 4 MiB guest disk and 16 MiB QCOW2 backing only. No restore, image tuple, import, guest runtime lifecycle, macOS boot, or Apple service request."
+  },
+  "d220_cloud_p0_direction": {
+    "run_id": "mv001-cloud-p0-direction-2026-12-14-01",
+    "work_item": "MV-001 / MV-004 / MV-005",
+    "decision": "D-220",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3",
+    "provider": "cloud",
+    "based_on_commit": "7ce2a25ef3edb9aa95d37b94424a7f69430ac4df",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "qemu_machine": "vmapple present; apple-vm absent",
+      "overlay_available_bytes": 2379100160,
+      "dev_shm_available_bytes": 2114203648,
+      "combined_available_bytes": 4493303808,
+      "memory_limit_bytes": 17179869184,
+      "kvm": false,
+      "dri": false,
+      "nbd_device": false,
+      "fuse_device_present": true,
+      "fuse_mount_permitted": false
     },
-    "mv001_cross_filesystem_capacity_planner_d222": {
-      "run_id": "mv001-cross-filesystem-capacity-planner-2026-12-14-01",
-      "work_item": "MV-001",
-      "decision": "D-222",
-      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
-      "provider": "cloud",
-      "based_on_commit": "67176bf7e2ec209b2ccd0adc3673ec0f7062385e",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "go": "go1.26.5",
-        "capacity_roots": ["/tmp", "/dev/shm"],
-        "capacity_roots_confirmed_distinct_filesystems": true,
-        "available_bytes": [2345316352, 2095349760],
-        "planned_shard_bytes": [1683462144, 1683462144],
-        "retained_bytes": [661854208, 411887616],
-        "planned_logical_capacity_bytes": 3366924288,
-        "retained_floor_bytes": 1073741824,
-        "qcow2_lower_bound_bytes": 3288334336,
-        "margin_over_lower_bound_bytes": 78589952
-      },
-      "backend": {
-        "qemu_version": "11.1.50",
-        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
-        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
-        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
-      },
-      "implementation": {
-        "package": "internal/stripenbd",
-        "uneven_shard_mapping": "round-robin complete stripe prefix followed by ordered per-shard tail segments",
-        "capacity_planning": "fair allocation across private roots on distinct filesystems; per-shard min-free threshold checked before writes",
-        "physical_reserve_preallocated": false,
-        "qemu_store_size_bytes": 32505856,
-        "qemu_shard_sizes_bytes": [16777216, 15728640],
-        "qemu_stripe_size_bytes": 65536,
-        "qcow2_virtual_disk_size_bytes": 4194304,
-        "qemu_tail_io_bytes": 512,
-        "qemu_guest_data_write_bytes": 524288
-      },
-      "checks": {
-        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed; 7 tests including QEMU and live capacity planner",
-        "qemu_integration": "QEMU 11.1.50 wrote/read the uneven striped tail, compressed QCOW2 backing, read-only NBD export, and per-run QCOW2 overlay",
-        "qemu_img_check": "passed for per-run overlay and reconstructed 16 MiB QCOW2 container",
-        "go_vet": "go vet ./internal/stripenbd passed",
-        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
-        "git_diff_check": "passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.md",
-      "private_evidence_sha256": "39d6ecae17797174ce051bba6e5338b8e277c32ef9c127fdb5b8b99d10259da7",
-      "private_log": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.log",
-      "private_log_sha256": "d756e06a58ac40d904a453d224421360324b84cbe42df33091dd97c58649f1d0",
-      "source_sha256": {
-        "README.md": "ca21c55d2a001cbd0cb2a860ebfa83aac6b2c4aa0f6ce421ddcace3c31074e6d",
-        "TODO.md": "18ddd7923140864f7625e0e47eec41ebe71cb74ab48b5981a1fa1cb9f85022c7",
-        "docs/m0-inputs.md": "285e6854123cdb734197f4189e93e5f01553fffa951d3acb0c9d885cbf87a9aa",
-        "docs/PROGRESS.md": "dff033f28216c8bc02ce2a3604868961e25943ba6a9ae10c47e96c097dcacecb",
-        "docs/DECISIONS.md": "17688462923eb70376dafde17347a0437edffb27ec979776241274422696ee70",
-        "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
-        "internal/stripenbd/store_test.go": "8223f5dda5cf218613c8b5d71c185c8b17ef84fa67be1f203b69d939d18488f5",
-        "internal/stripenbd/qemu_integration_test.go": "1099a2764664898e323cffa59834427a9b7fb55a0133a72bce4c41c1dff51a9b",
-        "internal/stripenbd/capacity.go": "efaa528503269734c2d370297d2ac83d03e796aab8345a19bbe911903868ee23",
-        "internal/stripenbd/capacity_unix.go": "4a75c2b9231f379550829cc78666cef19a5a72db3910550be7c343f4cf2456ed",
-        "internal/stripenbd/capacity_other.go": "917caf909f751cdf61ff6ea3affa9524172af2e8da5d738979e349b94e4e077c"
-      },
-      "qualification_boundary": "Capacity planning and synthetic QEMU storage proof only. The reserve is not physically preallocated and can be affected by concurrent host writes. Restore output, image import, macOS guest boot, and native execution remain unverified."
+    "storage_experiments": {
+      "qcow2_lower_bound_bytes": 3288334336,
+      "external_data_file_direct_qemu_io": "passed",
+      "external_data_file_qemu_img_check_errors": 0,
+      "external_data_file_with_restore_compress_nbd_filter": "failed: Operation not supported",
+      "fuse_mount": "failed: Operation not permitted",
+      "tmpfs_mount_in_unprivileged_user_mount_namespace": "failed: permission denied"
     },
-    "mv001_striped_layout_descriptor_d223": {
-      "run_id": "mv001-striped-layout-descriptor-2026-12-14-01",
-      "work_item": "MV-001",
-      "decision": "D-223",
-      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
-      "provider": "cloud",
-      "based_on_commit": "e269ec30d6d7cbe3364cc6a302c1fd0511ae684a",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "go": "go1.26.5",
-        "shard_roots": ["/tmp", "/dev/shm"],
-        "shard_roots_confirmed_distinct_filesystems": true
-      },
-      "backend": {
-        "qemu_version": "11.1.50",
-        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
-        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
-        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
-      },
-      "implementation": {
-        "package": "internal/stripenbd",
-        "descriptor_version": 1,
-        "descriptor_size_limit_bytes": 65536,
-        "descriptor_fields": ["logical size", "stripe size", "ordered absolute shard paths and sizes"],
-        "descriptor_policy": ["create only", "private regular JSON", "reject duplicate and unknown fields", "private shard parents", "exact shard sizes"],
-        "reopen_after_close": true,
-        "qemu_storage_graph_after_reopen": true
-      },
-      "checks": {
-        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
-        "qemu_integration": "descriptor was written, store closed and reopened from descriptor, then QEMU 11.1.50 passed uneven tail I/O, compressed QCOW2, read-only NBD, and per-run overlay I/O",
-        "qemu_img_check": "passed for per-run overlay and reassembled test QCOW2 container",
-        "go_vet": "go vet ./internal/stripenbd passed",
-        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
-        "git_diff_check": "passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.md",
-      "private_evidence_sha256": "cf0754c6e60ec1a8118c0cb2c6eb6005845733b6691dd6ef2eec3faf5a430641",
-      "private_log": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.log",
-      "private_log_sha256": "80991026787e427873c3bc21240e4967e05929cbf5491d3a05ce579b6e000fce",
-      "source_sha256": {
-        "TODO.md": "69db4e78f19e5a590158cc1f0503943f21d508488e96d7e1166a1090f5d103d5",
-        "docs/m0-inputs.md": "e9bcebcd695d1cd74d2a6c00d0acb228eee364a54cd67570fa61036d2ab24266",
-        "docs/PROGRESS.md": "472eb18f8d076506abc3eaa7ce3e3c98df828e711bd10d9fd9f9f21c99db6b06",
-        "docs/DECISIONS.md": "f595cf64e78c2bbacbb844dea94cf54e54490d64ce8271dfc429728d20d26bd9",
-        "internal/stripenbd/descriptor.go": "65af48d7712ca6c28785cd46a72e05da8212e31e28efd27849f2e38903c6e408",
-        "internal/stripenbd/descriptor_test.go": "9417b302478cd8cdeb1f34a4cb01936670ad0867074d56ca50f1e53ffe81724f",
-        "internal/stripenbd/qemu_integration_test.go": "9b4a8e07f4fbb6e3e661aa8d71037adb39076776160f38152dad5410bc1a1572",
-        "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
-        "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867"
-      },
-      "qualification_boundary": "Restartable striped storage component and synthetic QEMU graph only. The descriptor is host-local and not consumed by restore output, image import, or supervisor VM startup. No macOS guest boot or native execution is verified."
+    "image_supply_and_network": {
+      "trusted_proxy_tls": "verified",
+      "tss_proxy_response": "HTTP 503 upstream connection failure before Apple application response",
+      "direct_tss_tls": "failed before HTTP response",
+      "ventura_oci_disk_layers_compressed_bytes": 22583748803,
+      "ventura_oci_disk_body_downloaded": false,
+      "ventura_candidate_machine_compatible_with_current_qemu": false
     },
-    "mv001_striped_nbd_direct_qcow2_output_d224": {
-      "run_id": "mv001-striped-nbd-direct-qcow2-output-2026-12-14-01",
-      "work_item": "MV-001",
-      "decision": "D-224",
-      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
-      "provider": "cloud",
-      "based_on_commit": "b937889539796cd29de5e893d3b8f83dafc23001",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "go": "go1.26.5",
-        "shard_roots": ["/tmp", "/dev/shm"],
-        "shard_roots_confirmed_distinct_filesystems": true
-      },
-      "backend": {
-        "qemu_version": "11.1.50",
-        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
-        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
-        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
-      },
-      "implementation": {
-        "package": "internal/stripenbd",
-        "store_descriptor_reopened_before_target_init": true,
-        "qcow2_output_initialized_directly_on_nbd_uri": true,
-        "qcow2_virtual_disk_size_bytes": 4194304,
-        "direct_target_qemu_img_check": "passed with no errors",
-        "temporary_local_qcow2_seed": false,
-        "subsequent_compressed_qcow2_write_bytes": 524288,
-        "uneven_tail_qemu_io_bytes": 512
-      },
-      "checks": {
-        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
-        "qemu_integration": "QEMU 11.1.50 direct qemu-img create/info/check over striped NBD, then tail read/write, compressed QCOW2 access, read-only base export, and run-overlay access passed",
-        "qemu_img_check": "passed on direct NBD target, run overlay, and reconstructed 16 MiB test container",
-        "go_vet": "go vet ./internal/stripenbd passed",
-        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
-        "git_diff_check": "passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.md",
-      "private_evidence_sha256": "cf56694c2794829d0d5d24c756ed3b8f85144d0bed77fd5bce33220640ced920",
-      "private_log": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.log",
-      "private_log_sha256": "d57ee0f7d4f2a4d98891e24b3729bd2196b90859201e09976188658b1606cc53",
-      "source_sha256": {
-        "TODO.md": "196ea8600ba2fbd275c78addf89a5cb33a500f63e77cab772e3e535cf80a10a1",
-        "docs/m0-inputs.md": "b9bcc4ac9cccf4f83bd9f4042c8d3e52dabebb2f0f8a310847366346ee256afa",
-        "docs/PROGRESS.md": "736d0b5c56a62c262ac98b9ca38f25a8eaca1af8f8a6e82a586de2994c05ad46",
-        "docs/DECISIONS.md": "e76623d62467fd103f4c07805ed2a128a7056b4195097a8620407a63d80af8ca",
-        "internal/stripenbd/qemu_integration_test.go": "a6db33a3f3d76c86fbe21350a05645ba084b0147b0cfb403811b4fea05b74dc9"
-      },
-      "qualification_boundary": "QEMU output initialization and synthetic I/O only. The pinned restore application is not wired to this target; no Apple restore, image tuple, macOS boot, or native guest execution is verified."
+    "result": "Cloud-only work plan recorded. Storage/image supply/headless bootstrap remain technical blockers. No restore output, tuple, TSS ticket, or guest boot produced.",
+    "private_evidence": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.md",
+    "private_evidence_sha256": "a896a8d19a2fb8b1a53ad58ce05c7bdf6fd762b03ae58d3b17716c2835a6caa5",
+    "private_log": "../macemu-private/evidence/mv001-cloud-p0-direction-2026-12-14-01.log",
+    "private_log_sha256": "fa27d7a01dd538849a8534ebbc8f3db64f44b5e202a94a0e462d830fedcf06dd",
+    "source_sha256": {
+      "TODO.md": "0f9cdd559d073c20aad7f76a66899236ee0a2b8da14f868001063690a4b7a7b4",
+      "docs/m0-inputs.md": "5940ac01a5f914eab8c609b251d904080eb2bb613b25fdc586eb9f0e12162e3b",
+      "docs/PROGRESS.md": "061230097f4dd896869e5bef83739a49c53baba279fa326d0fbc24d03d0cb0c6",
+      "docs/DECISIONS.md": "13ac9390349a4976f772c3ae2c8a3bbe548351acd0b1ed3a9285550c8ca5a412",
+      "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
     },
-    "mv001_striped_layout_retained_reserve_d225": {
-      "run_id": "mv001-striped-layout-retained-reserve-2026-12-14-01",
-      "work_item": "MV-001",
-      "decision": "D-225",
-      "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
-      "provider": "cloud",
-      "based_on_commit": "73611b6672c936b6a596d0f77fccf17923a77728",
-      "host": {
-        "os": "Linux",
-        "architecture": "x86_64",
-        "go": "go1.26.5",
-        "shard_roots": ["/tmp", "/dev/shm"],
-        "shard_roots_confirmed_distinct_filesystems": true
-      },
-      "backend": {
-        "qemu_version": "11.1.50",
-        "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
-        "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
-        "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
-      },
-      "implementation": {
-        "package": "internal/stripenbd",
-        "descriptor_version": 2,
-        "per_shard_min_free_bytes_persisted": true,
-        "store_reopen_preserves_write_admission": true,
-        "impossible_reserve_write_rejected_after_reopen": true
-      },
-      "checks": {
-        "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 11 tests including QEMU storage integration",
-        "qemu_integration": "direct QCOW2 initialization on striped NBD, descriptor reopen, compressed QCOW2 access, uneven tail, and overlay I/O passed",
-        "go_vet": "go vet ./internal/stripenbd passed",
-        "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
-        "git_diff_check": "passed"
-      },
-      "private_evidence": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.md",
-      "private_evidence_sha256": "996255a74b46e1f5aae55d271d4d97a238b3f08301a4740aeb5a081d20a5a790",
-      "private_log": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.log",
-      "private_log_sha256": "0cd005a4d9a4d96d17a35bfd59e11ec9e740768124f790dd924ae8fe8b18f7c5",
-      "source_sha256": {
-        "TODO.md": "b14e14b4b41de979ba7196beca0a5c6c19c62aeaf262786d690edec5acd846c2",
-        "docs/m0-inputs.md": "51e67311d5dd77e960e87613fcc66366b31fe87334ecc429f19312208a29762f",
-        "docs/PROGRESS.md": "44cbab6affa87e27ee0511d15f068a286e331121101e7b163f0d41048ea271b4",
-        "docs/DECISIONS.md": "f9e98caadef3de65a64e8bc02928dd86cadb54d24fda5d1b17aa5440264f388e",
-        "internal/stripenbd/descriptor.go": "35fe45b6a6031914e9cdc967cc2ff11354834b762319f8a239e0997a8086a736",
-        "internal/stripenbd/descriptor_test.go": "d695a4a14ae6e84da8bfd3da4491fae5b2b36dfc734120d1250a7166b9a41aa6"
-      },
-      "qualification_boundary": "Free-space threshold persistence and QEMU storage component only. The reserve is not physically preallocated, and restore/image import/macOS boot remain unverified."
+    "qualification_boundary": "D-220 records Cloud-specific engineering observations and changes in acceptance wording; no macOS execution or image-use determination. Tested failures do not establish general technical impossibility."
+  },
+  "mv001_striped_nbd_prototype_d221": {
+    "run_id": "mv001-striped-nbd-prototype-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-221",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "16a864389599ad3705faa5323912bda4890a442d",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "shard_roots": [
+        "/tmp",
+        "/dev/shm"
+      ],
+      "shard_roots_confirmed_distinct_filesystems": true
     },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+    },
+    "implementation": {
+      "package": "internal/stripenbd",
+      "shard_count": 2,
+      "backing_size_bytes": 16777216,
+      "stripe_size_bytes": 65536,
+      "qcow2_virtual_size_bytes": 4194304,
+      "guest_data_write_bytes": 524288,
+      "nbd_negotiation": [
+        "fixed-newstyle EXPORT_NAME",
+        "INFO",
+        "GO"
+      ],
+      "operations": [
+        "READ",
+        "WRITE",
+        "FLUSH",
+        "TRIM",
+        "DISCONNECT"
+      ]
+    },
+    "checks": {
+      "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 3 tests",
+      "qemu_integration": "QEMU 11.1.50 compressed QCOW2 over striped NBD read/write/flush/readback passed; both shard digests changed",
+      "qemu_img_check": "qemu-img check -f qcow2 on reassembled 16 MiB backing passed with no errors",
+      "go_vet": "go vet ./internal/stripenbd passed",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.md",
+    "private_evidence_sha256": "49533bb3a901de4664ce72e81057ca1f86fb33276f5ad1d00177c58d21780487",
+    "private_log": "../macemu-private/evidence/mv001-striped-nbd-prototype-2026-12-14-01.log",
+    "private_log_sha256": "a211c559dbdda563d621fbe0288b6b31f8f67c669b03af2ad08115388440135d",
+    "source_sha256": {
+      "internal/stripenbd/store.go": "fd23bddc3297184427a9fbfecc21ab5e8f0ede0827ca3e6432f1dfc80aecd653",
+      "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867",
+      "internal/stripenbd/store_test.go": "0b05b101b71505f1b3646442fe6b586a395d1e385325f62a2c02c1803a29b46b",
+      "internal/stripenbd/qemu_integration_test.go": "5e7b67cdc0604c1c13c015ad3d8e241358b4dfc93cd0f405f8704096bc2d3e32",
+      "TODO.md": "35a92c2dd2255ca28e3f81499e73ee658375f4574ac54ce008f9c0139bfecf3b",
+      "docs/m0-inputs.md": "6ad23264401b1591f321a36c6f02c43b3cc152757e2ff5f1519cb0ccda4c61f1",
+      "docs/PROGRESS.md": "8ea7e18e804e06b8e8d737d86d175e5bab10ecf08e1c330d411e188637a1a09c",
+      "docs/DECISIONS.md": "bb5512ff9c09a2a4c20c2f740def9951a0424e0d80431da4230d44c348828226",
+      "macos-cloud-emulator-spec.en.md": "dd488fcfaacd949565ac04cd86b823e381ecb9f7e2b895d2a9057b65dc9265e5"
+    },
+    "qualification_boundary": "Synthetic 4 MiB guest disk and 16 MiB QCOW2 backing only. No restore, image tuple, import, guest runtime lifecycle, macOS boot, or Apple service request."
+  },
+  "mv001_cross_filesystem_capacity_planner_d222": {
+    "run_id": "mv001-cross-filesystem-capacity-planner-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-222",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "67176bf7e2ec209b2ccd0adc3673ec0f7062385e",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "capacity_roots": [
+        "/tmp",
+        "/dev/shm"
+      ],
+      "capacity_roots_confirmed_distinct_filesystems": true,
+      "available_bytes": [
+        2345316352,
+        2095349760
+      ],
+      "planned_shard_bytes": [
+        1683462144,
+        1683462144
+      ],
+      "retained_bytes": [
+        661854208,
+        411887616
+      ],
+      "planned_logical_capacity_bytes": 3366924288,
+      "retained_floor_bytes": 1073741824,
+      "qcow2_lower_bound_bytes": 3288334336,
+      "margin_over_lower_bound_bytes": 78589952
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+    },
+    "implementation": {
+      "package": "internal/stripenbd",
+      "uneven_shard_mapping": "round-robin complete stripe prefix followed by ordered per-shard tail segments",
+      "capacity_planning": "fair allocation across private roots on distinct filesystems; per-shard min-free threshold checked before writes",
+      "physical_reserve_preallocated": false,
+      "qemu_store_size_bytes": 32505856,
+      "qemu_shard_sizes_bytes": [
+        16777216,
+        15728640
+      ],
+      "qemu_stripe_size_bytes": 65536,
+      "qcow2_virtual_disk_size_bytes": 4194304,
+      "qemu_tail_io_bytes": 512,
+      "qemu_guest_data_write_bytes": 524288
+    },
+    "checks": {
+      "race_test": "go test -race -count=1 -v ./internal/stripenbd passed; 7 tests including QEMU and live capacity planner",
+      "qemu_integration": "QEMU 11.1.50 wrote/read the uneven striped tail, compressed QCOW2 backing, read-only NBD export, and per-run QCOW2 overlay",
+      "qemu_img_check": "passed for per-run overlay and reconstructed 16 MiB QCOW2 container",
+      "go_vet": "go vet ./internal/stripenbd passed",
+      "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.md",
+    "private_evidence_sha256": "39d6ecae17797174ce051bba6e5338b8e277c32ef9c127fdb5b8b99d10259da7",
+    "private_log": "../macemu-private/evidence/mv001-cross-filesystem-capacity-planner-2026-12-14-01.log",
+    "private_log_sha256": "d756e06a58ac40d904a453d224421360324b84cbe42df33091dd97c58649f1d0",
+    "source_sha256": {
+      "README.md": "ca21c55d2a001cbd0cb2a860ebfa83aac6b2c4aa0f6ce421ddcace3c31074e6d",
+      "TODO.md": "18ddd7923140864f7625e0e47eec41ebe71cb74ab48b5981a1fa1cb9f85022c7",
+      "docs/m0-inputs.md": "285e6854123cdb734197f4189e93e5f01553fffa951d3acb0c9d885cbf87a9aa",
+      "docs/PROGRESS.md": "dff033f28216c8bc02ce2a3604868961e25943ba6a9ae10c47e96c097dcacecb",
+      "docs/DECISIONS.md": "17688462923eb70376dafde17347a0437edffb27ec979776241274422696ee70",
+      "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
+      "internal/stripenbd/store_test.go": "8223f5dda5cf218613c8b5d71c185c8b17ef84fa67be1f203b69d939d18488f5",
+      "internal/stripenbd/qemu_integration_test.go": "1099a2764664898e323cffa59834427a9b7fb55a0133a72bce4c41c1dff51a9b",
+      "internal/stripenbd/capacity.go": "efaa528503269734c2d370297d2ac83d03e796aab8345a19bbe911903868ee23",
+      "internal/stripenbd/capacity_unix.go": "4a75c2b9231f379550829cc78666cef19a5a72db3910550be7c343f4cf2456ed",
+      "internal/stripenbd/capacity_other.go": "917caf909f751cdf61ff6ea3affa9524172af2e8da5d738979e349b94e4e077c"
+    },
+    "qualification_boundary": "Capacity planning and synthetic QEMU storage proof only. The reserve is not physically preallocated and can be affected by concurrent host writes. Restore output, image import, macOS guest boot, and native execution remain unverified."
+  },
+  "mv001_striped_layout_descriptor_d223": {
+    "run_id": "mv001-striped-layout-descriptor-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-223",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "e269ec30d6d7cbe3364cc6a302c1fd0511ae684a",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "shard_roots": [
+        "/tmp",
+        "/dev/shm"
+      ],
+      "shard_roots_confirmed_distinct_filesystems": true
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+    },
+    "implementation": {
+      "package": "internal/stripenbd",
+      "descriptor_version": 1,
+      "descriptor_size_limit_bytes": 65536,
+      "descriptor_fields": [
+        "logical size",
+        "stripe size",
+        "ordered absolute shard paths and sizes"
+      ],
+      "descriptor_policy": [
+        "create only",
+        "private regular JSON",
+        "reject duplicate and unknown fields",
+        "private shard parents",
+        "exact shard sizes"
+      ],
+      "reopen_after_close": true,
+      "qemu_storage_graph_after_reopen": true
+    },
+    "checks": {
+      "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
+      "qemu_integration": "descriptor was written, store closed and reopened from descriptor, then QEMU 11.1.50 passed uneven tail I/O, compressed QCOW2, read-only NBD, and per-run overlay I/O",
+      "qemu_img_check": "passed for per-run overlay and reassembled test QCOW2 container",
+      "go_vet": "go vet ./internal/stripenbd passed",
+      "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.md",
+    "private_evidence_sha256": "cf0754c6e60ec1a8118c0cb2c6eb6005845733b6691dd6ef2eec3faf5a430641",
+    "private_log": "../macemu-private/evidence/mv001-striped-layout-descriptor-2026-12-14-01.log",
+    "private_log_sha256": "80991026787e427873c3bc21240e4967e05929cbf5491d3a05ce579b6e000fce",
+    "source_sha256": {
+      "TODO.md": "69db4e78f19e5a590158cc1f0503943f21d508488e96d7e1166a1090f5d103d5",
+      "docs/m0-inputs.md": "e9bcebcd695d1cd74d2a6c00d0acb228eee364a54cd67570fa61036d2ab24266",
+      "docs/PROGRESS.md": "472eb18f8d076506abc3eaa7ce3e3c98df828e711bd10d9fd9f9f21c99db6b06",
+      "docs/DECISIONS.md": "f595cf64e78c2bbacbb844dea94cf54e54490d64ce8271dfc429728d20d26bd9",
+      "internal/stripenbd/descriptor.go": "65af48d7712ca6c28785cd46a72e05da8212e31e28efd27849f2e38903c6e408",
+      "internal/stripenbd/descriptor_test.go": "9417b302478cd8cdeb1f34a4cb01936670ad0867074d56ca50f1e53ffe81724f",
+      "internal/stripenbd/qemu_integration_test.go": "9b4a8e07f4fbb6e3e661aa8d71037adb39076776160f38152dad5410bc1a1572",
+      "internal/stripenbd/store.go": "8169dd1ff2dcf068427c5ce0380dfc4317a22c9d83254483a7f894faa67fff9c",
+      "internal/stripenbd/server.go": "06a548fb6730f75b7e0a814fe83655cba252c97df5a53418d119e982d92aa867"
+    },
+    "qualification_boundary": "Restartable striped storage component and synthetic QEMU graph only. The descriptor is host-local and not consumed by restore output, image import, or supervisor VM startup. No macOS guest boot or native execution is verified."
+  },
+  "mv001_striped_nbd_direct_qcow2_output_d224": {
+    "run_id": "mv001-striped-nbd-direct-qcow2-output-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-224",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "b937889539796cd29de5e893d3b8f83dafc23001",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "shard_roots": [
+        "/tmp",
+        "/dev/shm"
+      ],
+      "shard_roots_confirmed_distinct_filesystems": true
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+    },
+    "implementation": {
+      "package": "internal/stripenbd",
+      "store_descriptor_reopened_before_target_init": true,
+      "qcow2_output_initialized_directly_on_nbd_uri": true,
+      "qcow2_virtual_disk_size_bytes": 4194304,
+      "direct_target_qemu_img_check": "passed with no errors",
+      "temporary_local_qcow2_seed": false,
+      "subsequent_compressed_qcow2_write_bytes": 524288,
+      "uneven_tail_qemu_io_bytes": 512
+    },
+    "checks": {
+      "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 10 tests",
+      "qemu_integration": "QEMU 11.1.50 direct qemu-img create/info/check over striped NBD, then tail read/write, compressed QCOW2 access, read-only base export, and run-overlay access passed",
+      "qemu_img_check": "passed on direct NBD target, run overlay, and reconstructed 16 MiB test container",
+      "go_vet": "go vet ./internal/stripenbd passed",
+      "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.md",
+    "private_evidence_sha256": "cf56694c2794829d0d5d24c756ed3b8f85144d0bed77fd5bce33220640ced920",
+    "private_log": "../macemu-private/evidence/mv001-striped-nbd-direct-qcow2-output-2026-12-14-01.log",
+    "private_log_sha256": "d57ee0f7d4f2a4d98891e24b3729bd2196b90859201e09976188658b1606cc53",
+    "source_sha256": {
+      "TODO.md": "196ea8600ba2fbd275c78addf89a5cb33a500f63e77cab772e3e535cf80a10a1",
+      "docs/m0-inputs.md": "b9bcc4ac9cccf4f83bd9f4042c8d3e52dabebb2f0f8a310847366346ee256afa",
+      "docs/PROGRESS.md": "736d0b5c56a62c262ac98b9ca38f25a8eaca1af8f8a6e82a586de2994c05ad46",
+      "docs/DECISIONS.md": "e76623d62467fd103f4c07805ed2a128a7056b4195097a8620407a63d80af8ca",
+      "internal/stripenbd/qemu_integration_test.go": "a6db33a3f3d76c86fbe21350a05645ba084b0147b0cfb403811b4fea05b74dc9"
+    },
+    "qualification_boundary": "QEMU output initialization and synthetic I/O only. The pinned restore application is not wired to this target; no Apple restore, image tuple, macOS boot, or native guest execution is verified."
+  },
+  "mv001_striped_layout_retained_reserve_d225": {
+    "run_id": "mv001-striped-layout-retained-reserve-2026-12-14-01",
+    "work_item": "MV-001",
+    "decision": "D-225",
+    "related_spec": "SPEC R-001, R-002, R-004, R-005; MV-001, MV-003, MV-004; T02, T07",
+    "provider": "cloud",
+    "based_on_commit": "73611b6672c936b6a596d0f77fccf17923a77728",
+    "host": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "go": "go1.26.5",
+      "shard_roots": [
+        "/tmp",
+        "/dev/shm"
+      ],
+      "shard_roots_confirmed_distinct_filesystems": true
+    },
+    "backend": {
+      "qemu_version": "11.1.50",
+      "qemu_img_sha256": "d1b0e38b676adad62e45e0b2362e2c679958a93c7767ee267e1a5a7a44223d80",
+      "qemu_nbd_sha256": "62c00417efe12337dc3f093d59246adb88297c34f953504594257cc07bcfb51d",
+      "qemu_io_sha256": "5cfbd57cd37ed60602abf38e7e3b97a97904b753ce73c0dd9a2fbc876f82426b"
+    },
+    "implementation": {
+      "package": "internal/stripenbd",
+      "descriptor_version": 2,
+      "per_shard_min_free_bytes_persisted": true,
+      "store_reopen_preserves_write_admission": true,
+      "impossible_reserve_write_rejected_after_reopen": true
+    },
+    "checks": {
+      "race_test": "go test -race -count=1 -v ./internal/stripenbd passed, 11 tests including QEMU storage integration",
+      "qemu_integration": "direct QCOW2 initialization on striped NBD, descriptor reopen, compressed QCOW2 access, uneven tail, and overlay I/O passed",
+      "go_vet": "go vet ./internal/stripenbd passed",
+      "darwin_compile": "GOOS=darwin GOARCH=arm64 go test -c ./internal/stripenbd passed; compile-only",
+      "git_diff_check": "passed"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.md",
+    "private_evidence_sha256": "996255a74b46e1f5aae55d271d4d97a238b3f08301a4740aeb5a081d20a5a790",
+    "private_log": "../macemu-private/evidence/mv001-striped-layout-retained-reserve-2026-12-14-01.log",
+    "private_log_sha256": "0cd005a4d9a4d96d17a35bfd59e11ec9e740768124f790dd924ae8fe8b18f7c5",
+    "source_sha256": {
+      "TODO.md": "b14e14b4b41de979ba7196beca0a5c6c19c62aeaf262786d690edec5acd846c2",
+      "docs/m0-inputs.md": "51e67311d5dd77e960e87613fcc66366b31fe87334ecc429f19312208a29762f",
+      "docs/PROGRESS.md": "44cbab6affa87e27ee0511d15f068a286e331121101e7b163f0d41048ea271b4",
+      "docs/DECISIONS.md": "f9e98caadef3de65a64e8bc02928dd86cadb54d24fda5d1b17aa5440264f388e",
+      "internal/stripenbd/descriptor.go": "35fe45b6a6031914e9cdc967cc2ff11354834b762319f8a239e0997a8086a736",
+      "internal/stripenbd/descriptor_test.go": "d695a4a14ae6e84da8bfd3da4491fae5b2b36dfc734120d1250a7166b9a41aa6"
+    },
+    "qualification_boundary": "Free-space threshold persistence and QEMU storage component only. The reserve is not physically preallocated, and restore/image import/macOS boot remain unverified."
+  },
   "mv001_restore_striped_nbd_d226": {
     "run_id": "mv001-restore-striped-nbd-2026-12-14-01",
     "work_item": "MV-001",
@@ -14202,9 +14277,15 @@
       "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
       "apple_tickets": "boot/SFR/Cryptex ticket and LocalPolicy signing completed; subsequent Macintosh HD file writes terminated with EIO",
       "disk": "32 GiB logical QCOW2 through striped raw NBD; shard roots on workspace and /dev/shm; 536870912-byte per-shard free-space floor",
-      "shard_allocated_bytes": [2663714816, 2663690240],
+      "shard_allocated_bytes": [
+        2663714816,
+        2663690240
+      ],
       "shard_allocated_total_bytes": 5327405056,
-      "filesystem_free_at_termination_bytes": {"workspace": 1186557952, "dev_shm": 536870912},
+      "filesystem_free_at_termination_bytes": {
+        "workspace": 1186557952,
+        "dev_shm": 536870912
+      },
       "restore_error": "Error: write Macintosh HD's files; caused by Input/output error (os error 5)",
       "failure_assessment": "Evidence points to the /dev/shm shard hitting its configured 536870912-byte floor while workspace retained 1186557952 bytes. The NBD server did not persist the exact underlying error; confirm reserve rejection before retry.",
       "output_tuple_imported": false,
@@ -14696,8 +14777,7 @@
       "internal/stripenbd/store_test.go": "1a3693249f77ca71a7d53dc874115ca01e962fed79d3c08b59a42e31d539c67b"
     },
     "qualification_boundary": "Attempt 04 is an incomplete restore. D-240 tests and rebuilds the storage apportioner but does not claim a complete tuple, macOS boot, account/SSH, or native build/run. Apple image-use status remains undetermined and separate. No external Mac is a prerequisite."
-  }
-,
+  },
   "mv001_attempt05_weight_rounding_d241": {
     "run_id": "mv001-attempt05-weight-rounding-2026-12-14-01",
     "work_item": "MV-001",
@@ -14783,8 +14863,7 @@
       "internal/stripenbd/store_test.go": "08616c08bdc786eb70b6a2bc578cf42978ae75dd7b4bae196c65b54bb7cb3872"
     },
     "qualification_boundary": "Attempt 06 passed the previous restore boundary but failed at NBD offset 8,301,477,888 after 8,079,323,136 allocated shard bytes; no image tuple or guest was produced. D-242 records the reserve diagnostics and reclaimed Cloud storage. Attempt 07 is pending. Apple software-use status remains separate and undetermined."
-  }
-,
+  },
   "mv001_attempt06_reserve_d242": {
     "run_id": "mv001-attempt06-reserve-d242",
     "work_item": "MV-001",
@@ -15075,14 +15154,30 @@
       "failure": {
         "stage": "write Macintosh HD's files",
         "rust_error": "Input/output error (os error 5)",
-        "allocated_shard_bytes": {"workspace": 3000504320, "dev_shm": 4913860608, "total": 7914364928},
-        "available_filesystem_bytes": {"workspace": 2759102464, "dev_shm": 3344109568, "run": 536780800},
+        "allocated_shard_bytes": {
+          "workspace": 3000504320,
+          "dev_shm": 4913860608,
+          "total": 7914364928
+        },
+        "available_filesystem_bytes": {
+          "workspace": 2759102464,
+          "dev_shm": 3344109568,
+          "run": 536780800
+        },
         "tuple_imported": false,
         "macos_guest_execution_observed": false,
         "stderr_sha256": "640f3e64113d779ad5a1c77c41e96115ae0423bcda2b4dc0389b142c1e212ac7",
         "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
-      "descriptor_reopen": {"qemu_img_info_exit": 0, "virtual_size_bytes": 34359738368, "cluster_size_bytes": 4096, "compression_type": "zstd", "corrupt": false, "dirty_flag": false, "full_restore_validated": false}
+      "descriptor_reopen": {
+        "qemu_img_info_exit": 0,
+        "virtual_size_bytes": 34359738368,
+        "cluster_size_bytes": 4096,
+        "compression_type": "zstd",
+        "corrupt": false,
+        "dirty_flag": false,
+        "full_restore_validated": false
+      }
     },
     "private_evidence_note": "../macemu-private/evidence/mv001-attempt10-run-reserve-failure-2026-12-14-01.md",
     "private_evidence_note_sha256": "6ac723d9825340e75c3717dac233cfcd7c90f219b0a4b098cd0783d1ac0bdbeb",
@@ -15258,13 +15353,20 @@
       "environment_override_replaces_inherited_value": true
     },
     "attempt15_observation": {
-      "observed_at_utc": "2026-12-15 00:23",
+      "observed_at_utc": "2026-12-15 00:31–00:32",
       "stage": "System-volume sealing after Apple ticket and LocalPolicy signing",
       "allocated_auxiliary_bytes": 4096,
-      "workspace_free_bytes": 5566922752,
+      "workspace_free_bytes": 5566255104,
       "dev_shm_free_bytes": 8773160960,
       "tuple_imported": false,
-      "guest_execution_observed": false
+      "guest_execution_observed": false,
+      "proxy_tls_recvfrom_sample": {
+        "duration_seconds": 4,
+        "successful_calls": 2174,
+        "bytes": 36793655,
+        "largest_read_bytes": 131072,
+        "shard_bulk_output_observed": false
+      }
     },
     "validation": {
       "rust_library_tests": "153 passed; 2 Apple-service tests ignored",
