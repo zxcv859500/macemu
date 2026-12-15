@@ -29,10 +29,11 @@ import (
 )
 
 const (
-	minimumRetainedFreeSpaceBytes = uint64(1) << 30
-	minimumAuxCopyBytes           = uint64(32) << 20
-	maxProvisioningInputBytes     = uint64(16) << 30
-	provisioningIdleTimeout       = 4 * time.Hour
+	minimumRetainedFreeSpaceBytes              = uint64(1) << 30
+	minimumQualificationRetainedFreeSpaceBytes = uint64(128) << 20
+	minimumAuxCopyBytes                        = uint64(32) << 20
+	maxProvisioningInputBytes                  = uint64(16) << 30
+	provisioningIdleTimeout                    = 4 * time.Hour
 )
 
 const (
@@ -467,13 +468,21 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		runWritableGrowthBytes = request.QualificationWriteBudgetBytes
 		jobArtifactBytes = 0
 	}
+	retainedFreeSpaceBytes := minimumRetainedFreeSpaceBytes
+	if request.Qualification {
+		// Qualification writes are bounded separately, and writable overlay
+		// shards enforce their own per-filesystem reserves before every write.
+		// Keep a smaller aggregate floor so constrained Cloud hosts can still
+		// attempt a real guest boot without weakening ordinary VM admission.
+		retainedFreeSpaceBytes = minimumQualificationRetainedFreeSpaceBytes
+	}
 	budget := storage.Inputs{
 		BaseImageDataBytes: promotionCopyBytes, DownloadExtractionPeakBytes: downloadBound, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes:    storage.Bound{Bytes: auxCopyBytes, Known: true},
 		RunWritableGrowthBytes: storage.Bound{Bytes: runWritableGrowthBytes, Known: true},
 		JobSourceArchiveBytes:  zero, JobSourceExtractedBytes: zero,
 		JobArtifactBytes:       storage.Bound{Bytes: jobArtifactBytes, Known: true},
-		RetainedFreeSpaceBytes: storage.Bound{Bytes: minimumRetainedFreeSpaceBytes, Known: true},
+		RetainedFreeSpaceBytes: storage.Bound{Bytes: retainedFreeSpaceBytes, Known: true},
 	}
 	idleTimeoutSeconds := request.Runtime.Timeouts.Idle
 	if networkMode == supervisor.NetworkModeProvisioning {

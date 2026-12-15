@@ -34,6 +34,7 @@ The original specification records **no macOS boot reproduction in this Cloud en
 - Treat existing Apple Silicon scripts and builds as optional comparison/research artifacts only. They cannot satisfy a gate or be a completion condition.
 - Count only observed macOS guest execution in this Cloud environment as M2/M3 evidence. Linux cross-builds, synthetic fixtures, QEMU initialization, and QMP `prelaunch` are useful component evidence but are not guest boot or native execution.
 - When a blocker appears, state its measured cause and dependencies, test a materially different design or route, and continue independent work. Do not repeat regression suites, environmental snapshots, refactors, or documentation updates without a change that advances the boot path or validates new critical-path code.
+- In `TODO.md`, never mark an external Mac, external server, or macOS CI as “needed” without a demonstrated technical dependency that cannot be met inside Cloud. State the failing operation, evidence, attempted Cloud-local alternatives, and the minimum missing capability instead. Keep environment capability and Apple software-use terms as separate records; neither an unresolved provider fact nor an unverified licensing assumption stops unrelated implementation.
 
 ## Start every implementation session
 

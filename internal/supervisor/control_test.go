@@ -378,6 +378,22 @@ func TestControlServerResumeAndIdempotentResume(t *testing.T) {
 	}
 }
 
+func TestControlServerScreenDumpReturnsPrivateArtifact(t *testing.T) {
+	server, process := newControlServer(t, "screendump")
+	response, err := Control(context.Background(), server.SocketPath(), ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "screendump",
+	})
+	if err != nil || response.OperationStatus != "succeeded" || !response.ProcessRunning || response.ScreenDumpPath == "" {
+		t.Fatalf("screen dump response=%+v error=%v", response, err)
+	}
+	if filepath.Dir(response.ScreenDumpPath) != filepath.Dir(process.conf.QMPPath) {
+		t.Fatalf("screen dump path %q is outside the private run directory", response.ScreenDumpPath)
+	}
+	if _, err := os.Stat(response.ScreenDumpPath); err != nil {
+		t.Fatalf("screen dump artifact was not created: %v", err)
+	}
+}
+
 func TestControlServerSerializesResumeWithStop(t *testing.T) {
 	server, process := newControlServer(t, "qmp-quit")
 	process.conf.GracefulStopTimeout = 20 * time.Millisecond

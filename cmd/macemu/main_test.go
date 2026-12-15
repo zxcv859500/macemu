@@ -1065,6 +1065,16 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsVMScreenDump(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "screendump", "--run", "run-screen-001", "--json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.operation != "screendump" || args.runID != "run-screen-001" {
+		t.Fatalf("screen dump args=%+v", args)
+	}
+}
+
 func TestRunVMStartReportsMissingPrivateInputsAsPrerequisite(t *testing.T) {
 	t.Setenv("MACEMU_BACKEND_PROFILE", "")
 	t.Setenv("MACEMU_IMAGE_STORE", "")

@@ -269,8 +269,9 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 	config := resolved.DaemonConfig
 	if config.GuestReadiness != nil || config.Network.Mode != supervisor.NetworkModeDisabled || config.VMappleDisks == nil ||
 		!config.VMappleDisks.Qualification || config.Storage.Budget.RunWritableGrowthBytes.Bytes != 2<<20 ||
-		config.Storage.Budget.JobArtifactBytes.Bytes != 0 {
-		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, and a 2 MiB growth cap", config.VMappleDisks, config.Storage.Budget)
+		config.Storage.Budget.JobArtifactBytes.Bytes != 0 ||
+		config.Storage.Budget.RetainedFreeSpaceBytes.Bytes != minimumQualificationRetainedFreeSpaceBytes {
+		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, a 2 MiB growth cap, and the bounded qualification storage reserve", config.VMappleDisks, config.Storage.Budget)
 	}
 	args := strings.Join(config.QEMU.Args, " ")
 	if !strings.Contains(args, "vmapple,graphics=off") || strings.Contains(args, "uuid=") || strings.Contains(args, "reims-graphics-pci") || strings.Contains(args, "-device VGA") {

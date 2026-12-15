@@ -49,6 +49,7 @@ type ControlResponse struct {
 	RunID           string              `json:"run_id"`
 	ProcessRunning  bool                `json:"process_running"`
 	QEMUStatus      *Status             `json:"qemu_status,omitempty"`
+	ScreenDumpPath  string              `json:"screen_dump_path,omitempty"`
 	StopResult      *StopResult         `json:"stop_result,omitempty"`
 	Job             *ControlJobResponse `json:"job,omitempty"`
 	Error           string              `json:"error,omitempty"`
@@ -354,6 +355,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		response.OperationStatus = "succeeded"
 		response.ProcessRunning = true
 		response.QEMUStatus = &status
+		return response
+	case "screendump":
+		ctx, cancel := context.WithTimeout(s.ctx, s.process.conf.CommandTimeout)
+		defer cancel()
+		path, err := s.process.ScreenDump(ctx)
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = !s.process.exited()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = true
+		response.ScreenDumpPath = path
 		return response
 	default:
 		response.OperationStatus = "failed"

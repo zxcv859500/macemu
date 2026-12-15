@@ -20,8 +20,9 @@ import (
 )
 
 type helperRequest struct {
-	Execute string `json:"execute"`
-	ID      uint64 `json:"id"`
+	Execute   string                     `json:"execute"`
+	Arguments map[string]json.RawMessage `json:"arguments"`
+	ID        uint64                     `json:"id"`
 }
 
 func runQEMUProcessTestHelper(args []string) error {
@@ -199,6 +200,17 @@ func TestQEMUHelperProcess(t *testing.T) {
 			if request.Execute == "quit" && mode != "ignore-quit" {
 				return
 			}
+		case "screendump":
+			var filename string
+			if err := json.Unmarshal(request.Arguments["filename"], &filename); err != nil || filename == "" {
+				return
+			}
+			if err := os.WriteFile(filename, []byte("test-png"), 0o600); err != nil {
+				return
+			}
+			if err := encoder.Encode(map[string]any{"return": map[string]any{}, "id": request.ID}); err != nil {
+				return
+			}
 		case "query-status":
 			status, isRunning := "prelaunch", false
 			if os.Getenv("MACEMU_QEMU_HELPER_MODE") == "shutdown-state" {
@@ -226,6 +238,29 @@ func TestProcessResumeRejectsNonResumableState(t *testing.T) {
 	}
 	if strings.Contains(readFile(process.conf.QMPLogPath), `"execute":"cont"`) {
 		t.Fatal("Resume sent cont for a QEMU shutdown state")
+	}
+}
+
+func TestProcessScreenDumpUsesOwnedQMPAndPrivatePath(t *testing.T) {
+	process := newHelperProcess(t, "screendump")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	path, err := process.ScreenDump(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(path) != filepath.Dir(process.conf.QMPPath) || filepath.Ext(path) != ".png" {
+		t.Fatalf("screen dump path %q is outside the private run directory or not PNG", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		t.Fatalf("screen dump mode=%s size=%d, want a nonempty mode-0600 regular file", info.Mode(), info.Size())
+	}
+	if trace := readFile(process.conf.QMPLogPath); !strings.Contains(trace, `"execute":"screendump"`) || !strings.Contains(trace, `"format":"png"`) {
+		t.Fatalf("QMP screen dump request was not logged: %s", trace)
 	}
 }
 

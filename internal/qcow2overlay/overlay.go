@@ -76,9 +76,12 @@ type Overlay struct {
 	BaseFormat        string
 	BaseSHA256        string
 	VirtualBytes      int64
-	runDir            string
-	stripedBase       *stripedBaseEndpoint
-	stripedOverlay    *stripedOverlayEndpoint
+	// TransferredEACS marks a retained disk pair whose only live ownership was
+	// moved into this run. Preserve it if this run fails before QEMU launches.
+	TransferredEACS bool
+	runDir          string
+	stripedBase     *stripedBaseEndpoint
+	stripedOverlay  *stripedOverlayEndpoint
 }
 
 type stripedBaseEndpoint struct {
@@ -738,10 +741,11 @@ func restoreConfigPath(imageDir string, manifest imagemanifest.Manifest) string 
 	return filepath.Join(imageDir, filepath.FromSlash(manifest.RestoreConfig.Path))
 }
 
-// ExpandRetained copies the raw bytes of a retained QCOW2 container into a
-// larger run-owned striped NBD file. The guest disk remains a QCOW2 overlay on
-// the same verified base; only the host-side container capacity grows. Sparse
-// conversion skips unused zero ranges, so the 32 GiB base is never copied.
+// ExpandRetained resumes a retained QCOW2 container. When its current capacity
+// already covers the next run's growth budget, it transfers the shard
+// descriptor and AUX state into the new run without copying the container.
+// Otherwise it copies the sparse container into a larger run-owned NBD store;
+// the 32 GiB immutable base is never copied.
 func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (_ Overlay, retErr error) {
 	if ctx == nil || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(targetRunDir) || filepath.Clean(targetRunDir) != targetRunDir ||
 		request.RunDir == targetRunDir || filepath.Dir(request.RunDir) != filepath.Dir(targetRunDir) || request.RootGrowthLimitBytes == 0 {
@@ -773,6 +777,20 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	if manifest.Root.StorageDescriptorPath == nil {
 		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped immutable root")
 	}
+	targetDescriptor := filepath.Join(targetRunDir, "root-overlay.shards.json")
+	if _, err := os.Lstat(targetDescriptor); err == nil {
+		return Overlay{}, errors.New("qcow2 overlay: expanded root descriptor already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded root descriptor: %w", err)
+	}
+	if source.stripedOverlay.store.Size() >= request.RootGrowthLimitBytes {
+		resumed, err := transferRetainedEACS(source, targetRunDir)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root into resume run: %w", err)
+		}
+		cleanupSource = false
+		return resumed, nil
+	}
 	baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 	baseDescriptor, err := stripenbd.ReadDescriptor(baseDescriptorPath)
 	if err != nil {
@@ -781,13 +799,6 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	baseDescriptor, err = writableOverlayDescriptor(baseDescriptor)
 	if err != nil {
 		return Overlay{}, err
-	}
-
-	targetDescriptor := filepath.Join(targetRunDir, "root-overlay.shards.json")
-	if _, err := os.Lstat(targetDescriptor); err == nil {
-		return Overlay{}, errors.New("qcow2 overlay: expanded root descriptor already exists")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded root descriptor: %w", err)
 	}
 	capacity := request.RootGrowthLimitBytes
 	if source.stripedOverlay.store.Size() > capacity {
@@ -808,8 +819,11 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 		_ = removePartial(auxPath)
 		return Overlay{}, fmt.Errorf("qcow2 overlay: select expanded root shard filesystems: %w", err)
 	}
-	shardReserves := expansionShardReserves(roots, targetRunDir, request.RetainedFreeBytes)
-	targetEndpoint, err := createStripedOverlayOnRoots(ctx, targetRunDir, targetDescriptor, roots, capacity, request.RetainedFreeBytes, shardReserves)
+	// Let the sparse capacity planner distribute the aggregate retained floor
+	// across the filesystems that can actually host this expanded overlay. A
+	// fixed reserve assigned to the remaining image shard can exceed that
+	// filesystem's current headroom after another image shard was filtered out.
+	targetEndpoint, err := createStripedOverlayOnRoots(ctx, targetRunDir, targetDescriptor, roots, capacity, request.RetainedFreeBytes, nil)
 	if err != nil {
 		_ = removePartial(auxPath)
 		return Overlay{}, fmt.Errorf("qcow2 overlay: allocate expanded writable root: %w", err)
@@ -859,51 +873,95 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	}, nil
 }
 
-func expansionShardReserves(roots []string, runDir string, retained uint64) []stripenbd.ShardReserve {
-	if retained == 0 || len(roots) == 0 {
-		return nil
+func transferRetainedEACS(source Overlay, targetRunDir string) (_ Overlay, retErr error) {
+	if source.runDir == "" || source.stripedOverlay == nil || source.stripedOverlay.store == nil || source.AuxPath != filepath.Join(source.runDir, "aux.img.trimmed") {
+		return Overlay{}, errors.New("retained EACS root is incomplete")
 	}
-	reserves := make([]stripenbd.ShardReserve, 0, len(roots))
-	runIndex := -1
-	for i, root := range roots {
-		if root == runDir {
-			runIndex = i
-			break
+	sourceDescriptor := source.stripedOverlay.descriptor
+	targetDescriptor := filepath.Join(targetRunDir, "root-overlay.shards.json")
+	targetAux := filepath.Join(targetRunDir, "aux.img.trimmed")
+	for _, path := range []string{targetDescriptor, targetAux} {
+		if _, err := os.Lstat(path); err == nil {
+			return Overlay{}, fmt.Errorf("resume disk path already exists: %s", filepath.Base(path))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Overlay{}, fmt.Errorf("inspect resume disk path %s: %w", filepath.Base(path), err)
 		}
 	}
-	if len(roots) == 1 || runIndex < 0 {
-		share := retained / uint64(len(roots))
-		remainder := retained % uint64(len(roots))
-		for i, root := range roots {
-			reserve := share
-			if uint64(i) < remainder {
-				reserve++
-			}
-			reserves = append(reserves, stripenbd.ShardReserve{Path: root, Bytes: reserve})
-		}
-		return reserves
+	receiptPath := filepath.Join(source.runDir, "eacs-resumed-to.json")
+	if _, err := os.Lstat(receiptPath); err == nil {
+		return Overlay{}, errors.New("retained EACS source was already transferred")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Overlay{}, fmt.Errorf("inspect EACS transfer receipt: %w", err)
 	}
+	if err := source.stripedOverlay.close(); err != nil {
+		return Overlay{}, fmt.Errorf("close retained root before ownership transfer: %w", err)
+	}
+	descriptorMoved, auxMoved := false, false
+	var targetEndpoint *stripedOverlayEndpoint
+	rollback := func(cause error) error {
+		var rollbackErr error
+		if targetEndpoint != nil {
+			rollbackErr = errors.Join(rollbackErr, targetEndpoint.close())
+		}
+		if auxMoved {
+			rollbackErr = errors.Join(rollbackErr, os.Rename(targetAux, source.AuxPath))
+		}
+		if descriptorMoved {
+			rollbackErr = errors.Join(rollbackErr, os.Rename(targetDescriptor, sourceDescriptor))
+		}
+		rollbackErr = errors.Join(rollbackErr, syncDirectory(source.runDir), syncDirectory(targetRunDir))
+		return errors.Join(cause, rollbackErr)
+	}
+	if err := os.Rename(sourceDescriptor, targetDescriptor); err != nil {
+		return Overlay{}, fmt.Errorf("move retained root descriptor: %w", err)
+	}
+	descriptorMoved = true
+	if err := os.Rename(source.AuxPath, targetAux); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("move retained AUX disk: %w", err))
+	}
+	auxMoved = true
+	targetEndpoint, err := openStripedOverlayEndpoint(targetDescriptor)
+	if err != nil {
+		return Overlay{}, rollback(fmt.Errorf("reopen transferred root descriptor: %w", err))
+	}
+	if err := writeEACSResumeReceipt(receiptPath, filepath.Base(source.runDir), filepath.Base(targetRunDir)); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("record retained root transfer: %w", err))
+	}
+	if err := errors.Join(syncDirectory(source.runDir), syncDirectory(targetRunDir)); err != nil {
+		_ = os.Remove(receiptPath)
+		return Overlay{}, rollback(fmt.Errorf("sync retained root transfer: %w", err))
+	}
+	return Overlay{
+		ImageID: source.ImageID, ECIDDecimal: source.ECIDDecimal,
+		NBDURI: targetEndpoint.uri, AuxPath: targetAux, RestoreConfigPath: source.RestoreConfigPath,
+		BasePath: source.BasePath, BaseNBDURI: source.BaseNBDURI, BaseFormat: source.BaseFormat,
+		BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes, runDir: targetRunDir,
+		TransferredEACS: true,
+		stripedBase:     source.stripedBase, stripedOverlay: targetEndpoint,
+	}, nil
+}
 
-	// Keep a bounded reserve on the run-root filesystem and place the remainder
-	// on the larger image-shard filesystems. Equal reserve planning would leave
-	// a nearly full small root with no writable stripe at all.
-	runReserve := min(retained/2, uint64(64<<20))
-	reserves = append(reserves, stripenbd.ShardReserve{Path: runDir, Bytes: runReserve})
-	remaining := retained - runReserve
-	otherCount := uint64(len(roots) - 1)
-	share, remainder := remaining/otherCount, remaining%otherCount
-	for i, root := range roots {
-		if i == runIndex {
-			continue
-		}
-		reserve := share
-		if remainder > 0 {
-			reserve++
-			remainder--
-		}
-		reserves = append(reserves, stripenbd.ShardReserve{Path: root, Bytes: reserve})
+func writeEACSResumeReceipt(path, sourceRunID, targetRunID string) error {
+	receipt := struct {
+		Version     int    `json:"version"`
+		SourceRunID string `json:"source_run_id"`
+		TargetRunID string `json:"target_run_id"`
+	}{Version: 1, SourceRunID: sourceRunID, TargetRunID: targetRunID}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		return err
 	}
-	return reserves
+	data = append(data, '\n')
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	writeErr = errors.Join(writeErr, file.Sync(), file.Close())
+	if writeErr != nil {
+		return errors.Join(writeErr, os.Remove(path))
+	}
+	return nil
 }
 
 func writableOverlayDescriptor(base stripenbd.Descriptor) (stripenbd.Descriptor, error) {
@@ -1079,8 +1137,14 @@ func openStripedOverlayEndpoint(descriptorPath string) (*stripedOverlayEndpoint,
 	endpoint := &stripedOverlayEndpoint{
 		store: store, server: server, socketDir: socketDir, uri: uri, descriptor: descriptorPath,
 	}
+	seenShardDirs := make(map[string]struct{}, len(descriptor.Shards))
 	for _, shard := range descriptor.Shards {
 		endpoint.shardPaths = append(endpoint.shardPaths, shard.Path)
+		directory := filepath.Dir(shard.Path)
+		if _, exists := seenShardDirs[directory]; !exists {
+			seenShardDirs[directory] = struct{}{}
+			endpoint.shardDirs = append(endpoint.shardDirs, directory)
+		}
 	}
 	if err != nil {
 		_ = endpoint.close()

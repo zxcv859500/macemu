@@ -28,10 +28,10 @@ type runOverlayCleanup interface {
 	RetainAfterQEMUExit() error
 }
 
-// cleanupRunOverlay retains EACS state only when a QEMU process actually ran
-// and its exit was confirmed. A prepared but never-launched root has no guest
-// changes to preserve and must be removed to release its external shards.
-func cleanupRunOverlay(process *Process, startupCleanupUnverified, retainForEACS bool, overlay runOverlayCleanup) (bool, error) {
+// cleanupRunOverlay retains guest-mutated EACS state after a confirmed QEMU
+// exit, and preserves a transferred retained pair if QEMU never launches. A
+// fresh prepared but never-launched root has no guest changes and is removed.
+func cleanupRunOverlay(process *Process, startupCleanupUnverified, retainForEACS, transferredEACS bool, overlay runOverlayCleanup) (bool, error) {
 	if overlay == nil {
 		return false, nil
 	}
@@ -41,7 +41,7 @@ func cleanupRunOverlay(process *Process, startupCleanupUnverified, retainForEACS
 	if process != nil && !process.exited() {
 		return false, errors.New("supervisor daemon: retained run disks because QEMU exit is unconfirmed")
 	}
-	if process != nil && retainForEACS {
+	if (process != nil && retainForEACS) || (process == nil && transferredEACS) {
 		if err := overlay.RetainAfterQEMUExit(); err != nil {
 			return false, fmt.Errorf("supervisor daemon: retain EACS disks after QEMU exit: %w", err)
 		}
@@ -231,9 +231,20 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			return
 		}
 		retainForEACS := config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS
-		_, cleanupErr := cleanupRunOverlay(process, qemuStartupCleanupUnverified, retainForEACS, *overlay)
+		_, cleanupErr := cleanupRunOverlay(process, qemuStartupCleanupUnverified, retainForEACS, overlay.TransferredEACS, *overlay)
 		retErr = errors.Join(retErr, cleanupErr)
 	}()
+	retainTransferredEACSBeforeLaunch := func(evidence *RunResultEvidence) error {
+		if overlay == nil || !overlay.TransferredEACS {
+			return nil
+		}
+		if err := overlay.RetainAfterQEMUExit(); err != nil {
+			return fmt.Errorf("preserve transferred EACS state before QEMU launch: %w", err)
+		}
+		evidence.Cleanup.EACSOverlayRetained = true
+		overlay = nil
+		return nil
+	}
 	storageBudget := config.Storage.Budget
 	if config.VMappleDisks != nil {
 		storageBudget = vmapplePreparationBudget(storageBudget)
@@ -335,6 +346,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 			evidence.PrimaryReasonCode = storageReasonCode(err)
 			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because the full root/AUX promotion copy was not included in the storage reserve.")
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
@@ -344,6 +358,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 			evidence.PrimaryReasonCode = "RESOURCE_ESTIMATE_REQUIRED"
 			evidence.InfrastructureError = stringPointer(prepareErr.Error())
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
 			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, prepareErr.Error(), evidence)
 			return errors.Join(prepareErr, journalErr)
 		}
@@ -356,6 +373,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 			evidence.PrimaryReasonCode = code
 			evidence.Limitations = append(evidence.Limitations, "QEMU was not started because writable disk allocation could not be admitted against its storage bound.")
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
 			journalErr := finishDaemonJournal(journal, OutcomeBlocked, reason, evidence)
 			return errors.Join(fmt.Errorf("supervisor daemon: %w", err), journalErr)
 		}
@@ -368,6 +388,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 			evidence.PrimaryReasonCode = "PROVISIONING_PROXY_START_FAILED"
 			evidence.InfrastructureError = stringPointer(startErr.Error())
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
 			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, startErr.Error(), evidence)
 			return errors.Join(startErr, journalErr)
 		}
@@ -382,6 +405,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
 			evidence.PrimaryReasonCode = "PROVISIONING_PROXY_START_FAILED"
 			evidence.InfrastructureError = stringPointer(startErr.Error())
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
 			journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, startErr.Error(), evidence)
 			return errors.Join(startErr, journalErr)
 		}
@@ -419,6 +445,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			outcome = OutcomeTimedOut
 			evidence.TimeoutPhase = stringPointer(phaseRecorder.lastPhaseOr("qemu_startup"))
 		}
+		if !qemuStartupCleanupUnverified {
+			if retainErr := retainTransferredEACSBeforeLaunch(&evidence); retainErr != nil {
+				evidence.Cleanup.Errors = appendUniqueString(evidence.Cleanup.Errors, retainErr.Error())
+			}
+		}
 		journalErr := finishDaemonJournal(journal, outcome, startErr.Error(), evidence)
 		return errors.Join(startErr, journalErr)
 	}
@@ -434,6 +465,14 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		transitionErr := fmt.Errorf("supervisor daemon: journal booting: %w", err)
 		reason := describeStop(transitionErr.Error(), result)
 		cleanup := daemonCleanupEvidence(config, result, true, transitionErr)
+		if overlay != nil && config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS && result.ProcessExited {
+			if err := overlay.RetainAfterQEMUExit(); err != nil {
+				cleanup.Errors = appendUniqueString(cleanup.Errors, "retain EACS overlay after QEMU startup: "+err.Error())
+			} else {
+				cleanup.EACSOverlayRetained = true
+				overlay = nil
+			}
+		}
 		journalErr := finishDaemonJournal(journal, OutcomeInfrastructureError, reason, phaseRecorder.evidence(cleanup))
 		return errors.Join(transitionErr, stopResultError(result), journalErr)
 	}

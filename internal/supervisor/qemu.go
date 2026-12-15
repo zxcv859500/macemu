@@ -472,6 +472,46 @@ func (p *Process) Status(ctx context.Context) (Status, error) {
 	return decodeQEMUStatus(data)
 }
 
+// ScreenDump asks QEMU to capture its primary display as PNG in the private
+// run directory. The supervisor owns the sole QMP connection, so display
+// clients must request captures through the run control socket.
+func (p *Process) ScreenDump(ctx context.Context) (string, error) {
+	if ctx == nil {
+		return "", errors.New("supervisor: nil context")
+	}
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	if p.stopped || p.exited() {
+		return "", errors.New("supervisor: cannot capture a stopped or exited QEMU process")
+	}
+	path := filepath.Join(filepath.Dir(p.conf.QMPPath), "screen-"+time.Now().UTC().Format("20060102T150405.000000000Z")+".png")
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("supervisor: screen capture path already exists: %s", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("supervisor: inspect screen capture path: %w", err)
+	}
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	if p.stopped || p.exited() {
+		return "", errors.New("supervisor: QEMU stopped before screen capture")
+	}
+	_, err := p.executeLocked(ctx, "screendump", map[string]string{"filename": path, "format": "png"})
+	if err != nil {
+		return "", fmt.Errorf("supervisor: QMP screendump: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("supervisor: inspect QMP screen capture: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 64<<20 {
+		return "", fmt.Errorf("supervisor: QMP screen capture is not a bounded regular file: mode=%s size=%d", info.Mode(), info.Size())
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return "", fmt.Errorf("supervisor: make QMP screen capture private: %w", err)
+	}
+	return path, nil
+}
+
 // Resume continues a paused guest. It is idempotent while QEMU is running and
 // serialized against stop so a resume cannot race process shutdown.
 func (p *Process) Resume(ctx context.Context) (Status, error) {

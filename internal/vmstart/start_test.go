@@ -38,6 +38,47 @@ func TestProvisioningStorageReservationIncludesFilesystemSlack(t *testing.T) {
 	}
 }
 
+func TestRetainedEACSStorageDirRejectsStaleAncestor(t *testing.T) {
+	runRoot := t.TempDir()
+	previousDir := filepath.Join(runRoot, "run-latest")
+	resumeDir := filepath.Join(runRoot, "run-consumed-source")
+	for _, dir := range []string{previousDir, resumeDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := retainedEACSStorageDir(runRoot, previousDir, resumeDir); err == nil || !strings.Contains(err.Error(), "retained source is no longer available") {
+		t.Fatalf("stale EACS ancestor selection error=%v; want unavailable-source error", err)
+	}
+
+	root, err := os.OpenFile(filepath.Join(resumeDir, "root-overlay.qcow2"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Truncate(4096); err != nil {
+		_ = root.Close()
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	aux, err := os.OpenFile(filepath.Join(resumeDir, "aux.img.trimmed"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(32 << 20); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if err := aux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retainedEACSStorageDir(runRoot, previousDir, resumeDir)
+	if err != nil || got != resumeDir {
+		t.Fatalf("verified EACS ancestor=%q error=%v; want %q", got, err, resumeDir)
+	}
+}
+
 func TestProvisioningStorageProgressReporterUsesRunControl(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "control.sock")

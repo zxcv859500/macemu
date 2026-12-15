@@ -383,15 +383,28 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == supervisor.OutcomePassed {
 		return "", errors.New("prior run has no finalized retained EACS overlay evidence")
 	}
-	retainedDir := previousDir
-	localOverlayErr := qcow2overlay.VerifyRetainedRun(previousDir)
-	if previous.VMappleDisks.EACSResumeRunDir != "" && localOverlayErr != nil {
-		retainedDir = previous.VMappleDisks.EACSResumeRunDir
+	return retainedEACSStorageDir(runRoot, previousDir, previous.VMappleDisks.EACSResumeRunDir)
+}
+
+func retainedEACSStorageDir(runRoot, previousDir, resumeDir string) (string, error) {
+	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot {
+		return "", errors.New("EACS resume requires an absolute clean run root")
 	}
-	if !filepath.IsAbs(retainedDir) || filepath.Clean(retainedDir) != retainedDir || filepath.Dir(retainedDir) != runRoot {
+	if !filepath.IsAbs(previousDir) || filepath.Clean(previousDir) != previousDir || filepath.Dir(previousDir) != runRoot {
 		return "", errors.New("prior EACS run points outside its private run root")
 	}
-	return retainedDir, nil
+	if err := qcow2overlay.VerifyRetainedRun(previousDir); err == nil {
+		return previousDir, nil
+	} else if resumeDir == "" {
+		return "", fmt.Errorf("prior EACS run has no retained root/AUX pair: %w", err)
+	}
+	if !filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != runRoot {
+		return "", errors.New("prior EACS run points outside its private run root")
+	}
+	if err := qcow2overlay.VerifyRetainedRun(resumeDir); err != nil {
+		return "", fmt.Errorf("prior EACS run's retained source is no longer available: %w", err)
+	}
+	return resumeDir, nil
 }
 
 func validResumeRunID(runID string) bool {

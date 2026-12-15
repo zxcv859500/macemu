@@ -53,12 +53,14 @@ func TestCleanupRunOverlayRetainsOnlyAfterQEMUHasRunAndExited(t *testing.T) {
 		process                  string
 		startupCleanupUnverified bool
 		retainForEACS            bool
+		transferredEACS          bool
 		wantRetained             bool
 		wantRemoved              int
 		wantRetain               int
 		wantError                bool
 	}{
 		{name: "never launched", process: "none", retainForEACS: true, wantRemoved: 1},
+		{name: "transferred state before launch", process: "none", transferredEACS: true, wantRetained: true, wantRetain: 1},
 		{name: "startup cleanup unverified", process: "none", startupCleanupUnverified: true, retainForEACS: true, wantError: true},
 		{name: "launched and exited", process: "exited", retainForEACS: true, wantRetained: true, wantRetain: 1},
 		{name: "launched without EACS retention", process: "exited", wantRemoved: 1},
@@ -75,7 +77,7 @@ func TestCleanupRunOverlayRetainsOnlyAfterQEMUHasRunAndExited(t *testing.T) {
 				}
 			}
 			overlay := &recordingRunOverlayCleanup{}
-			retained, err := cleanupRunOverlay(process, test.startupCleanupUnverified, test.retainForEACS, overlay)
+			retained, err := cleanupRunOverlay(process, test.startupCleanupUnverified, test.retainForEACS, test.transferredEACS, overlay)
 			if (err != nil) != test.wantError {
 				t.Fatalf("cleanupRunOverlay error=%v, want error=%t", err, test.wantError)
 			}

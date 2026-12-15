@@ -429,33 +429,115 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}
 }
 
-func TestExpansionShardReservesKeepTheRunRootWritable(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Cloud writable-root reserve split is exercised on Linux")
+func TestTransferRetainedEACSReusesRootAndMovesState(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "run-source")
+	targetDir := filepath.Join(root, "run-target")
+	shardDir := filepath.Join(root, "root-shard")
+	for _, directory := range []string{sourceDir, targetDir, shardDir} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	runDir := t.TempDir()
-	sharedRoot, err := os.MkdirTemp("/dev/shm", ".macemu-expansion-test-")
+	shardPath := filepath.Join(shardDir, "root.shard")
+	store, err := stripenbd.CreateShards([]stripenbd.Shard{{
+		Path: shardPath, SizeBytes: 16 << 20, MinFreeBytes: 1 << 20, StripeWeight: 1,
+	}}, 64<<10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(sharedRoot)
-	if err := os.Chmod(sharedRoot, 0o700); err != nil {
+	if _, err := store.WriteAt([]byte("retained guest state"), 4096); err != nil {
 		t.Fatal(err)
 	}
-	const retained = uint64(1 << 30)
-	roots := []string{sharedRoot, runDir}
-	reserves := expansionShardReserves(roots, runDir, retained)
-	if len(reserves) != 2 {
-		t.Fatalf("expansion reserves=%+v, want one reserve per filesystem", reserves)
+	if err := store.Sync(); err != nil {
+		t.Fatal(err)
 	}
-	got := make(map[string]uint64, len(reserves))
-	var total uint64
-	for _, reserve := range reserves {
-		got[reserve.Path] = reserve.Bytes
-		total += reserve.Bytes
+	descriptor := store.Descriptor()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if total != retained || got[runDir] != 64<<20 || got[sharedRoot] != retained-(64<<20) {
-		t.Fatalf("expansion reserves=%v total=%d, want run root 64 MiB and aggregate %d", got, total, retained)
+	sourceDescriptor := filepath.Join(sourceDir, "root-overlay.shards.json")
+	if err := stripenbd.WriteDescriptor(sourceDescriptor, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	sourceAux := filepath.Join(sourceDir, "aux.img.trimmed")
+	aux, err := os.OpenFile(sourceAux, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(auxBytes); err != nil {
+		auxCloseErr := aux.Close()
+		t.Fatal(errors.Join(err, auxCloseErr))
+	}
+	if _, err := aux.WriteAt([]byte("updated EACS AUX"), 128); err != nil {
+		auxCloseErr := aux.Close()
+		t.Fatal(errors.Join(err, auxCloseErr))
+	}
+	if err := errors.Join(aux.Sync(), aux.Close()); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := openStripedOverlayEndpoint(sourceDescriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := Overlay{
+		ImageID: "macos-test", ECIDDecimal: "1", NBDURI: endpoint.uri,
+		AuxPath: sourceAux, VirtualBytes: 32 << 30, runDir: sourceDir, stripedOverlay: endpoint,
+	}
+	resumed, err := transferRetainedEACS(source, targetDir)
+	if err != nil {
+		t.Fatalf("transfer retained EACS state without copying the root: %v", err)
+	}
+	if resumed.runDir != targetDir || resumed.AuxPath != filepath.Join(targetDir, "aux.img.trimmed") || resumed.NBDURI == "" {
+		t.Fatalf("transferred overlay=%+v, want new run paths and a striped NBD endpoint", resumed)
+	}
+	if !resumed.TransferredEACS {
+		t.Fatal("transferred EACS overlay is not marked for pre-launch preservation")
+	}
+	if _, err := os.Lstat(sourceDescriptor); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source descriptor remains after ownership transfer: %v", err)
+	}
+	if _, err := os.Lstat(sourceAux); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source AUX remains after ownership transfer: %v", err)
+	}
+	targetDescriptor := filepath.Join(targetDir, "root-overlay.shards.json")
+	if _, err := os.Stat(targetDescriptor); err != nil {
+		t.Fatalf("transferred descriptor: %v", err)
+	}
+	if got := resumed.stripedOverlay.store.Paths(); len(got) != 1 || got[0] != shardPath {
+		t.Fatalf("transferred shard paths=%v, want the existing root shard %q", got, shardPath)
+	}
+	var readback [20]byte
+	if _, err := resumed.stripedOverlay.store.ReadAt(readback[:], 4096); err != nil || string(readback[:]) != "retained guest state" {
+		t.Fatalf("transferred root data=%q err=%v", readback, err)
+	}
+	auxData, err := os.ReadFile(resumed.AuxPath)
+	if err != nil || string(auxData[128:144]) != "updated EACS AUX" {
+		t.Fatalf("transferred AUX state=%q err=%v", auxData[128:144], err)
+	}
+	receiptData, err := os.ReadFile(filepath.Join(sourceDir, "eacs-resumed-to.json"))
+	if err != nil {
+		t.Fatalf("source transfer receipt: %v", err)
+	}
+	var receipt struct {
+		Version     int    `json:"version"`
+		SourceRunID string `json:"source_run_id"`
+		TargetRunID string `json:"target_run_id"`
+	}
+	if err := json.Unmarshal(receiptData, &receipt); err != nil || receipt.Version != 1 || receipt.SourceRunID != "run-source" || receipt.TargetRunID != "run-target" {
+		t.Fatalf("transfer receipt=%+v err=%v", receipt, err)
+	}
+	if err := resumed.RetainAfterQEMUExit(); err != nil {
+		t.Fatalf("retain transferred EACS state: %v", err)
+	}
+	if err := VerifyRetainedRun(targetDir); err != nil {
+		t.Fatalf("verify transferred EACS state: %v", err)
+	}
+	if err := resumed.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove transferred test state: %v", err)
+	}
+	if _, err := os.Lstat(shardPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("transferred root shard remains after cleanup: %v", err)
 	}
 }
 

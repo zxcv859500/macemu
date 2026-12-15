@@ -77,9 +77,11 @@ readiness. `--bootstrap-host HOST` opts into proxying only the named exact
 hostnames through the controlled Cloud provisioning proxy and opening the
 matching host SSH forward; it does not establish guest readiness, an account,
 or guest SSH credentials. It caps root-overlay growth at 1 GiB. When the immutable root uses striped storage, the
-writable QCOW2 overlay can span its distinct backing filesystems plus the run
-filesystem; preflight and runtime monitoring count their aggregate available
-space. It returns the run ID plus the private serial-log path after QMP process
+writable QCOW2 overlay uses only selected backing filesystems with more than
+64 MiB of headroom beyond their recorded per-shard floors. A separate run
+filesystem is not added as a writable shard unless its reserve is represented
+in the placement plan; preflight still accounts for all unique storage
+filesystems. It returns the run ID plus the private serial-log path after QMP process
 startup. Inspect it with `vm status --run RUN_ID --json`
 and stop it with `vm stop --run RUN_ID --json`. The response states that QMP
 startup is the evidence boundary. It does not claim macOS boot, OS identity,
@@ -92,7 +94,12 @@ placement excludes immutable-root filesystems that have 64 MiB or less beyond
 their recorded retained-free floor. Free space on untouched excluded filesystems
 still contributes to the supervisor's aggregate retained-space floor. A QMP
 launch still does not prove a guest boot, and retained files do not establish
-that EACS or Setup Assistant finished.
+that EACS or Setup Assistant finished. Resuming a retained EACS state moves
+its descriptor and AUX file to the next run when the existing root capacity is
+large enough. If that transferred run fails before QEMU launches, MacEmu must
+sync and retain the moved pair and record it as resumable; it must not delete
+the only copy. If the current run has no valid pair, a fallback source is used
+only after its own descriptor and AUX verify.
 
 ## Response and exit status
 
