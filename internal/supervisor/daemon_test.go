@@ -31,6 +31,62 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
+type recordingRunOverlayCleanup struct {
+	removed  int
+	retained int
+	err      error
+}
+
+func (overlay *recordingRunOverlayCleanup) RemoveAfterQEMUExit() error {
+	overlay.removed++
+	return overlay.err
+}
+
+func (overlay *recordingRunOverlayCleanup) RetainAfterQEMUExit() error {
+	overlay.retained++
+	return overlay.err
+}
+
+func TestCleanupRunOverlayRetainsOnlyAfterQEMUHasRunAndExited(t *testing.T) {
+	tests := []struct {
+		name                     string
+		process                  string
+		startupCleanupUnverified bool
+		retainForEACS            bool
+		wantRetained             bool
+		wantRemoved              int
+		wantRetain               int
+		wantError                bool
+	}{
+		{name: "never launched", process: "none", retainForEACS: true, wantRemoved: 1},
+		{name: "startup cleanup unverified", process: "none", startupCleanupUnverified: true, retainForEACS: true, wantError: true},
+		{name: "launched and exited", process: "exited", retainForEACS: true, wantRetained: true, wantRetain: 1},
+		{name: "launched without EACS retention", process: "exited", wantRemoved: 1},
+		{name: "still running", process: "active", retainForEACS: true, wantError: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var process *Process
+			switch test.process {
+			case "active", "exited":
+				process = &Process{done: make(chan struct{})}
+				if test.process == "exited" {
+					close(process.done)
+				}
+			}
+			overlay := &recordingRunOverlayCleanup{}
+			retained, err := cleanupRunOverlay(process, test.startupCleanupUnverified, test.retainForEACS, overlay)
+			if (err != nil) != test.wantError {
+				t.Fatalf("cleanupRunOverlay error=%v, want error=%t", err, test.wantError)
+			}
+			if retained != test.wantRetained || overlay.removed != test.wantRemoved || overlay.retained != test.wantRetain {
+				t.Fatalf("cleanup result retained=%t remove calls=%d retain calls=%d; want retained=%t remove calls=%d retain calls=%d",
+					retained, overlay.removed, overlay.retained, test.wantRetained, test.wantRemoved, test.wantRetain)
+			}
+		})
+	}
+}
+
 // The test binary doubles as the detached supervisor for launcher integration
 // tests. QEMU remains a local QMP protocol shim, not a guest.
 func TestMain(m *testing.M) {

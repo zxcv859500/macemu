@@ -23,6 +23,36 @@ import (
 const daemonShutdownMargin = 10 * time.Second
 const daemonStoragePollInterval = time.Second
 
+type runOverlayCleanup interface {
+	RemoveAfterQEMUExit() error
+	RetainAfterQEMUExit() error
+}
+
+// cleanupRunOverlay retains EACS state only when a QEMU process actually ran
+// and its exit was confirmed. A prepared but never-launched root has no guest
+// changes to preserve and must be removed to release its external shards.
+func cleanupRunOverlay(process *Process, startupCleanupUnverified, retainForEACS bool, overlay runOverlayCleanup) (bool, error) {
+	if overlay == nil {
+		return false, nil
+	}
+	if process == nil && startupCleanupUnverified {
+		return false, fmt.Errorf("%w: preserving run disks until process recovery verifies QEMU exit", ErrQEMUStartupCleanupUnverified)
+	}
+	if process != nil && !process.exited() {
+		return false, errors.New("supervisor daemon: retained run disks because QEMU exit is unconfirmed")
+	}
+	if process != nil && retainForEACS {
+		if err := overlay.RetainAfterQEMUExit(); err != nil {
+			return false, fmt.Errorf("supervisor daemon: retain EACS disks after QEMU exit: %w", err)
+		}
+		return true, nil
+	}
+	if err := overlay.RemoveAfterQEMUExit(); err != nil {
+		return false, fmt.Errorf("supervisor daemon: remove run disks after QEMU exit: %w", err)
+	}
+	return false, nil
+}
+
 // RunDaemon owns one QEMU process for the lifetime of a standalone supervisor.
 // Context cancellation initiates bounded shutdown. Returning successfully only
 // means that the owned QEMU process exited; it does not mean that a guest booted.
@@ -194,24 +224,15 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		return errors.Join(fmt.Errorf("supervisor daemon: %w", hostCapacityErr), journalErr)
 	}
 	var process *Process
+	var qemuStartupCleanupUnverified bool
 	var overlay *qcow2overlay.Overlay
 	defer func() {
 		if overlay == nil {
 			return
 		}
-		if process != nil && !process.exited() {
-			retErr = errors.Join(retErr, errors.New("supervisor daemon: retained run disks because QEMU exit is unconfirmed"))
-			return
-		}
-		if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
-			if err := overlay.RetainAfterQEMUExit(); err != nil {
-				retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: retain EACS disks after QEMU exit: %w", err))
-			}
-			return
-		}
-		if err := overlay.RemoveAfterQEMUExit(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: remove run disks after QEMU exit: %w", err))
-		}
+		retainForEACS := config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS
+		_, cleanupErr := cleanupRunOverlay(process, qemuStartupCleanupUnverified, retainForEACS, *overlay)
+		retErr = errors.Join(retErr, cleanupErr)
 	}()
 	storageBudget := config.Storage.Budget
 	if config.VMappleDisks != nil {
@@ -377,6 +398,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			startErr = errors.Join(startErr, ctx.Err())
 		}
 		if errors.Is(err, ErrQEMUStartupCleanupUnverified) {
+			qemuStartupCleanupUnverified = true
 			// Startup recovery treats this in-progress journal as an admission
 			// barrier until the run-owned process tree can be verified gone.
 			return startErr
