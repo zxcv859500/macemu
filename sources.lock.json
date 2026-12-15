@@ -15612,7 +15612,7 @@
       "vcs_metadata": "disabled; source commit is recorded separately"
     },
     "m2_handoff": {
-      "watcher_pid": 8063,
+      "watcher_pid": 8205,
       "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
       "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
@@ -15673,7 +15673,7 @@
     "graphics_backend": "pinned lavapipe CPU Vulkan runtime; no host GPU",
     "qmp_console": "../macemu-private/tools/qmp-console.py",
     "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
-    "watcher_pid": 8063,
+    "watcher_pid": 8205,
     "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
     "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
     "bootstrap_hosts": [
@@ -15721,7 +15721,7 @@
     "decision": "D-258",
     "work_item": "MV-001",
     "provider": "codex_cloud_linux",
-    "status": "headless_fallback_prepared_waiting_for_restore",
+    "status": "detached_watcher_waiting_for_restore",
     "restore_supervisor_state": "running",
     "watcher": "../macemu-private/tools/run-attempt17-m2-headless.sh",
     "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
@@ -15750,6 +15750,7 @@
     "authenticated_ssh_observed": false,
     "private_evidence": "../macemu-private/evidence/mv001-qemu-display-capability-fallback-2026-12-15-01.md",
     "private_evidence_sha256": "29d22aee3eb67c56479193f0e7ad2428fc10e5adcd50781eb4faa803be009369",
-    "watcher_pid": 8063
+    "watcher_pid": 8205,
+    "watcher_detachment": "setsid; prior transient exec-child watcher PID 8063 disappeared without any launch marker or error record"
   }
 }
