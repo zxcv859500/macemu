@@ -58,7 +58,7 @@ type Request struct {
 
 // Overlay describes the run-private writable disk and immutable base disk.
 // The pflash reader must use BasePath read-only; the guest virtio root disk
-// must use Path through QEMU's compress filter.
+// uses the ordinary QCOW2 driver so repeated partial writes remain supported.
 type Overlay struct {
 	ImageID           string
 	ECIDDecimal       string

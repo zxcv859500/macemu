@@ -55,6 +55,33 @@ func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64, quali
 	return result, storage.Validate(result)
 }
 
+// vmappleRootAllocationAccountingBudget keeps the guest-visible NBD capacity
+// unchanged while reserving one host filesystem allocation unit per backing
+// filesystem. Some filesystems report st_blocks one allocation unit above a
+// sparse shard's logical capacity, so the monitor and preflight need room for
+// that measured host-side accounting overhead.
+func vmappleRootAllocationAccountingBudget(input storage.Inputs, filesystems []string) (storage.Inputs, error) {
+	if !input.RunWritableGrowthBytes.Known || len(filesystems) == 0 {
+		return storage.Inputs{}, fmt.Errorf("%w: writable-root bound and backing filesystems are required", storage.ErrResourceEstimateRequired)
+	}
+	var slack uint64
+	for _, filesystem := range filesystems {
+		unit, err := storage.AllocationUnitBytes(filesystem)
+		if err != nil {
+			return storage.Inputs{}, fmt.Errorf("measure vmapple root allocation unit: %w", err)
+		}
+		if unit > ^uint64(0)-slack {
+			return storage.Inputs{}, fmt.Errorf("%w: writable-root allocation slack overflowed", storage.ErrResourceEstimateRequired)
+		}
+		slack += unit
+	}
+	if slack > ^uint64(0)-input.RunWritableGrowthBytes.Bytes {
+		return storage.Inputs{}, fmt.Errorf("%w: writable-root allocation budget overflowed", storage.ErrResourceEstimateRequired)
+	}
+	input.RunWritableGrowthBytes.Bytes += slack
+	return input, nil
+}
+
 func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs, qualification bool) error {
 	if monitor == nil || overlay == nil || overlay.VirtualBytes <= 0 {
 		return errors.New("supervisor storage: monitor and verified vmapple overlay are required")

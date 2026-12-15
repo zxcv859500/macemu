@@ -21,7 +21,7 @@ func filesystemSpace(path string) (filesystemCapacity, error) {
 	if blocks != 0 && blockSize > ^uint64(0)/blocks {
 		return filesystemCapacity{}, fmt.Errorf("available filesystem byte count overflowed")
 	}
-	return filesystemCapacity{availableBytes: blocks * blockSize}, nil
+	return filesystemCapacity{availableBytes: blocks * blockSize, blockSizeBytes: blockSize}, nil
 }
 
 func filesystemIdentity(path string) (uint64, error) {

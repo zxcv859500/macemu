@@ -198,6 +198,41 @@ func TestVMappleQualificationKeepsExplicitWritableGrowthCap(t *testing.T) {
 	}
 }
 
+func TestVMappleQualificationAccountingBudgetAllowsPerFilesystemBlockSlack(t *testing.T) {
+	filesystem := t.TempDir()
+	unit, err := storage.AllocationUnitBytes(filesystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := storage.Inputs{
+		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
+	}
+	budget, err := vmappleRootAllocationAccountingBudget(input, []string{filesystem})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := input.RunWritableGrowthBytes.Bytes + unit; budget.RunWritableGrowthBytes.Bytes != want {
+		t.Fatalf("qualification accounting bound=%d, want guest cap %d plus one filesystem allocation unit %d", budget.RunWritableGrowthBytes.Bytes, input.RunWritableGrowthBytes.Bytes, unit)
+	}
+	if input.RunWritableGrowthBytes.Bytes != 512<<20 {
+		t.Fatalf("helper mutated caller's guest-visible write cap: %d", input.RunWritableGrowthBytes.Bytes)
+	}
+}
+
+func TestVMappleQualificationAccountingBudgetRejectsUnboundedOrOverflowingInputs(t *testing.T) {
+	filesystem := t.TempDir()
+	if _, err := vmappleRootAllocationAccountingBudget(storage.Inputs{}, []string{filesystem}); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("unknown root bound error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+	input := storage.Inputs{RunWritableGrowthBytes: storage.Bound{Bytes: ^uint64(0), Known: true}}
+	if _, err := vmappleRootAllocationAccountingBudget(input, []string{filesystem}); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("overflow error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+	if _, err := vmappleRootAllocationAccountingBudget(input, nil); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("missing filesystems error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+}
+
 func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
 	runDir := t.TempDir()
 	if err := os.Chmod(runDir, 0o700); err != nil {

@@ -223,6 +223,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		storageDirectories, directoriesErr := qcow2overlay.StorageDirectories(
 			config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID, runDir,
 		)
+		if directoriesErr == nil && config.VMappleDisks.Qualification {
+			storageBudget, directoriesErr = vmappleRootAllocationAccountingBudget(storageBudget, storageDirectories)
+		}
 		if directoriesErr != nil {
 			err = directoriesErr
 		} else {
