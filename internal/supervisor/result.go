@@ -55,6 +55,7 @@ type RunCleanupEvidence struct {
 	PortCleanupVerified    *bool       `json:"port_cleanup_verified"`
 	BaseIntegrityVerified  *bool       `json:"base_integrity_verified"`
 	RunDisksRetained       bool        `json:"run_disks_retained"`
+	EACSOverlayRetained    bool        `json:"eacs_overlay_retained,omitempty"`
 	Errors                 []string    `json:"errors"`
 }
 
@@ -292,6 +293,15 @@ func validateFinalRunResult(result FinalRunResult) error {
 			result.NativeReadiness.ValidatePassed() != nil || result.Cleanup.BaseIntegrityVerified == nil || !*result.Cleanup.BaseIntegrityVerified ||
 			stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
 			return errors.New("journal: retained run disks require a passed native-smoke job, verified base, and clean guest-initiated QEMU exit")
+		}
+	}
+	if result.Cleanup.EACSOverlayRetained {
+		stop := result.Cleanup.StopResult
+		if result.Cleanup.RunDisksRetained || result.Outcome == OutcomePassed || result.JobResult != nil || result.NativeReadiness != nil ||
+			result.Cleanup.QEMUProcessExited == nil || !*result.Cleanup.QEMUProcessExited ||
+			result.Cleanup.ProcessCleanupVerified == nil || !*result.Cleanup.ProcessCleanupVerified ||
+			stop != nil && !stop.ProcessExited {
+			return errors.New("journal: EACS-retained overlay requires a stopped qualification run without promotion evidence")
 		}
 	}
 	if result.PhaseDeadlinesUTC == nil || result.PhaseTimeoutsMS == nil || result.Capabilities == nil || result.Commands == nil || result.Assertions == nil ||
@@ -737,7 +747,8 @@ func cloneRunCleanup(value RunCleanupEvidence) RunCleanupEvidence {
 		QEMUExitCode: cloneIntPointer(value.QEMUExitCode), GuestShutdown: cloneBool(value.GuestShutdown),
 		ProcessCleanupVerified: cloneBool(value.ProcessCleanupVerified), PortCleanupVerified: cloneBool(value.PortCleanupVerified),
 		BaseIntegrityVerified: cloneBool(value.BaseIntegrityVerified), RunDisksRetained: value.RunDisksRetained,
-		Errors: append([]string{}, value.Errors...),
+		EACSOverlayRetained: value.EACSOverlayRetained,
+		Errors:              append([]string{}, value.Errors...),
 	}
 }
 

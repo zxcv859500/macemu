@@ -48,6 +48,7 @@ type daemonRunFinalization struct {
 	jobErr                error
 	baseIntegrityVerified *bool
 	runDisksRetained      bool
+	eacsOverlayRetained   bool
 }
 
 func runDaemonWithStorageMonitor(ctx context.Context, configPath string, pollInterval time.Duration, available storageAvailableProbe) (retErr error) {
@@ -690,17 +691,18 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		var retentionErr error
 		var retentionMessage *string
 		if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS && overlay != nil {
-			retained = true
 			retentionErr = overlay.RetainAfterQEMUExit()
 			if retentionErr != nil {
 				retentionMessage = stringPointer(retentionErr.Error())
+			} else {
+				retained = true
 			}
 			overlay = nil
 		}
 		reason := describeStop("control stop requested", result)
 		pendingFinalization = &daemonRunFinalization{
 			outcome: OutcomeCancelled, reasonCode: "CONTROL_STOPPED", reason: reason,
-			cancellationPhase: stringPointer("qemu_shutdown"), runDisksRetained: retained,
+			cancellationPhase: stringPointer("qemu_shutdown"), eacsOverlayRetained: retained,
 			jobErr: retentionErr, infrastructureError: retentionMessage,
 		}
 		return result, retentionErr
@@ -998,6 +1000,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		cleanup := daemonCleanupEvidence(config, result, true, cleanupErr)
 		cleanup.BaseIntegrityVerified = pending.baseIntegrityVerified
 		cleanup.RunDisksRetained = pending.runDisksRetained
+		cleanup.EACSOverlayRetained = pending.eacsOverlayRetained
 		if pending.jobResult != nil && (pending.outcome == OutcomePassed || pending.outcome == OutcomeFailed) &&
 			(cleanup.ProcessCleanupVerified == nil || !*cleanup.ProcessCleanupVerified ||
 				cleanup.PortCleanupVerified == nil || !*cleanup.PortCleanupVerified ||

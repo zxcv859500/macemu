@@ -305,6 +305,36 @@ func TestJournalPersistsNestedJobEvidenceInRunResult(t *testing.T) {
 	}
 }
 
+func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T) {
+	trueValue := true
+	falseValue := false
+	stop := StopResult{ExitCode: 0, ProcessExited: true, Forced: true, GuestShutdown: false, Method: "qmp-quit"}
+	evidence := RunResultEvidence{Cleanup: RunCleanupEvidence{
+		StopResult: &stop, QEMUProcessExited: &trueValue, GuestShutdown: &falseValue,
+		ProcessCleanupVerified: &trueValue, PortCleanupVerified: &trueValue,
+		EACSOverlayRetained: true, Errors: []string{},
+	}}
+	completed := time.Now().UTC()
+	result, err := buildFinalRunResult("run-eacs-retained-001", completed.Add(-time.Second), completed, time.Second,
+		OutcomeCancelled, "first boot stopped for EACS inspection", StateStopping, evidence)
+	if err != nil {
+		t.Fatalf("build EACS-retained result: %v", err)
+	}
+	if !result.Cleanup.EACSOverlayRetained || result.Cleanup.RunDisksRetained || result.JobResult != nil || result.NativeReadiness != nil {
+		t.Fatalf("EACS retention was confused with a promotion candidate: %+v", result.Cleanup)
+	}
+	passed := result
+	passed.Outcome = OutcomePassed
+	if err := validateFinalRunResult(passed); err == nil || !strings.Contains(err.Error(), "EACS-retained overlay") {
+		t.Fatalf("EACS-retained PASSED result error=%v; want rejection", err)
+	}
+	promoted := result
+	promoted.Cleanup.RunDisksRetained = true
+	if err := validateFinalRunResult(promoted); err == nil {
+		t.Fatal("EACS overlay retention was accepted as a promotion candidate")
+	}
+}
+
 func TestJournalRejectsPassedRunWithoutAcceptanceEvidence(t *testing.T) {
 	jobPassed := job.OutcomePassed
 	guestPassed := job.GuestJobPassed

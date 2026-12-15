@@ -231,6 +231,9 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err := overlay.RetainAfterQEMUExit(); err != nil {
 		t.Fatalf("retain writable striped QCOW2 overlay: %v", err)
 	}
+	if err := VerifyRetainedRun(runDir); err != nil {
+		t.Fatalf("verify retained striped EACS root/AUX pair: %v", err)
+	}
 	for _, path := range append([]string{overlay.stripedOverlay.descriptor}, overlay.stripedOverlay.shardPaths...) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("retained striped overlay file %s: %v", filepath.Base(path), err)

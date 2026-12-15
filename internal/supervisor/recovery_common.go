@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 )
 
 func finalizeInterruptedRun(config DaemonConfig, snapshot RecoveredRun, stopped *StopResult) (RecoveredRun, error) {
@@ -38,6 +39,13 @@ func finalizeInterruptedRun(config DaemonConfig, snapshot RecoveredRun, stopped 
 		ProcessCleanupVerified: &processCleanupVerified,
 		PortCleanupVerified:    &portCleanupVerified,
 		Errors:                 socketErrors,
+	}
+	if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
+		if err := qcow2overlay.VerifyRetainedRun(filepath.Dir(config.QEMU.QMPPath)); err == nil {
+			cleanup.EACSOverlayRetained = true
+		} else {
+			cleanup.Errors = appendUniqueString(cleanup.Errors, "requested EACS overlay retention could not be verified: "+err.Error())
+		}
 	}
 	qmpStopped := stopped != nil && stopped.Method == "qmp-quit"
 	if stopped != nil {

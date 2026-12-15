@@ -2769,3 +2769,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/runconfig ./internal/supervisor ./internal/vmapple` passed with Go 1.26.5; the Cloud CLI rebuilt successfully. This first attempt did not launch QEMU and provides no macOS boot evidence. The next step is another bounded Cloud launch using the same attempt-21 tuple and capture of QEMU process/serial evidence.
 - **Affected contracts:** SPEC R-001/R-005; MV-001 M0; MV-004 M2.
 - **Boundary and next work:** a corrected UUID argument fixes only a pre-launch configuration defect. It does not establish successful QEMU launch, EACS reset, macOS identity, account/SSH, or native execution. Continue the first-boot/EACS path inside Cloud and keep those acceptance gates open.
+
+
+## D-267 · Preserve Cloud first-boot EACS state separately from promotion
+
+- **Date:** 2026-12-15
+- **Status:** stopped attempt retained; real guest kernel path entered, but macOS readiness and the EACS finish step are unresolved.
+- **Finding:** after D-266, run `run-20261215T103705Z-91748b234c925c9e` launched the restored macOS 14.6.1 (23G93) candidate under Cloud TCG with ECID `8140061464105067638`, 4 vCPUs, and 3 GiB RAM. Ambrosia reported 203 kernel-collection entries and serial recorded 34 `entering the kernel` sequences, then restarted repeatedly. No panic/watchdog text, OS_READY, guest OS/build identity, or SSH appeared. The host stopped the loop; this was not a clean guest shutdown, and the reset cause is unproven. The 1,254,625,280-byte logical striped root overlay and 32 MiB AUX were retained.
+- **Decision:** represent retained EACS root/AUX as `cleanup.eacs_overlay_retained`, separate from `cleanup.run_disks_retained`, which is reserved for strict native-smoke promotion. Controlled stop sets the EACS flag only when `RetainAfterQEMUExit` sync succeeds. Recovery reopens/validates the retained striped descriptor and AUX before finalization.
+- **Reason:** EACS first-boot state must survive a host-controlled stop for analysis, without falsely satisfying promotion or discarding the root/AUX pair. Recovery must verify persisted state rather than trusting a daemon memory flag.
+- **Verification:** `go test ./internal/qcow2overlay ./internal/supervisor` passed. The recovered journal records outcome `HOST_INTERRUPTED`, `guest_shutdown=false`, `run_disks_retained=false`, and `eacs_overlay_retained=true`. Serial SHA-256 `fdb604c6cde86f8cbd339571674c79005fb38da0760a0b90cd2a61429903f267`; result SHA-256 `985856e37348e317887b22fa4f028e7c013db9adf20b06aec6bd6ce4a275ea76`. This is kernel-path evidence only; M2 remains open.
+- **Affected contracts:** SPEC R-001/R-005; MV-001; MV-004.
+- **Boundary and next work:** reconnect the immutable imported base and retained run overlay as raw striped NBD services; restore the overlay backing URI to the active base service, then use pinned `reims-restore finish-eacs` against that overlay and the exact retained AUX without copying the logical 32 GiB root. Inspect the helper's state before deciding another first boot versus Setup Assistant. The helper has not run yet. No external Mac or macOS CI is a prerequisite; Apple software-use status remains separate and undetermined.
+- **Evidence:** `../macemu-private/evidence/mv001-attempt21-eacs-kernel-reset-loop-2026-12-15-01.md`.

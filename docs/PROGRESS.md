@@ -1529,3 +1529,12 @@ The attempt-17 watcher previously required `reims-graphics-pci`, but a direct in
 ### MV-001 · Bind the first Cloud boot to the restored ECID (D-266)
 
 The first launch of restored tuple `macos-14.6.1-23G93-cloud-attempt-21` passed the 3 GiB host-capacity preflight, root verification, and supervisor startup, then was rejected before QEMU because resolved arguments contained synthetic `uuid=1` while the imported ECID was `8140061464105067638`. The runtime resolver now omits UUID and relies on the supervisor's existing ECID binding. Focused `runconfig`, `supervisor`, and `vmapple` tests passed and the Cloud CLI rebuilt. This was a host configuration failure, not macOS boot evidence; retry the same tuple inside Cloud.
+
+
+### MV-001/MV-004 · Retain Cloud EACS state and diagnose the first kernel restart loop (D-267)
+
+The ECID-corrected attempt `run-20261215T103705Z-91748b234c925c9e` launched macOS 14.6.1 (23G93) restore output under Cloud TCG. Ambrosia reported the restored ECID, 4 CPUs, and a 203-entry kernel collection; serial captured 34 entries into the kernel followed by a rapid restart loop. There is no panic/watchdog text, OS_READY, guest OS/build identity, or SSH evidence, so M2 is not accepted and the reset cause is still open. The controlled stop retained the writable root overlay and AUX state.
+
+The stop exposed a supervisor classification defect: EACS-only retention was recorded in `run_disks_retained`, which intentionally requires clean native-smoke promotion evidence. Added `eacs_overlay_retained` as separate cleanup evidence; the stop path sets it only after root/AUX sync succeeds, and interrupted-run recovery reopens the striped descriptor, validates/syncs the shards and AUX, then records it. `run_disks_retained` remains reserved for promotion. Focused `go test ./internal/qcow2overlay ./internal/supervisor` passed.
+
+Private serial and result evidence: `../macemu-private/evidence/mv001-attempt21-eacs-kernel-reset-loop-2026-12-15-01.md`. Immediate dependency: reconnect the base and retained overlay as raw striped NBD exports, restore the backing URI, and run the pinned `finish-eacs` helper on the same root/AUX pair without a full root copy. Its exact EACS state determines whether to boot once more or proceed to Setup Assistant. The helper has not yet run; its NBD reconnection path remains the next implementation task.

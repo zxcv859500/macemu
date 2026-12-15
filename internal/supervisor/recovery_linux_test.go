@@ -21,6 +21,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 func TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption(t *testing.T) {
@@ -69,6 +70,61 @@ func TestRecoverExistingRunStopsVerifiedOrphanAndPreservesInterruption(t *testin
 	}
 	if _, status, err := inspectQEMUProcessIdentity(runDir, config.QEMU.QMPPath); err != nil || status != qemuProcessGone {
 		t.Fatalf("orphan identity status=%q error=%v; want gone", status, err)
+	}
+}
+
+func TestRecoveryFinalizesInterruptedEACSRunAndVerifiesRetainedOverlay(t *testing.T) {
+	runDir := newRecoveryRunDir(t)
+	runID := "run-recover-eacs-001"
+	config := DaemonConfig{
+		RunID: runID, ControlSocketPath: filepath.Join(runDir, "control.sock"),
+		QEMU:         Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+		VMappleDisks: &VMappleDiskConfig{Qualification: true, RetainForEACS: true},
+	}
+	createRecoveryJournal(t, runDir, runID, StateBooting)
+	journal, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := openJournalForRecovery(filepath.Join(runDir, "journal"), runID, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := open.Transition(StateStopping, "EACS guest stop requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shardDir := filepath.Join(runDir, "overlay-shard")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := stripenbd.Create([]string{filepath.Join(shardDir, "root.shard")}, 1<<20, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stripenbd.WriteDescriptor(filepath.Join(runDir, "root-overlay.shards.json"), store.Descriptor()); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "aux.img.trimmed"), make([]byte, vmappleAuxDiskBytes), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := finalizeInterruptedRun(config, snapshot, nil)
+	if err != nil || recovered.Finalization != "complete" || recovered.Outcome != OutcomeHostInterrupted || recovered.Result == nil {
+		t.Fatalf("recovered EACS run=%+v error=%v", recovered, err)
+	}
+	if !recovered.Result.Cleanup.EACSOverlayRetained || recovered.Result.Cleanup.RunDisksRetained ||
+		recovered.Result.Cleanup.QEMUProcessExited == nil || !*recovered.Result.Cleanup.QEMUProcessExited {
+		t.Fatalf("recovery omitted verified EACS-only retention: %+v", recovered.Result.Cleanup)
 	}
 }
 

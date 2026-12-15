@@ -563,6 +563,52 @@ func (o Overlay) RetainAfterQEMUExit() error {
 	return result
 }
 
+// VerifyRetainedRun reopens and syncs a previously retained EACS root/AUX pair.
+// Recovery uses it after a supervisor exits between disk retention and journal
+// finalization, so it never infers retention from the runtime flag alone.
+func VerifyRetainedRun(runDir string) error {
+	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
+		return errors.New("qcow2 overlay: EACS recovery directory must be an absolute clean path")
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return err
+	}
+	if err := syncPrivateRegular(filepath.Join(runDir, "aux.img.trimmed"), auxBytes); err != nil {
+		return fmt.Errorf("qcow2 overlay: verify retained EACS AUX: %w", err)
+	}
+	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	if _, err := os.Lstat(descriptorPath); err == nil {
+		descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
+		if err != nil {
+			return fmt.Errorf("qcow2 overlay: verify retained EACS descriptor: %w", err)
+		}
+		store, err := stripenbd.OpenDescriptor(descriptorPath)
+		if err != nil {
+			return fmt.Errorf("qcow2 overlay: reopen retained EACS shards: %w", err)
+		}
+		closeErr := store.Close()
+		if closeErr != nil {
+			return fmt.Errorf("qcow2 overlay: close retained EACS shards: %w", closeErr)
+		}
+		for _, shard := range descriptor.Shards {
+			if err := syncPrivateRegular(shard.Path, int64(shard.SizeBytes)); err != nil {
+				return fmt.Errorf("qcow2 overlay: sync retained EACS shard: %w", err)
+			}
+		}
+		if err := syncPrivateRegular(descriptorPath, 0); err != nil {
+			return fmt.Errorf("qcow2 overlay: sync retained EACS descriptor: %w", err)
+		}
+		return syncDirectory(runDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("qcow2 overlay: inspect retained EACS descriptor: %w", err)
+	}
+	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+	if err := syncPrivateRegular(rootPath, 0); err != nil {
+		return fmt.Errorf("qcow2 overlay: verify retained EACS root: %w", err)
+	}
+	return syncDirectory(runDir)
+}
+
 func syncPrivateRegular(path string, wantSize int64) error {
 	info, err := os.Lstat(path)
 	if err != nil {
