@@ -71,13 +71,13 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure initial run-overlay allocation: %w", err)
 	}
-	if _, err := monitor.CompletePhase(storage.ComponentRunRootAuxCopy, auxAllocated); err != nil {
-		return fmt.Errorf("supervisor storage: complete staged AUX accounting: %w", err)
-	}
 	if _, err := monitor.InitializeProgress(
 		storage.PhaseProgressUpdate{Component: storage.ComponentRunWritableGrowth, Limit: &growthLimit, AllocatedBytes: overlayAllocated},
 	); err != nil {
 		return fmt.Errorf("supervisor storage: initialize staged vmapple disk accounting: %w", err)
+	}
+	if _, err := monitor.CompletePhase(storage.ComponentRunRootAuxCopy, auxAllocated); err != nil {
+		return fmt.Errorf("supervisor storage: complete staged AUX accounting: %w", err)
 	}
 	return nil
 }

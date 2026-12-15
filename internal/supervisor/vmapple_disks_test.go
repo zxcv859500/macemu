@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -261,6 +262,82 @@ func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
 	err = reportVMappleWritableGrowth(monitor, overlay)
 	if !errors.Is(err, storage.ErrComponentLimitExceeded) || storageReasonCode(err) != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" {
 		t.Fatalf("over-bound run-overlay report=%v, reason=%q", err, storageReasonCode(err))
+	}
+}
+
+func TestVMappleStorageAccountingIncludesExpandedRootBeforeReleasingAUXBudget(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	available, err := storage.AvailableBytes(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		growthLimit    = uint64(128 << 20)
+		initialRoot    = uint64(64 << 20)
+		preflightSlack = uint64(16 << 20)
+	)
+	budget := emptyStorageBudget()
+	budget.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxReservationBytes, Known: true}
+	budget.RunWritableGrowthBytes = storage.Bound{Bytes: growthLimit, Known: true}
+	if available <= vmappleAuxReservationBytes+growthLimit+preflightSlack {
+		t.Skip("filesystem lacks space for the bounded allocation-order regression")
+	}
+	budget.RetainedFreeSpaceBytes = storage.Bound{
+		Bytes: available - vmappleAuxReservationBytes - growthLimit - preflightSlack,
+		Known: true,
+	}
+	monitor, _, err := storage.NewMonitor(runDir, budget)
+	if err != nil {
+		t.Fatalf("prepare exact-fit storage monitor: %v", err)
+	}
+	auxPath := filepath.Join(runDir, "aux.img.trimmed")
+	writeTestAllocatedFile(t, auxPath, vmappleAuxDiskBytes)
+	auxAllocated, err := storage.AllocatedBytes(auxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentRunRootAuxCopy, auxAllocated); err != nil {
+		t.Fatalf("report staged AUX allocation: %v", err)
+	}
+	overlayPath := filepath.Join(runDir, "root-overlay.qcow2")
+	writeTestAllocatedFile(t, overlayPath, initialRoot)
+	overlayAllocated, err := storage.AllocatedBytes(overlayPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overlayAllocated < initialRoot {
+		t.Skipf("filesystem reports only %d allocated bytes for the %d-byte staged root", overlayAllocated, initialRoot)
+	}
+	overlay := &qcow2overlay.Overlay{Path: overlayPath, AuxPath: auxPath, VirtualBytes: int64(512 << 20)}
+	if err := initializeVMappleStorageProgress(monitor, overlay, budget, true); err != nil {
+		t.Fatalf("initialize storage accounting with preallocated expanded root: %v", err)
+	}
+}
+
+func writeTestAllocatedFile(t *testing.T, path string, size uint64) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	buffer := bytes.Repeat([]byte{0xa5}, 1<<20)
+	for written := uint64(0); written < size; {
+		chunk := buffer
+		if remaining := size - written; remaining < uint64(len(chunk)) {
+			chunk = chunk[:remaining]
+		}
+		count, err := file.Write(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		written += uint64(count)
+	}
+	if err := file.Sync(); err != nil {
+		t.Fatal(err)
 	}
 }
 

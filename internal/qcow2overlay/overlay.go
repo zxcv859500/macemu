@@ -163,7 +163,7 @@ func (endpoint *stripedOverlayEndpoint) removeFiles() error {
 }
 
 func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, base stripenbd.Descriptor, capacity, retained uint64) (*stripedOverlayEndpoint, error) {
-	if capacity == 0 || capacity%512 != 0 || len(base.Shards) == 0 {
+	if len(base.Shards) == 0 {
 		return nil, errors.New("invalid striped writable-root capacity")
 	}
 	roots := make([]string, 0, len(base.Shards)+1)
@@ -171,6 +171,13 @@ func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, ba
 		roots = append(roots, filepath.Dir(shard.Path))
 	}
 	roots = append(roots, runDir)
+	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, capacity, retained, nil)
+}
+
+func createStripedOverlayOnRoots(ctx context.Context, runDir, descriptorPath string, roots []string, capacity, retained uint64, shardReserves []stripenbd.ShardReserve) (*stripedOverlayEndpoint, error) {
+	if capacity == 0 || capacity%512 != 0 || len(roots) == 0 {
+		return nil, errors.New("invalid striped writable-root capacity")
+	}
 	roots, err := stripenbd.UniqueFilesystemPaths(roots)
 	if err != nil {
 		return nil, err
@@ -190,7 +197,21 @@ func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, ba
 		}
 		endpoint.shardDirs = append(endpoint.shardDirs, directory)
 	}
-	plan, err := stripenbd.PlanSparseCapacity(endpoint.shardDirs, 64<<10, capacity, retained)
+	var plan stripenbd.CapacityPlan
+	if len(shardReserves) != 0 {
+		plannedReserves := make([]stripenbd.ShardReserve, 0, len(roots))
+		for index, root := range roots {
+			for _, reserve := range shardReserves {
+				if reserve.Path == root {
+					plannedReserves = append(plannedReserves, stripenbd.ShardReserve{Path: endpoint.shardDirs[index], Bytes: reserve.Bytes})
+					break
+				}
+			}
+		}
+		plan, err = stripenbd.PlanSparseCapacityWithShardReserves(endpoint.shardDirs, 64<<10, capacity, retained, plannedReserves)
+	} else {
+		plan, err = stripenbd.PlanSparseCapacity(endpoint.shardDirs, 64<<10, capacity, retained)
+	}
 	if err != nil {
 		return cleanup(err)
 	}
@@ -746,7 +767,18 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	if err := copyRetainedAux(ctx, source.AuxPath, auxPath, request.Progress); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX state: %w", err)
 	}
-	targetEndpoint, err := createStripedOverlay(ctx, targetRunDir, targetDescriptor, baseDescriptor, capacity, request.RetainedFreeBytes)
+	roots := make([]string, 0, len(baseDescriptor.Shards)+1)
+	for _, shard := range baseDescriptor.Shards {
+		roots = append(roots, filepath.Dir(shard.Path))
+	}
+	roots = append(roots, targetRunDir)
+	roots, err = stripenbd.UniqueFilesystemPaths(roots)
+	if err != nil {
+		_ = removePartial(auxPath)
+		return Overlay{}, fmt.Errorf("qcow2 overlay: select expanded root shard filesystems: %w", err)
+	}
+	shardReserves := expansionShardReserves(roots, targetRunDir, request.RetainedFreeBytes)
+	targetEndpoint, err := createStripedOverlayOnRoots(ctx, targetRunDir, targetDescriptor, roots, capacity, request.RetainedFreeBytes, shardReserves)
 	if err != nil {
 		_ = removePartial(auxPath)
 		return Overlay{}, fmt.Errorf("qcow2 overlay: allocate expanded writable root: %w", err)
@@ -794,6 +826,53 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 		BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes, runDir: targetRunDir,
 		stripedBase: source.stripedBase, stripedOverlay: targetEndpoint,
 	}, nil
+}
+
+func expansionShardReserves(roots []string, runDir string, retained uint64) []stripenbd.ShardReserve {
+	if retained == 0 || len(roots) == 0 {
+		return nil
+	}
+	reserves := make([]stripenbd.ShardReserve, 0, len(roots))
+	runIndex := -1
+	for i, root := range roots {
+		if root == runDir {
+			runIndex = i
+			break
+		}
+	}
+	if len(roots) == 1 || runIndex < 0 {
+		share := retained / uint64(len(roots))
+		remainder := retained % uint64(len(roots))
+		for i, root := range roots {
+			reserve := share
+			if uint64(i) < remainder {
+				reserve++
+			}
+			reserves = append(reserves, stripenbd.ShardReserve{Path: root, Bytes: reserve})
+		}
+		return reserves
+	}
+
+	// Keep a bounded reserve on the run-root filesystem and place the remainder
+	// on the larger image-shard filesystems. Equal reserve planning would leave
+	// a nearly full small root with no writable stripe at all.
+	runReserve := min(retained/2, uint64(64<<20))
+	reserves = append(reserves, stripenbd.ShardReserve{Path: runDir, Bytes: runReserve})
+	remaining := retained - runReserve
+	otherCount := uint64(len(roots) - 1)
+	share, remainder := remaining/otherCount, remaining%otherCount
+	for i, root := range roots {
+		if i == runIndex {
+			continue
+		}
+		reserve := share
+		if remainder > 0 {
+			reserve++
+			remainder--
+		}
+		reserves = append(reserves, stripenbd.ShardReserve{Path: root, Bytes: reserve})
+	}
+	return reserves
 }
 
 func writableOverlayDescriptor(base stripenbd.Descriptor) (stripenbd.Descriptor, error) {

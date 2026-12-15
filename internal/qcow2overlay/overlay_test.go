@@ -311,6 +311,36 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}
 }
 
+func TestExpansionShardReservesKeepTheRunRootWritable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Cloud writable-root reserve split is exercised on Linux")
+	}
+	runDir := t.TempDir()
+	sharedRoot, err := os.MkdirTemp("/dev/shm", ".macemu-expansion-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sharedRoot)
+	if err := os.Chmod(sharedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const retained = uint64(1 << 30)
+	roots := []string{sharedRoot, runDir}
+	reserves := expansionShardReserves(roots, runDir, retained)
+	if len(reserves) != 2 {
+		t.Fatalf("expansion reserves=%+v, want one reserve per filesystem", reserves)
+	}
+	got := make(map[string]uint64, len(reserves))
+	var total uint64
+	for _, reserve := range reserves {
+		got[reserve.Path] = reserve.Bytes
+		total += reserve.Bytes
+	}
+	if total != retained || got[runDir] != 64<<20 || got[sharedRoot] != retained-(64<<20) {
+		t.Fatalf("expansion reserves=%v total=%d, want run root 64 MiB and aggregate %d", got, total, retained)
+	}
+}
+
 func TestPrepareReportsAUXAllocationAtBoundedIntervals(t *testing.T) {
 	request, _, _ := overlayFixture(t, "raw", true)
 	var reports []uint64
