@@ -4,15 +4,15 @@
   "macos_guest_execution_status": {
     "decision": "D-234",
     "attempted": true,
-    "technical_readiness": "attempt18_restore_in_progress",
+    "technical_readiness": "attempt18_main_container_writes_observed_under_three_root_reserve_plan",
     "technical_blockers": [
       "Attempt 17 completed Apple ticket and LocalPolicy signing, then exited 4 when a 4608-byte NBD write at offset 12469484032 would cross the workspace shard 640 MiB reserve by 512 bytes. The exact structured error and incomplete shard hashes are recorded in D-259; no tuple was imported.",
-      "Attempt 18 is active under a detached whole-CLI supervisor after IPSW parsing, Apple ticket/LocalPolicy signing, NBD setup, and entry into sealed-system/main-container writes. An early 05:45:56 UTC sample measured 143360 workspace-shard allocated bytes and zero on /dev/shm and /run; this is not a peak-capacity or restore-completion result.",
+      "Attempt 18 has passed IPSW parsing, Apple ticket/LocalPolicy signing, and NBD setup. By 06:04:10 UTC, striped main-container writes had allocated 615100416 bytes across workspace, /dev/shm, and /run while all configured per-filesystem retained floors remained available. The detached restore remains active; no complete tuple, import, or guest boot exists yet.",
       "The available candidate QEMU lacks reims-graphics-pci. The REIMS-enabled QEMU build remains a Cloud-side Setup Assistant input dependency if headless boot reaches setup; it is not a prerequisite for a first headless boot attempt.",
       "Actual Cloud macOS guest boot, first account, activation, Remote Login, authenticated SSH, guest SDK/compiler, and native build/run remain unverified technical tasks."
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 18 is running under supervisor PID 9491 with Go CLI PID 9502, Rust helper PID 9511, and qemu-nbd PID 9524. It reads the pinned macOS 14.6.1 (23G93) IPSW by conditional HTTP ranges; the full 14.79 GB archive is not saved. By 05:45:56 UTC, parsing, Apple ticket/LocalPolicy signing, NBD setup, and entry into sealed-system/main-container writes were observed. An early sample showed 143360 workspace-shard allocated bytes and zero on the other roots. The corrected M2 watcher is active as PID 9644 and will launch only after exit code 0. No completed tuple, imported image, or actual guest execution is established. Apple image-use status remains undetermined and separate.",
+    "qualification": "Attempt 18 is running under supervisor PID 9491 with Go CLI PID 9502, Rust helper PID 9511, and qemu-nbd PID 9524. It reads the pinned macOS 14.6.1 (23G93) IPSW using conditional HTTP ranges; the full 14.79 GB archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. At 06:04:10 UTC, main-container writes had allocated 225513472 bytes on workspace, 370712576 bytes on /dev/shm, and 18874368 bytes on /run (615100416 total); the respective free-space measurements remained above the 640 MiB, 640 MiB, and 64 MiB floors. Two independent 1 MiB conditional range probes through the Cloud proxy returned HTTP 206 in under 0.08 seconds. The corrected M2 watcher PID 9644 waits for restore exit code 0. No complete tuple, imported image, actual guest execution, account, authenticated SSH, or native build/run is established. Apple image-use status remains undetermined and separate.",
     "latest_restore_checkpoint": {
       "observed_at_utc": "2026-12-15T04:37:16Z",
       "supervisor_pid": 2596,
@@ -41,6 +41,38 @@
       "superseded_by_attempt": 18
     },
     "attempt18_current_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:04:10Z",
+      "supervisor_pid": 9491,
+      "go_cli_pid": 9502,
+      "restore_helper_pid": 9511,
+      "qemu_nbd_pid": 9524,
+      "state": "running",
+      "restore_stage": "sealed-system/main-container writes",
+      "ipsw_parse": "passed; macOS 14.6.1 (23G93)",
+      "tss_ticket_and_local_policy_signing": "passed",
+      "container_writes_observed": true,
+      "allocated_shard_bytes": {
+        "workspace": 225513472,
+        "dev_shm": 370712576,
+        "run": 18874368,
+        "total": 615100416
+      },
+      "free_bytes": {
+        "workspace": 5337255936,
+        "dev_shm": 8521461760,
+        "run": 517922816
+      },
+      "retained_floors_bytes": {
+        "workspace": 671088640,
+        "dev_shm": 671088640,
+        "run": 67108864
+      },
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt18-container-allocation-2026-12-15-01.md",
+      "private_evidence_sha256": "c5deda499a8eccec8d4099936945843af6ac0972601e61ebb4cf3f62446ec23e"
+    },
+    "attempt18_early_checkpoint_2026_12_15_05_45_56_utc": {
       "observed_at_utc": "2026-12-15T05:45:56Z",
       "supervisor_pid": 9491,
       "go_cli_pid": 9502,
@@ -15844,7 +15876,7 @@
     "work_item": "MV-001",
     "decision": "D-259",
     "provider": "codex_cloud_linux",
-    "status": "full_restore_running",
+    "status": "full_restore_running_with_main_container_allocation_confirmed",
     "restore_cli": "../macemu-private/tools/macemu-cloud-attempt18",
     "restore_cli_sha256": "1612e80a19603bac50ec7c8ff8e0c2876b1c494f1c4b0ae38ff194612debef1a",
     "supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
@@ -15926,6 +15958,38 @@
     "private_watcher_correction_evidence": "../macemu-private/evidence/mv001-attempt18-m2-watcher-path-correction-2026-12-15-01.md",
     "private_watcher_correction_evidence_sha256": "26ce0165d6921d8744a47c269542dcb617d227cc1121850ee7e2bc3632d8fb61",
     "first_watcher_attempt": "used stale attempt17 hyphenated paths; exited before creating the attempt18 lock or starting QEMU",
-    "first_watcher_launcher_pid": 9493
+    "first_watcher_launcher_pid": 9493,
+    "allocation_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:04:10Z",
+      "allocated_bytes": {
+        "workspace": 225513472,
+        "dev_shm": 370712576,
+        "run": 18874368,
+        "total": 615100416
+      },
+      "free_bytes": {
+        "workspace": 5337255936,
+        "dev_shm": 8521461760,
+        "run": 517922816
+      },
+      "retained_floors_bytes": {
+        "workspace": 671088640,
+        "dev_shm": 671088640,
+        "run": 67108864
+      },
+      "container_writes_observed": true,
+      "restore_finished": false,
+      "tuple_imported": false,
+      "guest_boot_observed": false,
+      "conditional_range_probe": {
+        "range": "bytes=4294967296-4296015871",
+        "if_match_etag": true,
+        "http_status": 206,
+        "bytes": 1048576,
+        "elapsed_seconds": 0.074483
+      },
+      "private_evidence": "../macemu-private/evidence/mv001-attempt18-container-allocation-2026-12-15-01.md",
+      "private_evidence_sha256": "c5deda499a8eccec8d4099936945843af6ac0972601e61ebb4cf3f62446ec23e"
+    }
   }
 }
