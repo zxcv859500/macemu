@@ -85,8 +85,14 @@ and stop it with `vm stop --run RUN_ID --json`. The response states that QMP
 startup is the evidence boundary. It does not claim macOS boot, OS identity,
 account creation, SSH, or native execution. Guest display/input, any network
 needed for activation, and automated Setup Assistant/bootstrap remain open.
-Candidate retention is disabled for striped overlays until snapshot tooling can
-reopen and validate their shard descriptor.
+Qualification runs create the `macemu-pre-eacs` internal snapshot on their
+writable QCOW2 overlay before QEMU starts and retain the striped descriptor and
+shards after QEMU exits when sync and NBD shutdown succeed. Initial overlay
+placement excludes immutable-root filesystems that have 64 MiB or less beyond
+their recorded retained-free floor. Free space on untouched excluded filesystems
+still contributes to the supervisor's aggregate retained-space floor. A QMP
+launch still does not prove a guest boot, and retained files do not establish
+that EACS or Setup Assistant finished.
 
 ## Response and exit status
 

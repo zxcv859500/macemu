@@ -17,8 +17,96 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
+
+func TestWritableOverlayDescriptorFiltersShardAtRetainedFloor(t *testing.T) {
+	lowRoot := filepath.Join(t.TempDir(), "low-root")
+	if err := os.Mkdir(lowRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	healthyRoot := filepath.Join(t.TempDir(), "healthy-root")
+	if err := os.Mkdir(healthyRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lowFree, err := storage.AvailableBytes(lowRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthyFree, err := storage.AvailableBytes(healthyRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lowFree <= 32<<20 || healthyFree <= 128<<20 {
+		t.Skip("test filesystems need headroom to model low and healthy shards")
+	}
+
+	descriptor, err := writableOverlayDescriptor(stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{
+		{Path: filepath.Join(lowRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: lowFree - (32 << 20)},
+		{Path: filepath.Join(healthyRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: healthyFree - (128 << 20)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(descriptor.Shards) != 1 || descriptor.Shards[0].Path != filepath.Join(healthyRoot, "base.shard") {
+		t.Fatalf("writable overlay shards=%+v, want only the filesystem with more than 64 MiB of headroom", descriptor.Shards)
+	}
+}
+
+func TestWritableOverlayRetainedFloorCreditsUnselectedFilesystem(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("independent tmpfs verification is exercised on Linux")
+	}
+	if _, err := os.Stat("/dev/shm"); err != nil {
+		t.Skip("/dev/shm is unavailable")
+	}
+	selectedRoot := filepath.Join(t.TempDir(), "selected-root")
+	if err := os.Mkdir(selectedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unselectedRoot, err := os.MkdirTemp("/dev/shm", "macemu-excluded-root-")
+	if err != nil {
+		t.Skipf("create independent tmpfs root: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(unselectedRoot) })
+	selectedFree, err := storage.AvailableBytes(selectedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unselectedFree, err := storage.AvailableBytes(unselectedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selectedFree <= 128<<20 || unselectedFree <= 32<<20 {
+		t.Skip("test filesystems need headroom to model writable and excluded shards")
+	}
+
+	base := stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{
+		{Path: filepath.Join(selectedRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: selectedFree - (128 << 20)},
+		{Path: filepath.Join(unselectedRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: unselectedFree - (32 << 20)},
+	}}
+	writable, err := writableOverlayDescriptor(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(writable.Shards) != 1 || filepath.Dir(writable.Shards[0].Path) != selectedRoot {
+		t.Fatalf("writable overlay shards=%+v, want only the selected root filesystem", writable.Shards)
+	}
+	const requestedFloor = uint64(1 << 30)
+	got, err := writableOverlayRetainedFloor(base, writable, selectedRoot, requestedFloor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := uint64(0)
+	if unselectedFree < requestedFloor {
+		want = requestedFloor - unselectedFree
+	}
+	tolerance := uint64(1 << 20)
+	if got > want+tolerance || got+tolerance < want {
+		t.Fatalf("overlay retained floor=%d, want approximately %d after crediting untouched filesystem free space %d", got, want, unselectedFree)
+	}
+}
 
 func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
 	request, rootPath, qemuImg := overlayFixture(t, "raw", true)

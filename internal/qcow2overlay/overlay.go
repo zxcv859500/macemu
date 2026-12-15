@@ -171,11 +171,13 @@ func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, ba
 	if len(base.Shards) == 0 {
 		return nil, errors.New("invalid striped writable-root capacity")
 	}
-	roots := make([]string, 0, len(base.Shards)+1)
+	roots := make([]string, 0, len(base.Shards))
 	for _, shard := range base.Shards {
 		roots = append(roots, filepath.Dir(shard.Path))
 	}
-	roots = append(roots, runDir)
+	// Use only selected base-shard filesystems as overlay storage. A separate
+	// run filesystem has no persisted per-shard floor, so adding it can create a
+	// logically valid shard with only one stripe of physical headroom.
 	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, capacity, retained, nil)
 }
 
@@ -460,7 +462,19 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: read striped root storage layout: %w", err)
 		}
-		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, growthLimit, request.RetainedFreeBytes)
+		baseDescriptorOriginal := baseDescriptor
+		baseDescriptorOriginal.Shards = append([]stripenbd.DescriptorShard(nil), baseDescriptor.Shards...)
+		baseDescriptor, err = writableOverlayDescriptor(baseDescriptor)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: select writable overlay shard filesystems: %w", err)
+		}
+		overlayRetainedFloor, err := writableOverlayRetainedFloor(
+			baseDescriptorOriginal, baseDescriptor, runDir, request.RetainedFreeBytes,
+		)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: account for unselected storage filesystems: %w", err)
+		}
+		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, growthLimit, overlayRetainedFloor)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: plan writable striped overlay: %w", err)
 		}
@@ -910,6 +924,54 @@ func writableOverlayDescriptor(base stripenbd.Descriptor) (stripenbd.Descriptor,
 		return stripenbd.Descriptor{}, errors.New("qcow2 overlay: no root shard filesystem has 64 MiB of writable headroom beyond its retained floor")
 	}
 	return filtered, nil
+}
+
+// writableOverlayRetainedFloor subtracts free space on filesystems excluded
+// from writable overlay placement. Those filesystems are still included in
+// the host's aggregate retained-space floor because the guest overlay cannot
+// allocate data on them.
+func writableOverlayRetainedFloor(base, writable stripenbd.Descriptor, runDir string, requested uint64) (uint64, error) {
+	selectedRoots := make([]string, 0, len(writable.Shards))
+	for _, shard := range writable.Shards {
+		selectedRoots = append(selectedRoots, filepath.Dir(shard.Path))
+	}
+	selectedRoots, err := stripenbd.UniqueFilesystemPaths(selectedRoots)
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: identify writable shard filesystems: %w", err)
+	}
+
+	candidates := []string{runDir}
+	for _, shard := range base.Shards {
+		candidates = append(candidates, filepath.Dir(shard.Path))
+	}
+	candidates, err = stripenbd.UniqueFilesystemPaths(candidates)
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: identify all run storage filesystems: %w", err)
+	}
+
+	var fixedFree uint64
+	for _, candidate := range candidates {
+		combined := append(append([]string(nil), selectedRoots...), candidate)
+		combined, err = stripenbd.UniqueFilesystemPaths(combined)
+		if err != nil {
+			return 0, fmt.Errorf("qcow2 overlay: compare storage filesystem: %w", err)
+		}
+		if len(combined) == len(selectedRoots) {
+			continue
+		}
+		available, err := storage.AvailableBytes(candidate)
+		if err != nil {
+			return 0, fmt.Errorf("qcow2 overlay: measure excluded filesystem: %w", err)
+		}
+		if available > ^uint64(0)-fixedFree {
+			return 0, errors.New("qcow2 overlay: excluded filesystem space overflows retained-free accounting")
+		}
+		fixedFree += available
+	}
+	if fixedFree >= requested {
+		return 0, nil
+	}
+	return requested - fixedFree, nil
 }
 
 func copyRetainedAux(ctx context.Context, sourcePath, destination string, progress func(uint64) error) (retErr error) {

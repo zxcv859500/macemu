@@ -5,7 +5,7 @@
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
 - Status: implementation in progress; the M0 image tuple is imported and an actual Cloud guest kernel/system-services boot is reproduced, while first-boot bootstrap and M2/M3 acceptance remain open.
-- Runtime status: **Darwin 23.6 ARM64_VMAPPLE kernel, launchd, WindowServer, and loginwindow have run in the Cloud guest; authenticated SSH, guest file I/O, native compilation, and completed Setup Assistant have not been reproduced.**
+- Runtime status: **Darwin 23.6 ARM64_VMAPPLE kernel, launchd, WindowServer, and loginwindow have run in the Cloud guest. A later EACS boot created the Data volume but hit a per-filesystem write reserve; authenticated SSH, guest file I/O, native compilation, and completed Setup Assistant have not been reproduced.**
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
 - This English document is the authoritative implementation specification for this version.
@@ -1092,3 +1092,4 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-110 lets bounded artifact collection continue after user job cancellation while preserving the global job deadline and supervisor shutdown cancellation.
 - **2026-12-12:** D-111 records regression coverage that passes job cleanup failure to run finalization while retaining the observed guest outcome; full run-journal integration remains unqualified.
 - **2026-12-15:** D-274 records the first Cloud run with Darwin 23.6 ARM64_VMAPPLE and core services executing without root-disk I/O errors, while keeping M2 acceptance open. It adds the missing per-run QCOW2 pre-EACS snapshot and accounts for its metadata before qualification boot. External-Mac execution remains outside the product requirements; account/SSH provisioning and native M3 execution remain to be completed inside Cloud.
+- **2026-12-15:** D-275 records the EACS Data-volume boot's measured `/run` shard reserve failure and filters filesystems without 64 MiB beyond their persisted floor from initial overlay placement. The fix has passed host and pinned-QEMU checks; a fresh guest boot with the fix, Setup Assistant, SSH, and native M3 execution remain open inside Cloud.
