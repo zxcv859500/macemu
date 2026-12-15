@@ -1022,6 +1022,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || !args.qualification || !args.retainForEACS {
 		t.Fatalf("EACS retention start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "run-eacs-source-001", "--json"})
+	if err != nil || args.resumeEACSRunID != "run-eacs-source-001" {
+		t.Fatalf("EACS resume start args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "7516192768", "--json"})
 	if err != nil || args.qualificationWriteBudgetBytes != 7516192768 {
 		t.Fatalf("qualification budget args=%+v, err=%v", args, err)
@@ -1046,6 +1050,8 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-display", "vga", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--retain-for-eacs", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--resume-eacs-run", "run-eacs-source-001", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--bootstrap-host", "swscan.apple.com", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "unknown", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-write-budget-bytes", "7516192768", "--json"},

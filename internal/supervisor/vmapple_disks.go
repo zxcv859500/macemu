@@ -160,14 +160,19 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 			return err
 		}
 	}
-	overlay, err := qcow2overlay.Prepare(ctx, qcow2overlay.Request{
+	request := qcow2overlay.Request{
 		ImageStoreDir: diskConfig.ImageStoreDir,
 		ImageID:       diskConfig.ImageID,
 		BackendID:     diskConfig.BackendID,
 		Qualification: diskConfig.Qualification,
-		RunDir:        filepath.Dir(config.QEMU.QMPPath),
-		QEMUImg:       diskConfig.QEMUImg,
-		LibraryPath:   qemuRuntimeLibraryPath(config.QEMU.Env),
+		RunDir: func() string {
+			if diskConfig.EACSResumeRunDir != "" {
+				return diskConfig.EACSResumeRunDir
+			}
+			return filepath.Dir(config.QEMU.QMPPath)
+		}(),
+		QEMUImg:     diskConfig.QEMUImg,
+		LibraryPath: qemuRuntimeLibraryPath(config.QEMU.Env),
 		RootGrowthLimitBytes: func() uint64 {
 			if diskConfig.Qualification {
 				return config.Storage.Budget.RunWritableGrowthBytes.Bytes
@@ -176,7 +181,17 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		}(),
 		RetainedFreeBytes: config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
 		Progress:          reportAuxProgress,
-	})
+	}
+	var overlay qcow2overlay.Overlay
+	var err error
+	if diskConfig.EACSResumeRunDir != "" {
+		if err := validateEACSResumeSource(config, diskConfig.EACSResumeRunDir); err != nil {
+			return nil, nil, err
+		}
+		overlay, err = qcow2overlay.ReopenRetained(ctx, request)
+	} else {
+		overlay, err = qcow2overlay.Prepare(ctx, request)
+	}
 	if err != nil {
 		if progressAttempted {
 			err = errors.Join(err, resetVMappleAuxProgressAfterCleanup(monitor, filepath.Dir(config.QEMU.QMPPath)))
@@ -185,7 +200,7 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 	}
 	machineArgs, err := vmapple.BindMachineECID(config.QEMU.Args, overlay.ECIDDecimal)
 	if err != nil {
-		cleanupErr := overlay.RemoveAfterQEMUExit()
+		cleanupErr := cleanupPreparedVMappleDisks(overlay, diskConfig.EACSResumeRunDir != "")
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
 	diskArgs := vmapple.DiskConfig{
@@ -202,10 +217,51 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 	}
 	args, err := vmapple.DiskArgs(diskArgs)
 	if err != nil {
-		cleanupErr := overlay.RemoveAfterQEMUExit()
+		cleanupErr := cleanupPreparedVMappleDisks(overlay, diskConfig.EACSResumeRunDir != "")
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
 	return &overlay, append(machineArgs, args...), nil
+}
+
+func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	if !filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != filepath.Dir(runDir) {
+		return errors.New("supervisor config: EACS resume directory must be a sibling of the current run")
+	}
+	info, err := os.Lstat(resumeDir)
+	if err != nil {
+		return fmt.Errorf("supervisor config: inspect EACS resume directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("supervisor config: EACS resume directory must be private and not a symlink")
+	}
+	previous, err := ReadDaemonConfig(filepath.Join(resumeDir, "daemon.json"))
+	if err != nil {
+		return fmt.Errorf("supervisor config: read EACS source run: %w", err)
+	}
+	currentDisks, previousDisks := config.VMappleDisks, previous.VMappleDisks
+	if currentDisks == nil || previousDisks == nil || filepath.Base(resumeDir) != previous.RunID ||
+		!previousDisks.Qualification || !previousDisks.RetainForEACS ||
+		previousDisks.ImageStoreDir != currentDisks.ImageStoreDir || previousDisks.ImageID != currentDisks.ImageID ||
+		previousDisks.BackendID != currentDisks.BackendID {
+		return errors.New("supervisor config: EACS source run does not use the same retained image tuple")
+	}
+	recovered, err := ReadJournal(filepath.Join(resumeDir, "journal"), previous.RunID)
+	if err != nil {
+		return fmt.Errorf("supervisor config: verify EACS source result: %w", err)
+	}
+	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
+		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == OutcomePassed {
+		return errors.New("supervisor config: EACS source run has no finalized retained overlay evidence")
+	}
+	return nil
+}
+
+func cleanupPreparedVMappleDisks(overlay qcow2overlay.Overlay, retained bool) error {
+	if retained {
+		return overlay.RetainAfterQEMUExit()
+	}
+	return overlay.RemoveAfterQEMUExit()
 }
 
 func qemuRuntimeLibraryPath(explicit []string) string {

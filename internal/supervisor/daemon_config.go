@@ -80,6 +80,7 @@ type VMappleDiskConfig struct {
 	QEMUImg            string `json:"qemu_img"`
 	Qualification      bool   `json:"qualification,omitempty"`
 	RetainForEACS      bool   `json:"retain_for_eacs,omitempty"`
+	EACSResumeRunDir   string `json:"eacs_resume_run_dir,omitempty"`
 	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
 }
 
@@ -267,6 +268,13 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
+		if config.VMappleDisks.EACSResumeRunDir != "" {
+			resumeDir := config.VMappleDisks.EACSResumeRunDir
+			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
+				!filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != filepath.Dir(runDir) {
+				return errors.New("supervisor config: EACS resume requires a sibling retained qualification run and continued EACS retention")
+			}
+		}
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
 			config.GuestReadiness != nil || config.ValidationReadiness != nil || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
 			return errors.New("supervisor config: EACS retention requires an uncredentialed, non-promotable qualification run")

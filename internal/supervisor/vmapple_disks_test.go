@@ -53,6 +53,79 @@ func TestPrepareVMappleDisksWithoutOptInIsNoop(t *testing.T) {
 	}
 }
 
+func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.T) {
+	sourceConfig, sourceConfigPath := testDaemonConfig(t)
+	rootDir := filepath.Dir(filepath.Dir(sourceConfigPath))
+	oldRunDir := filepath.Dir(sourceConfigPath)
+	const sourceRunID = "run-eacs-source-001"
+	sourceRunDir := filepath.Join(rootDir, sourceRunID)
+	if err := os.Rename(oldRunDir, sourceRunDir); err != nil {
+		t.Fatal(err)
+	}
+	imageStore := filepath.Join(rootDir, "images")
+	if err := os.Mkdir(imageStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setRunDirectory := func(config *DaemonConfig, runID, dir string) {
+		config.RunID = runID
+		config.ControlSocketPath = filepath.Join(dir, "control.sock")
+		config.QEMU.QMPPath = filepath.Join(dir, "qmp.sock")
+		config.QEMU.Stdout = filepath.Join(dir, "stdout.log")
+		config.QEMU.Stderr = filepath.Join(dir, "stderr.log")
+		config.QEMU.QMPLogPath = filepath.Join(dir, "qmp.jsonl")
+		config.Storage.Directory = dir
+	}
+	setRunDirectory(&sourceConfig, sourceRunID, sourceRunDir)
+	sourceConfig.QEMU.Args = []string{"-machine", "vmapple,graphics=off", "-S"}
+	sourceConfig.Network = NetworkConfig{Mode: NetworkModeDisabled}
+	sourceConfig.Storage.Budget = emptyStorageBudget()
+	sourceConfig.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	sourceConfig.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: imageStore, ImageID: "macos-14.6.1-eacs", BackendID: "ambrosia-vmapple-tcg",
+		QEMUImg: "/usr/bin/qemu-img", Qualification: true, RetainForEACS: true,
+	}
+	if err := WriteDaemonConfig(filepath.Join(sourceRunDir, "daemon.json"), sourceConfig); err != nil {
+		t.Fatalf("write source EACS config: %v", err)
+	}
+	journal, err := NewJournal(filepath.Join(sourceRunDir, "journal"), sourceRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting, StateStopping} {
+		if err := journal.Transition(state, "test source transition"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trueValue, falseValue := true, false
+	stop := StopResult{ExitCode: 0, ProcessExited: true, Forced: true, GuestShutdown: false, Method: "qmp-quit"}
+	evidence := RunResultEvidence{Cleanup: RunCleanupEvidence{
+		StopResult: &stop, QEMUProcessExited: &trueValue, GuestShutdown: &falseValue,
+		ProcessCleanupVerified: &trueValue, PortCleanupVerified: &trueValue,
+		EACSOverlayRetained: true, Errors: []string{},
+	}}
+	if err := journal.FinishWithEvidence(OutcomeCancelled, "test EACS stop", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	currentDir := filepath.Join(rootDir, "run-eacs-resume-002")
+	if err := os.Mkdir(currentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	currentConfig := sourceConfig
+	setRunDirectory(&currentConfig, "run-eacs-resume-002", currentDir)
+	currentConfig.VMappleDisks.EACSResumeRunDir = sourceRunDir
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err != nil {
+		t.Fatalf("validate finalized same-tuple EACS source: %v", err)
+	}
+	currentConfig.VMappleDisks.ImageID = "different-image"
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same retained image tuple") {
+		t.Fatalf("EACS resume accepted a different image tuple: %v", err)
+	}
+}
+
 func TestQEMURuntimeLibraryPathUsesOnlyThePlatformLibraryVariable(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		if got := qemuRuntimeLibraryPath([]string{"LD_LIBRARY_PATH=/linux/lib", "DYLD_LIBRARY_PATH=/mac/lib"}); got != "/mac/lib" {

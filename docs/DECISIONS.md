@@ -2782,3 +2782,16 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001/R-005; MV-001; MV-004.
 - **Boundary and next work:** reconnect the immutable imported base and retained run overlay as raw striped NBD services; restore the overlay backing URI to the active base service, then use pinned `reims-restore finish-eacs` against that overlay and the exact retained AUX without copying the logical 32 GiB root. Inspect the helper's state before deciding another first boot versus Setup Assistant. The helper has not run yet. No external Mac or macOS CI is a prerequisite; Apple software-use status remains separate and undetermined.
 - **Evidence:** `../macemu-private/evidence/mv001-attempt21-eacs-kernel-reset-loop-2026-12-15-01.md`.
+
+
+## D-268 · Resume the retained EACS root in a new Cloud supervisor run
+
+- **Date:** 2026-12-15
+- **Status:** resume path implemented and component-verified; another actual Cloud guest boot is pending.
+- **Finding:** reconnecting the attempt-2 root overlay to the imported base through temporary striped NBD exports allowed pinned `qemu-img info` and `check` to read the 32 GiB chain with no corruption. The imported base has `macemu-pre-eacs`; the writable run overlay has no internal snapshot. The pinned `finish-eacs` helper returned exit 1 at its EAN-key guard: macOS had not made its Data-volume keys, so one more first boot is required. It returned before rewriting disk/AUX; the retained AUX digest still matches the normalized image tuple.
+- **Decision:** add `qcow2overlay.ReopenRetained` and `macemu vm start --qualification --retain-for-eacs --resume-eacs-run RUN_ID`. The CLI verifies the source run's finalized EACS-retention evidence and same image/backend identity. The supervisor reopens both descriptors, validates/syncs them, rebinds the QCOW2 overlay to the active verified base NBD URI, checks the QCOW2 chain, and attaches the same root overlay and AUX to a new run. Retention remains active for the next stop.
+- **Reason:** a fresh `Prepare` would discard first-boot state and a full logical-disk copy exceeds Cloud storage. A path to restart the same retained disk state is needed to continue the image's first-boot/EACS sequence in Cloud.
+- **Verification:** unforced `go test -count=1 ./internal/qcow2overlay ./internal/supervisor ./internal/vmstart ./cmd/macemu` passed after the test transition correction. The pinned QEMU `TestPrepareBuildsWritableOverlayOnStripedNBD` integration passed with `qemu-img` and `qemu-io`, including write, retention, descriptor reopen, new backing URI, QCOW2 check, read-after-reopen, and retention. No macOS boot, Data-volume creation, OS_READY, SSH, or native execution is claimed by these checks.
+- **Affected contracts:** SPEC R-001/R-005; MV-001; MV-004.
+- **Boundary and next work:** build the updated CLI/supervisor and run another bounded Cloud guest using the existing attempt-2 root/AUX state. Capture serial and result, then call `finish-eacs` again. If keys still are absent, change the boot hypothesis using the new evidence; do not replace the goal with an external-Mac workflow.
+- **Evidence:** `../macemu-private/evidence/mv001-attempt21-eacs-retained-resume-2026-12-15-01.md`.

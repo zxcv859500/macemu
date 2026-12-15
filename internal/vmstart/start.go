@@ -45,6 +45,7 @@ type Inputs struct {
 	ProvisioningManifestPath      string
 	Qualification                 bool
 	RetainForEACS                 bool
+	ResumeEACSRunID               string
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	BootstrapHosts                []string
@@ -108,6 +109,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, startError("USER_CANCELLED", 7, err)
+	}
+	if inputs.ResumeEACSRunID != "" && (!inputs.Qualification || !inputs.RetainForEACS || !validResumeRunID(inputs.ResumeEACSRunID)) {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS resume requires qualification mode, retained EACS state, and a path-safe prior run ID"))
 	}
 	runtime, err := runtimeconfig.ReadFile(inputs.RuntimePath)
 	if err != nil {
@@ -263,6 +267,16 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		resolution.DaemonConfig.VMappleDisks.RetainForEACS = true
 	}
+	if inputs.ResumeEACSRunID != "" {
+		if resolution.DaemonConfig.VMappleDisks == nil {
+			return Result{RunID: runID}, startError("INPUT_INVALID", 2, errors.New("EACS resume requires a VMapple disk tuple"))
+		}
+		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks)
+		if err != nil {
+			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, err)
+		}
+		resolution.DaemonConfig.VMappleDisks.EACSResumeRunDir = resumeDir
+	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {
 		if portListener != nil {
@@ -330,6 +344,57 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		return result, startErrorForOutcome(recovered)
 	}
 	return result, startError("OS_READY_WAIT_FAILED", 4, err)
+}
+
+func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig) (string, error) {
+	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot || !validResumeRunID(runID) {
+		return "", errors.New("EACS resume requires an absolute private run root and path-safe run ID")
+	}
+	previousDir := filepath.Join(runRoot, runID)
+	info, err := os.Lstat(previousDir)
+	if err != nil {
+		return "", fmt.Errorf("inspect prior EACS run: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("prior EACS run directory must be private and not a symlink")
+	}
+	previous, err := supervisor.ReadDaemonConfig(filepath.Join(previousDir, "daemon.json"))
+	if err != nil {
+		return "", fmt.Errorf("read prior EACS run config: %w", err)
+	}
+	if previous.RunID != runID || previous.VMappleDisks == nil || !previous.VMappleDisks.Qualification ||
+		!previous.VMappleDisks.RetainForEACS || previous.VMappleDisks.ImageStoreDir != current.ImageStoreDir ||
+		previous.VMappleDisks.ImageID != current.ImageID || previous.VMappleDisks.BackendID != current.BackendID {
+		return "", errors.New("prior run did not retain the same qualified image tuple for EACS")
+	}
+	recovered, err := supervisor.ReadJournal(filepath.Join(previousDir, "journal"), runID)
+	if err != nil {
+		return "", fmt.Errorf("verify prior EACS run result: %w", err)
+	}
+	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
+		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == supervisor.OutcomePassed {
+		return "", errors.New("prior run has no finalized retained EACS overlay evidence")
+	}
+	retainedDir := previousDir
+	if previous.VMappleDisks.EACSResumeRunDir != "" {
+		retainedDir = previous.VMappleDisks.EACSResumeRunDir
+	}
+	if !filepath.IsAbs(retainedDir) || filepath.Clean(retainedDir) != retainedDir || filepath.Dir(retainedDir) != runRoot {
+		return "", errors.New("prior EACS run points outside its private run root")
+	}
+	return retainedDir, nil
+}
+
+func validResumeRunID(runID string) bool {
+	if !strings.HasPrefix(runID, "run-") || len(runID) < 5 || len(runID) > 128 || strings.TrimSpace(runID) != runID {
+		return false
+	}
+	for _, r := range runID {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func waitForOSReady(ctx context.Context, config supervisor.DaemonConfig) (supervisor.RecoveredRun, error) {

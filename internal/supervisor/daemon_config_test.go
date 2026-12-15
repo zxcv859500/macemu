@@ -130,7 +130,21 @@ func TestDaemonConfigAllowsEACSRetentionOnlyForUncredentialedQualification(t *te
 	if err := ValidateDaemonConfig(config); err != nil {
 		t.Fatalf("ValidateDaemonConfig EACS retention: %v", err)
 	}
+	config.VMappleDisks.EACSResumeRunDir = filepath.Join(filepath.Dir(filepath.Dir(config.QEMU.QMPPath)), "run-eacs-source-001")
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig EACS resume: %v", err)
+	}
+	config.VMappleDisks.RetainForEACS = false
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "EACS resume requires") {
+		t.Fatalf("ValidateDaemonConfig accepted EACS resume without retention: %v", err)
+	}
+	config.VMappleDisks.RetainForEACS = true
+	config.VMappleDisks.EACSResumeRunDir = filepath.Join(filepath.Dir(config.QEMU.QMPPath), "nested-run")
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "EACS resume requires") {
+		t.Fatalf("ValidateDaemonConfig accepted nested EACS resume directory: %v", err)
+	}
 	config.VMappleDisks.Qualification = false
+	config.VMappleDisks.EACSResumeRunDir = ""
 	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
 		t.Fatalf("ValidateDaemonConfig accepted EACS retention outside qualification: %v", err)
 	}

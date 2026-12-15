@@ -487,6 +487,258 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}, nil
 }
 
+// ReopenRetained reattaches a previously retained EACS root/AUX pair to its
+// verified base image. It keeps the retained overlay in place, starts fresh
+// striped NBD exports, and updates only the QCOW2 backing URI to the live base
+// export. No base-disk copy or overlay flattening is performed.
+func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr error) {
+	if ctx == nil {
+		return Overlay{}, errors.New("qcow2 overlay: nil context")
+	}
+	if err := ctx.Err(); err != nil {
+		return Overlay{}, err
+	}
+	if !filepath.IsAbs(request.ImageStoreDir) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.QEMUImg) {
+		return Overlay{}, errors.New("qcow2 overlay: image store, retained run directory, and qemu-img paths must be absolute")
+	}
+	if err := validateLibraryPath(request.LibraryPath); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+	if !validIdentifier(request.ImageID) || strings.TrimSpace(request.BackendID) == "" {
+		return Overlay{}, errors.New("qcow2 overlay: invalid image ID or empty backend ID")
+	}
+	timeout := request.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	if timeout < 0 || timeout > MaxTimeout {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: timeout must be in (0,%s]", MaxTimeout)
+	}
+	storeDir, err := filepath.Abs(request.ImageStoreDir)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: resolve image store: %w", err)
+	}
+	runDir, err := filepath.Abs(request.RunDir)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: resolve retained run directory: %w", err)
+	}
+	if pathsOverlap(storeDir, runDir) {
+		return Overlay{}, errors.New("qcow2 overlay: image store and retained run directory must not overlap")
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+	if err := requireExecutable(request.QEMUImg); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+	manifest, err := imagemanifest.LoadPrivate(storeDir, request.ImageID)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: load private image manifest: %w", err)
+	}
+	if request.Qualification {
+		if manifest.Status != "unverified" || manifest.Qualification != nil || manifest.Guest.OS != "macos" ||
+			manifest.Guest.Arch != "arm64" || manifest.Machine.ECIDDecimal == nil {
+			return Overlay{}, errors.New("qcow2 overlay: EACS resume requires an unverified macOS arm64 tuple with an ECID")
+		}
+	} else if err := imagemanifest.CheckUsable(manifest, request.BackendID); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+	imageDir := filepath.Join(storeDir, request.ImageID)
+	verification, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable image tuple: %w", err)
+	}
+	if verification.AuxBytes != auxBytes {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: normalized AUX size is %d bytes, want %d", verification.AuxBytes, auxBytes)
+	}
+	basePath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
+	baseInfo, err := os.Lstat(basePath)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect immutable root: %w", err)
+	}
+	if baseInfo.Mode()&os.ModeSymlink != 0 || !baseInfo.Mode().IsRegular() || baseInfo.Mode().Perm()&0o222 != 0 {
+		return Overlay{}, errors.New("qcow2 overlay: immutable root must be a non-writable regular file")
+	}
+	if err := VerifyRetainedRun(runDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: verify retained EACS root/AUX pair: %w", err)
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var baseEndpoint *stripedBaseEndpoint
+	var overlayEndpoint *stripedOverlayEndpoint
+	cleanup := func() {
+		_ = overlayEndpoint.close()
+		_ = baseEndpoint.close()
+	}
+	baseBacking := basePath
+	if manifest.Root.StorageDescriptorPath != nil {
+		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+		baseEndpoint, err = openStripedBaseEndpoint(descriptorPath)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen striped root base: %w", err)
+		}
+		baseBacking = baseEndpoint.uri
+	}
+	if manifest.Root.Format == "qcow2" {
+		infoArgs := []string{"info", "--output=json"}
+		if baseEndpoint != nil {
+			infoArgs = append(infoArgs, "-f", "qcow2")
+		}
+		infoArgs = append(infoArgs, baseBacking)
+		infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, infoArgs...)
+		if err != nil {
+			cleanup()
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect QCOW2 base: %w", err)
+		}
+		if err := validateRootBaseInfo(infoOutput, baseBacking, verification.RootVirtualBytes); err != nil {
+			cleanup()
+			return Overlay{}, err
+		}
+	}
+
+	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	if _, err := os.Lstat(descriptorPath); err == nil {
+		overlayEndpoint, err = openStripedOverlayEndpoint(descriptorPath)
+		if err != nil {
+			cleanup()
+			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen retained striped overlay: %w", err)
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		info, statErr := os.Lstat(rootPath)
+		if statErr != nil {
+			cleanup()
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect retained QCOW2 overlay: %w", statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			cleanup()
+			return Overlay{}, errors.New("qcow2 overlay: retained root must be a private regular file")
+		}
+	} else {
+		cleanup()
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect retained overlay descriptor: %w", err)
+	}
+
+	outputTarget := rootPath
+	if overlayEndpoint != nil {
+		outputTarget = overlayEndpoint.uri
+	}
+	if manifest.Root.Format != "qcow2" {
+		cleanup()
+		return Overlay{}, errors.New("qcow2 overlay: retained EACS overlay must be backed by a QCOW2 root")
+	}
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath,
+		"rebase", "-u", "-f", "qcow2", "-F", manifest.Root.Format, "-b", baseBacking, outputTarget); err != nil {
+		cleanup()
+		return Overlay{}, fmt.Errorf("qcow2 overlay: reconnect retained overlay to verified base: %w", err)
+	}
+	infoArgs := []string{"info", "--output=json"}
+	if overlayEndpoint != nil {
+		infoArgs = append(infoArgs, "-f", "qcow2")
+	}
+	infoArgs = append(infoArgs, outputTarget)
+	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, infoArgs...)
+	if err != nil {
+		cleanup()
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect reconnected overlay: %w", err)
+	}
+	if err := validateOverlayInfo(infoOutput, outputTarget, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
+		cleanup()
+		return Overlay{}, err
+	}
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "check", "-f", "qcow2", outputTarget); err != nil {
+		cleanup()
+		return Overlay{}, fmt.Errorf("qcow2 overlay: retained QCOW2 check failed: %w", err)
+	}
+	return Overlay{
+		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal,
+		Path: func() string {
+			if overlayEndpoint == nil {
+				return rootPath
+			}
+			return ""
+		}(),
+		NBDURI: func() string {
+			if overlayEndpoint != nil {
+				return overlayEndpoint.uri
+			}
+			return ""
+		}(),
+		AuxPath: runDir + string(filepath.Separator) + "aux.img.trimmed", BasePath: basePath,
+		BaseNBDURI: func() string {
+			if baseEndpoint != nil {
+				return baseEndpoint.uri
+			}
+			return ""
+		}(),
+		BaseFormat: manifest.Root.Format, BaseSHA256: verification.RootSHA256,
+		VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
+		stripedBase: baseEndpoint, stripedOverlay: overlayEndpoint,
+	}, nil
+}
+
+func openStripedBaseEndpoint(descriptorPath string) (*stripedBaseEndpoint, error) {
+	store, err := stripenbd.OpenDescriptor(descriptorPath)
+	if err != nil {
+		return nil, err
+	}
+	socketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	socketPath := filepath.Join(socketDir, "b.sock")
+	server, err := stripenbd.Start(socketPath, store)
+	if err != nil {
+		_ = store.Close()
+		_ = os.Remove(socketDir)
+		return nil, err
+	}
+	uri, err := stripenbd.UnixSocketURI(socketPath)
+	endpoint := &stripedBaseEndpoint{store: store, server: server, socketDir: socketDir, uri: uri}
+	if err != nil {
+		_ = endpoint.close()
+		return nil, err
+	}
+	return endpoint, nil
+}
+
+func openStripedOverlayEndpoint(descriptorPath string) (*stripedOverlayEndpoint, error) {
+	descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
+	if err != nil {
+		return nil, err
+	}
+	store, err := stripenbd.OpenDescriptor(descriptorPath)
+	if err != nil {
+		return nil, err
+	}
+	socketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	socketPath := filepath.Join(socketDir, "o.sock")
+	server, err := stripenbd.Start(socketPath, store)
+	if err != nil {
+		_ = store.Close()
+		_ = os.Remove(socketDir)
+		return nil, err
+	}
+	uri, err := stripenbd.UnixSocketURI(socketPath)
+	endpoint := &stripedOverlayEndpoint{
+		store: store, server: server, socketDir: socketDir, uri: uri, descriptor: descriptorPath,
+	}
+	for _, shard := range descriptor.Shards {
+		endpoint.shardPaths = append(endpoint.shardPaths, shard.Path)
+	}
+	if err != nil {
+		_ = endpoint.close()
+		return nil, err
+	}
+	return endpoint, nil
+}
+
 // RemoveAfterQEMUExit removes the run-owned overlay. The caller must invoke it
 // only after QEMU has exited, so the QCOW2 metadata is no longer in use.
 func (o Overlay) RemoveAfterQEMUExit() error {
@@ -543,17 +795,20 @@ func (o Overlay) RetainAfterQEMUExit() error {
 		result = errors.Join(result, fmt.Errorf("sync retained AUX disk: %w", err))
 	}
 	if o.stripedOverlay != nil {
-		if o.stripedOverlay.descriptor != filepath.Join(o.runDir, "root-overlay.shards.json") || len(o.stripedOverlay.shardPaths) == 0 {
+		if o.stripedOverlay.descriptor == "" && len(o.stripedOverlay.shardPaths) == 0 {
+			if err := VerifyRetainedRun(o.runDir); err != nil {
+				result = errors.Join(result, fmt.Errorf("verify retained striped root overlay: %w", err))
+			}
+		} else if o.stripedOverlay.descriptor != filepath.Join(o.runDir, "root-overlay.shards.json") || len(o.stripedOverlay.shardPaths) == 0 {
 			result = errors.Join(result, errors.New("qcow2 overlay: striped EACS overlay metadata is incomplete"))
-		}
-		if o.stripedOverlay.descriptor != "" {
+		} else {
 			if err := syncPrivateRegular(o.stripedOverlay.descriptor, 0); err != nil {
 				result = errors.Join(result, fmt.Errorf("sync retained overlay descriptor: %w", err))
 			}
-		}
-		for _, path := range o.stripedOverlay.shardPaths {
-			if err := syncPrivateRegular(path, 0); err != nil {
-				result = errors.Join(result, fmt.Errorf("sync retained overlay shard: %w", err))
+			for _, path := range o.stripedOverlay.shardPaths {
+				if err := syncPrivateRegular(path, 0); err != nil {
+					result = errors.Join(result, fmt.Errorf("sync retained overlay shard: %w", err))
+				}
 			}
 		}
 	} else if err := syncPrivateRegular(o.Path, 0); err != nil {

@@ -208,8 +208,15 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare writable striped QCOW2 overlay: %v", err)
 	}
+	createdOverlay := overlay
+	var reopenedOverlay *Overlay
 	defer func() {
-		if err := overlay.RemoveAfterQEMUExit(); err != nil {
+		if reopenedOverlay != nil {
+			if err := reopenedOverlay.RetainAfterQEMUExit(); err != nil {
+				t.Errorf("close reopened writable striped overlay: %v", err)
+			}
+		}
+		if err := createdOverlay.RemoveAfterQEMUExit(); err != nil {
 			t.Errorf("remove writable striped overlay: %v", err)
 		}
 	}()
@@ -234,15 +241,38 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err := VerifyRetainedRun(runDir); err != nil {
 		t.Fatalf("verify retained striped EACS root/AUX pair: %v", err)
 	}
-	for _, path := range append([]string{overlay.stripedOverlay.descriptor}, overlay.stripedOverlay.shardPaths...) {
+	for _, path := range append([]string{createdOverlay.stripedOverlay.descriptor}, createdOverlay.stripedOverlay.shardPaths...) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("retained striped overlay file %s: %v", filepath.Base(path), err)
 		}
 	}
-	if err := overlay.RemoveAfterQEMUExit(); err != nil {
-		t.Fatal(err)
+	reopened, err := ReopenRetained(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+	})
+	if err != nil {
+		t.Fatalf("reopen retained EACS overlay on striped NBD: %v", err)
 	}
-	for _, directory := range overlay.stripedOverlay.shardDirs {
+	reopenedOverlay = &reopened
+	if reopened.NBDURI == "" || reopened.BaseNBDURI == "" || reopened.AuxPath != filepath.Join(runDir, "aux.img.trimmed") {
+		t.Fatalf("reopened EACS overlay metadata=%+v", reopened)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", reopened.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("read retained overlay after NBD reopen: %v: %s", err, output)
+	}
+	if err := reopened.RetainAfterQEMUExit(); err != nil {
+		t.Fatalf("retain reopened EACS overlay: %v", err)
+	}
+	reopenedOverlay = nil
+	if err := createdOverlay.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove test EACS overlay: %v", err)
+	}
+	for _, directory := range createdOverlay.stripedOverlay.shardDirs {
 		if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("overlay shard directory remains after cleanup: %s (%v)", directory, err)
 		}
