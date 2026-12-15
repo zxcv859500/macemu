@@ -72,8 +72,8 @@ func TestVMappleStorageBudgetsCoverStagingAndFullRootGrowth(t *testing.T) {
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: 8 << 20, Known: true},
 	}
 	prepared := vmapplePreparationBudget(input)
-	if prepared.RunRootAuxCopyBytes.Bytes != 32<<20 || !prepared.RunRootAuxCopyBytes.Known {
-		t.Fatalf("vmapple preparation AUX budget=%+v, want at least 32 MiB", prepared.RunRootAuxCopyBytes)
+	if prepared.RunRootAuxCopyBytes.Bytes != vmappleAuxReservationBytes || !prepared.RunRootAuxCopyBytes.Known {
+		t.Fatalf("vmapple preparation AUX budget=%+v, want the 32 MiB disk plus allocation slack", prepared.RunRootAuxCopyBytes)
 	}
 	rootBudget, err := vmappleRootGrowthBudget(prepared, 64<<20, false)
 	if err != nil {

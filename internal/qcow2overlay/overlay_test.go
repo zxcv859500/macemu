@@ -67,6 +67,25 @@ func TestPreparePreservesQCOW2BackingFormat(t *testing.T) {
 	}
 }
 
+func TestRetainAfterQEMUExitKeepsRunDisks(t *testing.T) {
+	request, _, _ := overlayFixture(t, "raw", true)
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := overlay.RetainAfterQEMUExit(); err != nil {
+		t.Fatalf("RetainAfterQEMUExit: %v", err)
+	}
+	for _, path := range []string{overlay.Path, overlay.AuxPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("retained run disk %s: %v", filepath.Base(path), err)
+		}
+	}
+	if err := overlay.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("RemoveAfterQEMUExit after explicit retention: %v", err)
+	}
+}
+
 func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("striped QCOW2 overlay integration is exercised on Linux")
@@ -208,6 +227,14 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	allocated, err := overlay.WritableAllocatedBytes()
 	if err != nil || allocated == 0 || allocated > overlayCapacityBytes {
 		t.Fatalf("striped overlay allocation=%d err=%v, want (0,%d]", allocated, err, overlayCapacityBytes)
+	}
+	if err := overlay.RetainAfterQEMUExit(); err != nil {
+		t.Fatalf("retain writable striped QCOW2 overlay: %v", err)
+	}
+	for _, path := range append([]string{overlay.stripedOverlay.descriptor}, overlay.stripedOverlay.shardPaths...) {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("retained striped overlay file %s: %v", filepath.Base(path), err)
+		}
 	}
 	if err := overlay.RemoveAfterQEMUExit(); err != nil {
 		t.Fatal(err)

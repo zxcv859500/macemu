@@ -44,6 +44,7 @@ type Inputs struct {
 	RuntimePath                   string
 	ProvisioningManifestPath      string
 	Qualification                 bool
+	RetainForEACS                 bool
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	BootstrapHosts                []string
@@ -252,6 +253,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{RunID: runID}, startError("RUN_EVIDENCE_WRITE_FAILED", 4, err)
 		}
 		return Result{RunID: runID}, startError("RUN_INPUT_UNAVAILABLE", 3, err)
+	}
+	if inputs.RetainForEACS {
+		if !inputs.Qualification || resolution.DaemonConfig.VMappleDisks == nil {
+			if portListener != nil {
+				_ = portListener.Close()
+			}
+			return Result{RunID: runID}, startError("INPUT_INVALID", 2, errors.New("EACS disk retention requires a VMapple qualification run"))
+		}
+		resolution.DaemonConfig.VMappleDisks.RetainForEACS = true
 	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {

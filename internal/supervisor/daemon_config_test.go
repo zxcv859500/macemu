@@ -119,6 +119,23 @@ func TestDaemonConfigAllowsRestrictedNetworkingForCandidateQualification(t *test
 	}
 }
 
+func TestDaemonConfigAllowsEACSRetentionOnlyForUncredentialedQualification(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.GuestReadiness = nil
+	config.ValidationReadiness = nil
+	config.Network = NetworkConfig{Mode: NetworkModeDisabled}
+	config.VMappleDisks.Qualification = true
+	config.VMappleDisks.RetainForEACS = true
+	config.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig EACS retention: %v", err)
+	}
+	config.VMappleDisks.Qualification = false
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
+		t.Fatalf("ValidateDaemonConfig accepted EACS retention outside qualification: %v", err)
+	}
+}
+
 func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.Network = NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"packages.example"}}

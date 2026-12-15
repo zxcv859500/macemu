@@ -14,11 +14,15 @@ import (
 	"github.com/zxcv859500/macemu/internal/vmapple"
 )
 
-const vmappleAuxDiskBytes = 32 << 20
+const (
+	vmappleAuxDiskBytes        = 32 << 20
+	vmappleAuxAllocationSlack  = 1 << 20
+	vmappleAuxReservationBytes = vmappleAuxDiskBytes + vmappleAuxAllocationSlack
+)
 
 func vmapplePreparationBudget(input storage.Inputs) storage.Inputs {
-	if input.RunRootAuxCopyBytes.Bytes < vmappleAuxDiskBytes {
-		input.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxDiskBytes, Known: true}
+	if input.RunRootAuxCopyBytes.Bytes < vmappleAuxReservationBytes {
+		input.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxReservationBytes, Known: true}
 	}
 	return input
 }

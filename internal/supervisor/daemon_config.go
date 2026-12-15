@@ -79,6 +79,7 @@ type VMappleDiskConfig struct {
 	BackendID          string `json:"backend_id"`
 	QEMUImg            string `json:"qemu_img"`
 	Qualification      bool   `json:"qualification,omitempty"`
+	RetainForEACS      bool   `json:"retain_for_eacs,omitempty"`
 	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
 }
 
@@ -266,6 +267,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
+		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
+			config.GuestReadiness != nil || config.ValidationReadiness != nil || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
+			return errors.New("supervisor config: EACS retention requires an uncredentialed, non-promotable qualification run")
+		}
 		if config.VMappleDisks.Qualification {
 			if config.GuestReadiness != nil || config.ValidationReadiness != nil ||
 				(config.Network.Mode != NetworkModeDisabled && config.Network.Mode != NetworkModeProvisioning) ||

@@ -524,6 +524,69 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 	return retErr
 }
 
+// RetainAfterQEMUExit syncs and closes the run-owned NBD endpoints while
+// leaving the overlay, its striped shards, and writable AUX file in place for
+// an explicit EACS finish-and-promote operation. The caller must first confirm
+// that QEMU has exited.
+func (o Overlay) RetainAfterQEMUExit() error {
+	if o.runDir == "" || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
+		return errors.New("qcow2 overlay: invalid EACS retention handle")
+	}
+	if err := requirePrivateDirectory(o.runDir); err != nil {
+		return err
+	}
+	if (o.Path == "") == (o.stripedOverlay == nil) || (o.Path == "" && o.NBDURI == "") || (o.Path != "" && o.NBDURI != "") {
+		return errors.New("qcow2 overlay: EACS retention requires exactly one writable root overlay")
+	}
+	var result error
+	if err := syncPrivateRegular(o.AuxPath, auxBytes); err != nil {
+		result = errors.Join(result, fmt.Errorf("sync retained AUX disk: %w", err))
+	}
+	if o.stripedOverlay != nil {
+		if o.stripedOverlay.descriptor != filepath.Join(o.runDir, "root-overlay.shards.json") || len(o.stripedOverlay.shardPaths) == 0 {
+			result = errors.Join(result, errors.New("qcow2 overlay: striped EACS overlay metadata is incomplete"))
+		}
+		if o.stripedOverlay.descriptor != "" {
+			if err := syncPrivateRegular(o.stripedOverlay.descriptor, 0); err != nil {
+				result = errors.Join(result, fmt.Errorf("sync retained overlay descriptor: %w", err))
+			}
+		}
+		for _, path := range o.stripedOverlay.shardPaths {
+			if err := syncPrivateRegular(path, 0); err != nil {
+				result = errors.Join(result, fmt.Errorf("sync retained overlay shard: %w", err))
+			}
+		}
+	} else if err := syncPrivateRegular(o.Path, 0); err != nil {
+		result = errors.Join(result, fmt.Errorf("sync retained root overlay: %w", err))
+	}
+	result = errors.Join(result, o.stripedOverlay.close(), o.stripedBase.close(), syncDirectory(o.runDir))
+	return result
+}
+
+func syncPrivateRegular(path string, wantSize int64) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+		(wantSize > 0 && info.Size() != wantSize) {
+		return errors.New("expected a private regular file with the recorded size")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) || (wantSize > 0 && opened.Size() != wantSize) {
+		return errors.New("file changed while opening")
+	}
+	return file.Sync()
+}
+
 // WritableAllocatedBytes reports the aggregate physical allocation of the
 // run-private root overlay across all of its backing filesystems.
 func (o Overlay) WritableAllocatedBytes() (uint64, error) {

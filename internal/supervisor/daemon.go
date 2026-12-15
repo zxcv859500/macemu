@@ -686,12 +686,24 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		if !result.ProcessExited {
 			return result, errors.New("owned QEMU process exit was not confirmed")
 		}
+		retained := false
+		var retentionErr error
+		var retentionMessage *string
+		if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS && overlay != nil {
+			retained = true
+			retentionErr = overlay.RetainAfterQEMUExit()
+			if retentionErr != nil {
+				retentionMessage = stringPointer(retentionErr.Error())
+			}
+			overlay = nil
+		}
 		reason := describeStop("control stop requested", result)
 		pendingFinalization = &daemonRunFinalization{
 			outcome: OutcomeCancelled, reasonCode: "CONTROL_STOPPED", reason: reason,
-			cancellationPhase: stringPointer("qemu_shutdown"),
+			cancellationPhase: stringPointer("qemu_shutdown"), runDisksRetained: retained,
+			jobErr: retentionErr, infrastructureError: retentionMessage,
 		}
-		return result, nil
+		return result, retentionErr
 	}
 	startGuestJob := func() error {
 		stopMu.Lock()

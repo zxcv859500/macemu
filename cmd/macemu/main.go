@@ -54,6 +54,7 @@ type controlArgs struct {
 	runID                         string
 	provisioningManifest          string
 	qualification                 bool
+	retainForEACS                 bool
 	qualificationDisplay          string
 	qualificationWriteBudgetBytes uint64
 	bootstrapHosts                []string
@@ -265,6 +266,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	result, err := vmstart.Start(ctx, vmstart.Inputs{
 		RuntimePath: parsed.config, ProvisioningManifestPath: parsed.provisioningManifest,
 		Qualification: parsed.qualification, QualificationDisplay: parsed.qualificationDisplay,
+		RetainForEACS:                 parsed.retainForEACS,
 		QualificationWriteBudgetBytes: parsed.qualificationWriteBudgetBytes,
 		BootstrapHosts:                append([]string(nil), parsed.bootstrapHosts...),
 		GuestRunnerProgram:            os.Getenv("MACEMU_GUEST_RUNNER"),
@@ -303,7 +305,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -337,6 +339,11 @@ func parseArgs(args []string) (controlArgs, error) {
 				return parsed, errors.New("--qualification may be provided only once")
 			}
 			parsed.qualification = true
+		case "--retain-for-eacs":
+			if parsed.retainForEACS {
+				return parsed, errors.New("--retain-for-eacs may be provided only once")
+			}
+			parsed.retainForEACS = true
 		case "--qualification-display":
 			if parsed.qualificationDisplay != "" || i+1 >= len(args) {
 				return parsed, errors.New("--qualification-display must be provided exactly once with headless or reims")
@@ -387,6 +394,9 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.qualificationDisplay != "" && !parsed.qualification {
 		return parsed, errors.New("--qualification-display requires --qualification")
+	}
+	if parsed.retainForEACS && (!parsed.qualification || parsed.operation != "start") {
+		return parsed, errors.New("--retain-for-eacs requires vm start --qualification")
 	}
 	if parsed.qualificationWriteBudgetBytes != 0 && !parsed.qualification {
 		return parsed, errors.New("--qualification-write-budget-bytes requires --qualification")
