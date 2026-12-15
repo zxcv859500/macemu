@@ -4,15 +4,15 @@
   "macos_guest_execution_status": {
     "decision": "D-234",
     "attempted": true,
-    "technical_readiness": "attempt19_running_with_encrypted_TLS_transport_observed_no_material_shard_growth; no_tuple",
+    "technical_readiness": "attempt19_running_in_prewrite_system_volume_sealing_with_encrypted_TLS_reads; no_shard_data_growth; no_tuple",
     "technical_blockers": [
       "Attempt 17 completed Apple ticket and LocalPolicy signing, then exited 4 when a 4608-byte NBD write at offset 12469484032 would cross the workspace shard 640 MiB reserve by 512 bytes. The exact structured error and incomplete shard hashes are recorded in D-259; no tuple was imported.",
-      "Attempt 18 failed with a workspace NBD reserve rejection (available 619991040 bytes against a 671088640-byte floor), a 51097600-byte shortfall; no tuple was imported. A Docker VFS container overlapped the second-resolution exit timestamp, but the precise concurrent cause is unproven. Attempt 19 uses fresh roots and a 92:156:8 three-filesystem descriptor; it passed IPSW parsing and TSS/LocalPolicy signing and reached main-container writes. At 06:48:47 UTC allocated shard bytes remained workspace 147456, /dev/shm 0, and /run 0. A five-second strace counted 49406075 encrypted TLS receive bytes but did not count IPSW-body bytes. The detached restore and success-gated M2 watcher remain active; completion and guest execution remain unverified.",
+      "Attempt 18 failed with a workspace NBD reserve rejection (available 619991040 bytes against a 671088640-byte floor), a 51097600-byte shortfall; no tuple was imported. A Docker VFS container overlapped the second-resolution exit timestamp, but the precise concurrent cause is unproven. Attempt 19 uses fresh roots and a 92:156:8 three-filesystem descriptor; it passed IPSW parsing and TSS/LocalPolicy signing and remains in the combined system-volume seal/container-write phase. Three direct samples through 06:55:10 UTC measured shard-file allocation unchanged at workspace 143360, /dev/shm 0, and /run 0; earlier 147456-byte directory du included 4096 bytes of workspace directory metadata. A five-second trace counted 49406075 encrypted TLS receive bytes but did not count IPSW-body bytes. Pinned helper source shows file_info hashing happens before actual container writes, explaining the flat shard data without proving a stall. The detached restore and success-gated M2 watcher remain active; no tuple or guest execution.",
       "The available candidate QEMU lacks reims-graphics-pci. The REIMS-enabled QEMU build remains a Cloud-side Setup Assistant input dependency if headless boot reaches setup; it is not a prerequisite for a first headless boot attempt.",
       "Actual Cloud macOS guest boot, first account, activation, Remote Login, authenticated SSH, guest SDK/compiler, and native build/run remain unverified technical tasks."
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 19 runs under supervisor PID 11400 with Go CLI PID 11407, Rust helper PID 11416, qemu-nbd PID 11461, and success-gated M2 watcher PID 11425. It reads the pinned macOS 14.6.1 (23G93) IPSW by conditional HTTP ranges; the full archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. The helper reached sealed-system/main-container writes. At 06:48:47 UTC, shard allocation remained 147456 bytes on workspace and zero on /dev/shm and /run. A five-second trace counted 49406075 encrypted TLS receive bytes from the helper proxy socket; this is not a measured IPSW-body byte count. No complete tuple, import, guest execution, account, authenticated SSH, or native build/run exists yet. Apple image-use status remains undetermined and separate.",
+    "qualification": "Attempt 19 runs under supervisor PID 11400 with Go CLI PID 11407, Rust helper PID 11416, qemu-nbd PID 11461, and success-gated M2 watcher PID 11425. The pinned macOS 14.6.1 (23G93) IPSW is read by conditional HTTP ranges; the full archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. The helper is in the combined system-volume seal/container-write phase. Direct shard-file samples through 06:55:10 UTC show 143360 allocated bytes on workspace and zero on /dev/shm and /run; earlier directory du included 4096 bytes of directory metadata. A five-second trace counted 49406075 encrypted TLS receive bytes, not a measured IPSW-body byte count. Pinned source inspection shows system_volume calls canon::sealed_set, which reads each System-volume file stream into a Vec to construct file_info hashes before container data writes. A streaming file_info reducer is a candidate if this phase proves too costly; compressed resource-fork decode also needs a bounded path. No patch was made during the live attempt. No complete tuple, import, guest execution, account, authenticated SSH, or native build/run exists yet. Apple image-use status remains undetermined and separate.",
     "latest_restore_checkpoint": {
       "observed_at_utc": "2026-12-15T04:37:16Z",
       "supervisor_pid": 2596,
@@ -103,16 +103,16 @@
       "ipsw_parse": "passed; macOS 14.6.1 (23G93)",
       "tss_ticket_and_local_policy_signing": "passed",
       "allocated_shard_bytes": {
-        "workspace": 147456,
+        "workspace": 143360,
         "dev_shm": 0,
         "run": 0,
-        "total": 147456
+        "total": 143360
       },
       "allocation_delta_since_2026_12_15T06_30_24Z": {
-        "workspace": 4096,
+        "workspace": 0,
         "dev_shm": 0,
         "run": 0,
-        "total": 4096
+        "total": 0
       },
       "helper_process_io_at_checkpoint": {
         "read_bytes": 21581824,
@@ -127,7 +127,8 @@
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "d6c672efd108cd3857ce1586b1652d305e8246fd588ee97e45b425dd969b2eb2"
+      "private_evidence_sha256": "cc31437d8bfb57874431008da418db0d7406b946762c79ffca2d5e48ff346aa5",
+      "measurement_note": "147456-byte workspace directory du included 4096 bytes of directory metadata; direct shard-file st_blocks is 143360"
     },
     "attempt19_early_checkpoint_2026_12_15_06_30_24_utc": {
       "observed_at_utc": "2026-12-15T06:30:24Z",
@@ -156,7 +157,7 @@
       "private_evidence_sha256": "305485f99ebdf2a6d697d2a8d6770b5fa2538b69259046b8dff7ac0073956de5"
     },
     "attempt19_current_checkpoint": {
-      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "observed_at_utc": "2026-12-15T06:55:10Z",
       "supervisor_pid": 11400,
       "go_cli_pid": 11407,
       "restore_helper_pid": 11416,
@@ -165,26 +166,82 @@
       "state": "running",
       "restore_stage": "sealed-system/main-container writes",
       "allocated_shard_bytes": {
-        "workspace": 147456,
+        "workspace": 143360,
         "dev_shm": 0,
         "run": 0,
-        "total": 147456
+        "total": 143360
       },
-      "trace": {
+      "samples": [
+        {
+          "observed_at_utc": "2026-12-15T06:50:59.180491Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857000
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:09.181052Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857168
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:19.181550Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857304
+        }
+      ],
+      "directory_du_correction": "147456 workspace bytes included 4096 directory metadata; shard file st_blocks measured 143360",
+      "last_tls_trace": {
+        "observed_at_utc": "2026-12-15T06:48:47Z",
         "duration_seconds": 5,
         "recvfrom_calls": 2651,
         "encrypted_transport_bytes": 49406075,
         "largest_receive_bytes": 131072,
         "interpretation": "TLS proxy transport only; not IPSW-body bytes"
       },
-      "helper_rss_bytes": 874278912,
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+      "private_evidence_sha256": "cc31437d8bfb57874431008da418db0d7406b946762c79ffca2d5e48ff346aa5",
+      "restore_stage_interpretation": "combined seal/write log event; source inspection shows per-file hashing precedes container data writes",
+      "prewrite_phase_diagnosis": {
+        "observed_at_utc": "2026-12-15T06:55:10Z",
+        "source_revision": "a096219de829868f33d649270a6c69d62907efa1",
+        "progress_event_semantics": "pipeline emits combined seal-and-write event before calling containers::write_container",
+        "write_order": "system_volume -> canon::sealed_set -> APFS layout -> disk writes",
+        "canon_sealed_set_behavior": "reads each regular file source stream into a Vec, then file_infos creates SHA-256 records per 16 KiB segment",
+        "live_measurement": {
+          "helper_rss_kb": 857824,
+          "helper_cpu_percent": 7.3,
+          "workspace_shard_file_allocated_bytes": 143360,
+          "dev_shm_shard_file_allocated_bytes": 0,
+          "run_shard_file_allocated_bytes": 0
+        },
+        "interpretation": "pre-write system-volume hashing plausibly explains flat shard data; not a failure or stall finding",
+        "candidate_alternative": "incremental per-file file_info hashing; compressed resource-fork decoding needs a bounded streaming path or verified fallback",
+        "patched": false,
+        "source_file_sha256": {
+          "pipeline.rs": "80522b063790e884eba2a82672230368f9829746910e74a3f712325d7956623a",
+          "containers.rs": "1ff1787b1906b93e2bb9940af2f6e517ec0e8406c31b75f54e0898a9432c43d0",
+          "canon.rs": "d3b0faebaf590fc7beb8c1d0c5722bd8e3bef367fcd8358464a581f6294fd947"
+        }
+      },
+      "latest_sample": {
+        "observed_at_utc": "2026-12-15T06:55:10Z",
+        "workspace_shard_file_allocated_bytes": 143360,
+        "dev_shm_shard_file_allocated_bytes": 0,
+        "run_shard_file_allocated_bytes": 0,
+        "helper_rss_kb": 857824,
+        "helper_cpu_percent": 7.3
+      },
+      "helper_rss_bytes": 878411776
     },
     "attempt19_transport_checkpoint": {
-      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "observed_at_utc": "2026-12-15T06:51:19Z",
       "supervisor_pid": 11400,
       "go_cli_pid": 11407,
       "restore_helper_pid": 11416,
@@ -193,23 +250,69 @@
       "state": "running",
       "restore_stage": "sealed-system/main-container writes",
       "allocated_shard_bytes": {
-        "workspace": 147456,
+        "workspace": 143360,
         "dev_shm": 0,
         "run": 0,
-        "total": 147456
+        "total": 143360
       },
-      "trace": {
+      "samples": [
+        {
+          "observed_at_utc": "2026-12-15T06:50:59.180491Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857000
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:09.181052Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857168
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:19.181550Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857304
+        }
+      ],
+      "directory_du_correction": "147456 workspace bytes included 4096 directory metadata; shard file st_blocks measured 143360",
+      "last_tls_trace": {
+        "observed_at_utc": "2026-12-15T06:48:47Z",
         "duration_seconds": 5,
         "recvfrom_calls": 2651,
         "encrypted_transport_bytes": 49406075,
         "largest_receive_bytes": 131072,
         "interpretation": "TLS proxy transport only; not IPSW-body bytes"
       },
-      "helper_rss_bytes": 874278912,
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+      "private_evidence_sha256": "766a11368be8e727bb07283ae36c60841c7bbeacc6b74b3211fa5924344d5888"
+    },
+    "attempt19_prewrite_phase_diagnosis": {
+      "observed_at_utc": "2026-12-15T06:55:10Z",
+      "source_revision": "a096219de829868f33d649270a6c69d62907efa1",
+      "progress_event_semantics": "pipeline emits combined seal-and-write event before calling containers::write_container",
+      "write_order": "system_volume -> canon::sealed_set -> APFS layout -> disk writes",
+      "canon_sealed_set_behavior": "reads each regular file source stream into a Vec, then file_infos creates SHA-256 records per 16 KiB segment",
+      "live_measurement": {
+        "helper_rss_kb": 857824,
+        "helper_cpu_percent": 7.3,
+        "workspace_shard_file_allocated_bytes": 143360,
+        "dev_shm_shard_file_allocated_bytes": 0,
+        "run_shard_file_allocated_bytes": 0
+      },
+      "interpretation": "pre-write system-volume hashing plausibly explains flat shard data; not a failure or stall finding",
+      "candidate_alternative": "incremental per-file file_info hashing; compressed resource-fork decoding needs a bounded streaming path or verified fallback",
+      "patched": false,
+      "source_file_sha256": {
+        "pipeline.rs": "80522b063790e884eba2a82672230368f9829746910e74a3f712325d7956623a",
+        "containers.rs": "1ff1787b1906b93e2bb9940af2f6e517ec0e8406c31b75f54e0898a9432c43d0",
+        "canon.rs": "d3b0faebaf590fc7beb8c1d0c5722bd8e3bef367fcd8358464a581f6294fd947"
+      }
     }
   },
   "host": {
@@ -16151,7 +16254,7 @@
     "work_item": "MV-001",
     "decision": "D-260",
     "provider": "codex_cloud_linux",
-    "status": "full_restore_running_after_TSS_with_encrypted_TLS_transport_and_no_material_shard_growth",
+    "status": "full_restore_running_during_system_volume_prewrite_sealing_no_shard_data_growth",
     "supervisor_pid": 11400,
     "go_cli_pid": 11407,
     "restore_helper_pid": 11416,
@@ -16220,7 +16323,7 @@
     "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-19.json",
     "runtime_config_sha256": "1e683332b2ece4ecd8d4258bba87ba920f958d64cabfb93bd125bfd996b86d30",
     "private_live_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-    "private_live_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf",
+    "private_live_evidence_sha256": "cc31437d8bfb57874431008da418db0d7406b946762c79ffca2d5e48ff346aa5",
     "docker_containers_started_by_this_workflow_during_restore": false,
     "supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
     "plan_preflight": {
@@ -16235,7 +16338,7 @@
       ]
     },
     "checkpoint": {
-      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "observed_at_utc": "2026-12-15T06:55:10Z",
       "supervisor_pid": 11400,
       "go_cli_pid": 11407,
       "restore_helper_pid": 11416,
@@ -16244,25 +16347,103 @@
       "state": "running",
       "restore_stage": "sealed-system/main-container writes",
       "allocated_shard_bytes": {
-        "workspace": 147456,
+        "workspace": 143360,
         "dev_shm": 0,
         "run": 0,
-        "total": 147456
+        "total": 143360
       },
-      "trace": {
+      "samples": [
+        {
+          "observed_at_utc": "2026-12-15T06:50:59.180491Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857000
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:09.181052Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857168
+        },
+        {
+          "observed_at_utc": "2026-12-15T06:51:19.181550Z",
+          "workspace": 143360,
+          "dev_shm": 0,
+          "run": 0,
+          "helper_rss_kb": 857304
+        }
+      ],
+      "directory_du_correction": "147456 workspace bytes included 4096 directory metadata; shard file st_blocks measured 143360",
+      "last_tls_trace": {
+        "observed_at_utc": "2026-12-15T06:48:47Z",
         "duration_seconds": 5,
         "recvfrom_calls": 2651,
         "encrypted_transport_bytes": 49406075,
         "largest_receive_bytes": 131072,
         "interpretation": "TLS proxy transport only; not IPSW-body bytes"
       },
-      "helper_rss_bytes": 874278912,
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+      "private_evidence_sha256": "cc31437d8bfb57874431008da418db0d7406b946762c79ffca2d5e48ff346aa5",
+      "restore_stage_interpretation": "combined seal/write log event; source inspection shows per-file hashing precedes container data writes",
+      "prewrite_phase_diagnosis": {
+        "observed_at_utc": "2026-12-15T06:55:10Z",
+        "source_revision": "a096219de829868f33d649270a6c69d62907efa1",
+        "progress_event_semantics": "pipeline emits combined seal-and-write event before calling containers::write_container",
+        "write_order": "system_volume -> canon::sealed_set -> APFS layout -> disk writes",
+        "canon_sealed_set_behavior": "reads each regular file source stream into a Vec, then file_infos creates SHA-256 records per 16 KiB segment",
+        "live_measurement": {
+          "helper_rss_kb": 857824,
+          "helper_cpu_percent": 7.3,
+          "workspace_shard_file_allocated_bytes": 143360,
+          "dev_shm_shard_file_allocated_bytes": 0,
+          "run_shard_file_allocated_bytes": 0
+        },
+        "interpretation": "pre-write system-volume hashing plausibly explains flat shard data; not a failure or stall finding",
+        "candidate_alternative": "incremental per-file file_info hashing; compressed resource-fork decoding needs a bounded streaming path or verified fallback",
+        "patched": false,
+        "source_file_sha256": {
+          "pipeline.rs": "80522b063790e884eba2a82672230368f9829746910e74a3f712325d7956623a",
+          "containers.rs": "1ff1787b1906b93e2bb9940af2f6e517ec0e8406c31b75f54e0898a9432c43d0",
+          "canon.rs": "d3b0faebaf590fc7beb8c1d0c5722bd8e3bef367fcd8358464a581f6294fd947"
+        }
+      },
+      "latest_sample": {
+        "observed_at_utc": "2026-12-15T06:55:10Z",
+        "workspace_shard_file_allocated_bytes": 143360,
+        "dev_shm_shard_file_allocated_bytes": 0,
+        "run_shard_file_allocated_bytes": 0,
+        "helper_rss_kb": 857824,
+        "helper_cpu_percent": 7.3
+      },
+      "helper_rss_bytes": 878411776
     },
     "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-    "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+    "private_evidence_sha256": "cc31437d8bfb57874431008da418db0d7406b946762c79ffca2d5e48ff346aa5",
+    "prewrite_phase_diagnosis": {
+      "observed_at_utc": "2026-12-15T06:55:10Z",
+      "source_revision": "a096219de829868f33d649270a6c69d62907efa1",
+      "progress_event_semantics": "pipeline emits combined seal-and-write event before calling containers::write_container",
+      "write_order": "system_volume -> canon::sealed_set -> APFS layout -> disk writes",
+      "canon_sealed_set_behavior": "reads each regular file source stream into a Vec, then file_infos creates SHA-256 records per 16 KiB segment",
+      "live_measurement": {
+        "helper_rss_kb": 857824,
+        "helper_cpu_percent": 7.3,
+        "workspace_shard_file_allocated_bytes": 143360,
+        "dev_shm_shard_file_allocated_bytes": 0,
+        "run_shard_file_allocated_bytes": 0
+      },
+      "interpretation": "pre-write system-volume hashing plausibly explains flat shard data; not a failure or stall finding",
+      "candidate_alternative": "incremental per-file file_info hashing; compressed resource-fork decoding needs a bounded streaming path or verified fallback",
+      "patched": false,
+      "source_file_sha256": {
+        "pipeline.rs": "80522b063790e884eba2a82672230368f9829746910e74a3f712325d7956623a",
+        "containers.rs": "1ff1787b1906b93e2bb9940af2f6e517ec0e8406c31b75f54e0898a9432c43d0",
+        "canon.rs": "d3b0faebaf590fc7beb8c1d0c5722bd8e3bef367fcd8358464a581f6294fd947"
+      }
+    }
   }
 }
