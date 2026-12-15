@@ -280,7 +280,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	defer cancelBoot()
 	launch, err := supervisor.Launch(bootCtx, supervisor.LaunchConfig{
 		Program: supervisorProgram, ConfigPath: configPath,
-		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"),
+		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"), StartupTimeout: bootAndReadiness,
 	})
 	result := Result{RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID, SSHHostPort: port}
 	result.Qualification = inputs.Qualification
