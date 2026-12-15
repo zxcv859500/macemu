@@ -15527,20 +15527,96 @@
     "attempt17_live_dev_shm_free_bytes": 9441304576,
     "attempt17_live_source_stage_explanation": "canon::sealed_set reads source file streams to compute file_info hashes; containers::write_container forms the sealed volume before the pipeline writes formed blocks to NBD. No shard growth during this stage is expected.",
     "attempt17_m2_autostart": {
-      "state_at_checkpoint": "waiting_for_attempt17_success",
-      "watcher_pid": 4096,
+      "state_at_checkpoint": "waiting_for_attempt17_success_with_bounded_growth_budget",
+      "watcher_pid": 6888,
       "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
-      "watcher_script_sha256": "e71a9038dba62d05f10408425229747317003fa8459981c307218df95adf6b91",
+      "watcher_script_sha256": "6ef19865522e62f58830083892c3fbb5ddf9fa3d6eb0003cf54fa47ed7e855d4",
       "watcher_output_dir": "../macemu-private/evidence/m0-http-tss-attempt-17-m2",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
-      "runtime_config_sha256": "9b60e4ac828980f9ef7d2c9ddcd6bf67b685968e8bc9b872c2f583ca249469bc",
+      "runtime_config_sha256": "3fd1db14998ddf09c84054e8dbfdc2456ae1e91b8db1c26fc09756e1b27ad3f8",
       "bootstrap_hosts": [
         "albert.apple.com",
         "osrecovery.apple.com",
         "swscan.apple.com"
       ],
-      "guard": "Only launch after supervisor state=finished and exit_code=0; validate imported tuple through vm start CLI",
-      "guest_boot_observed": false
+      "guard": "Only launch after restore supervisor state=finished and exit_code=0; vm start validates the imported tuple, storage preflight and runtime growth monitoring remain active",
+      "guest_boot_observed": false,
+      "cli": "../macemu-private/tools/macemu-cloud-attempt17-m2",
+      "cli_sha256": "a108c3c8316742a4f5ca05a5755c1b6f6b5a6639960781e4973f8b422b2887b7",
+      "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
+      "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
+      "guest_memory_mib": 4096,
+      "qualification_write_budget_bytes": 7516192768
     }
+  },
+  "mv001_cloud_qualification_growth_budget_d255": {
+    "run_id": "mv001-qualification-write-budget-2026-12-15-01",
+    "work_item": "MV-001",
+    "decision": "D-255",
+    "provider": "codex_cloud_linux",
+    "status": "cli_verified_m2_handoff_waiting_for_attempt17",
+    "source_commit": "1804a7296efca9e7b01f575764dc7ccf1ab37db0",
+    "source_sha256": {
+      "cmd/macemu/main.go": "5c5fd087b916fc19be7594031638729da308fc6fe754f72a79325e54a244500b",
+      "cmd/macemu/main_test.go": "02ae65b7a2c4e9466da2483671ccbe67be1f4405e7042dd048b6924de7c21019",
+      "internal/vmstart/start.go": "97789e9cbedf2c373d81f78737765281473da2bf94a13802cdfda317ea821944"
+    },
+    "go_toolchain": {
+      "version": "go1.26.5 linux/amd64",
+      "release_url": "https://go.dev/dl/go1.26.5.linux-amd64.tar.gz",
+      "release_archive_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "official_release_metadata_sha256": "bdf57b5d37a9261f68956a8c2ff0cc9bef6473ac86a5c1bf37904b3dd342c941",
+      "release_metadata_entry_sha256_matches_archive": true
+    },
+    "focused_tests": {
+      "command": "GOTOOLCHAIN=local go test ./cmd/macemu ./internal/vmstart ./internal/runconfig",
+      "status": "passed"
+    },
+    "build": {
+      "command": "GOTOOLCHAIN=local go build -buildvcs=false -trimpath -o ../macemu-private/tools/macemu-cloud-attempt17-m2 ./cmd/macemu",
+      "binary": "../macemu-private/tools/macemu-cloud-attempt17-m2",
+      "binary_sha256": "a108c3c8316742a4f5ca05a5755c1b6f6b5a6639960781e4973f8b422b2887b7",
+      "vcs_metadata": "disabled; source commit is recorded separately"
+    },
+    "m2_handoff": {
+      "watcher_pid": 6888,
+      "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
+      "watcher_script_sha256": "6ef19865522e62f58830083892c3fbb5ddf9fa3d6eb0003cf54fa47ed7e855d4",
+      "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
+      "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
+      "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
+      "runtime_config_sha256": "3fd1db14998ddf09c84054e8dbfdc2456ae1e91b8db1c26fc09756e1b27ad3f8",
+      "vcpus": 4,
+      "guest_memory_mib": 4096,
+      "qualification_write_budget_bytes": 7516192768,
+      "qualification_write_budget_boundary": "bounded by root virtual size and storage preflight/runtime monitor; 7 GiB ceiling is experimental, not a fit claim",
+      "bootstrap_hosts": [
+        "albert.apple.com",
+        "osrecovery.apple.com",
+        "swscan.apple.com"
+      ],
+      "run_root": "../macemu-private/runs; striped overlay spans the image descriptor filesystems per D-237",
+      "launch_gate": "restore supervisor state=finished and exit_code=0; vm start validates the imported tuple before launch",
+      "guest_boot_observed": false
+    },
+    "cloud_capacity_sample": {
+      "cgroup_memory_max_bytes": 17179869184,
+      "cgroup_memory_current_bytes": 1762959360,
+      "workspace_available_bytes": 5538095104,
+      "dev_shm_available_bytes": 9441304576,
+      "sample_boundary": "point-in-time before attempt17 main-container writes"
+    },
+    "attempt17_state": {
+      "restore_status": "running",
+      "last_stage": "Sealing the system volume and writing the main container",
+      "last_sample_utc": "2026-12-15T04:02:58Z",
+      "tls_transport_recv_bytes_10_seconds": 19974225,
+      "tls_transport_recv_calls_10_seconds": 1149,
+      "transport_boundary": "encrypted TLS recvfrom payload, not an IPSW body counter",
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
+    "private_evidence_sha256": "c22890587f6d00102029b61434a68aa219ca8223fa44db23dc36459f592ac4e8"
   }
 }
