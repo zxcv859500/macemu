@@ -15550,10 +15550,10 @@
       "guest_memory_mib": 4096,
       "qualification_write_budget_bytes": 7516192768,
       "qmp_console": "../macemu-private/tools/qmp-console.py",
-      "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+      "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
       "qualification_display": "reims",
       "qemu_host_display": "none",
-      "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
+      "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
     }
   },
   "mv001_cloud_qualification_growth_budget_d255": {
@@ -15610,7 +15610,7 @@
       "display": "reims",
       "qemu_host_display": "none",
       "qmp_console": "../macemu-private/tools/qmp-console.py",
-      "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+      "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
       "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
     },
     "cloud_capacity_sample": {
@@ -15631,7 +15631,7 @@
       "macos_guest_execution_observed": false
     },
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
+    "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
   },
   "mv001_cloud_setup_assistant_qmp_d256": {
     "run_id": "mv001-qualification-input-reims-2026-12-15-01",
@@ -15643,7 +15643,7 @@
     "qemu_host_display": "none",
     "graphics_backend": "pinned lavapipe CPU Vulkan runtime; no host GPU",
     "qmp_console": "../macemu-private/tools/qmp-console.py",
-    "qmp_console_sha256": "35fc5739ac082f4d7ac15565d674ac92995ab333147f49611a3faaeb472c05d9",
+    "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
     "watcher_pid": 7096,
     "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
     "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
@@ -15660,6 +15660,6 @@
     "tuple_imported": false,
     "macos_guest_execution_observed": false,
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
+    "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
   }
 }
