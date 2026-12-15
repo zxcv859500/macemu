@@ -2648,3 +2648,15 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001 and R-005; M2 and M3.
 - **Boundary and next work:** QMP launch/screenshot plumbing is not guest execution. After attempt 17 restores and imports, inspect actual guest serial and REIMS output, use the screen/key path to complete Setup Assistant, enroll a Cloud-generated SSH key, verify guest identity/file I/O, then install the pinned toolchain and run a native macOS binary. Apple image-use status remains undetermined and separate.
 - **Evidence:** private `../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md` and the M2 watcher/QMP tool hashes in `sources.lock.json`.
+
+## D-257 · Stream M3 installer packages into a guest RAM disk
+
+- **Date:** 2026-12-15
+- **Status:** 6 GiB guest-memory request and Cloud-side streaming design prepared; the RAM-disk route has not run in a macOS guest.
+- **Finding:** the pinned Swift 6.2.4 package is 1,727,023,063 bytes and declares 6,377,511,936 bytes installed; the separate Apple SDK package is 58,513,026 bytes with a declared install footprint of 663,132 KB. Downloading into a host run directory and then staging another copy into the guest creates avoidable disk peaks under the measured Cloud limits.
+- **Decision:** request 6144 MiB guest RAM, preserve the 7 GiB bounded root-growth ceiling, and stream each verified installer over the authenticated Cloud SSH connection into a temporary guest RAM disk. Check exact size and SHA-256 plus the package's Apple/Developer ID signature before installation, then detach the RAM disk after both packages are installed. Keep temporary package bytes out of the host workspace and guest APFS root volume.
+- **Reason:** guest RAM is provisioned within the observed 16 GiB cgroup and can hold the 1.73 GB package while the system root overlay retains its space for first boot and installed toolchain files. This trades a bounded amount of guest memory for lower disk peaks without moving execution outside Cloud.
+- **Verification:** runtime config SHA-256 `caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05`; the selected 6144 MiB request is within the existing host resource policy. No guest RAM disk, package install, or native build has been observed.
+- **Affected contracts:** SPEC R-001 and R-005; M2 and M3.
+- **Boundary and next work:** M0 restore/import and post-restore storage preflight remain dependencies. The RAM disk, package streaming, SDK/compiler installation, and native build/run must be validated in the actual Cloud guest; a design or host-side check is not M3 evidence.
+- **Evidence:** private `../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md`; runtime identity and pending M0 state in `sources.lock.json`.

@@ -1514,3 +1514,7 @@ Attempt 17 is still sealing the system volume. A 12-second trace observed 25,230
 ### MV-001 · Enable Cloud Setup Assistant input for the first account (D-256)
 
 The M2 watcher now selects the pinned REIMS software-rendered device while keeping QEMU's host display disabled. A private QMP console tool can query status, capture the guest framebuffer, and send key/text input. Its restricted network list additionally permits only the pinned Swift and Apple SDK source hosts needed later for M3. Syntax checks pass. The current attempt 17 restore remains active; no guest output or M2/M3 evidence exists yet.
+
+### MV-001 · Reduce M3 package disk peaks (D-257)
+
+The native-smoke plan pins a 1,727,023,063-byte Swift installer with a 6,377,511,936-byte installed footprint and a separate Apple SDK package. The Cloud guest request is now 6144 MiB under the measured 16 GiB cgroup. After authenticated SSH is established, the planned path streams each artifact into a temporary guest RAM disk, checks the exact size/hash and installer signature, installs, and detaches the RAM disk. This design is not yet exercised; the 7 GiB overlay ceiling still requires post-restore capacity preflight and actual guest measurements.

@@ -15533,7 +15533,7 @@
       "watcher_script_sha256": "fb47c19538686e4302d89bd3f69597db82460b80d74736db86e8202801bad1b7",
       "watcher_output_dir": "../macemu-private/evidence/m0-http-tss-attempt-17-m2",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
-      "runtime_config_sha256": "3fd1db14998ddf09c84054e8dbfdc2456ae1e91b8db1c26fc09756e1b27ad3f8",
+      "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05",
       "bootstrap_hosts": [
         "albert.apple.com",
         "osrecovery.apple.com",
@@ -15547,13 +15547,13 @@
       "cli_sha256": "a108c3c8316742a4f5ca05a5755c1b6f6b5a6639960781e4973f8b422b2887b7",
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
       "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
-      "guest_memory_mib": 4096,
+      "guest_memory_mib": 6144,
       "qualification_write_budget_bytes": 7516192768,
       "qmp_console": "../macemu-private/tools/qmp-console.py",
       "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
       "qualification_display": "reims",
       "qemu_host_display": "none",
-      "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
+      "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0"
     }
   },
   "mv001_cloud_qualification_growth_budget_d255": {
@@ -15592,9 +15592,9 @@
       "evidence_collector": "../macemu-private/tools/capture-attempt17-m2-evidence.sh",
       "evidence_collector_sha256": "5f2088513f6a83f49c1645e9acf234010aa1b161d5986b80818285482643f092",
       "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
-      "runtime_config_sha256": "3fd1db14998ddf09c84054e8dbfdc2456ae1e91b8db1c26fc09756e1b27ad3f8",
+      "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05",
       "vcpus": 4,
-      "guest_memory_mib": 4096,
+      "guest_memory_mib": 6144,
       "qualification_write_budget_bytes": 7516192768,
       "qualification_write_budget_boundary": "bounded by root virtual size and storage preflight/runtime monitor; 7 GiB ceiling is experimental, not a fit claim",
       "bootstrap_hosts": [
@@ -15611,7 +15611,8 @@
       "qemu_host_display": "none",
       "qmp_console": "../macemu-private/tools/qmp-console.py",
       "qmp_console_sha256": "ca9d42abf32d3fb8d5ba0beafeeb500d0ac5911287f018596a748f6c4e01a12d",
-      "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6"
+      "private_evidence_sha256": "af0ffafd2c2ea28603daa1d68a78f1a63b171fa889ab49d04c4d8cb6bc2239a6",
+      "superseding_decision": "D-257"
     },
     "cloud_capacity_sample": {
       "cgroup_memory_max_bytes": 17179869184,
@@ -15631,7 +15632,7 @@
       "macos_guest_execution_observed": false
     },
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
+    "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0"
   },
   "mv001_cloud_setup_assistant_qmp_d256": {
     "run_id": "mv001-qualification-input-reims-2026-12-15-01",
@@ -15660,6 +15661,31 @@
     "tuple_imported": false,
     "macos_guest_execution_observed": false,
     "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
-    "private_evidence_sha256": "b4ed276b968127c9d6ceb36c4066cb42ce2b7d8a35b824725a277bf900dcbaba"
+    "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0",
+    "guest_memory_mib": 6144,
+    "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05"
+  },
+  "mv001_guest_ramdisk_toolchain_stream_d257": {
+    "run_id": "mv001-guest-ramdisk-toolchain-stream-2026-12-15-01",
+    "work_item": "MV-001/MV-005",
+    "decision": "D-257",
+    "provider": "codex_cloud_linux",
+    "status": "design_prepared_not_exercised",
+    "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
+    "runtime_config_sha256": "caf082a8830ae0f5856bf14b09249965c2acd34c6907ce538293b97f7ffdbe05",
+    "guest_memory_mib": 6144,
+    "cgroup_memory_max_bytes": 17179869184,
+    "qualification_write_budget_bytes": 7516192768,
+    "swift_package_bytes": 1727023063,
+    "swift_declared_install_bytes": 6377511936,
+    "apple_sdk_package_bytes": 58513026,
+    "apple_sdk_declared_install_kb": 663132,
+    "design": "Stream pinned package bytes over authenticated host SSH into a temporary guest RAM disk; verify exact size/SHA-256 and package signature, install, detach the RAM disk; keep package bytes out of host and guest APFS storage.",
+    "required_evidence": "Cloud guest RAM-disk creation, streamed bytes and hashes, pkgutil/signature and receipt verification, Swift/SDK identity, native ARM64 build/run",
+    "attempt17_restore_state": "running_at_system_volume_seal_last_observed",
+    "guest_ramdisk_tested": false,
+    "native_macOS_build_run_observed": false,
+    "private_evidence": "../macemu-private/evidence/mv001-qualification-write-budget-2026-12-15-01.md",
+    "private_evidence_sha256": "66f63fe992ccc925d614978852aa64a4107f652a04ad6ab3159407c4fb8c9fa0"
   }
 }
