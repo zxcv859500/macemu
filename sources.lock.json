@@ -4,15 +4,15 @@
   "macos_guest_execution_status": {
     "decision": "D-234",
     "attempted": true,
-    "technical_readiness": "attempt19_main_container_writes_active_past_attempt18_aggregate_failure_point; no_tuple",
+    "technical_readiness": "attempt19_main_container_writes_active_with_9898590208_bytes_allocated_no_reserve_rejection; no_tuple",
     "technical_blockers": [
       "Attempt 17 completed Apple ticket and LocalPolicy signing, then exited 4 when a 4608-byte NBD write at offset 12469484032 would cross the workspace shard 640 MiB reserve by 512 bytes. The exact structured error and incomplete shard hashes are recorded in D-259; no tuple was imported.",
-      "Attempt 18 failed with a workspace NBD reserve rejection (available 619991040 bytes against a 671088640-byte floor), a 51097600-byte shortfall; no tuple was imported. A Docker VFS container overlapped the second-resolution exit timestamp, but the precise concurrent cause is unproven. Attempt 19 uses fresh roots and a 92:156:8 three-filesystem descriptor; it passed IPSW parsing and TSS/LocalPolicy signing. The pinned helper's pre-write seal phase hashes System-volume files before APFS container writes. Actual shard data growth began by 06:58:34 UTC. At 07:13:51, attempt 19 had allocated 5243846656 bytes across workspace, /dev/shm, and /run, 229867520 bytes beyond attempt 18's aggregate allocation at failure, with no reserve rejection. Available bytes remained above every configured floor. The detached restore and success-gated M2 watcher remain active; no tuple or guest execution.",
+      "Attempt 18 failed with a workspace NBD reserve rejection (available 619991040 bytes against a 671088640-byte floor), a 51097600-byte shortfall; no tuple was imported. A Docker VFS container overlapped the second-resolution exit timestamp, but the precise concurrent cause is unproven. Attempt 19 uses fresh roots and a 92:156:8 three-filesystem descriptor; it passed IPSW parsing and TSS/LocalPolicy signing. Actual shard data writes began by 06:58:34 UTC. At 07:31:00, attempt 19 had allocated 9898590208 bytes across workspace, /dev/shm, and /run, 4884611072 bytes beyond attempt 18's aggregate allocation at failure, with no reserve rejection. Available bytes remained above every configured floor. The detached restore and success-gated M2 watcher remain active; no tuple or guest execution.",
       "The available candidate QEMU lacks reims-graphics-pci. The REIMS-enabled QEMU build remains a Cloud-side Setup Assistant input dependency if headless boot reaches setup; it is not a prerequisite for a first headless boot attempt.",
       "Actual Cloud macOS guest boot, first account, activation, Remote Login, authenticated SSH, guest SDK/compiler, and native build/run remain unverified technical tasks."
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 19 runs under supervisor PID 11400 with Go CLI PID 11407, Rust helper PID 11416, qemu-nbd PID 11461, and success-gated M2 watcher PID 11425. It reads the pinned macOS 14.6.1 (23G93) IPSW by conditional HTTP ranges; the full archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. The helper passed its pre-write System-volume sealing phase and is writing the main-container data. At 07:13:51 UTC, allocated shard bytes were workspace 1887178752, /dev/shm 3193090048, and /run 163577856; free bytes remained above the 671088640, 671088640, and 67108864 floors. The total passed attempt 18's aggregate allocation at failure without repeating its reserve rejection. No complete tuple, import, guest execution, account, authenticated SSH, or native build/run exists yet. Apple image-use status remains undetermined and separate.",
+    "qualification": "Attempt 19 runs under supervisor PID 11400 with Go CLI PID 11407, Rust helper PID 11416, qemu-nbd PID 11461, and success-gated M2 watcher PID 11425. It reads the pinned macOS 14.6.1 (23G93) IPSW by conditional HTTP ranges; the full archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. The helper is writing the main-container data. At 07:31:00 UTC, allocated shard bytes were workspace 3557326848, /dev/shm 6031933440, and /run 309329920; free bytes remained above the 671088640, 671088640, and 67108864 floors. The total passed attempt 18's aggregate allocation at failure by 4884611072 bytes without a repeated reserve rejection. No complete tuple, import, guest execution, account, authenticated SSH, or native build/run exists yet. Apple image-use status remains undetermined and separate.",
     "latest_restore_checkpoint": {
       "observed_at_utc": "2026-12-15T04:37:16Z",
       "supervisor_pid": 2596,
@@ -157,7 +157,7 @@
       "private_evidence_sha256": "305485f99ebdf2a6d697d2a8d6770b5fa2538b69259046b8dff7ac0073956de5"
     },
     "attempt19_current_checkpoint": {
-      "observed_at_utc": "2026-12-15T07:13:51.863944Z",
+      "observed_at_utc": "2026-12-15T07:31:00.831569Z",
       "supervisor_pid": 11400,
       "go_cli_pid": 11407,
       "restore_helper_pid": 11416,
@@ -165,17 +165,16 @@
       "m2_watcher_pid": 11425,
       "state": "running",
       "restore_stage": "main-container shard writes",
-      "first_shard_data_growth_observed_by_utc": "2026-12-15T06:58:34Z",
       "allocated_shard_bytes": {
-        "workspace": 1887178752,
-        "dev_shm": 3193090048,
-        "run": 163577856,
-        "total": 5243846656
+        "workspace": 3557326848,
+        "dev_shm": 6031933440,
+        "run": 309329920,
+        "total": 9898590208
       },
       "available_bytes": {
-        "workspace": 3672875008,
-        "dev_shm": 5699084288,
-        "run": 373211136
+        "workspace": 2002034688,
+        "dev_shm": 2860240896,
+        "run": 227459072
       },
       "retained_floors_bytes": {
         "workspace": 671088640,
@@ -183,13 +182,13 @@
         "run": 67108864
       },
       "attempt18_failure_total_allocated_bytes": 5013979136,
-      "amount_past_attempt18_failure_total": 229867520,
+      "amount_past_attempt18_failure_total": 4884611072,
       "reserve_rejection_observed": false,
       "m2_watcher_status": "active_waiting_for_restore_exit_code_0",
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "9d3cedfcb5ec934be4851c89efe8c576dd96e6448c20f53a1cd2a63c94d615c2"
+      "private_evidence_sha256": "29ac5faac5def4089826d2e94f50f05220dc30d35fd0db1181db6e3817cf41a7"
     },
     "attempt19_transport_checkpoint": {
       "observed_at_utc": "2026-12-15T06:51:19Z",
@@ -16205,7 +16204,7 @@
     "work_item": "MV-001",
     "decision": "D-260",
     "provider": "codex_cloud_linux",
-    "status": "full_restore_running_with_shard_allocation_past_attempt18_failure_point_no_reserve_rejection",
+    "status": "full_restore_running_with_9898590208_bytes_allocated_no_reserve_rejection",
     "supervisor_pid": 11400,
     "go_cli_pid": 11407,
     "restore_helper_pid": 11416,
@@ -16274,7 +16273,7 @@
     "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-19.json",
     "runtime_config_sha256": "1e683332b2ece4ecd8d4258bba87ba920f958d64cabfb93bd125bfd996b86d30",
     "private_live_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-    "private_live_evidence_sha256": "9d3cedfcb5ec934be4851c89efe8c576dd96e6448c20f53a1cd2a63c94d615c2",
+    "private_live_evidence_sha256": "29ac5faac5def4089826d2e94f50f05220dc30d35fd0db1181db6e3817cf41a7",
     "docker_containers_started_by_this_workflow_during_restore": false,
     "supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
     "plan_preflight": {
@@ -16289,7 +16288,7 @@
       ]
     },
     "checkpoint": {
-      "observed_at_utc": "2026-12-15T07:13:51.863944Z",
+      "observed_at_utc": "2026-12-15T07:31:00.831569Z",
       "supervisor_pid": 11400,
       "go_cli_pid": 11407,
       "restore_helper_pid": 11416,
@@ -16297,17 +16296,16 @@
       "m2_watcher_pid": 11425,
       "state": "running",
       "restore_stage": "main-container shard writes",
-      "first_shard_data_growth_observed_by_utc": "2026-12-15T06:58:34Z",
       "allocated_shard_bytes": {
-        "workspace": 1887178752,
-        "dev_shm": 3193090048,
-        "run": 163577856,
-        "total": 5243846656
+        "workspace": 3557326848,
+        "dev_shm": 6031933440,
+        "run": 309329920,
+        "total": 9898590208
       },
       "available_bytes": {
-        "workspace": 3672875008,
-        "dev_shm": 5699084288,
-        "run": 373211136
+        "workspace": 2002034688,
+        "dev_shm": 2860240896,
+        "run": 227459072
       },
       "retained_floors_bytes": {
         "workspace": 671088640,
@@ -16315,16 +16313,16 @@
         "run": 67108864
       },
       "attempt18_failure_total_allocated_bytes": 5013979136,
-      "amount_past_attempt18_failure_total": 229867520,
+      "amount_past_attempt18_failure_total": 4884611072,
       "reserve_rejection_observed": false,
       "m2_watcher_status": "active_waiting_for_restore_exit_code_0",
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-      "private_evidence_sha256": "9d3cedfcb5ec934be4851c89efe8c576dd96e6448c20f53a1cd2a63c94d615c2"
+      "private_evidence_sha256": "29ac5faac5def4089826d2e94f50f05220dc30d35fd0db1181db6e3817cf41a7"
     },
     "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
-    "private_evidence_sha256": "9d3cedfcb5ec934be4851c89efe8c576dd96e6448c20f53a1cd2a63c94d615c2",
+    "private_evidence_sha256": "29ac5faac5def4089826d2e94f50f05220dc30d35fd0db1181db6e3817cf41a7",
     "prewrite_phase_diagnosis": {
       "observed_at_utc": "2026-12-15T06:55:10Z",
       "source_revision": "a096219de829868f33d649270a6c69d62907efa1",
@@ -16349,6 +16347,7 @@
     },
     "aggregate_allocated_bytes_at_attempt18_failure": 5013979136,
     "attempt19_allocated_bytes_at_2026_12_15T07_13_51Z": 5243846656,
-    "attempt19_past_prior_failure_point_bytes": 229867520
+    "attempt19_past_prior_failure_point_bytes": 4884611072,
+    "attempt19_allocated_bytes_at_2026_12_15T07_31_00Z": 9898590208
   }
 }
