@@ -11,6 +11,37 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
+func TestDiscardReadCachePreservesShardData(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "shards")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Create([]string{filepath.Join(root, "disk.shard")}, 64<<10, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Repeat([]byte{0xa5}, 8<<10)
+	if n, err := store.WriteAt(want, 4<<10); err != nil || n != len(want) {
+		t.Fatalf("WriteAt = %d, %v", n, err)
+	}
+	if err := store.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DiscardReadCache(); err != nil {
+		t.Fatalf("DiscardReadCache: %v", err)
+	}
+	got := make([]byte, len(want))
+	if n, err := store.ReadAt(got, 4<<10); err != nil || n != len(got) {
+		t.Fatalf("ReadAt after cache drop = %d, %v", n, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("cache drop changed shard contents")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStripedStoreMapsAcrossShardsAndReopens(t *testing.T) {
 	root := t.TempDir()
 	left := filepath.Join(root, "left")

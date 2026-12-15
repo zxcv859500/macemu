@@ -466,7 +466,8 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 		if err == nil {
 			rootHash, rootBytes, err = hashReaderAt(ctx, store, int64(store.Size()))
 		}
-		closeErr := store.Close()
+		cacheErr := store.DiscardReadCache()
+		closeErr := errors.Join(cacheErr, store.Close())
 		if err != nil {
 			return FileVerification{}, errors.Join(fmt.Errorf("image manifest: inspect striped root: %w", err), closeErr)
 		}

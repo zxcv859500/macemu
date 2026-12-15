@@ -406,6 +406,25 @@ func (s *Store) Sync() error {
 	return nil
 }
 
+// DiscardReadCache asks Linux to release clean pages read from the shard files.
+// This matters when a large sparse disk is verified inside a memory-limited
+// container: hashing it should not leave its contents resident beside QEMU's
+// guest RAM. File data and its sparse layout are unchanged.
+func (s *Store) DiscardReadCache() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return ErrClosed
+	}
+	var errs []error
+	for index, file := range s.files {
+		if err := discardShardReadCache(file, s.shardSizes[index]); err != nil {
+			errs = append(errs, fmt.Errorf("shard %d: %w", index, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Close flushes and closes all shard files, preserving them for later reopen.
 func (s *Store) Close() error {
 	s.mu.Lock()
