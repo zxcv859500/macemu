@@ -322,13 +322,18 @@ func runDaemonWithPreparedVMappleDisks(t *testing.T, stripedRoot, retainEACS boo
 		t.Fatal(err)
 	}
 	expectedRoot := rootPath
+	expectedWritableRoot := filepath.Join(runDir, "root-overlay.qcow2")
 	if stripedRoot {
 		expectedRoot = "nbd+unix:///?socket=%2F"
+		expectedWritableRoot = "id=root,driver=qcow2,file.driver=nbd"
 	}
-	for _, expected := range []string{expectedRoot, filepath.Join(runDir, "aux.img.trimmed"), filepath.Join(runDir, "root-overlay.qcow2")} {
+	for _, expected := range []string{expectedRoot, filepath.Join(runDir, "aux.img.trimmed"), expectedWritableRoot} {
 		if !strings.Contains(string(commandLine), expected) {
 			t.Errorf("QEMU command line omits managed disk path %q: %q", expected, commandLine)
 		}
+	}
+	if strings.Contains(string(commandLine), "driver=compress") {
+		t.Errorf("QEMU command line enables the partial-write-incompatible compressed-write filter: %q", commandLine)
 	}
 	if strings.Contains(string(commandLine), auxPath) {
 		t.Errorf("QEMU command line references immutable source AUX instead of its run copy: %q", commandLine)

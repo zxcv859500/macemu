@@ -23,7 +23,9 @@ type DiskConfig struct {
 // DiskArgs returns the vmapple disk graph in the required order. The first two
 // drives are pflash devices (AUX, then the read-only root base). The following
 // drives are the macOS-visible virtio devices. The root virtio device receives
-// the writable overlay through QEMU's compressed-write filter.
+// the writable overlay through the regular QCOW2 driver. QEMU's compressed-
+// write filter rejects partial updates to an already compressed cluster;
+// macOS routinely makes repeated partial writes during first boot.
 //
 // QEMU's vmapple backdoor reads the pflash root only for iBoot requests; the
 // upstream implementation explicitly does not implement writes on that path.
@@ -73,19 +75,19 @@ func DiskArgs(config DiskConfig) ([]string, error) {
 	base := qemuOptionValue(basePath)
 	overlay := ""
 	if config.RootOverlayPath != "" {
-		overlay = "file.file.driver=file,file.file.filename=" + qemuOptionValue(config.RootOverlayPath)
+		overlay = "file.driver=file,file.filename=" + qemuOptionValue(config.RootOverlayPath)
 	} else {
 		socketPath, err := unixSocketPath(config.RootOverlayNBDURI)
 		if err != nil {
 			return nil, fmt.Errorf("vmapple disks: invalid root overlay NBD URI: %w", err)
 		}
-		overlay = "file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=" + qemuOptionValue(socketPath)
+		overlay = "file.driver=nbd,file.server.type=unix,file.server.path=" + qemuOptionValue(socketPath)
 	}
 	return []string{
 		"-drive", "file=" + aux + ",if=pflash,format=raw",
 		"-drive", "file=" + base + ",if=pflash,format=" + config.RootBaseFormat + ",readonly=on",
 		"-drive", "file=" + aux + ",if=none,id=aux,format=raw",
-		"-drive", "if=none,id=root,driver=compress,file.driver=qcow2," + overlay,
+		"-drive", "if=none,id=root,driver=qcow2," + overlay,
 		"-device", "vmapple-virtio-blk-pci,variant=aux,drive=aux",
 		"-device", "vmapple-virtio-blk-pci,variant=root,drive=root",
 	}, nil

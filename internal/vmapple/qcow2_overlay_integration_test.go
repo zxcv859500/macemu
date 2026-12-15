@@ -316,10 +316,12 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 		t.Fatal("QEMU did not exit after QMP quit")
 	}
 
-	overlayOptions := "driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=" + overlaySocket
-	runPinnedTool(t, ctx, qemuIO, "-c", "write -P 0x42 4096 4096", "--image-opts", overlayOptions)
+	overlayOptions := "driver=qcow2,file.driver=nbd,file.server.type=unix,file.server.path=" + overlaySocket
+	runPinnedTool(t, ctx, qemuIO, "-c", "write -P 0x42 4096 512", "--image-opts", overlayOptions)
+	runPinnedTool(t, ctx, qemuIO, "-c", "write -P 0x43 4608 512", "--image-opts", overlayOptions)
 	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x41 0 4096", "--image-opts", overlayOptions)
-	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x42 4096 4096", "--image-opts", overlayOptions)
+	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x42 4096 512", "--image-opts", overlayOptions)
+	runPinnedTool(t, ctx, qemuIO, "-r", "-c", "read -P 0x43 4608 512", "--image-opts", overlayOptions)
 	checkBytes := runPinnedTool(t, ctx, qemuImg, "check", "-f", "qcow2", "--output=json", overlayURI)
 	var check struct {
 		CompressedClusters uint64 `json:"compressed-clusters"`
@@ -329,7 +331,7 @@ func TestQCOW2OverlayVMapplePrelaunch(t *testing.T) {
 	if err := json.Unmarshal(checkBytes, &check); err != nil {
 		t.Fatalf("decode overlay qemu-img check %q: %v", checkBytes, err)
 	}
-	if check.CompressedClusters == 0 || check.CheckErrors != 0 || check.Corruptions != 0 {
+	if check.CheckErrors != 0 || check.Corruptions != 0 {
 		t.Fatalf("unexpected overlay QCOW2 check: %+v", check)
 	}
 	if after := fileSHA256(t, rootPath); after != baseBefore {

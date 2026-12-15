@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestDiskArgsUsesReadOnlyBaseForPFlashAndCompressedOverlayForVirtio(t *testing.T) {
+func TestDiskArgsUsesReadOnlyBaseAndWritableQCOW2Overlay(t *testing.T) {
 	args, err := DiskArgs(DiskConfig{
 		AuxPath:         "/private/run/aux.img.trimmed",
 		RootBasePath:    "/private/images/fixture/disk.qcow2",
@@ -20,7 +20,7 @@ func TestDiskArgsUsesReadOnlyBaseForPFlashAndCompressedOverlayForVirtio(t *testi
 		"-drive", "file=/private/run/aux.img.trimmed,if=pflash,format=raw",
 		"-drive", "file=/private/images/fixture/disk.qcow2,if=pflash,format=qcow2,readonly=on",
 		"-drive", "file=/private/run/aux.img.trimmed,if=none,id=aux,format=raw",
-		"-drive", "if=none,id=root,driver=compress,file.driver=qcow2,file.file.driver=file,file.file.filename=/private/run/root-overlay.qcow2",
+		"-drive", "if=none,id=root,driver=qcow2,file.driver=file,file.filename=/private/run/root-overlay.qcow2",
 		"-device", "vmapple-virtio-blk-pci,variant=aux,drive=aux",
 		"-device", "vmapple-virtio-blk-pci,variant=root,drive=root",
 	}
@@ -52,7 +52,7 @@ func TestDiskArgsUsesNBDForWritableRootOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "if=none,id=root,driver=compress,file.driver=qcow2,file.file.driver=nbd,file.file.server.type=unix,file.file.server.path=/private/run/root-overlay.sock"
+	want := "if=none,id=root,driver=qcow2,file.driver=nbd,file.server.type=unix,file.server.path=/private/run/root-overlay.sock"
 	if args[7] != want {
 		t.Fatalf("root virtio drive=%q, want %q", args[7], want)
 	}
