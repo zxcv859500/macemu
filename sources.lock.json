@@ -6,13 +6,13 @@
     "attempted": true,
     "technical_readiness": "restore_in_progress",
     "technical_blockers": [
-      "Attempt 10 failed at the /run retained floor after 11,458,666,496 shard bytes; attempt 11 is active on workspace plus /dev/shm and has not produced a complete image tuple or import manifest",
-      "Attempt 11 is still sealing the system volume; final QCOW2 allocation and per-filesystem reserve behavior remain unknown until the live restore terminates",
-      "The qualification profile references a missing REIMS-enabled QEMU executable; the available candidate lacks reims-graphics-pci and virtio-net-pci, which the current qualification and SSH paths respectively require",
-      "Cloud first-boot display/input, activation requirements, account creation, Remote Login, SSH host-key enrollment, and native guest toolchain remain unverified"
+      "Attempt 14 failed when the Rust output monitor imposed a duplicate 1 GiB local free-space floor; D-251 makes that threshold an explicit Cloud request while keeping NBD reserves independent",
+      "Attempt 15 received Apple ticket and LocalPolicy signatures and is active in System-volume sealing; at the 2026-12-15 00:23 UTC observation only 4 KiB of auxiliary output was allocated, with no completed/imported tuple",
+      "The available QEMU candidate has virtio-net-pci and e1000 but lacks reims-graphics-pci; D-247 provides headless qualification and restricted --bootstrap-host proxying, while the locked REIMS-enabled build is needed for the in-Cloud reims-ctl view Setup Assistant path",
+      "Actual guest boot, activation, first account, Remote Login, authenticated SSH, native guest toolchain, and native execution remain unverified Cloud engineering work"
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 10 exposed a measured /run tmpfs reserve limit. Attempt 11 has passed Cloud TSS signing and disk setup and is actively receiving range data during system-volume sealing. The qualification QEMU artifact is missing; the available candidate lacks REIMS graphics and the managed SSH NIC. No macOS guest attempt or native execution is recorded; Apple image-use status remains undetermined and separate."
+    "qualification": "Attempt 15 passed Cloud TSS signing and remains in System-volume sealing; at the 2026-12-15 00:23 UTC observation only 4 KiB of auxiliary output was allocated, so no completed tuple or guest execution is established. The available candidate has a managed NIC but lacks REIMS graphics. Use the in-Cloud locked REIMS-enabled QEMU and reims-ctl view for Setup Assistant/account setup after restore/import. Apple image-use status remains undetermined and separate."
   },
   "host": {
     "os": "linux",
@@ -15234,7 +15234,7 @@
     "provider": "codex_cloud_linux",
     "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
     "based_on_commit": "d5b64a4",
-    "status": "output_floor_fix_verified_attempt15_pending",
+    "status": "output_floor_fix_verified_attempt15_active",
     "attempt14_failure": {
       "stage": "write Preboot files",
       "rust_output_monitor_free_bytes": 1072803840,
@@ -15256,6 +15256,15 @@
       ],
       "attempt15_image_store_floor_bytes": 268435456,
       "environment_override_replaces_inherited_value": true
+    },
+    "attempt15_observation": {
+      "observed_at_utc": "2026-12-15 00:23",
+      "stage": "System-volume sealing after Apple ticket and LocalPolicy signing",
+      "allocated_auxiliary_bytes": 4096,
+      "workspace_free_bytes": 5566922752,
+      "dev_shm_free_bytes": 8773160960,
+      "tuple_imported": false,
+      "guest_execution_observed": false
     },
     "validation": {
       "rust_library_tests": "153 passed; 2 Apple-service tests ignored",

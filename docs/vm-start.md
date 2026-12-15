@@ -71,9 +71,12 @@ MACEMU_RUN_ROOT=/private/macemu/runs \
 macemu vm start --config /private/macemu/runtime.json --qualification --json
 ```
 
-This mode requires an unverified macOS/arm64 tuple with an ECID. It does not
-read SSH secrets, enable guest networking, or wait for OS readiness. It caps
-root-overlay growth at 1 GiB. When the immutable root uses striped storage, the
+This mode requires an unverified macOS/arm64 tuple with an ECID. By default it
+does not read SSH secrets, configure guest networking, or wait for OS
+readiness. `--bootstrap-host HOST` opts into proxying only the named exact
+hostnames through the controlled Cloud provisioning proxy and opening the
+matching host SSH forward; it does not establish guest readiness, an account,
+or guest SSH credentials. It caps root-overlay growth at 1 GiB. When the immutable root uses striped storage, the
 writable QCOW2 overlay can span its distinct backing filesystems plus the run
 filesystem; preflight and runtime monitoring count their aggregate available
 space. It returns the run ID plus the private serial-log path after QMP process
