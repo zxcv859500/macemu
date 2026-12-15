@@ -468,6 +468,35 @@ func TestPlanSparseCapacityPreservesImageFloorOnSharedFilesystem(t *testing.T) {
 	}
 }
 
+func TestPlanSparseCapacityHonorsDifferentPerRootFloors(t *testing.T) {
+	left, err := os.MkdirTemp("/tmp", "macemu-shard-floor-left-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(left) })
+	right, err := os.MkdirTemp("/dev/shm", "macemu-shard-floor-right-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(right) })
+
+	plan, err := PlanSparseCapacityWithShardReserves(
+		[]string{left, right}, 64<<10, 1<<30, 3<<20,
+		[]ShardReserve{{Path: left, Bytes: 1 << 20}, {Path: right, Bytes: 2 << 20}},
+		FilesystemReserve{Path: left, Bytes: 3 << 20},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Shards[0].MinFreeBytes != 3<<20 || plan.Shards[1].MinFreeBytes != 2<<20 || plan.RetainedBytes != 5<<20 {
+		t.Fatalf("per-root reserves = %+v, retained=%d; want 3 MiB + 2 MiB", plan.Shards, plan.RetainedBytes)
+	}
+	if plan.Shards[0].StripeWeight == 0 || plan.Shards[1].StripeWeight == 0 ||
+		plan.Shards[0].StripeWeight+plan.Shards[1].StripeWeight != 256 {
+		t.Fatalf("per-root floor plan has invalid stripe weights: %+v", plan.Shards)
+	}
+}
+
 func TestReplanSparseDescriptorPreservesStripeMapAndAppliesCurrentFloors(t *testing.T) {
 	left, err := os.MkdirTemp("/tmp", "macemu-replan-left-")
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 func TestParseImageSnapshotArgs(t *testing.T) {
@@ -188,6 +189,20 @@ func TestParseImageRestoreArgs(t *testing.T) {
 	}
 }
 
+func TestParseImageRestoreArgsAcceptsPerRootFloors(t *testing.T) {
+	args := imageRestoreTestArgs()
+	args = append(args[:len(args)-1], "--shard-min-free-bytes", "/tmp/macemu-root-a", "671088640",
+		"--shard-min-free-bytes", "/dev/shm/macemu-root-b", "671088640", "--json")
+	parsed, err := parseImageRestoreArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.request.ShardReserves) != 2 || parsed.request.ShardReserves[0] != (stripenbd.ShardReserve{Path: "/tmp/macemu-root-a", Bytes: 671088640}) ||
+		parsed.request.ShardReserves[1] != (stripenbd.ShardReserve{Path: "/dev/shm/macemu-root-b", Bytes: 671088640}) {
+		t.Fatalf("parsed per-root reserves=%+v", parsed.request.ShardReserves)
+	}
+}
+
 func TestParseImageRestoreArgsAcceptsResumeDescriptor(t *testing.T) {
 	args := imageRestoreTestArgs()
 	args = withoutNthArg(withoutNthArg(args, "--shard-root", 1), "--shard-root", 0)
@@ -215,6 +230,8 @@ func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 		{name: "zero disk size", args: replaceArg(valid, "--disk-gib", "0"), want: "positive unsigned integer"},
 		{name: "timeout too short", args: append(append([]string(nil), valid[:len(valid)-1]...), "--timeout-seconds", "0", "--json"), want: "between 60"},
 		{name: "no shard", args: withoutNthArg(withoutNthArg(valid, "--shard-root", 1), "--shard-root", 0), want: "at least one"},
+		{name: "incomplete explicit floors", args: append(append([]string(nil), valid[:len(valid)-1]...), "--shard-min-free-bytes", "/tmp/macemu-root-a", "671088640", "--json"), want: "must specify every"},
+		{name: "zero explicit floor", args: append(append([]string(nil), valid[:len(valid)-1]...), "--shard-min-free-bytes", "/tmp/macemu-root-a", "0", "--json"), want: "positive byte count"},
 		{name: "resume plus shard", args: append(append([]string(nil), valid[:len(valid)-1]...), "--resume-descriptor", "/private/previous/disk.stripes.json", "--json"), want: "cannot be combined"},
 		{name: "replan without resume", args: append(append([]string(nil), valid[:len(valid)-1]...), "--resume-replan-reserves", "--json"), want: "requires --resume-descriptor"},
 	}

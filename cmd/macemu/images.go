@@ -182,7 +182,7 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --restore-output-retained-free-bytes N --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE [--resume-replan-reserves]) --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --restore-output-retained-free-bytes N --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] [--shard-min-free-bytes DIR N ...] | --resume-descriptor FILE [--resume-replan-reserves]) --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
@@ -230,6 +230,18 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 			}
 			parsed.request.ShardRoots = append(parsed.request.ShardRoots, args[i+1])
 			i++
+			continue
+		}
+		if flag == "--shard-min-free-bytes" {
+			if i+2 >= len(args) || args[i+1] == "" || args[i+2] == "" {
+				return parsed, errors.New("--shard-min-free-bytes requires a root and a positive byte count")
+			}
+			value, err := strconv.ParseUint(args[i+2], 10, 64)
+			if err != nil || value == 0 {
+				return parsed, errors.New("--shard-min-free-bytes requires a root and a positive byte count")
+			}
+			parsed.request.ShardReserves = append(parsed.request.ShardReserves, stripenbd.ShardReserve{Path: args[i+1], Bytes: value})
+			i += 2
 			continue
 		}
 		if flag == "--guest-build" {
@@ -312,8 +324,13 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 		if len(parsed.request.ShardRoots) < 1 {
 			return parsed, errors.New("at least one --shard-root value is required")
 		}
+		if len(parsed.request.ShardReserves) != 0 && len(parsed.request.ShardReserves) != len(parsed.request.ShardRoots) {
+			return parsed, errors.New("--shard-min-free-bytes must specify every --shard-root exactly once")
+		}
 	} else if len(parsed.request.ShardRoots) != 0 {
 		return parsed, errors.New("--resume-descriptor cannot be combined with --shard-root")
+	} else if len(parsed.request.ShardReserves) != 0 {
+		return parsed, errors.New("--resume-descriptor cannot be combined with --shard-min-free-bytes")
 	}
 	return parsed, nil
 }

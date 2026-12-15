@@ -38,6 +38,9 @@ type Request struct {
 	GuestVersion     string
 	GuestBuild       *string
 	ShardRoots       []string
+	// ShardReserves configures a distinct minimum-free-space floor per fresh
+	// shard root. It is intended for mixed-capacity filesystems such as /run.
+	ShardReserves []stripenbd.ShardReserve
 	// ResumeDescriptorPath reopens the backing shards from a prior failed restore.
 	// The restore starts over from the pinned IPSW and reinitializes the QCOW2 root.
 	ResumeDescriptorPath string
@@ -142,10 +145,17 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	var plan stripenbd.CapacityPlan
 	var store *stripenbd.Store
 	if resumeDescriptor == nil {
-		plan, err = stripenbd.PlanSparseCapacity(
-			request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes,
-			stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
-		)
+		if len(request.ShardReserves) != 0 {
+			plan, err = stripenbd.PlanSparseCapacityWithShardReserves(
+				request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes, request.ShardReserves,
+				stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
+			)
+		} else {
+			plan, err = stripenbd.PlanSparseCapacity(
+				request.ShardRoots, qcow2StripeBytes, diskBytes, request.RetainedFreeBytes,
+				stripenbd.FilesystemReserve{Path: request.ImageStoreDir, Bytes: request.ImageFreeFloor},
+			)
+		}
 		if err != nil {
 			return Result{}, fmt.Errorf("restore orchestrator: plan sparse root storage: %w", err)
 		}
@@ -340,12 +350,18 @@ func validateRequest(request Request) error {
 		if len(request.ShardRoots) < 1 || len(request.ShardRoots) > 16 {
 			return errors.New("restore orchestrator: 1 to 16 shard roots are required")
 		}
+		if len(request.ShardReserves) != 0 && len(request.ShardReserves) != len(request.ShardRoots) {
+			return errors.New("restore orchestrator: explicit shard reserves must name every shard root")
+		}
 	} else {
 		if !filepath.IsAbs(request.ResumeDescriptorPath) || filepath.Clean(request.ResumeDescriptorPath) != request.ResumeDescriptorPath {
 			return errors.New("restore orchestrator: resume descriptor path must be absolute and clean")
 		}
 		if len(request.ShardRoots) != 0 {
 			return errors.New("restore orchestrator: resume descriptor cannot be combined with shard roots")
+		}
+		if len(request.ShardReserves) != 0 {
+			return errors.New("restore orchestrator: explicit shard reserves cannot be combined with a resume descriptor")
 		}
 	}
 	for _, root := range request.ShardRoots {

@@ -29,6 +29,14 @@ type FilesystemReserve struct {
 	Bytes uint64
 }
 
+// ShardReserve sets the minimum free space retained on one shard filesystem.
+// It is useful when the roots have different practical reserve needs, such as
+// a small runtime tmpfs alongside larger durable and shared-memory filesystems.
+type ShardReserve struct {
+	Path  string
+	Bytes uint64
+}
+
 // UniqueFilesystemPaths returns the first clean absolute path for each distinct
 // filesystem, preserving input order. It is useful when a run directory and an
 // immutable shard directory share a filesystem.
@@ -147,6 +155,22 @@ func PlanCapacity(roots []string, stripeSize, minimumCapacity, retainedFloor uin
 // one durable filesystem; multiple roots must be on distinct filesystems. The
 // shard files remain sparse and writes are bounded by each persisted reserve.
 func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64, extraReserves ...FilesystemReserve) (CapacityPlan, error) {
+	return planSparseCapacity(roots, stripeSize, logicalCapacity, retainedFloor, nil, extraReserves...)
+}
+
+// PlanSparseCapacityWithShardReserves plans the same logical disk while using
+// an explicit minimum-free-space floor for every shard filesystem. The sum of
+// those floors (after any larger shared-filesystem reserve is applied) must
+// meet retainedFloor. Unlike the default fair allocation, this lets a small
+// tmpfs reserve a smaller bounded amount without lowering larger-root floors.
+func PlanSparseCapacityWithShardReserves(roots []string, stripeSize, logicalCapacity, retainedFloor uint64, shardReserves []ShardReserve, extraReserves ...FilesystemReserve) (CapacityPlan, error) {
+	if len(shardReserves) == 0 {
+		return CapacityPlan{}, ErrInvalidCapacityRoots
+	}
+	return planSparseCapacity(roots, stripeSize, logicalCapacity, retainedFloor, shardReserves, extraReserves...)
+}
+
+func planSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFloor uint64, shardReserves []ShardReserve, extraReserves ...FilesystemReserve) (CapacityPlan, error) {
 	if len(roots) < 1 || len(roots) > 16 || stripeSize < 4096 || stripeSize > 64<<20 || stripeSize&(stripeSize-1) != 0 ||
 		logicalCapacity == 0 || logicalCapacity%512 != 0 || uint64(len(roots)) > ^uint64(0)/stripeSize ||
 		logicalCapacity < stripeSize*uint64(len(roots)) {
@@ -227,9 +251,50 @@ func PlanSparseCapacity(roots []string, stripeSize, logicalCapacity, retainedFlo
 		writeableFree[i] = free - extraByRoot[i] - stripeSize
 	}
 
-	reserves, err := allocateFairly(writeableFree, retainedFloor)
-	if err != nil {
-		return CapacityPlan{}, fmt.Errorf("%w: retained floor cannot fit while leaving one writable stripe per filesystem", ErrInsufficientCapacity)
+	var (
+		reserves []uint64
+		err      error
+	)
+	if len(shardReserves) == 0 {
+		reserves, err = allocateFairly(writeableFree, retainedFloor)
+		if err != nil {
+			return CapacityPlan{}, fmt.Errorf("%w: retained floor cannot fit while leaving one writable stripe per filesystem", ErrInsufficientCapacity)
+		}
+	} else {
+		if len(shardReserves) != len(roots) {
+			return CapacityPlan{}, fmt.Errorf("%w: explicit shard reserves must name every capacity root", ErrInvalidCapacityRoots)
+		}
+		floorByRoot := make(map[string]uint64, len(shardReserves))
+		for _, reserve := range shardReserves {
+			if reserve.Path == "" || !filepath.IsAbs(reserve.Path) || filepath.Clean(reserve.Path) != reserve.Path || reserve.Bytes == 0 {
+				return CapacityPlan{}, ErrInvalidCapacityRoots
+			}
+			if _, duplicate := floorByRoot[reserve.Path]; duplicate {
+				return CapacityPlan{}, fmt.Errorf("%w: duplicate explicit shard reserve for %q", ErrInvalidCapacityRoots, reserve.Path)
+			}
+			floorByRoot[reserve.Path] = reserve.Bytes
+		}
+		reserves = make([]uint64, len(roots))
+		var retained uint64
+		for i, root := range roots {
+			root = filepath.Clean(root)
+			floor, ok := floorByRoot[root]
+			if !ok {
+				return CapacityPlan{}, fmt.Errorf("%w: missing explicit shard reserve for %q", ErrInvalidCapacityRoots, root)
+			}
+			reserve := max(floor, extraByRoot[i])
+			if plan.AvailableBytes[i] <= reserve || plan.AvailableBytes[i]-reserve < stripeSize {
+				return CapacityPlan{}, fmt.Errorf("%w: filesystem %q cannot retain its explicit floor and one writable stripe", ErrInsufficientCapacity, root)
+			}
+			if retained > ^uint64(0)-reserve {
+				return CapacityPlan{}, ErrInvalidCapacityRoots
+			}
+			retained += reserve
+			reserves[i] = reserve
+		}
+		if retained < retainedFloor {
+			return CapacityPlan{}, fmt.Errorf("%w: explicit shard reserves retain %d bytes, %d requested", ErrInsufficientCapacity, retained, retainedFloor)
+		}
 	}
 	usable := make([]uint64, len(roots))
 	for i := range plan.Shards {
