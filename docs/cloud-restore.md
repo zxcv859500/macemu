@@ -39,41 +39,44 @@ Use one root when its durable filesystem has enough physical capacity. When mult
 
 ## Restart a restore after an interrupted attempt
 
-The pinned macOS 14.6.1 (23G93) IPSW metadata is a 14,790,601,661-byte object with the strong ETag shown below. The Apple CDN's SHA-256 is published metadata and was not recomputed from the full object. Attempts 11–15 did not import a tuple. Attempt 15 was interrupted across executor reconnect: its helper stderr ended during System-volume sealing, no final CLI result exists, and its `/dev/shm` shard disappeared. D-252 preserves that status. After saving the logs/descriptors and confirming no writer remains, clear only incomplete, never-imported shard contents and recreate the missing sparse shard. The command below restarts the whole restore as attempt 16; it does not continue at the last completed restore block. Keep the process attached to a foreground executor session and poll its returned session ID until it exits; do not background it with `nohup` or `setsid`.
+Attempts 11–16 did not import a tuple. Attempt 16 received Apple ticket and LocalPolicy signatures, then its Rust helper exited 1 with `Input/output error` during main-container writes. The Go CLI was killed across executor reconnect while it owned the striped NBD listener. A manually rebound listener did not reconnect the helper's existing `qemu-nbd` backend; the precise underlying NBD error was lost. D-253 preserves the evidence and changes the process model for attempt 17. Preserve attempt 16's logs and descriptor, confirm there is no active writer and no imported tuple, and deallocate only the incomplete shard extents before restarting the full restore. Do not resume its partial image contents.
+
+Attempt 17 uses the existing attempt-16 descriptor and a fresh output directory. Its CLI is wrapped in a detached `setsid` session, with stdout/stderr redirected and an atomic status file recording the complete Go CLI exit code. This keeps the Go process that owns the striped NBD server alive across a terminal disconnect. The project wrapper is [`scripts/run-cloud-restore-supervisor.sh`](../scripts/run-cloud-restore-supervisor.sh). Attempt 17 was launched using an identical private copy of that script; inspect `supervisor.status.json` and the CLI logs before deciding whether the restore completed.
 
 ```sh
-install -d -m 700 /dev/shm/macemu-m0-http-shard-11
-truncate -s 21340618752 /dev/shm/macemu-m0-http-shard-11/macemu-disk-01.shard
+fallocate -d /workspace/zxcv859500/macemu-private/shards/m0-http-shard-11/macemu-disk-00.shard
+fallocate -d /dev/shm/macemu-m0-http-shard-11/macemu-disk-01.shard
+mkdir -m 700 -p /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-17-supervisor
+nohup setsid /bin/bash /workspace/zxcv859500/macemu/scripts/run-cloud-restore-supervisor.sh \
+  /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-17-supervisor -- \
+  env -u MACEMU_TSS_EXTRA_CA_FILE \
+  MACEMU_QEMU_IMG=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-img \
+  MACEMU_TSS_URL='http://gs.apple.com/TSS/controller?action=2' \
+  MACEMU_QEMU_NBD=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-nbd \
+  LD_LIBRARY_PATH=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/runtime-libs \
+  /workspace/zxcv859500/macemu-private/tools/macemu-cloud-attempt15 image restore \
+    --restore-program /workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-attempt-15 \
+    --ipsw-url 'https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw' \
+    --ipsw-length 14790601661 \
+    --ipsw-etag '"4a28235d44e83fb53c986b9f8d2383af-1764"' \
+    --restore-output /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-17 \
+    --restore-output-retained-free-bytes 268435456 \
+    --image-store /workspace/zxcv859500/macemu-private/images \
+    --image-id macos-14.6.1-23G93-cloud-attempt-17 \
+    --guest-version 14.6.1 --guest-build 23G93 \
+    --disk-gib 32 \
+    --retained-free-bytes 1342177280 \
+    --image-retained-free-bytes 268435456 \
+    --resume-descriptor /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-16/disk.stripes.json \
+    --json </dev/null >/dev/null 2>&1 &
+printf '%s\n' "$!" > /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-17-supervisor/launcher.pid
 ```
 
-The workspace shard is logically 13,019,119,616 bytes and contains 143,360 allocated bytes from the interrupted attempt. After preserving the attempt-15 evidence and verifying no writer remains, deallocate its incomplete sectors while preserving its logical size (for example, `fallocate -d /workspace/zxcv859500/macemu-private/shards/m0-http-shard-11/macemu-disk-00.shard`). Confirm both shard paths, sizes, and filesystem free space before starting.
+The attempt-16 descriptor has two sparse roots on separate filesystems, logical disk size 32 GiB, stripe weights `97:159`, and 640 MiB retained per root. Check the descriptor's exact shard paths and sizes, ensure `fallocate -d` succeeded, and confirm filesystem free space before launch. Do not clean any shard referenced by an imported tuple. The wrapper writes `restore-cli.stdout.log`, `restore-cli.stderr.log`, `supervisor.command`, `supervisor.pid`, and `supervisor.status.json` under the separate `m0-http-tss-attempt-17-supervisor` directory; the CLI creates `m0-http-tss-attempt-17` as its restore output. During execution the status is `running`; after the CLI exits, the file is replaced atomically with `state=finished` and its exit code. A detached process can still be terminated by Cloud instance shutdown, so a missing terminal status is an interrupted run, never success.
 
-```sh
-env -u MACEMU_TSS_EXTRA_CA_FILE \
-MACEMU_QEMU_IMG=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-img \
-MACEMU_TSS_URL='http://gs.apple.com/TSS/controller?action=2' \
-MACEMU_QEMU_NBD=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-nbd \
-LD_LIBRARY_PATH=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/runtime-libs \
-macemu image restore \
-  --restore-program /workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-attempt-15 \
-  --ipsw-url 'https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw' \
-  --ipsw-length 14790601661 \
-  --ipsw-etag '"4a28235d44e83fb53c986b9f8d2383af-1764"' \
-  --restore-output /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-16 \
-  --restore-output-retained-free-bytes 268435456 \
-  --image-store /workspace/zxcv859500/macemu-private/images \
-  --image-id macos-14.6.1-23G93-cloud-attempt-16 \
-  --guest-version 14.6.1 --guest-build 23G93 \
-  --disk-gib 32 \
-  --retained-free-bytes 1342177280 \
-  --image-retained-free-bytes 268435456 \
-  --resume-descriptor /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-15/disk.stripes.json \
-  --json
-```
+Build the current `cmd/macemu` binary before using `--resume-descriptor` and `--restore-output-retained-free-bytes`. The Go orchestrator reopens the descriptor's sparse shards, takes an exclusive resume lock, starts the NBD service, invokes the Rust helper, syncs and closes the store, then imports only after successful restore. A successful result is always `unverified`; ordinary `vm start` still requires a qualified tuple and SSH references. Import only after the supervisor records exit code zero, the restore output is complete, and tuple contents/hashes validate. Record per-root allocated/free bytes and the full JSON result.
 
-Build the current `cmd/macemu` binary before using `--resume-descriptor` and `--restore-output-retained-free-bytes`. The Go orchestrator reopens the descriptor's sparse shards, takes an exclusive resume lock, starts a new NBD service, and holds the shard store until the Rust restore exits. It replaces any inherited `MACEMU_RESTORE_RETAINED_FREE_BYTES` with the requested positive value, writes a copy of the descriptor and Rust logs under the new output path, then imports only after a successful restore and synced store. A successful result is always `unverified`; ordinary `vm start` still requires a qualified tuple and SSH references. Capture the CLI's JSON output separately from the Rust stdout/stderr logs; it carries the Go-side NBD error when one is available. Run it attached in the foreground so Cloud session loss is visible and an exit result cannot be mistaken for success.
-
-The restore client defaults to HTTPS TSS. D-234 adds an explicit `MACEMU_TSS_URL` override that accepts only the default HTTPS endpoint or Apple's exact `http://gs.apple.com/TSS/controller?action=2` endpoint; it rejects all other URLs and rejects combining HTTP with `MACEMU_TSS_EXTRA_CA_FILE`. In this Cloud environment, attempt 07's default HTTPS request failed with `UnknownIssuer`, while attempts 08–11 using the opt-in official HTTP endpoint received ticket and LocalPolicy signatures. Attempt 08 also showed that the pinned `qemu-img` requires `MACEMU_QEMU_IMG` and the bundled `runtime-libs` directory in `LD_LIBRARY_PATH`; the command above includes the pinned tool/runtime paths and clears the optional CA-file variable. Attempt 10 failed at the `/run` retained floor. Attempt 11 excluded that root and then failed during “write Macintosh HD's files” with `Input/output error (os error 5)`. At failure, workspace and `/dev/shm` had 2,759,102,464 and 3,344,109,568 bytes free, above their configured floors. The NBD-side cause was not captured in the lost CLI response; endpoint/process loss is a hypothesis, not a confirmed cause. See D-243–D-245. Apple image-use terms remain a separate, undetermined question.
+The restore client defaults to HTTPS TSS. D-234 adds an explicit `MACEMU_TSS_URL` override restricted to the default HTTPS Apple URL or Apple's exact official `http://gs.apple.com/TSS/controller?action=2` endpoint; other URLs are rejected, and HTTP cannot be combined with a custom CA file. Attempt 07's default HTTPS request failed with `UnknownIssuer`, while attempts 08–16 using the official HTTP endpoint received ticket and LocalPolicy signatures. The full 14.79 GB IPSW remains range-read and is not saved. Apple image-use terms remain a separate, undetermined question.
 
 ## Physical storage and failure behavior
 
@@ -85,7 +88,7 @@ The D-229 evidence snapshot had two independent blockers: the trusted proxy rout
 
 The D-230 snapshot had about 3.7 GB free on durable workspace overlay and 3.2 GB on `/dev/shm`. A single-shard layout keeps the output on durable workspace storage; a shard on `/dev/shm` is session-local. The 14.79 GB IPSW is read through pinned HTTP ranges, so no full archive is stored. QCOW2 compression and direct NBD output avoid a second image staging copy. Full restore allocation had not been measured, so the persisted free-space reserve could still be reached and a write could fail with ENOSPC.
 
-## Current Cloud constraints (D-234–D-252)
+## Current Cloud constraints (D-234–D-253)
 
 Attempts 03–14 exposed and isolated per-root capacity and duplicate output-monitor floors. Attempt 15 used the `97:159` workspace/`/dev/shm` stripe map, 640 MiB per-root floors, a 256 MiB image-store floor, and the explicit 256 MiB Rust output-monitor floor. It obtained TSS signatures but was interrupted across executor reconnect; after reconnect the workspace shard had 143,360 allocated bytes and the `/dev/shm` shard was missing. The final CLI status and peak capacities are unknown; no tuple exists. At 01:03 UTC, post-reconnect free space was 5,565,911,040 bytes on workspace and 9,441,304,576 bytes on `/dev/shm`. Attempt 16 will rerun the whole restore attached in the foreground with a new output directory and recreated sparse shards. D-237 sums distinct filesystem capacity for the writable root overlay and stores its data on striped NBD. After restore/import, recheck the aggregate retained floor and 1 GiB root-growth allowance before boot. Sparse files and persisted floors do not create or reserve physical blocks.
 
