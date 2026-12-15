@@ -2897,3 +2897,14 @@ This file records consequential implementation choices. Each decision lists its 
 - **Affected contracts:** SPEC R-001/R-005; MV-001 M0/M2; EACS resume ownership, stale-run validation, QMP diagnostics.
 - **Boundary and next work:** the new logic has not yet been exercised by a real QEMU start failure; the next Cloud run must resume a valid retained pair under a budget exceeding its allocated root, record serial/QMP/screendump evidence, and diagnose the guest reset loop. Do not infer OS_READY, authenticated SSH/file I/O, or native M3 execution from this code, a screenshot, or kernel-entry messages. No physical/remote Mac or macOS CI is a prerequisite. Apple software-use applicability remains unresolved and independent.
 - **Evidence:** `../macemu-private/evidence/mv001-eacs-resume-cleanup-2026-12-15-01.md` (SHA-256 `2b7107fde57c38f1cbed53ed2c79053dd9a991219c4c56f4962689c2358ff5c0`); guest logs remain under `../macemu-private/runs/run-20261215T172612Z-5965f37e7b9c3371/` and the later run IDs documented above.
+
+
+## D-277 · Treat zombie-only Linux QEMU groups as exited
+
+- **Date:** 2026-12-15
+- **Status:** implemented; focused supervisor regression, vet, and Cloud CLI/supervisor builds passed.
+- **Finding:** Linux `kill(-pgid, 0)` reports a process group containing only unreaped zombies as present. Cleanup evidence needs to distinguish live QEMU processes from zombie entries or a stopped EACS run can be left unfinalized even though no process can use its disks.
+- **Decision:** on Linux, scan `/proc` and consider the owned process group clean when it has no live members or live recorded descendants; retain the prior signal-probe behavior on other platforms. Add a focused regression that waits for a helper process to become a zombie before asserting its group is exited.
+- **Verification:** `go test ./internal/supervisor -count=1` passed; `go vet ./internal/supervisor`, Linux CLI build, and supervisor build passed. Built CLI SHA-256: `747fc51deeeb78eb72d3a0ecdc78951787d5e14335fedb454611ed5fcc223726`; supervisor SHA-256: `b8f3c03c9f07b7db92bb28e2e223a965d9a8c71891ed62b461442b47160bdd96`. Cloud run `run-20261215T212859Z-281b0b36d712f9d4` later finalized with process and port cleanup verified and the EACS overlay retained.
+- **Affected contracts:** SPEC R-001/R-005; Linux supervisor cleanup and EACS state preservation.
+- **Boundary and next work:** this closes a host-side cleanup classification defect only. The latest guest entered the real Darwin kernel but reset after an Undefined Instruction exception; no OS_READY, account, authenticated SSH/file I/O, native build/run, or M2 acceptance is claimed. Diagnose the fault under a bounded TCG `max` CPU model and instruction trace, then continue first boot inside Cloud. No external Mac prerequisite is introduced.

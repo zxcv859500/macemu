@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
@@ -1458,14 +1457,6 @@ func daemonCleanupEvidence(config DaemonConfig, result StopResult, portCleanupKn
 		cleanup.Errors = appendUniqueString(cleanup.Errors, cleanupErr.Error())
 	}
 	return cleanup
-}
-
-func processGroupExited(processGroup int) bool {
-	if processGroup <= 0 {
-		return false
-	}
-	err := syscall.Kill(-processGroup, 0)
-	return errors.Is(err, syscall.ESRCH)
 }
 
 func daemonPortsExited(config DaemonConfig) bool {
