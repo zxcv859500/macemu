@@ -1018,6 +1018,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || !args.qualification {
 		t.Fatalf("qualification start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "7516192768", "--json"})
+	if err != nil || args.qualificationWriteBudgetBytes != 7516192768 {
+		t.Fatalf("qualification budget args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "headless", "--bootstrap-host", "swscan.apple.com", "--bootstrap-host", "osrecovery.apple.com", "--json"})
 	if err != nil || !args.qualification || args.qualificationDisplay != "headless" || !reflect.DeepEqual(args.bootstrapHosts, []string{"swscan.apple.com", "osrecovery.apple.com"}) {
 		t.Fatalf("headless bootstrap args=%+v, err=%v", args, err)
@@ -1039,6 +1043,9 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-display", "vga", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--bootstrap-host", "swscan.apple.com", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "unknown", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification-write-budget-bytes", "7516192768", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "0", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "1", "--qualification-write-budget-bytes", "2", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--bootstrap-host", "--json"},
 	} {
 		if _, err := parseArgs(invalid); err == nil {

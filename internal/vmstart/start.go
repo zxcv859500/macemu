@@ -31,28 +31,29 @@ import (
 )
 
 const (
-	sshPortReservationAddress = "127.0.0.1:0"
-	readinessPollInterval     = 250 * time.Millisecond
-	bootDeadlineGrace         = 60 * time.Second
-	artifactAllocationSlack   = uint64(1) << 20
-	qualificationWriteBudget  = uint64(1) << 30
+	sshPortReservationAddress       = "127.0.0.1:0"
+	readinessPollInterval           = 250 * time.Millisecond
+	bootDeadlineGrace               = 60 * time.Second
+	artifactAllocationSlack         = uint64(1) << 20
+	defaultQualificationWriteBudget = uint64(1) << 30
 )
 
 // Inputs names non-secret configuration for one run. The actual SSH private
 // key remains a path resolved from the image manifest's private references.
 type Inputs struct {
-	RuntimePath              string
-	ProvisioningManifestPath string
-	Qualification            bool
-	QualificationDisplay     string
-	BootstrapHosts           []string
-	GuestRunnerProgram       string
-	BackendProfilePath       string
-	ImageStoreDir            string
-	RunRoot                  string
-	SecretRoot               string
-	SecretIndexPath          string
-	SupervisorProgram        string
+	RuntimePath                   string
+	ProvisioningManifestPath      string
+	Qualification                 bool
+	QualificationDisplay          string
+	QualificationWriteBudgetBytes uint64
+	BootstrapHosts                []string
+	GuestRunnerProgram            string
+	BackendProfilePath            string
+	ImageStoreDir                 string
+	RunRoot                       string
+	SecretRoot                    string
+	SecretIndexPath               string
+	SupervisorProgram             string
 }
 
 // Result contains the state observed by vm start. A nil OSReady means the
@@ -226,9 +227,16 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			provisioningHosts = append([]string(nil), inputs.BootstrapHosts...)
 		}
 	}
+	qualificationBudget := inputs.QualificationWriteBudgetBytes
+	if !inputs.Qualification && qualificationBudget != 0 {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("qualification writable-growth budget requires qualification mode"))
+	}
+	if inputs.Qualification && qualificationBudget == 0 {
+		qualificationBudget = defaultQualificationWriteBudget
+	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationDisplay: inputs.QualificationDisplay,
-		QualificationWriteBudgetBytes: qualificationWriteBudget,
+		QualificationWriteBudgetBytes: qualificationBudget,
 		RunID:                         runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,
