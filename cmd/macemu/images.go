@@ -182,7 +182,7 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE [--resume-replan-reserves]) --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --restore-output-retained-free-bytes N --image-store DIR --image-id ID --guest-version VERSION --disk-gib N --retained-free-bytes N --image-retained-free-bytes N (--shard-root DIR [--shard-root DIR ...] | --resume-descriptor FILE [--resume-replan-reserves]) --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
@@ -198,10 +198,11 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	}
 	var guestBuild, usageRef *string
 	uintValues := map[string]*uint64{
-		"--ipsw-length":               &parsed.request.IPSWLength,
-		"--disk-gib":                  &parsed.request.DiskGiB,
-		"--retained-free-bytes":       &parsed.request.RetainedFreeBytes,
-		"--image-retained-free-bytes": &parsed.request.ImageFreeFloor,
+		"--ipsw-length":                        &parsed.request.IPSWLength,
+		"--disk-gib":                           &parsed.request.DiskGiB,
+		"--retained-free-bytes":                &parsed.request.RetainedFreeBytes,
+		"--image-retained-free-bytes":          &parsed.request.ImageFreeFloor,
+		"--restore-output-retained-free-bytes": &parsed.request.RestoreOutputFreeFloor,
 	}
 	seen := make(map[string]struct{})
 	timeoutSeconds := uint64((12 * time.Hour).Seconds())
@@ -299,7 +300,7 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 		return parsed, errors.New("--json is required")
 	}
 	parsed.request.Timeout = time.Duration(timeoutSeconds) * time.Second
-	for _, required := range []string{"--restore-program", "--ipsw-url", "--ipsw-etag", "--restore-output", "--image-store", "--image-id", "--guest-version", "--ipsw-length", "--disk-gib", "--retained-free-bytes", "--image-retained-free-bytes"} {
+	for _, required := range []string{"--restore-program", "--ipsw-url", "--ipsw-etag", "--restore-output", "--restore-output-retained-free-bytes", "--image-store", "--image-id", "--guest-version", "--ipsw-length", "--disk-gib", "--retained-free-bytes", "--image-retained-free-bytes"} {
 		if _, ok := seen[required]; !ok {
 			return parsed, fmt.Errorf("%s is required; %s", required, usage)
 		}

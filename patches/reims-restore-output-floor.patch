@@ -1,0 +1,92 @@
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -113,21 +113,42 @@
+ 
+ /// Free capacity the restore keeps available throughout output creation.
+ const RETAINED_FREE_SPACE_BYTES: u64 = 1 << 30;
++const RETAINED_FREE_SPACE_ENV: &str = "MACEMU_RESTORE_RETAINED_FREE_BYTES";
+ const EXTRA_RETAINED_FREE_SPACE_ENV: &str = "MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES";
+ 
+-fn retained_free_space_bytes_with_extra(extra: Option<&str>) -> Result<u64> {
++fn retained_free_space_bytes_with_floor_and_extra(
++    floor: Option<&str>,
++    extra: Option<&str>,
++) -> Result<u64> {
++    let floor = match floor {
++        Some(value) => value
++            .parse::<u64>()
++            .context("retained free-space bytes must be an unsigned decimal integer")?,
++        None => RETAINED_FREE_SPACE_BYTES,
++    };
++    ensure!(
++        floor > 0,
++        "retained free-space requirement must be positive"
++    );
+     let extra = match extra {
+         Some(value) => value
+             .parse::<u64>()
+             .context("extra retained free-space bytes must be an unsigned decimal integer")?,
+         None => 0,
+     };
+-    RETAINED_FREE_SPACE_BYTES
++    floor
+         .checked_add(extra)
+         .context("retained free-space requirement overflows u64")
+ }
+ 
+ fn retained_free_space_bytes() -> Result<u64> {
++    let floor = std::env::var_os(RETAINED_FREE_SPACE_ENV)
++        .map(|value| {
++            value
++                .into_string()
++                .map_err(|_| anyhow::anyhow!("{RETAINED_FREE_SPACE_ENV} must be valid UTF-8"))
++        })
++        .transpose()?;
+     let extra = std::env::var_os(EXTRA_RETAINED_FREE_SPACE_ENV)
+         .map(|value| {
+             value
+@@ -135,7 +156,7 @@
+                 .map_err(|_| anyhow::anyhow!("{EXTRA_RETAINED_FREE_SPACE_ENV} must be valid UTF-8"))
+         })
+         .transpose()?;
+-    retained_free_space_bytes_with_extra(extra.as_deref())
++    retained_free_space_bytes_with_floor_and_extra(floor.as_deref(), extra.as_deref())
+ }
+ 
+ /// How much newly allocated output can accumulate between human-readable storage events.
+@@ -1817,13 +1838,30 @@
+ 
+     #[test]
+     fn retained_free_space_extra_is_parsed_and_checked() {
+-        assert_eq!(retained_free_space_bytes_with_extra(None).unwrap(), 1 << 30);
+         assert_eq!(
+-            retained_free_space_bytes_with_extra(Some("67108864")).unwrap(),
+-            (1 << 30) + (64 << 20)
++            retained_free_space_bytes_with_floor_and_extra(None, None).unwrap(),
++            1 << 30
++        );
++        assert_eq!(
++            retained_free_space_bytes_with_floor_and_extra(Some("268435456"), None).unwrap(),
++            256 << 20
++        );
++        assert_eq!(
++            retained_free_space_bytes_with_floor_and_extra(Some("268435456"), Some("67108864"))
++                .unwrap(),
++            (256 << 20) + (64 << 20)
++        );
++        assert!(
++            retained_free_space_bytes_with_floor_and_extra(Some(&u64::MAX.to_string()), Some("1"))
++                .is_err()
++        );
++        assert!(retained_free_space_bytes_with_floor_and_extra(Some("64 MiB"), None).is_err());
++        assert!(retained_free_space_bytes_with_floor_and_extra(Some("0"), None).is_err());
++        assert!(retained_free_space_bytes_with_floor_and_extra(None, Some("64 MiB")).is_err());
++        assert!(
++            retained_free_space_bytes_with_floor_and_extra(None, Some(&u64::MAX.to_string()))
++                .is_err()
+         );
+-        assert!(retained_free_space_bytes_with_extra(Some("64 MiB")).is_err());
+-        assert!(retained_free_space_bytes_with_extra(Some(&u64::MAX.to_string())).is_err());
+     }
+ 
+     #[test]

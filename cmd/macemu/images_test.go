@@ -181,7 +181,7 @@ func TestParseImageRestoreArgs(t *testing.T) {
 	request := parsed.request
 	if request.RestoreProgram != "/tools/reims-restore" || request.IPSWURL != "https://updates.example.invalid/restore.ipsw" ||
 		request.IPSWLength != 14790601661 || request.IPSWETag != `"strong-etag"` || request.DiskGiB != 32 ||
-		request.RetainedFreeBytes != 1<<30 || request.ImageFreeFloor != 1<<30 || request.Timeout != 2*time.Hour ||
+		request.RetainedFreeBytes != 1<<30 || request.ImageFreeFloor != 1<<30 || request.RestoreOutputFreeFloor != 256<<20 || request.Timeout != 2*time.Hour ||
 		request.GuestBuild == nil || *request.GuestBuild != "23G93" || request.UsageReviewRef == nil || *request.UsageReviewRef != "review-2026-12" ||
 		request.ECID == nil || *request.ECID != 0x1234 || len(request.ShardRoots) != 2 {
 		t.Fatalf("parsed image restore request=%+v", request)
@@ -245,6 +245,7 @@ func imageRestoreTestArgs() []string {
 		"--ipsw-length", "14790601661", "--ipsw-etag", `"strong-etag"`, "--restore-output", "/private/restore",
 		"--image-store", "/private/images", "--image-id", "restore-candidate", "--guest-version", "14.6.1",
 		"--disk-gib", "32", "--retained-free-bytes", "1073741824", "--image-retained-free-bytes", "1073741824",
+		"--restore-output-retained-free-bytes", "268435456",
 		"--shard-root", "/tmp/macemu-root-a", "--shard-root", "/dev/shm/macemu-root-b", "--json",
 	}
 }

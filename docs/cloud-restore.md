@@ -39,7 +39,7 @@ Use one root when its durable filesystem has enough physical capacity. When mult
 
 ## Restart a restore over existing shards
 
-The pinned macOS 14.6.1 (23G93) IPSW metadata is a 14,790,601,661-byte object with the strong ETag shown below. The Apple CDN's SHA-256 is published metadata and was not recomputed from the full object. Attempt 11 failed with EIO after writing about 7.91 GB, but a fresh NBD connection can read its 32 GiB QCOW2 header. The command below repeats the complete range-backed restore against those same shards in a new output directory; it does not continue at the last completed restore block.
+The pinned macOS 14.6.1 (23G93) IPSW metadata is a 14,790,601,661-byte object with the strong ETag shown below. The Apple CDN's SHA-256 is published metadata and was not recomputed from the full object. Attempts 11–14 failed without importing a tuple. The command below is the attempt-15 whole-restore restart over the same `97:159` shards; it does not continue at the last completed restore block.
 
 ```sh
 env -u MACEMU_TSS_EXTRA_CA_FILE \
@@ -48,22 +48,23 @@ MACEMU_TSS_URL='http://gs.apple.com/TSS/controller?action=2' \
 MACEMU_QEMU_NBD=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/bin/qemu-nbd \
 LD_LIBRARY_PATH=/workspace/zxcv859500/macemu-private/backend/ambrosia-vmapple-tcg-candidate/runtime-libs \
 macemu image restore \
-  --restore-program /workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-v2 \
+  --restore-program /workspace/zxcv859500/macemu-private/tools/reims-restore-http-tss-attempt-15 \
   --ipsw-url 'https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw' \
   --ipsw-length 14790601661 \
   --ipsw-etag '"4a28235d44e83fb53c986b9f8d2383af-1764"' \
-  --restore-output /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-12 \
+  --restore-output /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-15 \
+  --restore-output-retained-free-bytes 268435456 \
   --image-store /workspace/zxcv859500/macemu-private/images \
-  --image-id macos-14.6.1-23G93-cloud-attempt-12 \
+  --image-id macos-14.6.1-23G93-cloud-attempt-15 \
   --guest-version 14.6.1 --guest-build 23G93 \
   --disk-gib 32 \
-  --retained-free-bytes 1073741824 \
-  --image-retained-free-bytes 1073741824 \
-  --resume-descriptor /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-11/disk.stripes.json \
+  --retained-free-bytes 1342177280 \
+  --image-retained-free-bytes 268435456 \
+  --resume-descriptor /workspace/zxcv859500/macemu-private/restore/m0-http-tss-attempt-14/disk.stripes.json \
   --json
 ```
 
-Build the current `cmd/macemu` binary before using `--resume-descriptor`; earlier CLI builds do not recognize this option. The Go orchestrator reopens the descriptor's sparse shards, takes an exclusive resume lock, starts a new NBD service, and holds the shard store until the Rust restore exits. It writes a copy of the descriptor and Rust logs under the new output path, then imports only after a successful restore and synced store. A successful result is always `unverified`; ordinary `vm start` still requires a qualified tuple and SSH references. Capture the CLI's JSON output separately from the Rust stdout/stderr logs; it carries the Go-side NBD error when one is available. A shell disconnect can be tolerated by launching the command under `nohup setsid` and redirecting stdout/stderr to a file.
+Build the current `cmd/macemu` binary before using `--resume-descriptor` and `--restore-output-retained-free-bytes`. The Go orchestrator reopens the descriptor's sparse shards, takes an exclusive resume lock, starts a new NBD service, and holds the shard store until the Rust restore exits. It replaces any inherited `MACEMU_RESTORE_RETAINED_FREE_BYTES` with the requested positive value, writes a copy of the descriptor and Rust logs under the new output path, then imports only after a successful restore and synced store. A successful result is always `unverified`; ordinary `vm start` still requires a qualified tuple and SSH references. Capture the CLI's JSON output separately from the Rust stdout/stderr logs; it carries the Go-side NBD error when one is available. A shell disconnect can be tolerated by launching the command under `nohup setsid` and redirecting stdout/stderr to a file.
 
 The restore client defaults to HTTPS TSS. D-234 adds an explicit `MACEMU_TSS_URL` override that accepts only the default HTTPS endpoint or Apple's exact `http://gs.apple.com/TSS/controller?action=2` endpoint; it rejects all other URLs and rejects combining HTTP with `MACEMU_TSS_EXTRA_CA_FILE`. In this Cloud environment, attempt 07's default HTTPS request failed with `UnknownIssuer`, while attempts 08–11 using the opt-in official HTTP endpoint received ticket and LocalPolicy signatures. Attempt 08 also showed that the pinned `qemu-img` requires `MACEMU_QEMU_IMG` and the bundled `runtime-libs` directory in `LD_LIBRARY_PATH`; the command above includes the pinned tool/runtime paths and clears the optional CA-file variable. Attempt 10 failed at the `/run` retained floor. Attempt 11 excluded that root and then failed during “write Macintosh HD's files” with `Input/output error (os error 5)`. At failure, workspace and `/dev/shm` had 2,759,102,464 and 3,344,109,568 bytes free, above their configured floors. The NBD-side cause was not captured in the lost CLI response; endpoint/process loss is a hypothesis, not a confirmed cause. See D-243–D-245. Apple image-use terms remain a separate, undetermined question.
 
@@ -89,4 +90,8 @@ D-232 adds `macemu vm start --qualification` for an imported unverified tuple, w
 
 Attempt 12 reused attempt 11's `97:159` workspace/`/dev/shm` stripes, passed the prior EIO point, and reached Preboot writes. It then failed at offset `12,351,425,536`, length `4,608`. The outer CLI preserved `NBD command 1 ... striped NBD: write would consume the retained filesystem reserve`: workspace available bytes equaled its configured 1,073,741,824-byte floor. `/dev/shm` still had 1,116,065,792 bytes free. The Rust restore utility surfaced this rejection as generic EIO; the underlying error is a per-root reserve guard, not a kernel I/O error or global ENOSPC. The attempt did not produce an imported tuple. The IPSW remains range-read.
 
-Attempt 13 kept the existing shard paths, stripe sizes, and `97:159` weights and recalculated persisted floors from current capacity. It assigned 640 MiB per root and requested a 256 MiB image-store floor, but stopped at output preflight before restore writes. The tool required 1,832,910,848 bytes in the workspace output directory with 1,073,266,688 available. No tuple was imported. The previous shard payload was incomplete and had never been imported. After saving descriptors/logs and taking the exclusive restore lock, its allocated sectors were punched to holes while preserving the 13,019,119,616-byte and 21,340,618,752-byte shard file lengths and paths. This reclaimed 4,682,145,792 bytes in workspace and 7,669,284,864 bytes in `/dev/shm`; these writes were wholly disposable failed-restore state. Attempt 14 reuses the attempt-13 descriptor, passes output preflight, receives Apple ticket and LocalPolicy signatures, and is currently writing/sealing the main container. Completion, import, and guest boot remain unverified. Private evidence: `../macemu-private/evidence/mv001-attempt13-preflight-and-shard-reset-2026-12-14-01.log`.
+Attempt 13 kept the existing shard paths, stripe sizes, and `97:159` weights and recalculated persisted floors from current capacity. It assigned 640 MiB per root and requested a 256 MiB image-store floor, but stopped at output preflight before restore writes. The tool required 1,832,910,848 bytes in the workspace output directory with 1,073,266,688 available. No tuple was imported. The previous shard payload was incomplete and had never been imported. After saving descriptors/logs and taking the exclusive restore lock, its allocated sectors were punched to holes while preserving the 13,019,119,616-byte and 21,340,618,752-byte shard file lengths and paths. This reclaimed 4,682,145,792 bytes in workspace and 7,669,284,864 bytes in `/dev/shm`; these writes were wholly disposable failed-restore state. Attempt 14 reused the descriptor, passed output preflight, and received Apple ticket and LocalPolicy signatures, then failed during Preboot when the Rust output monitor required 1,073,741,824 free bytes but observed 1,072,803,840. This was a second, local output threshold; each NBD root separately retained its 671,088,640-byte floor. No tuple was imported. D-251 makes the Rust monitor floor explicit and passes 268,435,456 bytes for attempt 15 while preserving the per-root and image-store floors. Private attempt-14 evidence: `../macemu-private/evidence/mv001-attempt14-output-monitor-floor-2026-12-14-01.log`.
+
+### D-251 · Tie the restore output monitor to Cloud capacity planning
+
+The attempt-14 error was a measurable 937,984-byte shortfall against a hard-coded 1 GiB output monitor floor. The pinned Rust helper now accepts a positive `MACEMU_RESTORE_RETAINED_FREE_BYTES` override and retains 1 GiB as its standalone default. `macemu image restore` requires `--restore-output-retained-free-bytes`, and the orchestrator replaces any inherited environment value before launching the helper. Attempt 15 sets that floor to 256 MiB; the descriptor continues to enforce 640 MiB on each shard and the image-store monitor keeps its 256 MiB reserve. This shares the actual filesystem policy with the helper instead of moving output to another capacity pool. Focused Go tests/vet and pinned Rust tests/QEMU synthetic integrations/all-target checks passed. Attempt 15, import, and Cloud boot are still pending.

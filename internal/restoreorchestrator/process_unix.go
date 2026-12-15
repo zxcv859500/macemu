@@ -7,12 +7,17 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
-func runRestoreProcess(ctx context.Context, program string, args []string, stdout, stderr *os.File) error {
+const retainedFreeSpaceEnv = "MACEMU_RESTORE_RETAINED_FREE_BYTES"
+
+func runRestoreProcess(ctx context.Context, program string, args []string, retainedFreeBytes uint64, stdout, stderr *os.File) error {
 	command := exec.CommandContext(ctx, program, args...)
+	command.Env = environmentWithValue(os.Environ(), retainedFreeSpaceEnv, strconv.FormatUint(retainedFreeBytes, 10))
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Stdout, command.Stderr = stdout, stderr
 	command.Cancel = func() error {
@@ -40,6 +45,17 @@ func runRestoreProcess(ctx context.Context, program string, args []string, stdou
 		return nil
 	}
 	return terminateRestoreGroup(command.Process.Pid)
+}
+
+func environmentWithValue(environment []string, key, value string) []string {
+	result := make([]string, 0, len(environment)+1)
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if name != key {
+			result = append(result, entry)
+		}
+	}
+	return append(result, key+"="+value)
 }
 
 func terminateRestoreGroup(group int) error {

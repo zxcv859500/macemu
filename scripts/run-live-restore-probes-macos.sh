@@ -29,6 +29,9 @@ expected_overflow_patch_sha256="2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3
 storage_patch_file="${repo_root}/patches/reims-restore-storage-progress.patch"
 storage_patch_sha256="$(shasum -a 256 "${storage_patch_file}" | awk '{print $1}')"
 expected_storage_patch_sha256="a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74"
+output_floor_patch_file="${repo_root}/patches/reims-restore-output-floor.patch"
+output_floor_patch_sha256="$(shasum -a 256 "${output_floor_patch_file}" | awk '{print $1}')"
+expected_output_floor_patch_sha256="2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe"
 adaptive_space_patch_file="${repo_root}/patches/reims-restore-qcow2-adaptive-space-preflight.patch"
 adaptive_space_patch_sha256="$(shasum -a 256 "${adaptive_space_patch_file}" | awk '{print $1}')"
 expected_adaptive_space_patch_sha256="4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
@@ -72,6 +75,10 @@ if [[ "${storage_patch_sha256}" != "${expected_storage_patch_sha256}" ]]; then
   echo "The tracked restore storage-progress patch does not match the tested digest." >&2
   exit 2
 fi
+if [[ "${output_floor_patch_sha256}" != "${expected_output_floor_patch_sha256}" ]]; then
+  echo "The tracked restore output-floor patch does not match the tested digest." >&2
+  exit 2
+fi
 
 if [[ "${adaptive_space_patch_sha256}" != "${expected_adaptive_space_patch_sha256}" ]]; then
   echo "The tracked adaptive QCOW2 preflight patch does not match the tested digest." >&2
@@ -105,6 +112,7 @@ patch --batch --forward -p1 -d "${source_dir}" < "${nbd_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${output_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${overflow_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${storage_patch_file}"
+patch --batch --forward -p1 -d "${source_dir}" < "${output_floor_patch_file}"
 patch --batch --forward -p1 -d "${source_dir}" < "${adaptive_space_patch_file}"
 export CARGO_TARGET_DIR="${tmp}/target"
 cargo +nightly-2026-11-03 test \

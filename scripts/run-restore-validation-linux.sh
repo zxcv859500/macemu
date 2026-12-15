@@ -25,6 +25,7 @@ declare -a patch_names=(
   reims-restore-qcow2-output.patch
   reims-restore-preflight-overflow.patch
   reims-restore-storage-progress.patch
+  reims-restore-output-floor.patch
   reims-restore-qcow2-adaptive-space-preflight.patch
   reims-restore-striped-nbd-output.patch
   reims-restore-tss-http-endpoint.patch
@@ -36,6 +37,7 @@ declare -a patch_hashes=(
   8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa
   2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1
   a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74
+  2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe
   4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659
   a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee
   ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8

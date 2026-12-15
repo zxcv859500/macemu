@@ -25,6 +25,7 @@ patch_names=(
   reims-restore-qcow2-output.patch
   reims-restore-preflight-overflow.patch
   reims-restore-storage-progress.patch
+  reims-restore-output-floor.patch
   reims-restore-qcow2-adaptive-space-preflight.patch
 )
 patch_hashes=(
@@ -34,6 +35,7 @@ patch_hashes=(
   8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa
   2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1
   a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74
+  2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe
   4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659
 )
 

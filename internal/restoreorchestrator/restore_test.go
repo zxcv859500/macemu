@@ -20,6 +20,7 @@ func TestRestoreArgsPinRangeAndNBDOutput(t *testing.T) {
 	request := Request{
 		RestoreProgram: "/tools/reims-restore", IPSWURL: "https://example.invalid/restore.ipsw",
 		IPSWLength: 14790601661, IPSWETag: `"strong-etag"`, DiskGiB: 32, ECID: &ecid,
+		RestoreOutputFreeFloor: 256 << 20,
 	}
 	args := restoreArgs(request, "/private/restore", "/private/sock/b.sock")
 	joined := strings.Join(args, " ")
@@ -45,8 +46,11 @@ func TestRunKeepsStripedNBDAliveThroughRestoreThenImports(t *testing.T) {
 	request.RestoreProgram = program
 	var socketPath string
 	var executeCalled, importCalled bool
-	execute := func(ctx context.Context, gotProgram string, args []string, stdout, stderr *os.File) error {
+	execute := func(ctx context.Context, gotProgram string, args []string, retainedFloor uint64, stdout, stderr *os.File) error {
 		executeCalled = true
+		if retainedFloor != request.RestoreOutputFreeFloor {
+			t.Fatalf("restore output retained floor=%d", retainedFloor)
+		}
 		if gotProgram != program || len(args) < 10 || args[0] != "restore" {
 			t.Fatalf("restore execution: program=%q args=%q", gotProgram, args)
 		}
@@ -142,7 +146,7 @@ func TestRunResumesPinnedRestoreOnExistingStripedShards(t *testing.T) {
 	}
 	program := request.RestoreProgram
 	var socketPath string
-	execute := func(ctx context.Context, gotProgram string, args []string, _, _ *os.File) error {
+	execute := func(ctx context.Context, gotProgram string, args []string, _ uint64, _, _ *os.File) error {
 		if gotProgram != program || len(args) < 10 || args[0] != "restore" {
 			t.Fatalf("restore execution: program=%q args=%q", gotProgram, args)
 		}
@@ -232,5 +236,6 @@ func newTestRequest(t *testing.T) (Request, func()) {
 		RestoreOutputDir: filepath.Join(base, "restore"), ImageStoreDir: filepath.Join(base, "images"),
 		ImageID: "candidate", GuestVersion: "14.6.1", GuestBuild: &build,
 		ShardRoots: []string{left, right}, DiskGiB: 1, RetainedFreeBytes: 1 << 20, ImageFreeFloor: 1 << 20,
+		RestoreOutputFreeFloor: 256 << 20,
 	}, cleanup
 }

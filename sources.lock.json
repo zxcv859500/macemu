@@ -15226,5 +15226,72 @@
       "internal/runconfig/resolve.go": "13f5a9fc52b050f7c0125e1187c67cae21b7ea432f01a99ee9809befe54bf558",
       "internal/supervisor/network.go": "d6a006be3d8a3cceb633fefd80646b4828422f18b9322844910e1af04a14776c"
     }
+  },
+  "mv001_attempt14_output_monitor_floor_d251": {
+    "run_id": "mv001-output-monitor-floor-d251-2026-12-15-01",
+    "work_item": "MV-001",
+    "decision": "D-251",
+    "provider": "codex_cloud_linux",
+    "related_spec": "SPEC R-001, R-002, R-005; M0, M2, M3; MV-001, MV-003; T02, T07",
+    "based_on_commit": "d5b64a4",
+    "status": "output_floor_fix_verified_attempt15_pending",
+    "attempt14_failure": {
+      "stage": "write Preboot files",
+      "rust_output_monitor_free_bytes": 1072803840,
+      "rust_output_monitor_retained_floor_bytes": 1073741824,
+      "shortfall_bytes": 937984,
+      "workspace_nbd_retained_floor_bytes": 671088640,
+      "dev_shm_nbd_retained_floor_bytes": 671088640,
+      "tuple_imported": false,
+      "guest_execution_observed": false
+    },
+    "implementation": {
+      "rust_environment": "MACEMU_RESTORE_RETAINED_FREE_BYTES",
+      "standalone_default_bytes": 1073741824,
+      "cloud_cli_flag": "--restore-output-retained-free-bytes",
+      "attempt15_output_floor_bytes": 268435456,
+      "attempt15_per_root_nbd_floors_bytes": [
+        671088640,
+        671088640
+      ],
+      "attempt15_image_store_floor_bytes": 268435456,
+      "environment_override_replaces_inherited_value": true
+    },
+    "validation": {
+      "rust_library_tests": "153 passed; 2 Apple-service tests ignored",
+      "qemu_synthetic_integrations": "3 passed: compressed NBD export, compressed disk round-trip, QCOW2/EACS block graph",
+      "rust_all_target_checks": "passed for reims-restore and reims-ctl",
+      "rust_format": "nightly-2026-11-03 cargo fmt --all -- --check passed",
+      "go_tests": "go test -count=1 ./cmd/macemu ./internal/restoreorchestrator passed",
+      "go_vet": "go vet ./cmd/macemu ./internal/restoreorchestrator passed",
+      "script_syntax": "bash -n passed for Linux restore validation and the two supplemental macOS restore scripts",
+      "cloud_restore_helper_path": "../macemu-private/tools/reims-restore-http-tss-attempt-15",
+      "cloud_restore_helper_sha256": "8f07043a515f9d699fa18229aa907af9e0799fbe806c16249fa553751d60c6a6",
+      "cloud_cli_path": "../macemu-private/tools/macemu-cloud-attempt15",
+      "cloud_cli_sha256": "2492818928c76f67a0553fb922aa37d7a099e0c099d8bf6a750926808c71c099",
+      "new_rust_patch_sha256": "2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe"
+    },
+    "private_evidence_note": "../macemu-private/evidence/mv001-output-monitor-floor-d251-2026-12-15-01.md",
+    "private_attempt14_evidence": "../macemu-private/evidence/mv001-attempt14-output-monitor-floor-2026-12-14-01.log",
+    "source_sha256": {
+      "README.md": "cbc0b178444ff5da6d82bab64274edcebdb8a5fbc4a86bfd2599f9f67586506e",
+      "TODO.md": "979f22c3451eb8e4d2cdfe086ce8606e35af2ebfa18947f64c0c4a5306c78bf7",
+      "docs/DECISIONS.md": "1ef1ec58333c3258cbe57f94ac2a555c9900fce795b30e07fc0d6d1737721787",
+      "docs/PROGRESS.md": "fee3f0ed82f227afb4ba99b19be6d070a1f31a2b778cc8c75dffe98de0117e46",
+      "docs/cloud-restore.md": "f4417761a23cfdcb60c294b56803b32b83afbec748c5a1378196c779f2205f60",
+      "docs/m0-inputs.md": "fcb111e8a297728107ed9aa8be96e6872adee4005b4a52df4c1c7bda1b0ae15c",
+      "cmd/macemu/images.go": "468e403714f9a122b6da02c87635829a4df7a7d3b316264f237f6d0bf0e7397e",
+      "cmd/macemu/images_test.go": "1dfdf2c126c349b29669f35299a6968c919be474a1dcaeda455ba760bd2c33bd",
+      "internal/restoreorchestrator/process_other.go": "84b22f8fc319afaefaf005132c7d99d3b8161875faf075c37fd064bf084c90e5",
+      "internal/restoreorchestrator/process_unix.go": "658d286072fbf462f7045511ff3c40ce539fa0aa9a057cb8749219462eff5f78",
+      "internal/restoreorchestrator/process_unix_test.go": "0e17afeb915503c115bead63d96daa93d78023c8ea99eb664cc8063849595a6e",
+      "internal/restoreorchestrator/restore.go": "86853edb7faf8deddef67103538c986147e096af6b8376684c462adfcf01c15a",
+      "internal/restoreorchestrator/restore_test.go": "64db1e8926d83ecb8b9a8e2a676c53ab1b3098a8cb450ee6f7efd554613411dd",
+      "patches/reims-restore-output-floor.patch": "2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe",
+      "scripts/run-restore-validation-linux.sh": "4310dfd502411158bad014acba9a635ba5fe7231a3c7cbae10f1ea5f984eb321",
+      "scripts/run-live-restore-macos.sh": "ef156102818b04443a44e50b635a0e3a28bbfdcce7b8b3c874ed0be2ddb4ed5b",
+      "scripts/run-live-restore-probes-macos.sh": "02afdfbd66c3811fcb9d80f7d3ec0628e8b569d438b10b3fe45204b495ff253d"
+    },
+    "qualification_boundary": "The configurable retained-space threshold and Cloud process wiring were validated with Linux tests and synthetic QEMU fixtures only. Attempt 15 has not yet run; no complete Apple restore output, imported tuple, macOS guest instruction, account, SSH session, or native program exists. Apple image-use authorization remains undetermined and separate from technical feasibility."
   }
 }

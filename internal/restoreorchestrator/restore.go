@@ -47,9 +47,12 @@ type Request struct {
 	DiskGiB              uint64
 	RetainedFreeBytes    uint64
 	ImageFreeFloor       uint64
-	ECID                 *uint64
-	UsageReviewRef       *string
-	Timeout              time.Duration
+	// RestoreOutputFreeFloor is enforced by the pinned Rust output monitor. It
+	// should match the capacity plan for the filesystem containing RestoreOutputDir.
+	RestoreOutputFreeFloor uint64
+	ECID                   *uint64
+	UsageReviewRef         *string
+	Timeout                time.Duration
 }
 
 // Result records the created logical root and tuple. The tuple intentionally
@@ -62,7 +65,7 @@ type Result struct {
 	RestoreStderrLog string
 }
 
-type processRunner func(context.Context, string, []string, *os.File, *os.File) error
+type processRunner func(context.Context, string, []string, uint64, *os.File, *os.File) error
 type importer func(context.Context, imagemanifest.ImportRequest) (imagemanifest.ImportResult, error)
 type monitorFactory func(string, uint64) (*storage.Monitor, error)
 
@@ -217,7 +220,7 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 		return Result{}, fmt.Errorf("restore orchestrator: create stderr log: %w", err)
 	}
 	args := restoreArgs(request, outputDir, socketPath)
-	runErr := execute(workCtx, request.RestoreProgram, args, stdout, stderr)
+	runErr := execute(workCtx, request.RestoreProgram, args, request.RestoreOutputFreeFloor, stdout, stderr)
 	logErr := errors.Join(stdout.Sync(), stdout.Close(), stderr.Sync(), stderr.Close())
 	if contextErr := workCtx.Err(); contextErr != nil {
 		return Result{}, errors.Join(contextErr, runErr, logErr)
@@ -285,6 +288,9 @@ func restoreArgs(request Request, outputDir, socketPath string) []string {
 }
 
 func validateRequest(request Request) error {
+	if request.RestoreOutputFreeFloor == 0 {
+		return errors.New("restore orchestrator: restore output retained-free-space floor must be positive")
+	}
 	if request.RestoreProgram == "" || !filepath.IsAbs(request.RestoreProgram) || filepath.Clean(request.RestoreProgram) != request.RestoreProgram {
 		return errors.New("restore orchestrator: restore program must be an absolute clean path")
 	}
