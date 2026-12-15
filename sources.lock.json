@@ -4,15 +4,15 @@
   "macos_guest_execution_status": {
     "decision": "D-234",
     "attempted": true,
-    "technical_readiness": "attempt18_main_container_writes_observed_under_three_root_reserve_plan",
+    "technical_readiness": "attempt19_running_with_encrypted_TLS_transport_observed_no_material_shard_growth; no_tuple",
     "technical_blockers": [
       "Attempt 17 completed Apple ticket and LocalPolicy signing, then exited 4 when a 4608-byte NBD write at offset 12469484032 would cross the workspace shard 640 MiB reserve by 512 bytes. The exact structured error and incomplete shard hashes are recorded in D-259; no tuple was imported.",
-      "Attempt 18 has passed IPSW parsing, Apple ticket/LocalPolicy signing, and NBD setup. By 06:04:10 UTC, striped main-container writes had allocated 615100416 bytes across workspace, /dev/shm, and /run while all configured per-filesystem retained floors remained available. The detached restore remains active; no complete tuple, import, or guest boot exists yet.",
+      "Attempt 18 failed with a workspace NBD reserve rejection (available 619991040 bytes against a 671088640-byte floor), a 51097600-byte shortfall; no tuple was imported. A Docker VFS container overlapped the second-resolution exit timestamp, but the precise concurrent cause is unproven. Attempt 19 uses fresh roots and a 92:156:8 three-filesystem descriptor; it passed IPSW parsing and TSS/LocalPolicy signing and reached main-container writes. At 06:48:47 UTC allocated shard bytes remained workspace 147456, /dev/shm 0, and /run 0. A five-second strace counted 49406075 encrypted TLS receive bytes but did not count IPSW-body bytes. The detached restore and success-gated M2 watcher remain active; completion and guest execution remain unverified.",
       "The available candidate QEMU lacks reims-graphics-pci. The REIMS-enabled QEMU build remains a Cloud-side Setup Assistant input dependency if headless boot reaches setup; it is not a prerequisite for a first headless boot attempt.",
       "Actual Cloud macOS guest boot, first account, activation, Remote Login, authenticated SSH, guest SDK/compiler, and native build/run remain unverified technical tasks."
     ],
     "apple_image_use_status": "undetermined",
-    "qualification": "Attempt 18 is running under supervisor PID 9491 with Go CLI PID 9502, Rust helper PID 9511, and qemu-nbd PID 9524. It reads the pinned macOS 14.6.1 (23G93) IPSW using conditional HTTP ranges; the full 14.79 GB archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. At 06:04:10 UTC, main-container writes had allocated 225513472 bytes on workspace, 370712576 bytes on /dev/shm, and 18874368 bytes on /run (615100416 total); the respective free-space measurements remained above the 640 MiB, 640 MiB, and 64 MiB floors. Two independent 1 MiB conditional range probes through the Cloud proxy returned HTTP 206 in under 0.08 seconds. The corrected M2 watcher PID 9644 waits for restore exit code 0. No complete tuple, imported image, actual guest execution, account, authenticated SSH, or native build/run is established. Apple image-use status remains undetermined and separate.",
+    "qualification": "Attempt 19 runs under supervisor PID 11400 with Go CLI PID 11407, Rust helper PID 11416, qemu-nbd PID 11461, and success-gated M2 watcher PID 11425. It reads the pinned macOS 14.6.1 (23G93) IPSW by conditional HTTP ranges; the full archive is not saved. IPSW parsing and Apple ticket/LocalPolicy signing passed. The helper reached sealed-system/main-container writes. At 06:48:47 UTC, shard allocation remained 147456 bytes on workspace and zero on /dev/shm and /run. A five-second trace counted 49406075 encrypted TLS receive bytes from the helper proxy socket; this is not a measured IPSW-body byte count. No complete tuple, import, guest execution, account, authenticated SSH, or native build/run exists yet. Apple image-use status remains undetermined and separate.",
     "latest_restore_checkpoint": {
       "observed_at_utc": "2026-12-15T04:37:16Z",
       "supervisor_pid": 2596,
@@ -38,9 +38,9 @@
       "guest_boot_observed": false,
       "private_evidence": "../macemu-private/evidence/mv001-attempt17-container-write-progress-2026-12-15-01.md",
       "private_evidence_sha256": "e12612f1ce7ae3d2d1b0569601588366ec031de6ffbf9b32b9ca4cc5794388ce",
-      "superseded_by_attempt": 18
+      "superseded_by_attempt": 19
     },
-    "attempt18_current_checkpoint": {
+    "attempt18_early_checkpoint_2026_12_15_05_45_56_utc": {
       "observed_at_utc": "2026-12-15T06:04:10Z",
       "supervisor_pid": 9491,
       "go_cli_pid": 9502,
@@ -72,26 +72,144 @@
       "private_evidence": "../macemu-private/evidence/mv001-attempt18-container-allocation-2026-12-15-01.md",
       "private_evidence_sha256": "c5deda499a8eccec8d4099936945843af6ac0972601e61ebb4cf3f62446ec23e"
     },
-    "attempt18_early_checkpoint_2026_12_15_05_45_56_utc": {
-      "observed_at_utc": "2026-12-15T05:45:56Z",
+    "attempt18_failure_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:17:46Z",
       "supervisor_pid": 9491,
-      "go_cli_pid": 9502,
-      "restore_helper_pid": 9511,
-      "qemu_nbd_pid": 9524,
+      "state": "finished",
+      "exit_code": 4,
+      "failure": {
+        "command": 1,
+        "offset_bytes": 35840,
+        "length_bytes": 512,
+        "filesystem": "workspace",
+        "available_bytes": 619991040,
+        "retained_floor_bytes": 671088640,
+        "shortfall_bytes": 51097600
+      },
+      "tuple_imported": false,
+      "guest_boot_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt18-reserve-failure-2026-12-15-01.md",
+      "private_evidence_sha256": "1b66a2ed813e0c88aa7b67ac351c4684d4e016852a0d342230ecf630269dc951"
+    },
+    "attempt19_progress_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:41:20Z",
+      "supervisor_pid": 11400,
+      "go_cli_pid": 11407,
+      "restore_helper_pid": 11416,
+      "qemu_nbd_pid": 11461,
+      "m2_watcher_pid": 11425,
       "state": "running",
       "restore_stage": "sealed-system/main-container writes",
       "ipsw_parse": "passed; macOS 14.6.1 (23G93)",
       "tss_ticket_and_local_policy_signing": "passed",
-      "workspace_shard_allocated_bytes": 143360,
-      "dev_shm_shard_allocated_bytes": 0,
-      "run_shard_allocated_bytes": 0,
-      "workspace_available_bytes": 5563383808,
-      "dev_shm_available_bytes": 8892174336,
-      "run_available_bytes": 536797184,
+      "allocated_shard_bytes": {
+        "workspace": 147456,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 147456
+      },
+      "allocation_delta_since_2026_12_15T06_30_24Z": {
+        "workspace": 4096,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 4096
+      },
+      "helper_process_io_at_checkpoint": {
+        "read_bytes": 21581824,
+        "write_bytes": 32768,
+        "meaning": "Linux process I/O accounting, not IPSW body byte count"
+      },
+      "tls_trace": {
+        "observed_at_utc": "2026-12-15T06:40:45Z",
+        "duration_seconds": 8,
+        "finding": "multiple TLS recvfrom records on helper proxy socket; encrypted transport only; total response-body bytes not measured"
+      },
       "tuple_imported": false,
       "macos_guest_execution_observed": false,
-      "private_evidence": "../macemu-private/evidence/mv001-attempt18-live-restore-2026-12-15-01.md",
-      "private_evidence_sha256": "3acac802af3882f9a5343719e75375077b7199c3f7829fac433791b388c0f881"
+      "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+      "private_evidence_sha256": "d6c672efd108cd3857ce1586b1652d305e8246fd588ee97e45b425dd969b2eb2"
+    },
+    "attempt19_early_checkpoint_2026_12_15_06_30_24_utc": {
+      "observed_at_utc": "2026-12-15T06:30:24Z",
+      "supervisor_pid": 11400,
+      "go_cli_pid": 11407,
+      "restore_helper_pid": 11416,
+      "qemu_nbd_pid": 11461,
+      "state": "running",
+      "restore_stage": "sealed-system/main-container writes",
+      "ipsw_parse": "passed; macOS 14.6.1 (23G93)",
+      "tss_ticket_and_local_policy_signing": "passed",
+      "allocated_shard_bytes": {
+        "workspace": 143360,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 143360
+      },
+      "free_bytes_at_start": {
+        "workspace": 5562179584,
+        "dev_shm": 8892174336,
+        "run": 536788992
+      },
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+      "private_evidence_sha256": "305485f99ebdf2a6d697d2a8d6770b5fa2538b69259046b8dff7ac0073956de5"
+    },
+    "attempt19_current_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "supervisor_pid": 11400,
+      "go_cli_pid": 11407,
+      "restore_helper_pid": 11416,
+      "qemu_nbd_pid": 11461,
+      "m2_watcher_pid": 11425,
+      "state": "running",
+      "restore_stage": "sealed-system/main-container writes",
+      "allocated_shard_bytes": {
+        "workspace": 147456,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 147456
+      },
+      "trace": {
+        "duration_seconds": 5,
+        "recvfrom_calls": 2651,
+        "encrypted_transport_bytes": 49406075,
+        "largest_receive_bytes": 131072,
+        "interpretation": "TLS proxy transport only; not IPSW-body bytes"
+      },
+      "helper_rss_bytes": 874278912,
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+    },
+    "attempt19_transport_checkpoint": {
+      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "supervisor_pid": 11400,
+      "go_cli_pid": 11407,
+      "restore_helper_pid": 11416,
+      "qemu_nbd_pid": 11461,
+      "m2_watcher_pid": 11425,
+      "state": "running",
+      "restore_stage": "sealed-system/main-container writes",
+      "allocated_shard_bytes": {
+        "workspace": 147456,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 147456
+      },
+      "trace": {
+        "duration_seconds": 5,
+        "recvfrom_calls": 2651,
+        "encrypted_transport_bytes": 49406075,
+        "largest_receive_bytes": 131072,
+        "interpretation": "TLS proxy transport only; not IPSW-body bytes"
+      },
+      "helper_rss_bytes": 874278912,
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
     }
   },
   "host": {
@@ -15778,7 +15896,7 @@
     "decision": "D-258",
     "work_item": "MV-001",
     "provider": "codex_cloud_linux",
-    "status": "attempt17_restore_failed_with_workspace_reserve_rejection_no_guest_launch",
+    "status": "attempt18_restore_failed_no_guest_launch_attempt19_watcher_waiting_for_restore_success",
     "restore_supervisor_state": "finished_exit4",
     "watcher": "../macemu-private/tools/run-attempt17-m2-headless.sh",
     "watcher_script_sha256": "7cc7c9b50f8aef54002e5cba3a1ddd7c5202cecac81fc8c80813f97eaef93534",
@@ -15822,7 +15940,16 @@
     "attempt18_restore_stage": "sealed_system_main_container_writes",
     "attempt18_workspace_shard_allocated_bytes_at_checkpoint": 143360,
     "attempt18_tuple_imported": false,
-    "attempt18_guest_boot_observed": false
+    "attempt18_guest_boot_observed": false,
+    "restore_attempt18_state": "finished_exit4_workspace_reserve_rejection_no_tuple",
+    "restore_attempt19_state": "running_after_TSS_and_main_container_write_start",
+    "attempt19_supervisor_pid": 11400,
+    "attempt19_watcher_pid": 11425,
+    "attempt19_watcher_script_sha256": "61d3dc6a8110f4d3fd3a6846d13c12c777896c61a58670eb42ced44cd97765b4",
+    "attempt19_watcher_status": "active_waiting_for_restore_exit_code_0",
+    "attempt19_guest_boot_observed": false,
+    "attempt19_watcher": "../macemu-private/tools/run-attempt19-m2-headless.sh",
+    "attempt19_watcher_sha256": "61d3dc6a8110f4d3fd3a6846d13c12c777896c61a58670eb42ced44cd97765b4"
   },
   "mv001_attempt17_reserve_failure_d259": {
     "run_id": "mv001-attempt17-reserve-failure-2026-12-15-01",
@@ -15876,7 +16003,7 @@
     "work_item": "MV-001",
     "decision": "D-259",
     "provider": "codex_cloud_linux",
-    "status": "full_restore_running_with_main_container_allocation_confirmed",
+    "status": "restore_failed_with_workspace_reserve_rejection_no_tuple",
     "restore_cli": "../macemu-private/tools/macemu-cloud-attempt18",
     "restore_cli_sha256": "1612e80a19603bac50ec7c8ff8e0c2876b1c494f1c4b0ae38ff194612debef1a",
     "supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
@@ -15940,7 +16067,7 @@
       "storage": "conditional HTTP range reads; full archive not saved"
     },
     "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
-    "full_restore_exit_code": null,
+    "full_restore_exit_code": 4,
     "tuple_imported": false,
     "macos_guest_execution_observed": false,
     "attempt18_watcher_launcher_pid": 9644,
@@ -15990,6 +16117,152 @@
       },
       "private_evidence": "../macemu-private/evidence/mv001-attempt18-container-allocation-2026-12-15-01.md",
       "private_evidence_sha256": "c5deda499a8eccec8d4099936945843af6ac0972601e61ebb4cf3f62446ec23e"
+    },
+    "finished_at_utc": "2026-12-15T06:17:46Z",
+    "restore_failure": {
+      "command": 1,
+      "offset_bytes": 35840,
+      "length_bytes": 512,
+      "filesystem_path": "/workspace/zxcv859500/macemu-private/shards/m0-http-shard-18",
+      "available_bytes": 619991040,
+      "retained_floor_bytes": 671088640,
+      "shortfall_bytes": 51097600,
+      "helper_error": "write Macintosh HD files; Input/output error (os error 5)"
+    },
+    "post_exit_free_bytes": {
+      "workspace": 3739893760,
+      "dev_shm": 5856796672,
+      "run": 380551168
+    },
+    "aggregate_allocated_bytes_before_cleanup": 5013979136,
+    "shards_hole_punched_after_hash": true,
+    "private_failure_evidence": "../macemu-private/evidence/mv001-attempt18-reserve-failure-2026-12-15-01.md",
+    "private_failure_evidence_sha256": "1b66a2ed813e0c88aa7b67ac351c4684d4e016852a0d342230ecf630269dc951",
+    "capacity_correlation": {
+      "docker_storage_driver": "vfs",
+      "container_created_at_utc": "2026-12-15T06:17:46.184114Z",
+      "container_destroyed_at_utc": "2026-12-15T06:17:47.239094Z",
+      "restore_finish_at_utc": "2026-12-15T06:17:46Z",
+      "causal_status": "possible_timing_correlation_not_proven"
     }
+  },
+  "mv001_attempt19_isolated_retry_d260": {
+    "run_id": "mv001-attempt19-isolated-retry-2026-12-15-01",
+    "work_item": "MV-001",
+    "decision": "D-260",
+    "provider": "codex_cloud_linux",
+    "status": "full_restore_running_after_TSS_with_encrypted_TLS_transport_and_no_material_shard_growth",
+    "supervisor_pid": 11400,
+    "go_cli_pid": 11407,
+    "restore_helper_pid": 11416,
+    "qemu_nbd_pid": 11461,
+    "started_at_utc": "2026-12-15T06:28:51Z",
+    "restore_cli": "../macemu-private/tools/macemu-cloud-attempt18",
+    "restore_cli_sha256": "1612e80a19603bac50ec7c8ff8e0c2876b1c494f1c4b0ae38ff194612debef1a",
+    "restore_helper": "../macemu-private/tools/reims-restore-http-tss-attempt-15",
+    "restore_helper_sha256": "8f07043a515f9d699fa18229aa907af9e0799fbe806c16249fa553751d60c6a6",
+    "supervisor_directory": "../macemu-private/restore/m0-http-tss-attempt-19-supervisor",
+    "plan_only_output": "../macemu-private/restore/m0-http-tss-attempt-19-plan-output-2",
+    "plan_descriptor": "../macemu-private/restore/m0-http-tss-attempt-19-plan-output-2/disk.stripes.json",
+    "plan_descriptor_sha256": "05852b9caa78d37223a1cc0d0bf117c15e26a6cc1124ec503b2af5276a20472b",
+    "plan_only_helper": "/bin/false",
+    "plan_only_cli_exit_code": 4,
+    "apple_network_request_during_plan": false,
+    "logical_disk_bytes": 34359738368,
+    "stripe_size_bytes": 65536,
+    "stripe_weights": [
+      92,
+      156,
+      8
+    ],
+    "shards": [
+      {
+        "path": "/workspace/zxcv859500/macemu-private/shards/m0-http-shard-19/macemu-disk-00.shard",
+        "size_bytes": 12348030976,
+        "min_free_bytes": 671088640
+      },
+      {
+        "path": "/dev/shm/macemu-m0-http-shard-19/macemu-disk-01.shard",
+        "size_bytes": 20937965568,
+        "min_free_bytes": 671088640
+      },
+      {
+        "path": "/run/codex-browser-auth/macemu-m0-http-shard-19/macemu-disk-02.shard",
+        "size_bytes": 1073741824,
+        "min_free_bytes": 67108864
+      }
+    ],
+    "free_bytes_at_launch": {
+      "workspace": 5562179584,
+      "dev_shm": 8892174336,
+      "run": 536788992
+    },
+    "ipsw": {
+      "url": "https://updates.cdn-apple.com/2024SummerFCS/fullrestores/062-52859/932E0A8F-6644-4759-82DA-F8FA8DEA806A/UniversalMac_14.6.1_23G93_Restore.ipsw",
+      "length_bytes": 14790601661,
+      "etag": "\"4a28235d44e83fb53c986b9f8d2383af-1764\"",
+      "storage": "conditional HTTP range reads; full archive not saved"
+    },
+    "tss_endpoint": "http://gs.apple.com/TSS/controller?action=2",
+    "restore_ipsw_parsing": "passed; macOS 14.6.1 (23G93)",
+    "restore_tss_ticket_and_local_policy_signing": "passed",
+    "restore_stage_at_2026_12_15_06_30_24_utc": "sealed-system/main-container writes",
+    "allocated_shard_bytes_at_2026_12_15_06_30_24_utc": {
+      "workspace": 143360,
+      "dev_shm": 0,
+      "run": 0
+    },
+    "tuple_imported": false,
+    "macos_guest_execution_observed": false,
+    "watcher": "../macemu-private/tools/run-attempt19-m2-headless.sh",
+    "watcher_sha256": "61d3dc6a8110f4d3fd3a6846d13c12c777896c61a58670eb42ced44cd97765b4",
+    "watcher_pid": 11425,
+    "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-19.json",
+    "runtime_config_sha256": "1e683332b2ece4ecd8d4258bba87ba920f958d64cabfb93bd125bfd996b86d30",
+    "private_live_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+    "private_live_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf",
+    "docker_containers_started_by_this_workflow_during_restore": false,
+    "supervisor_script": "scripts/run-cloud-restore-supervisor.sh",
+    "plan_preflight": {
+      "descriptor": "../macemu-private/restore/m0-http-tss-attempt-19-plan-output-2/disk.stripes.json",
+      "descriptor_sha256": "05852b9caa78d37223a1cc0d0bf117c15e26a6cc1124ec503b2af5276a20472b",
+      "helper": "/bin/false",
+      "apple_network_request": false,
+      "allocated_shard_bytes": [
+        0,
+        0,
+        0
+      ]
+    },
+    "checkpoint": {
+      "observed_at_utc": "2026-12-15T06:48:47Z",
+      "supervisor_pid": 11400,
+      "go_cli_pid": 11407,
+      "restore_helper_pid": 11416,
+      "qemu_nbd_pid": 11461,
+      "m2_watcher_pid": 11425,
+      "state": "running",
+      "restore_stage": "sealed-system/main-container writes",
+      "allocated_shard_bytes": {
+        "workspace": 147456,
+        "dev_shm": 0,
+        "run": 0,
+        "total": 147456
+      },
+      "trace": {
+        "duration_seconds": 5,
+        "recvfrom_calls": 2651,
+        "encrypted_transport_bytes": 49406075,
+        "largest_receive_bytes": 131072,
+        "interpretation": "TLS proxy transport only; not IPSW-body bytes"
+      },
+      "helper_rss_bytes": 874278912,
+      "tuple_imported": false,
+      "macos_guest_execution_observed": false,
+      "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+      "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-attempt19-clean-retry-start-2026-12-15-01.md",
+    "private_evidence_sha256": "0302f06064091748bfb9206804df4a9be9265c3225f3b8eb4912840ea2a217bf"
   }
 }
