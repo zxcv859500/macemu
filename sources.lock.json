@@ -15497,7 +15497,7 @@
     "attempt17_startup_preflight_note": "../macemu-private/evidence/mv001-attempt17-startup-output-dir-collision-2026-12-15-01.md",
     "attempt17_startup_preflight_note_sha256": "337117f2d331f18f3fd7006d54a07ece343a205cb9adf4bfc3fa3e2a582e678e",
     "attempt17_live_checkpoint": "../macemu-private/evidence/mv001-attempt17-seal-stage-live-2026-12-15-02.md",
-    "attempt17_live_checkpoint_sha256": "2f14d242a79ca700689fb5039c0505047f4b0df49ca9daf92762a57598a89b20",
+    "attempt17_live_checkpoint_sha256": "310dfe20418107aae077137ae98fab7f673c054a737d93296ae131cdddf18129",
     "attempt17_live_stage": "Sealing the system volume and writing the main container",
     "attempt17_live_network_sample_bytes_per_10s": 23128032,
     "attempt17_live_workspace_shard_allocated_bytes": 143360,
@@ -15525,6 +15525,22 @@
     "attempt17_live_network_sample_boundary": "TLS transport bytes received from the configured local proxy; encrypted syscall payload, not a direct IPSW body counter",
     "attempt17_live_workspace_free_bytes": 5540253696,
     "attempt17_live_dev_shm_free_bytes": 9441304576,
-    "attempt17_live_source_stage_explanation": "canon::sealed_set reads source file streams to compute file_info hashes; containers::write_container forms the sealed volume before the pipeline writes formed blocks to NBD. No shard growth during this stage is expected."
+    "attempt17_live_source_stage_explanation": "canon::sealed_set reads source file streams to compute file_info hashes; containers::write_container forms the sealed volume before the pipeline writes formed blocks to NBD. No shard growth during this stage is expected.",
+    "attempt17_m2_autostart": {
+      "state_at_checkpoint": "waiting_for_attempt17_success",
+      "watcher_pid": 4096,
+      "watcher_script": "../macemu-private/tools/run-attempt17-m2-headless.sh",
+      "watcher_script_sha256": "e71a9038dba62d05f10408425229747317003fa8459981c307218df95adf6b91",
+      "watcher_output_dir": "../macemu-private/evidence/m0-http-tss-attempt-17-m2",
+      "runtime_config": "../macemu-private/runtime/macos-14.6.1-23G93-cloud-attempt-17.json",
+      "runtime_config_sha256": "9b60e4ac828980f9ef7d2c9ddcd6bf67b685968e8bc9b872c2f583ca249469bc",
+      "bootstrap_hosts": [
+        "albert.apple.com",
+        "osrecovery.apple.com",
+        "swscan.apple.com"
+      ],
+      "guard": "Only launch after supervisor state=finished and exit_code=0; validate imported tuple through vm start CLI",
+      "guest_boot_observed": false
+    }
   }
 }
