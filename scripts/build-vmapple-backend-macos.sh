@@ -93,33 +93,42 @@ with open(sys.argv[1], encoding="utf-8") as stream:
 qemu = lock["backend"]["qemu"]
 firmware = lock["backend"]["ambrosia"]
 patch = qemu["local_patches"]
-if len(patch) != 1 or patch[0]["path"] != "patches/qemu-clean-shutdown-flush-status.patch":
-    raise SystemExit("sources.lock.json does not identify the expected QEMU flush patch")
+expected_patches = [
+    "patches/qemu-clean-shutdown-flush-status.patch",
+    "patches/qemu-vmapple-barrier-flush.patch",
+]
+if [entry["path"] for entry in patch] != expected_patches:
+    raise SystemExit("sources.lock.json does not identify the expected QEMU patch set")
 values = [
     qemu["commit"], qemu["archive_url"], qemu["archive_sha256"], str(qemu["archive_bytes"]),
-    qemu["version"], patch[0]["sha256"], firmware["commit"], firmware["archive_url"],
+    qemu["version"], patch[0]["sha256"], patch[1]["sha256"], firmware["commit"], firmware["archive_url"],
     firmware["archive_sha256"], str(firmware["archive_bytes"]), firmware["rust_channel"],
     firmware["rustc_commit"], firmware["firmware_sha256"], firmware["rust_toolchain_file_sha256"],
     firmware["cargo_lock_sha256"],
 ]
-if not re.fullmatch(r"[0-9a-f]{40}", values[0]) or not re.fullmatch(r"[0-9a-f]{40}", values[6]):
+if not re.fullmatch(r"[0-9a-f]{40}", values[0]) or not re.fullmatch(r"[0-9a-f]{40}", values[7]):
     raise SystemExit("sources.lock.json contains an invalid source commit")
-if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (values[2], values[5], values[8], values[12])):
+if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (values[2], values[5], values[6], values[9], values[13])):
     raise SystemExit("sources.lock.json contains an invalid SHA-256")
-if not all(value.isdigit() and int(value) > 0 for value in (values[3], values[9])):
+if not all(value.isdigit() and int(value) > 0 for value in (values[3], values[10])):
     raise SystemExit("sources.lock.json contains an invalid source archive length")
-if values[4] != "11.1.50" or not values[1].endswith(values[0]) or not values[7].endswith(values[6]):
+if values[4] != "11.1.50" or not values[1].endswith(values[0]) or not values[8].endswith(values[7]):
     raise SystemExit("sources.lock.json source archive metadata is inconsistent")
 print("\t".join(values))
 PY
 )"
-IFS=$'\t' read -r qemu_commit qemu_url qemu_archive_sha qemu_archive_bytes qemu_version qemu_patch_sha \
+IFS=$'\t' read -r qemu_commit qemu_url qemu_archive_sha qemu_archive_bytes qemu_version qemu_patch_sha qemu_barrier_patch_sha \
   ambrosia_commit ambrosia_url ambrosia_archive_sha ambrosia_archive_bytes rust_channel rust_commit firmware_sha \
   rust_toolchain_sha cargo_lock_sha <<< "${lock_values}"
 
 patch_file="${repo_root}/patches/qemu-clean-shutdown-flush-status.patch"
 if [[ "$(shasum -a 256 "${patch_file}" | awk '{print $1}')" != "${qemu_patch_sha}" ]]; then
   echo "The QEMU flush patch differs from sources.lock.json." >&2
+  exit 1
+fi
+barrier_patch_file="${repo_root}/patches/qemu-vmapple-barrier-flush.patch"
+if [[ "$(shasum -a 256 "${barrier_patch_file}" | awk '{print $1}')" != "${qemu_barrier_patch_sha}" ]]; then
+  echo "The QEMU VMApple barrier patch differs from sources.lock.json." >&2
   exit 1
 fi
 
@@ -188,7 +197,9 @@ if [[ ! -x "${qemu_source}/configure" || "$(<"${qemu_source}/VERSION")" != "${qe
   exit 1
 fi
 patch --dry-run --silent -p1 -d "${qemu_source}" < "${patch_file}"
+patch --dry-run --silent -p1 -d "${qemu_source}" < "${barrier_patch_file}"
 patch --silent -p1 -d "${qemu_source}" < "${patch_file}"
+patch --silent -p1 -d "${qemu_source}" < "${barrier_patch_file}"
 
 curl --fail --location --retry 3 --output "${ambrosia_archive}" "${ambrosia_url}"
 verify_archive "${ambrosia_archive}" "${ambrosia_archive_bytes}" "${ambrosia_archive_sha}" Ambrosia
@@ -357,7 +368,10 @@ report = {
         "repository": qemu["repository"],
         "commit": qemu["commit"],
         "archive_sha256": qemu["archive_sha256"],
-        "patch_sha256": qemu["local_patches"][0]["sha256"],
+        "patches": [
+            {"path": item["path"], "sha256": item["sha256"]}
+            for item in qemu["local_patches"]
+        ],
         "version": qemu["version"],
         "target": "aarch64-softmmu",
         "accelerator": "tcg",

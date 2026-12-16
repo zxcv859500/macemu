@@ -406,6 +406,11 @@
           "path": "patches/qemu-clean-shutdown-flush-status.patch",
           "sha256": "7152d4c124f673a78b23a04d6432c382d31d9d553a3a07ccbad352d40752f45e",
           "purpose": "Propagate vm_shutdown drain/flush failures to the default QEMU process exit status"
+        },
+        {
+          "path": "patches/qemu-vmapple-barrier-flush.patch",
+          "sha256": "c102239c133ff77950e5a9ea500b18d56de7bcde793c18cce04fd45b232854c6",
+          "purpose": "Honor VMApple virtio block barrier requests with the shared asynchronous flush path instead of acknowledging them as no-ops"
         }
       ],
       "build_configuration": {
