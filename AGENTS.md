@@ -9,7 +9,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - Explicit user instructions take precedence over this guide. If a requirement changes, record the decision and update the affected specification sections before claiming compliance.
 - This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
 - Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
-- For this project, commit and push each completed implementation work unit. Preserve unrelated workspace files and never stage them accidentally. A user request to commit per work unit is standing authorization; do not defer all commits until an entire milestone is complete.
+- For this project, commit each completed work unit. Preserve unrelated workspace files and never stage them accidentally. A user request to commit per work unit is standing authorization; do not defer all commits until an entire milestone is complete. Do not push unless the user explicitly asks.
 - Documentation work does not suspend an already active implementation goal. Continue the authorized technical work, and do not treat a documentation update as a reason to defer the next implementation step.
 
 ## Mission and non-negotiable constraints
@@ -42,7 +42,7 @@ The original specification records **no macOS boot reproduction in this Cloud en
 2. Locate the actual standalone workspace and inspect existing files and changes. Preserve work already present.
 3. Read `docs/PROGRESS.md` and `docs/DECISIONS.md` if they exist. Inspect relevant run manifests and failure logs before repeating an experiment.
 4. Identify the current `MV-###` work item, the next unmet gate, its prerequisites, and the smallest experiment or change that can advance it.
-5. Recheck environment-dependent facts: architecture, effective CPU quota/cpuset, memory limits, free storage, relevant device availability, and outbound access.
+5. Check only environment facts needed for the planned Cloud operation. Re-measure a resource or capability when it could change the next experiment; do not repeat broad environment snapshots without a new hypothesis.
 6. Explain the immediate action and expected evidence briefly, then perform the authorized work.
 
 If the specification is missing, search for its filename in the supplied workspace or attachments. Do not replace it with assumptions about an unrelated application. Ask for the missing document only if it cannot be found.
