@@ -8,6 +8,7 @@ patch_file="${repo_root}/patches/ambrosia-cloud-recovery-write-access.patch"
 output_dir="${MACEMU_AMBROSIA_CANDIDATE_DIR:?set MACEMU_AMBROSIA_CANDIDATE_DIR to a new private output directory}"
 scratch_root="${MACEMU_AMBROSIA_SCRATCH_ROOT:-/dev/shm}"
 allow_unpinned="${MACEMU_ALLOW_UNPINNED_RUST:-0}"
+min_scratch_mib="${MACEMU_AMBROSIA_MIN_FREE_MIB:-256}"
 
 if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
   echo "This Cloud candidate builder requires Linux x86_64." >&2
@@ -40,9 +41,14 @@ for tool in curl sha256sum tar patch python3 make cargo rustc; do
   command -v "${tool}" >/dev/null || { echo "Missing build tool: ${tool}" >&2; exit 2; }
 done
 
+if ! [[ "${min_scratch_mib}" =~ ^[0-9]+$ ]] || (( 10#${min_scratch_mib} < 48 )); then
+  echo "MACEMU_AMBROSIA_MIN_FREE_MIB must be an integer of at least 48." >&2
+  exit 2
+fi
+min_scratch_kb=$((10#${min_scratch_mib} * 1024))
 free_kb="$(df -Pk "${scratch_root}" | awk 'NR == 2 {print $4}')"
-if ! [[ "${free_kb}" =~ ^[0-9]+$ ]] || (( free_kb < 256 * 1024 )); then
-  echo "Cloud firmware build needs at least 256 MiB free in ${scratch_root}." >&2
+if ! [[ "${free_kb}" =~ ^[0-9]+$ ]] || (( free_kb < min_scratch_kb )); then
+  echo "Cloud firmware build needs at least ${min_scratch_mib} MiB free in ${scratch_root}." >&2
   exit 2
 fi
 
@@ -83,12 +89,12 @@ if [[ ! -d "${target_libdir}" ]]; then
 fi
 rust_sysroot="$(rustc --print sysroot)"
 rust_host="$(awk -F': ' '$1 == "host" {print $2}' <<<"${rust_info}")"
-objcopy="${MACEMU_LLVM_OBJCOPY:-${rust_sysroot}/lib/rustlib/${rust_host}/bin/llvm-objcopy}"
+objcopy="${MACEMU_OBJCOPY:-${MACEMU_LLVM_OBJCOPY:-${rust_sysroot}/lib/rustlib/${rust_host}/bin/llvm-objcopy}}"
 if [[ ! -x "${objcopy}" ]]; then
   objcopy="$(command -v llvm-objcopy || true)"
 fi
 if [[ -z "${objcopy}" || ! -x "${objcopy}" ]]; then
-  echo "llvm-objcopy is required; install the toolchain llvm-tools component or set MACEMU_LLVM_OBJCOPY." >&2
+  echo "an object-copy tool is required; install llvm-tools or set MACEMU_OBJCOPY." >&2
   exit 2
 fi
 
@@ -161,11 +167,11 @@ firmware = {"path": "ambrosia.bin", "bytes": os.path.getsize(firmware_path), "sh
 manifest = {
     "schema_version": 1,
     "candidate_status": "unqualified_cloud_candidate",
-    "security_profile": "allow_unauthenticated_root",
+    "security_profile": "cloud_recovery_write_access",
     "source_commit": os.environ["MACEMU_SOURCE_COMMIT"],
     "source_archive_sha256": os.environ["MACEMU_ARCHIVE_SHA"],
     "patch_sha256": os.environ["MACEMU_PATCH_SHA"],
-    "llvm_objcopy_sha256": os.environ["MACEMU_OBJCOPY_SHA"],
+    "objcopy_sha256": os.environ["MACEMU_OBJCOPY_SHA"],
     "rust_target_component_sha256": os.environ.get("MACEMU_RUST_STD_COMPONENT_SHA256") or None,
     "llvm_tools_component_sha256": os.environ.get("MACEMU_LLVM_TOOLS_COMPONENT_SHA256") or None,
     "toolchain": {

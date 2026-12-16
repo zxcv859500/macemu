@@ -24,12 +24,16 @@
  path = "src/main.rs"
 --- a/crates/ambrosia/src/tree.rs
 +++ b/crates/ambrosia/src/tree.rs
-@@ -709,5 +709,9 @@ fn local_policy(asmb: &mut Node, policy: &Manifest<'_>) {
+@@ -709,5 +709,13 @@ fn local_policy(asmb: &mut Node, policy: &Manifest<'_>) {
              asmb.set(&name, &policy_value(v));
          }
      }
-+    // XNU derives CSR_ALLOW_UNAUTHENTICATED_ROOT from /chosen/asmb/lp-sip1;
-+    // this opt-in candidate profile supplies it without changing other SIP bits.
++    // XNU initializes the Apple Silicon CSR mask from the u64 /chosen/asmb/lp-sip0
++    // property. Set only CSR_ALLOW_UNRESTRICTED_FS (bit 1) for Cloud first-boot
++    // provisioning, leaving every other CSR restriction enabled.
++    #[cfg(feature = "allow-unauthenticated-root")]
++    asmb.set("lp-sip0", &2u64.to_le_bytes());
++    // XNU synthesizes CSR_ALLOW_UNAUTHENTICATED_ROOT from the u32 lp-sip1 boolean.
 +    #[cfg(feature = "allow-unauthenticated-root")]
 +    asmb.set("lp-sip1", &1u32.to_le_bytes());
  }
@@ -42,7 +46,7 @@
      };
  
 +    #[cfg(feature = "cloud-recovery-write-access")]
-+    log!("security: setting LocalPolicy lp-sip1=1 as a 32-bit boolean (unauthenticated system-root access)");
++    log!("security: setting LocalPolicy lp-sip0=2 (u64 CSR_ALLOW_UNRESTRICTED_FS) and lp-sip1=1 (u32 unauthenticated-root)");
 +
      // The graphics driver, before any disk read, so the early console shows
      // the rest of the boot.
