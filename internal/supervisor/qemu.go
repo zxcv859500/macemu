@@ -460,6 +460,23 @@ func closeQEMUDescendantRecorder(done []chan<- struct{}) {
 // ProcessGroupID is the dedicated process-group ID created for this QEMU run.
 func (p *Process) ProcessGroupID() int { return p.pgid }
 
+// WriteSerial injects bounded terminal input into this run's connected QEMU
+// serial chardev. The input is never included in supervisor or QMP logs.
+func (p *Process) WriteSerial(ctx context.Context, input []byte) (int, error) {
+	if ctx == nil {
+		return 0, errors.New("supervisor: nil context")
+	}
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	if p.stopped || p.exited() {
+		return 0, errors.New("supervisor: cannot write serial input to a stopped or exited QEMU process")
+	}
+	if p.serial == nil {
+		return 0, errors.New("supervisor: serial input is unavailable for this run")
+	}
+	return p.serial.write(ctx, input)
+}
+
 // Status queries QEMU; process creation alone is not a readiness claim.
 func (p *Process) Status(ctx context.Context) (Status, error) {
 	if ctx == nil {

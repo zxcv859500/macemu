@@ -29,6 +29,7 @@ type ControlRequest struct {
 	Version         int                     `json:"version"`
 	RunID           string                  `json:"run_id"`
 	Operation       string                  `json:"operation"`
+	SerialInput     string                  `json:"serial_input,omitempty"`
 	Job             *ControlJobRequest      `json:"job,omitempty"`
 	JobID           string                  `json:"job_id,omitempty"`
 	StorageProgress *ControlStorageProgress `json:"storage_progress,omitempty"`
@@ -50,6 +51,7 @@ type ControlResponse struct {
 	ProcessRunning  bool                `json:"process_running"`
 	QEMUStatus      *Status             `json:"qemu_status,omitempty"`
 	ScreenDumpPath  string              `json:"screen_dump_path,omitempty"`
+	SerialBytesSent int                 `json:"serial_bytes_sent,omitempty"`
 	StopResult      *StopResult         `json:"stop_result,omitempty"`
 	Job             *ControlJobResponse `json:"job,omitempty"`
 	Error           string              `json:"error,omitempty"`
@@ -370,6 +372,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		response.ProcessRunning = true
 		response.ScreenDumpPath = path
 		return response
+	case "serial_write":
+		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		defer cancel()
+		sent, err := s.process.WriteSerial(ctx, []byte(request.SerialInput))
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = !s.process.exited()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = !s.process.exited()
+		response.SerialBytesSent = sent
+		return response
 	default:
 		response.OperationStatus = "failed"
 		response.Error = "unsupported control operation"
@@ -419,30 +435,56 @@ func validateControlRequest(request ControlRequest) error {
 		return errors.New("control request has invalid run_id")
 	}
 	switch request.Operation {
+	case "serial_write":
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
+			return errors.New("control request serial_write accepts serial input only")
+		}
+		return validateSerialInput(request.SerialInput)
 	case "job_run":
-		if request.Job == nil || request.JobID != "" || request.StorageProgress != nil {
+		if request.Job == nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
 			return errors.New("control request job_run requires job inputs only")
 		}
 		return request.Job.validate()
 	case "job_status", "job_cancel":
-		if request.Job != nil || request.StorageProgress != nil || !validControlJobID(request.JobID) {
+		if request.Job != nil || request.StorageProgress != nil || request.SerialInput != "" || !validControlJobID(request.JobID) {
 			return errors.New("control request job operation requires a valid job_id only")
 		}
 	case "storage_progress":
-		if request.Job != nil || request.JobID != "" || request.StorageProgress == nil {
+		if request.Job != nil || request.JobID != "" || request.StorageProgress == nil || request.SerialInput != "" {
 			return errors.New("control request storage_progress requires storage progress only")
 		}
 		if request.StorageProgress.Component != storage.ComponentDownloadExtractionPeak {
 			return errors.New("control request storage_progress supports download allocation only")
 		}
 	case "finalize":
-		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
 			return errors.New("control request finalize does not accept job fields")
 		}
 	default:
-		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
 			return errors.New("control request job fields are not valid for this operation")
 		}
+	}
+	return nil
+}
+
+const maxSerialInputBytes = 4096
+
+func validateSerialInput(input string) error {
+	return ValidateSerialInput(input)
+}
+
+// ValidateSerialInput accepts a single bounded terminal write without escape
+// sequences or non-ASCII bytes, so callers cannot inject terminal controls.
+func ValidateSerialInput(input string) error {
+	if len(input) == 0 || len(input) > maxSerialInputBytes {
+		return fmt.Errorf("serial input must contain 1 to %d bytes", maxSerialInputBytes)
+	}
+	for _, b := range []byte(input) {
+		if b == '\r' || b == '\n' || b == '\t' || b >= 0x20 && b <= 0x7e {
+			continue
+		}
+		return errors.New("serial input must contain printable ASCII, CR, LF, or TAB only")
 	}
 	return nil
 }

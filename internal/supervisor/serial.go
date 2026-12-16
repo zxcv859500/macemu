@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const serialSocketName = "serial-chardev.sock"
 
 type serialCapture struct {
 	mu        sync.Mutex
+	writeMu   sync.Mutex
 	listener  *net.UnixListener
 	conn      *net.UnixConn
 	file      *os.File
@@ -145,8 +148,54 @@ func (c *serialCapture) record(data []byte) {
 	}
 }
 
+func (c *serialCapture) write(ctx context.Context, data []byte) (int, error) {
+	if ctx == nil {
+		return 0, errors.New("serial input: nil context")
+	}
+	if err := validateSerialInput(string(data)); err != nil {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	if c.closing {
+		c.mu.Unlock()
+		return 0, errors.New("serial input: capture is closing")
+	}
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return 0, errors.New("serial input: QEMU serial connection is not ready")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return 0, fmt.Errorf("serial input: set write deadline: %w", err)
+	}
+	defer conn.SetWriteDeadline(time.Time{})
+	sent := 0
+	for sent < len(data) {
+		written, err := conn.Write(data[sent:])
+		sent += written
+		if err != nil {
+			return sent, fmt.Errorf("serial input: write: %w", err)
+		}
+		if written == 0 {
+			return sent, io.ErrShortWrite
+		}
+	}
+	return sent, nil
+}
+
 func (c *serialCapture) close() error {
 	c.closeOnce.Do(func() {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
 		c.mu.Lock()
 		c.closing = true
 		listener, conn := c.listener, c.conn

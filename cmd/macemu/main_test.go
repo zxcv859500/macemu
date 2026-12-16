@@ -1075,6 +1075,26 @@ func TestParseArgsSupportsVMScreenDump(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsBoundedVMSerialInput(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "input", "--run", "run-serial-001", "--text", "exit\r", "--json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.operation != "input" || args.runID != "run-serial-001" || args.serialInput != "exit\r" {
+		t.Fatalf("serial input args=%+v", args)
+	}
+	for _, invalid := range [][]string{
+		{"vm", "input", "--run", "run-serial-001", "--json"},
+		{"vm", "input", "--config", "/private/runtime.json", "--text", "exit\r", "--json"},
+		{"vm", "input", "--run", "run-serial-001", "--text", "\x1b[2J", "--json"},
+		{"vm", "status", "--run", "run-serial-001", "--text", "exit\r", "--json"},
+	} {
+		if _, err := parseArgs(invalid); err == nil {
+			t.Errorf("parseArgs(%q) accepted invalid serial input arguments", invalid)
+		}
+	}
+}
+
 func TestRunVMStartReportsMissingPrivateInputsAsPrerequisite(t *testing.T) {
 	t.Setenv("MACEMU_BACKEND_PROFILE", "")
 	t.Setenv("MACEMU_IMAGE_STORE", "")

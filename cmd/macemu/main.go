@@ -32,6 +32,7 @@ type cliResponse struct {
 	QEMUStatus        *supervisor.Status                  `json:"qemu_status,omitempty"`
 	StopResult        *supervisor.StopResult              `json:"stop_result,omitempty"`
 	ScreenDumpPath    string                              `json:"screen_dump_path,omitempty"`
+	SerialBytesSent   int                                 `json:"serial_bytes_sent,omitempty"`
 	OSReady           *supervisor.OSReadyEvidence         `json:"os_ready,omitempty"`
 	ValidationReady   *supervisor.NativeReadinessEvidence `json:"validation_ready,omitempty"`
 	RunState          *supervisor.LifecycleState          `json:"run_state,omitempty"`
@@ -60,6 +61,8 @@ type controlArgs struct {
 	qualificationDisplay          string
 	qualificationWriteBudgetBytes uint64
 	bootstrapHosts                []string
+	serialInput                   string
+	serialInputSet                bool
 }
 
 func main() {
@@ -141,8 +144,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	response.Operation = parsed.operation
 	response.RunID = config.RunID
 
+	controlOperation := parsed.operation
+	if parsed.operation == "input" {
+		controlOperation = "serial_write"
+	}
 	control, controlErr := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
-		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: parsed.operation,
+		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: controlOperation,
+		SerialInput: parsed.serialInput,
 	})
 	if controlErr != nil {
 		if recovered, journalErr := readRecoveredRun(config); journalErr == nil &&
@@ -160,6 +168,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	response.ProcessRunning = boolPointer(control.ProcessRunning)
 	response.QEMUStatus = control.QEMUStatus
 	response.ScreenDumpPath = control.ScreenDumpPath
+	response.SerialBytesSent = control.SerialBytesSent
 	response.StopResult = control.StopResult
 	if control.OperationStatus != "succeeded" {
 		response.Error = control.Error
@@ -167,6 +176,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 			applyRecoveredRun(&response, recovered)
 		}
 		return encodeResponse(stdout, response, 4)
+	}
+	if parsed.operation == "input" {
+		return encodeResponse(stdout, response, 0)
 	}
 
 	recovered, err := readRecoveredRun(config)
@@ -309,11 +321,11 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump} (--config CONFIG | --run RUN_ID) [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID]] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID]] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "start", "status", "resume", "stop", "screendump":
+	case "start", "status", "resume", "stop", "screendump", "input":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -381,6 +393,13 @@ func parseArgs(args []string) (controlArgs, error) {
 			}
 			i++
 			parsed.bootstrapHosts = append(parsed.bootstrapHosts, args[i])
+		case "--text":
+			if parsed.serialInputSet || i+1 >= len(args) {
+				return parsed, errors.New("--text must be provided exactly once with serial input")
+			}
+			i++
+			parsed.serialInput = args[i]
+			parsed.serialInputSet = true
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -395,6 +414,16 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.operation == "start" && parsed.runID != "" {
 		return parsed, errors.New("vm start requires --config with a runtime config")
+	}
+	if parsed.operation == "input" {
+		if parsed.runID == "" || parsed.config != "" || !parsed.serialInputSet {
+			return parsed, errors.New("vm input requires --run and --text")
+		}
+		if err := supervisor.ValidateSerialInput(parsed.serialInput); err != nil {
+			return parsed, err
+		}
+	} else if parsed.serialInputSet {
+		return parsed, errors.New("--text is supported only by vm input")
 	}
 	if parsed.provisioningManifest != "" && parsed.operation != "start" {
 		return parsed, errors.New("--provisioning-manifest is supported only by vm start")

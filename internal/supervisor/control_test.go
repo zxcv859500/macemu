@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -62,6 +63,9 @@ func TestControlJobRequestValidation(t *testing.T) {
 		{name: "finalize with job id", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "finalize", JobID: "job-0123456789abcdef"}},
 		{name: "missing storage progress", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "storage_progress"}},
 		{name: "wrong storage component", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "storage_progress", StorageProgress: &ControlStorageProgress{Component: storage.ComponentRunWritableGrowth}}},
+		{name: "serial input on status", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "status", SerialInput: "unexpected"}},
+		{name: "serial escape byte", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_write", SerialInput: "\x1b[2J"}},
+		{name: "empty serial input", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_write"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := json.Marshal(test.request)
@@ -72,6 +76,59 @@ func TestControlJobRequestValidation(t *testing.T) {
 				t.Fatal("invalid job control request was accepted")
 			}
 		})
+	}
+}
+
+func TestControlServerWritesBoundedSerialInput(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	dir := filepath.Dir(process.conf.QMPPath)
+	serial, err := newSerialCapture(filepath.Join(dir, "serial.log"), serialSocketPath(process.conf.QMPPath), 8192)
+	if err != nil {
+		t.Fatalf("newSerialCapture: %v", err)
+	}
+	process.serial = serial
+	guest, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: serialSocketPath(process.conf.QMPPath), Net: "unix"})
+	if err != nil {
+		t.Fatalf("connect simulated QEMU serial endpoint: %v", err)
+	}
+	t.Cleanup(func() { _ = guest.Close() })
+	connectDeadline := time.Now().Add(time.Second)
+	for {
+		serial.mu.Lock()
+		connected := serial.conn != nil
+		serial.mu.Unlock()
+		if connected {
+			break
+		}
+		if time.Now().After(connectDeadline) {
+			t.Fatal("serial capture did not accept the simulated QEMU connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	server, err := NewControlServer(context.Background(), "run-control-001", filepath.Join(dir, "control.sock"), process)
+	if err != nil {
+		t.Fatalf("NewControlServer: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+	input := "mount -P 1\r"
+	response, err := Control(context.Background(), server.SocketPath(), ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_write", SerialInput: input,
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.SerialBytesSent != len(input) || !response.ProcessRunning {
+		t.Fatalf("serial write response=%+v error=%v", response, err)
+	}
+	if err := guest.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(input))
+	if _, err := io.ReadFull(guest, got); err != nil || string(got) != input {
+		t.Fatalf("guest serial input=%q error=%v, want %q", got, err, input)
 	}
 }
 
