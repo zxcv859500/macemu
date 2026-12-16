@@ -1,0 +1,48 @@
+--- a/crates/ambrosia/Cargo.toml
++++ b/crates/ambrosia/Cargo.toml
+@@ -7,6 +7,9 @@
+ readme = "README.md"
+ publish.workspace = true
+ 
++[features]
++allow-unauthenticated-root = []
++
+ [dependencies]
+ # LZFSE, which the kernel collection's IM4P payload is packed with. Pure Rust,
+ # no_std and forbids unsafe code.
+--- a/crates/firmware/Cargo.toml
++++ b/crates/firmware/Cargo.toml
+@@ -7,6 +7,9 @@
+ readme = "README.md"
+ publish.workspace = true
+ 
++[features]
++cloud-recovery-write-access = ["ambrosia/allow-unauthenticated-root"]
++
+ [[bin]]
+ name = "ambrosia"
+ path = "src/main.rs"
+--- a/crates/ambrosia/src/tree.rs
++++ b/crates/ambrosia/src/tree.rs
+@@ -709,5 +709,9 @@ fn local_policy(asmb: &mut Node, policy: &Manifest<'_>) {
+             asmb.set(&name, &policy_value(v));
+         }
+     }
++    // XNU derives CSR_ALLOW_UNAUTHENTICATED_ROOT from /chosen/asmb/lp-sip1;
++    // this opt-in candidate profile supplies it without changing other SIP bits.
++    #[cfg(feature = "allow-unauthenticated-root")]
++    asmb.set("lp-sip1", &1u32.to_le_bytes());
+ }
+ 
+ /// `/chosen/memory-map`: where each boot object is in memory.
+--- a/crates/firmware/src/main.rs
++++ b/crates/firmware/src/main.rs
+@@ -199,5 +199,8 @@ extern "C" fn main() -> ! {
+         }
+     };
+ 
++    #[cfg(feature = "cloud-recovery-write-access")]
++    log!("security: setting LocalPolicy lp-sip1=1 as a 32-bit boolean (unauthenticated system-root access)");
++
+     // The graphics driver, before any disk read, so the early console shows
+     // the rest of the boot.

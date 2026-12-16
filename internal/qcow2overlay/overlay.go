@@ -740,9 +740,13 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		cleanup()
 		return Overlay{}, err
 	}
-	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath, "check", "-f", "qcow2", outputTarget); err != nil {
+	// QEMU can leave unreachable QCOW2 clusters behind when a guest write is
+	// rejected at the striped NBD capacity boundary. Reclaim only those leaked
+	// clusters before reopening; qemu-img does not repair corruptions here.
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath,
+		"check", "-r", "leaks", "-f", "qcow2", outputTarget); err != nil {
 		cleanup()
-		return Overlay{}, fmt.Errorf("qcow2 overlay: retained QCOW2 check failed: %w", err)
+		return Overlay{}, fmt.Errorf("qcow2 overlay: retained QCOW2 leak check/repair failed: %w", err)
 	}
 	return Overlay{
 		ImageID: request.ImageID, ECIDDecimal: *manifest.Machine.ECIDDecimal,
