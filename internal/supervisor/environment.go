@@ -66,6 +66,40 @@ func qemuEnvironment(explicit []string, privateDir string) ([]string, error) {
 	return env, nil
 }
 
+// daemonEnvironment adds the host's configured HTTP proxy only to the detached
+// provisioning supervisor. QEMU continues to receive qemuEnvironment's
+// restricted environment, so Cloud credentials and proxy settings are not
+// passed into the guest device process.
+func daemonEnvironment(privateDir string, networkMode string) ([]string, error) {
+	env, err := qemuEnvironment(nil, privateDir)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(env)+6)
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if networkMode == NetworkModeProvisioning {
+		for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
+			if value, ok := os.LookupEnv(key); ok && value != "" {
+				values[key] = value
+			}
+		}
+	}
+
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, key+"="+values[key])
+	}
+	return result, nil
+}
+
 func qemuDefaultPath() string {
 	if runtime.GOOS == "darwin" {
 		return "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

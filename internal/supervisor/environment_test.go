@@ -28,3 +28,45 @@ func TestQEMUEnvironmentAllowsPinnedLavapipeSettingsOnly(t *testing.T) {
 		t.Fatal("QEMU environment accepted an unallowlisted variable")
 	}
 }
+
+func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioning(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HTTPS_PROXY", "http://cloud-egress-proxy:8080")
+	t.Setenv("https_proxy", "http://cloud-egress-proxy:8080")
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("no_proxy", "localhost,127.0.0.1")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-be-inherited")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock")
+
+	provisioning, err := daemonEnvironment(runDir, NetworkModeProvisioning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(provisioning, "\n")
+	if !strings.Contains(joined, "HTTPS_PROXY=http://cloud-egress-proxy:8080") ||
+		!strings.Contains(joined, "https_proxy=http://cloud-egress-proxy:8080") {
+		t.Fatalf("provisioning daemon environment=%q; want configured host proxy", provisioning)
+	}
+	if strings.Contains(joined, "AWS_SECRET_ACCESS_KEY") || strings.Contains(joined, "SSH_AUTH_SOCK") {
+		t.Fatalf("provisioning daemon environment inherited an unrelated host secret: %q", provisioning)
+	}
+
+	qemu, err := qemuEnvironment(nil, runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(qemu, "\n"), "PROXY") {
+		t.Fatalf("QEMU environment inherited a host proxy setting: %q", qemu)
+	}
+
+	offline, err := daemonEnvironment(runDir, NetworkModeDisabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(offline, "\n"), "PROXY") {
+		t.Fatalf("offline daemon environment inherited a host proxy setting: %q", offline)
+	}
+}

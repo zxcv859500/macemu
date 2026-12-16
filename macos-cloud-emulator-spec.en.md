@@ -4,8 +4,8 @@
 
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
-- Status: implementation in progress; the M0 image tuple is imported and actual Cloud ARM64 macOS kernel/launchd execution is reproduced, while image bootstrap, completed Setup Assistant, and M2/M3 acceptance remain open.
-- Runtime status: **Cloud run `run-20261216T062926Z-3d7abc411c492002` executed Darwin 23.6.0 ARM64_VMAPPLE after the root export expanded from 269,484,032 to 402,653,184 bytes; no NBD range overflow or QMP block I/O error recurred. APFS reported checkpoint checksum failures on `disk0s2`, failed to find a valid checkpoint, and reset. The screen remained black. Recover a clean EACS checkpoint before further boot work. No completed Setup Assistant, authenticated SSH, verified guest file I/O, or guest-native build/run is recorded.**
+- Status: implementation in progress; the Cloud macOS 14.6.1 image has authenticated SSH/file-I/O and serial identity evidence meeting M2 P0. A real Zig/C ARM64 build/run used an Apple-signed SDK subset, while M3 remains open because the fixed Swift 6.2.4 native-smoke v1 and assertions have not run.
+- Runtime status: **Cloud run run-20261216T184041Z-905439f5873551f9 booted macOS 14.6.1 (23G93), Darwin 23.6.0 RELEASE_ARM64_VMAPPLE, arm64, VirtualMac2,1 under QEMU TCG. Strictly authenticated SSH returned system identity and Data-volume file create/read/hash/delete evidence; serial/QMP/runtime records are under ../macemu-private/evidence/mv001-cloud-native-build-2026-12-17-01/. Zig 0.13.0 built an arm64 Mach-O C program against a minimal subset of Apple's signed macOS 14.4 SDK package and the guest executed it. M2 P0 is accepted; fixed Swift native-smoke v1/M3 remains open. No GUI or standard-user Setup Assistant session is established.**
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
 - This English document is the authoritative implementation specification for this version.
@@ -1059,7 +1059,7 @@ The following sources informed the 2026-12-10 investigation. Mutable external pa
 - **[S17] Third-party macOS 14.6.1 IPSW URL/size metadata:** <https://github.com/Leviidev/Henge/blob/7b557301195f130f900b1b4cd105c9ecf0fbc109/ios/Henge/Installer.swift\>. This is source metadata, not an Apple response verified in this Cloud instance.
 - **[S18] Official macOS Sonoma Software License Agreement:** <https://www.apple.com/legal/sla/docs/macOSSonoma.pdf>. The PDF was downloaded and source-inspected; its digest and relevant provisions are recorded in [sources.lock.json](sources.lock.json). Applicability to the selected Cloud host remains unresolved.
 
-The original design research and the subsequent implementation status are distinguished in [implementation progress](docs/PROGRESS.md). A range-backed macOS 14.6.1 (23G93) image was restored and imported in Cloud, and a real ARM64_VMAPPLE Darwin kernel plus core services ran under QEMU TCG. The run did not complete EACS/Setup Assistant or establish authenticated SSH, guest file I/O, native compilation, or GUI interaction. No external Mac is a technical prerequisite; Apple software-use applicability remains undetermined and separate from implementation feasibility.
+Current implementation status: the original design research and progress are distinguished in [implementation progress](docs/PROGRESS.md). Cloud M2 P0 is accepted from authenticated SSH, OS/build/architecture and file-I/O evidence. A guest-native Zig/C smoke ran with a minimal Apple-signed SDK subset, but it does not replace the required fixed Swift profile; M3 remains open. No external Mac or macOS CI is a technical prerequisite; Apple software-use applicability remains undetermined and separate.
 
 ## Change history
 
@@ -1093,3 +1093,5 @@ The original design research and the subsequent implementation status are distin
 - **2026-12-12:** D-111 records regression coverage that passes job cleanup failure to run finalization while retaining the observed guest outcome; full run-journal integration remains unqualified.
 - **2026-12-15:** D-274 records the first Cloud run with Darwin 23.6 ARM64_VMAPPLE and core services executing without root-disk I/O errors, while keeping M2 acceptance open. It adds the missing per-run QCOW2 pre-EACS snapshot and accounts for its metadata before qualification boot. External-Mac execution remains outside the product requirements; account/SSH provisioning and native M3 execution remain to be completed inside Cloud.
 - **2026-12-15:** D-275 records the EACS Data-volume boot's measured `/run` shard reserve failure and filters filesystems without 64 MiB beyond their persisted floor from initial overlay placement. The fix has passed host and pinned-QEMU checks; a fresh guest boot with the fix, Setup Assistant, SSH, and native M3 execution remain open inside Cloud.
+
+- **2026-12-17:** D-292 records authenticated Cloud P0 macOS readiness and a real SDK-backed C build/run. The result closes M2 P0 but leaves Swift native-smoke v1/M3 open; an unrecognized generic VirtIO sidecar is excluded from the storage path.

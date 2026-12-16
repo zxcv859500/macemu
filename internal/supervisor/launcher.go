@@ -91,7 +91,7 @@ func Launch(ctx context.Context, config LaunchConfig) (LaunchResult, error) {
 		_ = logFile.Close()
 		return LaunchResult{}, fmt.Errorf("supervisor launcher: open null stdin: %w", err)
 	}
-	daemonEnv, err := qemuEnvironment(nil, runDir)
+	daemonEnv, err := daemonEnvironment(runDir, daemonConfig.Network.Mode)
 	if err != nil {
 		_ = devNull.Close()
 		_ = logFile.Close()
