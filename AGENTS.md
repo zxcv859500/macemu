@@ -10,7 +10,7 @@ These instructions guide implementation of the **macOS Emulation and Validation 
 - This is a standalone project. The current shell directory or a repository attached to the chat does not automatically become its implementation target.
 - Do not modify an unrelated application repository. Use the user-selected standalone workspace; if none exists when implementation is requested, create a clearly named isolated directory outside unrelated repositories and report its location.
 - For this project, commit and push each completed implementation work unit. Preserve unrelated workspace files and never stage them accidentally. A user request to commit per work unit is standing authorization; do not defer all commits until an entire milestone is complete.
-- A request to write or review documentation does not authorize starting VM provisioning or implementation. Once implementation is requested, continue through authorized work without asking for confirmation at every milestone.
+- Documentation work does not suspend an already active implementation goal. Continue the authorized technical work, and do not treat a documentation update as a reason to defer the next implementation step.
 
 ## Mission and non-negotiable constraints
 
