@@ -5,7 +5,7 @@
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
 - Status: implementation in progress; the M0 image tuple is imported and actual Cloud ARM64 macOS kernel/launchd execution is reproduced, while image bootstrap, completed Setup Assistant, and M2/M3 acceptance remain open.
-- Runtime status: **Cloud run `run-20261216T052744Z-b34a6aec57daadb6` executed Darwin 23.6.0 ARM64_VMAPPLE and launchd. Data-volume setup then hit a 257 MiB root NBD export boundary, followed by APFS I/O/checksum errors. The append-only capacity correction is implemented and focused tests pass; a clean larger-export resume is pending. No completed Setup Assistant, authenticated SSH, verified guest file I/O, or guest-native build/run is recorded.**
+- Runtime status: **Cloud run `run-20261216T062926Z-3d7abc411c492002` executed Darwin 23.6.0 ARM64_VMAPPLE after the root export expanded from 269,484,032 to 402,653,184 bytes; no NBD range overflow or QMP block I/O error recurred. APFS reported checkpoint checksum failures on `disk0s2`, failed to find a valid checkpoint, and reset. The screen remained black. Recover a clean EACS checkpoint before further boot work. No completed Setup Assistant, authenticated SSH, verified guest file I/O, or guest-native build/run is recorded.**
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
 - This English document is the authoritative implementation specification for this version.
