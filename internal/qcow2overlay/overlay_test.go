@@ -278,11 +278,23 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err := os.WriteFile(rootMarkerPath, marker, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	auxData := make([]byte, auxBytes)
 	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
-	if err := os.WriteFile(auxPath, auxData, 0o400); err != nil {
+	auxFile, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := auxFile.Truncate(auxBytes); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Chmod(0o400); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	auxData := make([]byte, auxBytes)
 	auxHash := digest(auxData)
 	sourceHash := digest([]byte("synthetic striped fixture"))
 	manifest := imagemanifest.Manifest{

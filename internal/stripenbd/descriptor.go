@@ -87,6 +87,124 @@ func WriteDescriptor(path string, descriptor Descriptor) error {
 	return nil
 }
 
+// ExtendLastShard grows a descriptor-backed disk without moving or rewriting
+// any existing bytes. The new capacity is appended after the current logical
+// end by extending the last shard's unstriped tail. The descriptor is replaced
+// atomically only after the backing file has been extended and synced, so an
+// interrupted update leaves the old logical mapping usable.
+func ExtendLastShard(path string, minimumSizeBytes uint64) error {
+	descriptor, err := ReadDescriptor(path)
+	if err != nil {
+		return err
+	}
+	if minimumSizeBytes <= descriptor.SizeBytes {
+		return nil
+	}
+	if minimumSizeBytes%512 != 0 || minimumSizeBytes < descriptor.SizeBytes || len(descriptor.Shards) == 0 {
+		return ErrInvalidStore
+	}
+
+	shards := make([]Shard, len(descriptor.Shards))
+	for index, shard := range descriptor.Shards {
+		shards[index] = Shard{Path: shard.Path, SizeBytes: shard.SizeBytes, MinFreeBytes: shard.MinFreeBytes, StripeWeight: shard.StripeWeight}
+	}
+	store, err := OpenShards(shards, descriptor.StripeSizeBytes)
+	if err != nil {
+		return fmt.Errorf("striped NBD: validate disk before extension: %w", err)
+	}
+	if err := store.Close(); err != nil {
+		return fmt.Errorf("striped NBD: close disk before extension: %w", err)
+	}
+
+	last := &descriptor.Shards[len(descriptor.Shards)-1]
+	oldShardSize := last.SizeBytes
+	if oldShardSize > math.MaxUint64-(minimumSizeBytes-descriptor.SizeBytes) {
+		return ErrInvalidStore
+	}
+	delta := minimumSizeBytes - descriptor.SizeBytes
+	newShardSize := oldShardSize + delta
+	before, err := os.Lstat(last.Path)
+	if err != nil {
+		return fmt.Errorf("striped NBD: inspect final shard before extension: %w", err)
+	}
+	if !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 || before.Mode().Perm()&0o077 != 0 || before.Size() < 0 || uint64(before.Size()) < oldShardSize {
+		return ErrInvalidStore
+	}
+	file, err := os.OpenFile(last.Path, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("striped NBD: open final shard for extension: %w", err)
+	}
+	after, statErr := file.Stat()
+	if statErr != nil || !os.SameFile(before, after) || uint64(after.Size()) < oldShardSize {
+		_ = file.Close()
+		return errors.Join(errors.New("striped NBD: final shard changed while opening"), statErr)
+	}
+	// If a prior process extended the file and stopped before replacing the
+	// descriptor, adopt that already-created tail instead of truncating it.
+	if uint64(after.Size()) > newShardSize {
+		newShardSize = uint64(after.Size())
+	}
+	if newShardSize%512 != 0 || newShardSize-oldShardSize > math.MaxUint64-descriptor.SizeBytes {
+		_ = file.Close()
+		return ErrInvalidStore
+	}
+	newSize := descriptor.SizeBytes + newShardSize - oldShardSize
+	if err := file.Truncate(int64(newShardSize)); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("striped NBD: extend final shard: %w", err)
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		return fmt.Errorf("striped NBD: persist final shard extension: %w", err)
+	}
+	last.SizeBytes = newShardSize
+	descriptor.SizeBytes = newSize
+	if err := replaceDescriptor(path, descriptor); err != nil {
+		return err
+	}
+	return nil
+}
+
+func replaceDescriptor(path string, descriptor Descriptor) error {
+	if err := validateDescriptorPath(path); err != nil {
+		return err
+	}
+	if err := validateDescriptor(descriptor); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(descriptor, "", "  ")
+	if err != nil {
+		return fmt.Errorf("striped NBD: encode replacement descriptor: %w", err)
+	}
+	data = append(data, '\n')
+	if len(data) > maxDescriptorSize {
+		return ErrInvalidStore
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".descriptor-*")
+	if err != nil {
+		return fmt.Errorf("striped NBD: create replacement descriptor: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return fmt.Errorf("striped NBD: secure replacement descriptor: %w", err)
+	}
+	writeErr := writeDescriptorFile(temporary, data)
+	closeErr := temporary.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return fmt.Errorf("striped NBD: persist replacement descriptor: %w", err)
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return fmt.Errorf("striped NBD: replace descriptor: %w", err)
+	}
+	if err := syncDirectory(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("striped NBD: sync replacement descriptor directory: %w", err)
+	}
+	return nil
+}
+
 // ReadDescriptor reads and validates a private, bounded descriptor.
 func ReadDescriptor(path string) (Descriptor, error) {
 	if err := validateDescriptorPath(path); err != nil {

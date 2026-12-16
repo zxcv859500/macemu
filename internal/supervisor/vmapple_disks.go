@@ -28,6 +28,22 @@ func vmapplePreparationBudget(input storage.Inputs) storage.Inputs {
 	return input
 }
 
+// vmappleRetainedResumeBudget reserves only the additional root allocation
+// required by a run that reuses a retained EACS overlay. The transferred AUX
+// file is already allocated in place and requires no second-copy reservation.
+func vmappleRetainedResumeBudget(input storage.Inputs, retainedRootAllocation uint64) (storage.Inputs, error) {
+	if !input.RunWritableGrowthBytes.Known {
+		return storage.Inputs{}, fmt.Errorf("%w: resumed writable-root bound is unknown", storage.ErrResourceEstimateRequired)
+	}
+	if retainedRootAllocation >= input.RunWritableGrowthBytes.Bytes {
+		input.RunWritableGrowthBytes.Bytes = 0
+	} else {
+		input.RunWritableGrowthBytes.Bytes -= retainedRootAllocation
+	}
+	input.RunRootAuxCopyBytes = storage.Bound{Known: true}
+	return input, storage.Validate(input)
+}
+
 // vmappleRootGrowthBudget checks remaining run growth after the aux copy and
 // overlay metadata are staged. Normal jobs reserve the full virtual disk;
 // qualification runs keep their explicit cap and stop when it is reached.
@@ -86,7 +102,7 @@ func vmappleRootAllocationAccountingBudget(input storage.Inputs, filesystems []s
 	return input, nil
 }
 
-func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs, qualification bool) error {
+func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, budget storage.Inputs, qualification bool, resumedRootAllocation ...uint64) error {
 	if monitor == nil || overlay == nil || overlay.VirtualBytes <= 0 {
 		return errors.New("supervisor storage: monitor and verified vmapple overlay are required")
 	}
@@ -102,8 +118,20 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure initial run-overlay allocation: %w", err)
 	}
+	baseline := uint64(0)
+	if len(resumedRootAllocation) > 0 {
+		baseline = resumedRootAllocation[0]
+	}
+	if baseline > overlayAllocated {
+		return errors.New("supervisor storage: resumed root allocation exceeds the transferred writable overlay")
+	}
+	if overlay.TransferredEACS {
+		// The retained AUX file moves into this run; it is already charged to
+		// the source filesystem and is not a new copy in this run's budget.
+		auxAllocated = 0
+	}
 	if _, err := monitor.InitializeProgress(
-		storage.PhaseProgressUpdate{Component: storage.ComponentRunWritableGrowth, Limit: &growthLimit, AllocatedBytes: overlayAllocated},
+		storage.PhaseProgressUpdate{Component: storage.ComponentRunWritableGrowth, Limit: &growthLimit, AllocatedBytes: overlayAllocated - baseline},
 	); err != nil {
 		return fmt.Errorf("supervisor storage: initialize staged vmapple disk accounting: %w", err)
 	}
@@ -113,13 +141,20 @@ func initializeVMappleStorageProgress(monitor *storage.Monitor, overlay *qcow2ov
 	return nil
 }
 
-func reportVMappleWritableGrowth(monitor *storage.Monitor, overlay *qcow2overlay.Overlay) error {
+func reportVMappleWritableGrowth(monitor *storage.Monitor, overlay *qcow2overlay.Overlay, resumedRootAllocation ...uint64) error {
 	if monitor == nil || overlay == nil {
 		return errors.New("supervisor storage: monitor and run overlay are required")
 	}
 	allocated, err := overlay.WritableAllocatedBytes()
 	if err != nil {
 		return fmt.Errorf("supervisor storage: measure run-overlay allocation: %w", err)
+	}
+	if len(resumedRootAllocation) > 0 {
+		baseline := resumedRootAllocation[0]
+		if baseline > allocated {
+			return errors.New("supervisor storage: resumed root allocation exceeds the writable overlay")
+		}
+		allocated -= baseline
 	}
 	if _, err := monitor.ReportAllocated(storage.ComponentRunWritableGrowth, allocated); err != nil {
 		return fmt.Errorf("supervisor storage: report run-overlay allocation: %w", err)

@@ -119,6 +119,43 @@ func StorageDirectories(imageStoreDir, imageID, runDir string) ([]string, error)
 	return stripenbd.UniqueFilesystemPaths(directories)
 }
 
+// RetainedRootAllocatedBytes measures the physical allocation of a retained
+// striped EACS overlay. A caller can subtract this already-paid allocation
+// from the next run's preflight growth reserve while still monitoring only
+// additional guest writes.
+func RetainedRootAllocatedBytes(runDir string) (uint64, error) {
+	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
+		return 0, errors.New("qcow2 overlay: retained run directory must be absolute and clean")
+	}
+	descriptor, err := stripenbd.ReadDescriptor(filepath.Join(runDir, "root-overlay.shards.json"))
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: read retained root descriptor: %w", err)
+	}
+	shards := make([]stripenbd.Shard, len(descriptor.Shards))
+	for index, shard := range descriptor.Shards {
+		shards[index] = stripenbd.Shard{Path: shard.Path, SizeBytes: shard.SizeBytes, MinFreeBytes: shard.MinFreeBytes, StripeWeight: shard.StripeWeight}
+	}
+	store, err := stripenbd.OpenShards(shards, descriptor.StripeSizeBytes)
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: validate retained root shards: %w", err)
+	}
+	if err := store.Close(); err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: close retained root shards: %w", err)
+	}
+	var total uint64
+	for _, shard := range descriptor.Shards {
+		allocated, err := storage.AllocatedBytes(shard.Path)
+		if err != nil {
+			return 0, fmt.Errorf("qcow2 overlay: measure retained root shard allocation: %w", err)
+		}
+		if allocated > ^uint64(0)-total {
+			return 0, errors.New("qcow2 overlay: retained root allocation overflows uint64")
+		}
+		total += allocated
+	}
+	return total, nil
+}
+
 type stripedOverlayEndpoint struct {
 	store      *stripenbd.Store
 	server     *stripenbd.Server
@@ -741,11 +778,10 @@ func restoreConfigPath(imageDir string, manifest imagemanifest.Manifest) string 
 	return filepath.Join(imageDir, filepath.FromSlash(manifest.RestoreConfig.Path))
 }
 
-// ExpandRetained resumes a retained QCOW2 container. When its current capacity
-// already covers the next run's growth budget, it transfers the shard
-// descriptor and AUX state into the new run without copying the container.
-// Otherwise it copies the sparse container into a larger run-owned NBD store;
-// the 32 GiB immutable base is never copied.
+// ExpandRetained resumes a retained QCOW2 container. It extends the final
+// shard's append-only tail in place when needed, then transfers the descriptor
+// and AUX state into the new run without copying the container. The immutable
+// base is never copied.
 func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (_ Overlay, retErr error) {
 	if ctx == nil || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(targetRunDir) || filepath.Clean(targetRunDir) != targetRunDir ||
 		request.RunDir == targetRunDir || filepath.Dir(request.RunDir) != filepath.Dir(targetRunDir) || request.RootGrowthLimitBytes == 0 {
@@ -769,108 +805,31 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped source and verified striped base")
 	}
 
-	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
-	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
-	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: load root storage layout for expansion: %w", err)
-	}
-	if manifest.Root.StorageDescriptorPath == nil {
-		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped immutable root")
-	}
 	targetDescriptor := filepath.Join(targetRunDir, "root-overlay.shards.json")
 	if _, err := os.Lstat(targetDescriptor); err == nil {
 		return Overlay{}, errors.New("qcow2 overlay: expanded root descriptor already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded root descriptor: %w", err)
 	}
-	if source.stripedOverlay.store.Size() >= request.RootGrowthLimitBytes {
-		resumed, err := transferRetainedEACS(source, targetRunDir)
+	if source.stripedOverlay.store.Size() < request.RootGrowthLimitBytes {
+		descriptorPath := filepath.Join(request.RunDir, "root-overlay.shards.json")
+		if err := source.stripedOverlay.close(); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: close retained root before extension: %w", err)
+		}
+		if err := stripenbd.ExtendLastShard(descriptorPath, request.RootGrowthLimitBytes); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: extend retained root capacity in place: %w", err)
+		}
+		source.stripedOverlay, err = openStripedOverlayEndpoint(descriptorPath)
 		if err != nil {
-			return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root into resume run: %w", err)
+			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen extended retained root: %w", err)
 		}
-		cleanupSource = false
-		return resumed, nil
 	}
-	baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
-	baseDescriptor, err := stripenbd.ReadDescriptor(baseDescriptorPath)
+	resumed, err := transferRetainedEACS(source, targetRunDir)
 	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: read root storage layout for expansion: %w", err)
+		return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root into resume run: %w", err)
 	}
-	baseDescriptor, err = writableOverlayDescriptor(baseDescriptor)
-	if err != nil {
-		return Overlay{}, err
-	}
-	capacity := request.RootGrowthLimitBytes
-	if source.stripedOverlay.store.Size() > capacity {
-		capacity = source.stripedOverlay.store.Size()
-	}
-
-	auxPath := filepath.Join(targetRunDir, "aux.img.trimmed")
-	if err := copyRetainedAux(ctx, source.AuxPath, auxPath, request.Progress); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX state: %w", err)
-	}
-	roots := make([]string, 0, len(baseDescriptor.Shards)+1)
-	for _, shard := range baseDescriptor.Shards {
-		roots = append(roots, filepath.Dir(shard.Path))
-	}
-	roots = append(roots, targetRunDir)
-	roots, err = stripenbd.UniqueFilesystemPaths(roots)
-	if err != nil {
-		_ = removePartial(auxPath)
-		return Overlay{}, fmt.Errorf("qcow2 overlay: select expanded root shard filesystems: %w", err)
-	}
-	// Let the sparse capacity planner distribute the aggregate retained floor
-	// across the filesystems that can actually host this expanded overlay. A
-	// fixed reserve assigned to the remaining image shard can exceed that
-	// filesystem's current headroom after another image shard was filtered out.
-	targetEndpoint, err := createStripedOverlayOnRoots(ctx, targetRunDir, targetDescriptor, roots, capacity, request.RetainedFreeBytes, nil)
-	if err != nil {
-		_ = removePartial(auxPath)
-		return Overlay{}, fmt.Errorf("qcow2 overlay: allocate expanded writable root: %w", err)
-	}
-	cleanupTarget := true
-	defer func() {
-		if cleanupTarget {
-			retErr = errors.Join(retErr, targetEndpoint.close(), targetEndpoint.removeFiles(), removePartial(auxPath))
-		}
-	}()
-
-	timeout := request.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-	commandCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if _, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath,
-		"convert", "-n", "-f", "raw", "-O", "raw", "-S", "4096", source.NBDURI, targetEndpoint.uri); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: expand sparse QCOW2 container: %w", err)
-	}
-	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath,
-		"info", "--output=json", "-f", "qcow2", targetEndpoint.uri)
-	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded QCOW2 container: %w", err)
-	}
-	if err := validateOverlayInfo(infoOutput, targetEndpoint.uri, source.BaseNBDURI, manifest.Root.Format, source.VirtualBytes); err != nil {
-		return Overlay{}, err
-	}
-	if _, err := runQEMUImg(commandCtx, request.QEMUImg, targetRunDir, request.LibraryPath, "check", "-f", "qcow2", targetEndpoint.uri); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: expanded QCOW2 check failed: %w", err)
-	}
-	if err := syncDirectory(targetRunDir); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: sync expanded run disks: %w", err)
-	}
-	if err := source.stripedOverlay.close(); err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: close source retained NBD export after expansion: %w", err)
-	}
-	cleanupSource = false // transfer the verified base endpoint to the returned run handle
-	cleanupTarget = false
-	return Overlay{
-		ImageID: source.ImageID, ECIDDecimal: source.ECIDDecimal,
-		NBDURI: targetEndpoint.uri, AuxPath: auxPath, RestoreConfigPath: source.RestoreConfigPath,
-		BasePath: source.BasePath, BaseNBDURI: source.BaseNBDURI, BaseFormat: source.BaseFormat,
-		BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes, runDir: targetRunDir,
-		stripedBase: source.stripedBase, stripedOverlay: targetEndpoint,
-	}, nil
+	cleanupSource = false
+	return resumed, nil
 }
 
 func transferRetainedEACS(source Overlay, targetRunDir string) (_ Overlay, retErr error) {

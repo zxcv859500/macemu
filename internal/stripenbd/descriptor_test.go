@@ -62,6 +62,100 @@ func TestDescriptorReopensUnevenStore(t *testing.T) {
 	}
 }
 
+func TestExtendLastShardPreservesPrefixAndRepairsInterruptedDescriptorUpdate(t *testing.T) {
+	root := t.TempDir()
+	left := filepath.Join(root, "left")
+	right := filepath.Join(root, "right")
+	for _, dir := range []string{left, right} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stripe = uint64(4 << 10)
+	shards := []Shard{
+		{Path: filepath.Join(left, "root.0"), SizeBytes: 24 << 10, StripeWeight: 3},
+		{Path: filepath.Join(right, "root.1"), SizeBytes: 16 << 10, StripeWeight: 2},
+	}
+	store, err := CreateShards(shards, stripe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := make([]byte, store.Size())
+	for index := range wantPrefix {
+		wantPrefix[index] = byte(index*31 + 17)
+	}
+	if count, err := store.WriteAt(wantPrefix, 0); err != nil || count != len(wantPrefix) {
+		t.Fatalf("write original logical disk = %d, %v", count, err)
+	}
+	descriptorPath := filepath.Join(root, "root.layout.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a crash after the shard was extended but before the descriptor
+	// rename. Reopening with the old descriptor must retain the old disk prefix.
+	if err := os.Truncate(shards[1].Path, int64(shards[1].SizeBytes+(8<<10))); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatalf("open old descriptor with an uncommitted shard tail: %v", err)
+	}
+	if got, want := store.Size(), uint64(40<<10); got != want {
+		t.Fatalf("old descriptor logical size=%d, want %d", got, want)
+	}
+	gotPrefix := make([]byte, len(wantPrefix))
+	if count, err := store.ReadAt(gotPrefix, 0); err != nil || count != len(gotPrefix) {
+		t.Fatalf("read original prefix before descriptor repair = %d, %v", count, err)
+	}
+	if !bytes.Equal(gotPrefix, wantPrefix) {
+		t.Fatal("opening an oversized final shard changed the original logical prefix")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ExtendLastShard(descriptorPath, 48<<10); err != nil {
+		t.Fatalf("adopt interrupted tail and extend descriptor: %v", err)
+	}
+	store, err = OpenDescriptor(descriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if got, want := store.Size(), uint64(48<<10); got != want {
+		t.Fatalf("extended logical size=%d, want %d", got, want)
+	}
+	got := make([]byte, len(wantPrefix))
+	if count, err := store.ReadAt(got, 0); err != nil || count != len(got) {
+		t.Fatalf("read preserved prefix after extension = %d, %v", count, err)
+	}
+	if !bytes.Equal(got, wantPrefix) {
+		t.Fatal("append-only extension changed existing logical disk bytes")
+	}
+	tail := make([]byte, 8<<10)
+	if count, err := store.ReadAt(tail, int64(len(wantPrefix))); err != nil || count != len(tail) {
+		t.Fatalf("read extended tail = %d, %v", count, err)
+	}
+	if !bytes.Equal(tail, make([]byte, len(tail))) {
+		t.Fatal("new logical tail was not zero-filled")
+	}
+	newData := bytes.Repeat([]byte{0xa5}, len(tail))
+	if count, err := store.WriteAt(newData, int64(len(wantPrefix))); err != nil || count != len(newData) {
+		t.Fatalf("write appended tail = %d, %v", count, err)
+	}
+	readback := make([]byte, len(newData))
+	if count, err := store.ReadAt(readback, int64(len(wantPrefix))); err != nil || count != len(readback) {
+		t.Fatalf("read appended tail = %d, %v", count, err)
+	}
+	if !bytes.Equal(readback, newData) {
+		t.Fatal("extended tail readback differs from written data")
+	}
+}
+
 func TestDescriptorPersistsPerFilesystemReserve(t *testing.T) {
 	root := t.TempDir()
 	left := filepath.Join(root, "left")

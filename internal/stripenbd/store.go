@@ -225,7 +225,7 @@ func openShards(shards []Shard, stripeSize uint64, create bool) (*Store, error) 
 			info, statErr := os.Lstat(shard.Path)
 			if statErr != nil {
 				err = statErr
-			} else if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != int64(shard.SizeBytes) {
+			} else if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() < int64(shard.SizeBytes) {
 				err = ErrInvalidStore
 			} else {
 				file, err = os.OpenFile(shard.Path, os.O_RDWR, 0)

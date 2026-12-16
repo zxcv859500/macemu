@@ -180,6 +180,35 @@ func TestVMappleStorageBudgetsCoverStagingAndFullRootGrowth(t *testing.T) {
 	}
 }
 
+func TestVMappleRetainedResumeBudgetReservesOnlyNewGrowth(t *testing.T) {
+	input := emptyStorageBudget()
+	input.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxReservationBytes, Known: true}
+	input.RunWritableGrowthBytes = storage.Bound{Bytes: 384 << 20, Known: true}
+	input.RetainedFreeSpaceBytes = storage.Bound{Bytes: 128 << 20, Known: true}
+	retainedRoot := uint64(269484032)
+	budget, err := vmappleRetainedResumeBudget(input, retainedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := input.RunWritableGrowthBytes.Bytes - retainedRoot; budget.RunWritableGrowthBytes.Bytes != want {
+		t.Fatalf("resumed root growth reservation=%d, want only new capacity %d", budget.RunWritableGrowthBytes.Bytes, want)
+	}
+	if budget.RunRootAuxCopyBytes.Bytes != 0 || !budget.RunRootAuxCopyBytes.Known {
+		t.Fatalf("retained AUX copy reservation=%+v, want known zero for ownership transfer", budget.RunRootAuxCopyBytes)
+	}
+	if input.RunWritableGrowthBytes.Bytes != 384<<20 || input.RunRootAuxCopyBytes.Bytes != vmappleAuxReservationBytes {
+		t.Fatalf("resume budget helper mutated its input: %+v", input)
+	}
+	budget, err = vmappleRetainedResumeBudget(input, 512<<20)
+	if err != nil || budget.RunWritableGrowthBytes.Bytes != 0 {
+		t.Fatalf("already-covered retained root budget=%d err=%v, want zero additional growth", budget.RunWritableGrowthBytes.Bytes, err)
+	}
+	input.RunWritableGrowthBytes.Known = false
+	if _, err := vmappleRetainedResumeBudget(input, retainedRoot); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("unknown resume growth budget error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+}
+
 func TestVMappleQualificationKeepsExplicitWritableGrowthCap(t *testing.T) {
 	input := storage.Inputs{
 		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
@@ -350,6 +379,70 @@ func TestVMappleStorageAccountingIncludesExpandedRootBeforeReleasingAUXBudget(t 
 	overlay := &qcow2overlay.Overlay{Path: overlayPath, AuxPath: auxPath, VirtualBytes: int64(512 << 20)}
 	if err := initializeVMappleStorageProgress(monitor, overlay, budget, true); err != nil {
 		t.Fatalf("initialize storage accounting with preallocated expanded root: %v", err)
+	}
+}
+
+func TestVMappleRetainedResumeProgressTracksOnlyAdditionalRootAllocation(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+	writeTestAllocatedFile(t, rootPath, 16<<10)
+	auxPath := filepath.Join(runDir, "aux.img.trimmed")
+	aux, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(vmappleAuxDiskBytes); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if err := aux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := storage.AllocatedBytes(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := emptyStorageBudget()
+	budget.RunRootAuxCopyBytes = storage.Bound{Known: true}
+	budget.RunWritableGrowthBytes = storage.Bound{Bytes: 16 << 10, Known: true}
+	monitor, _, err := storage.NewMonitor(runDir, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := &qcow2overlay.Overlay{Path: rootPath, AuxPath: auxPath, VirtualBytes: 64 << 10, TransferredEACS: true}
+	if err := initializeVMappleStorageProgress(monitor, overlay, budget, true, baseline); err != nil {
+		t.Fatalf("initialize transferred root at its existing allocation baseline: %v", err)
+	}
+	appendBytes := func(size uint64) {
+		t.Helper()
+		file, err := os.OpenFile(rootPath, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := file.Stat()
+		if err == nil {
+			_, err = file.WriteAt(bytes.Repeat([]byte{0xa5}, int(size)), info.Size())
+		}
+		if err == nil {
+			err = file.Sync()
+		}
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendBytes(8 << 10)
+	if err := reportVMappleWritableGrowth(monitor, overlay, baseline); err != nil {
+		t.Fatalf("report new allocation while retaining the existing root: %v", err)
+	}
+	appendBytes(16 << 10)
+	if err := reportVMappleWritableGrowth(monitor, overlay, baseline); !errors.Is(err, storage.ErrComponentLimitExceeded) {
+		t.Fatalf("over-budget resumed root report=%v, want RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED", err)
 	}
 }
 
