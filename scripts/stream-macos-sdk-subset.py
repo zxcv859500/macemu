@@ -172,7 +172,12 @@ def read_exact(reader, size, *, allow_eof=False):
         if not data:
             if allow_eof and not result:
                 return b""
-            raise ValueError("truncated package stream")
+            details = [f"{type(reader).__name__} requested {size} bytes and returned {len(result)}"]
+            for name in ("bytes_read", "remaining", "frames", "expanded_bytes"):
+                value = getattr(reader, name, None)
+                if value is not None:
+                    details.append(f"{name}={value}")
+            raise ValueError("truncated package stream (" + ", ".join(details) + ")")
         result.extend(data)
     return bytes(result)
 
@@ -195,10 +200,13 @@ class PBZXReader:
 
     def _decode_frame(self, compressed_size, expected_size):
         compressed = read_exact(self.reader, compressed_size)
-        try:
-            expanded = lzma.decompress(compressed, format=lzma.FORMAT_XZ)
-        except lzma.LZMAError as exc:
-            raise ValueError("invalid XZ frame in Apple PBZX payload") from exc
+        if compressed.startswith(b"\xfd7zXZ\x00"):
+            try:
+                expanded = lzma.decompress(compressed, format=lzma.FORMAT_XZ)
+            except lzma.LZMAError as exc:
+                raise ValueError("invalid XZ frame in Apple PBZX payload") from exc
+        else:
+            expanded = compressed
         if len(expanded) != expected_size:
             raise ValueError("PBZX frame expanded length mismatch")
         return expanded
@@ -587,11 +595,9 @@ def self_test():
     frames = (sample[:split], sample[split:])
     encoded = bytearray(b"pbzx" + struct.pack(">Q", FRAME_MAX))
     for index, frame in enumerate(frames):
-        compressed = lzma.compress(frame, format=lzma.FORMAT_XZ)
-        if index == 0:
-            encoded.extend(struct.pack(">QQ", len(frame), len(compressed)))
-        else:
-            encoded.extend(struct.pack(">QQ", len(frame), len(compressed)))
+        # Apple PBZX payloads can contain both XZ-compressed frames and raw frames.
+        compressed = lzma.compress(frame, format=lzma.FORMAT_XZ) if index == 0 else frame
+        encoded.extend(struct.pack(">QQ", len(frame), len(compressed)))
         encoded.extend(compressed)
     decoded = PBZXReader(io.BytesIO(encoded))
     assert decoded.read(len(sample)) == sample
