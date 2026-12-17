@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "profile_id": "apple-cltools-swift-5.10-macos14.4",
+  "source_hosts": [
+    "swscan.apple.com",
+    "swdist.apple.com",
+    "swcdn.apple.com",
+    "www.apple.com"
+  ],
+  "catalog": {
+    "url": "https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
+    "etag": "\"5569020C165B6B7759A20F53BA0D79F2\"",
+    "size_bytes": 7097029,
+    "sha256": "7efab83822ca9f349515ff40e44fc7056ffdef15d53148d57aa4bb4c847d0c39",
+    "product_id": "052-59890",
+    "post_date": "2024-03-05 21:14:36",
+    "package_digest_sha1": "92e85a0f035a02000847ad273eca90f2e056789c"
+  },
+  "distribution": {
+    "url": "https://swdist.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/052-59890.English.dist",
+    "etag": "\"0425A7FAAF390852BC93296401BCE758-1\"",
+    "size_bytes": 30623,
+    "sha256": "bad053f0f2928f338eae159b1f90f6ced3931dfd7d35d906643b7c3a3458922d",
+    "host_architectures": ["x86_64", "arm64"],
+    "minimum_macos_version": "14.0",
+    "maximum_macos_version_exclusive": "15.4"
+  },
+  "package_metadata": {
+    "url": "https://swdist.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_Executables.pkm",
+    "etag": "\"3074B997E6E0940D41714835ECA1709F-1\"",
+    "size_bytes": 1876,
+    "sha256": "0c511173b8cb5d382ad98e86d831cc601b793d0428356a59798226ef9e0681fb"
+  },
+  "package": {
+    "artifact_id": "apple-cltools-executables-swift-5.10-macos14.4.pkg",
+    "url": "https://swcdn.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_Executables.pkg",
+    "etag": "\"A93DEA4EFE2F779634278D93E99E888F-9\"",
+    "size_bytes": 565536039,
+    "sha256": "3812e6cce85d90f2a142440628a56ececd90d7fcb2ebfb35cc2faee3d81bd6ab",
+    "xar_toc_sha1": "92e85a0f035a02000847ad273eca90f2e056789c",
+    "payload_start": 130201,
+    "payload_size": 565404708,
+    "package_id": "com.apple.pkg.CLTools_Executables",
+    "version": "15.3.0.0.1.1708646388",
+    "install_kbytes": 2611384,
+    "number_of_files": 3307
+  },
+  "xar_signature": {
+    "style": "RSA-SHA1",
+    "leaf_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+    "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
+    "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+    "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  },
+  "selection": {
+    "mode": "swift-toolchain",
+    "install_root": "Library/Developer/CommandLineTools",
+    "marker_name": ".macemu-cltools-swift-5.10-validated.json",
+    "compiler_major_version": "5.10",
+    "description": "Apple CLT 15.3 Swift 5.10 compiler, host runtime/plugins, target runtime/modules, Clang 15 resource headers, and matched linker tools",
+    "included": [
+      "usr/bin/swift*",
+      "usr/bin/clang*",
+      "usr/bin/ar",
+      "usr/bin/as",
+      "usr/bin/ld",
+      "usr/bin/libtool",
+      "usr/bin/make",
+      "usr/bin/nm",
+      "usr/bin/otool",
+      "usr/lib/swift/**",
+      "usr/lib/clang/15.0.0/**",
+      "usr/lib/libclang*.dylib",
+      "usr/lib/libtapi.dylib",
+      "usr/lib/libcodedirectory.dylib",
+      "usr/lib/libLTO.dylib",
+      "usr/lib/libswiftDemangle.dylib"
+    ],
+    "required_paths": [
+      "usr/bin/swift",
+      "usr/bin/swiftc",
+      "usr/bin/swift-frontend",
+      "usr/bin/ld"
+    ],
+    "minimum_entries": 8,
+    "minimum_file_bytes": 1000000
+  }
+}

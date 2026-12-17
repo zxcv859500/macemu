@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import bz2
+import fnmatch
 import hashlib
 import io
 import json
@@ -53,6 +54,36 @@ FRAME_MAX = 16 * 1024 * 1024
 READ_BYTES = 1 << 20
 DSIG = "http://www.w3.org/2000/09/xmldsig#"
 SELECTED_BINARIES = {"ar", "as", "clang", "clang++", "clang-17", "clang-cl", "clang-cpp", "ld", "libtool", "make", "nm", "otool", "xcodebuild"}
+
+
+def configure_profile(profile_path):
+    """Load a pinned CLTools profile and rebind package-specific stream inputs."""
+    global PROFILE, PACKAGE, SIGNER, URL, HOST, OBJECT_SIZE, OBJECT_SHA256, ETAG
+    global PAYLOAD_START, PAYLOAD_SIZE, INSTALL_ROOT, MARKER_NAME
+    with open(profile_path, "r", encoding="utf-8") as source:
+        profile = json.load(source)
+    if profile.get("schema_version") != 1:
+        raise ValueError("unsupported Apple CLTools profile schema")
+    package = profile.get("package", {})
+    signer = profile.get("xar_signature", {})
+    selection = profile.get("selection", {})
+    required = ("url", "etag", "size_bytes", "sha256", "xar_toc_sha1", "payload_start", "payload_size", "package_id", "version", "install_kbytes", "number_of_files")
+    if any(field not in package for field in required) or not signer.get("leaf_sha256") or not selection.get("install_root"):
+        raise ValueError("Apple CLTools profile is missing package, signer, or selection pins")
+    if selection.get("mode") == "swift-toolchain" and not selection.get("included"):
+        raise ValueError("Apple CLTools Swift profile is missing its included path patterns")
+    PROFILE = profile
+    PACKAGE = package
+    SIGNER = signer
+    URL = package["url"]
+    HOST = urlsplit(URL).hostname
+    OBJECT_SIZE = package["size_bytes"]
+    OBJECT_SHA256 = package["sha256"]
+    ETAG = package["etag"]
+    PAYLOAD_START = package["payload_start"]
+    PAYLOAD_SIZE = package["payload_size"]
+    INSTALL_ROOT = selection["install_root"]
+    MARKER_NAME = selection.get("marker_name", ".macemu-cltools-package-validated.json")
 
 
 class SameHostHTTPSRedirect(urllib.request.HTTPRedirectHandler):
@@ -152,6 +183,12 @@ def selected_path(relative):
     }:
         return True
     return relative.startswith("usr/lib/clang/17/include/")
+
+
+def selected_swift_toolchain_path(relative):
+    """Select a matched CLT Swift compiler/runtime plus its Clang resources."""
+    patterns = PROFILE.get("selection", {}).get("included", ())
+    return any(fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
 
 
 def linker_runtime_path(relative):
@@ -518,7 +555,8 @@ def stream_package(response, output, opener, openssl, *, linker_runtime_only=Fal
     if payload_absolute < package.bytes_read:
         raise ValueError("Apple XAR Payload overlaps its table of contents")
     heap_prefix = read_exact(package, payload_absolute - package.bytes_read)
-    with tempfile.TemporaryDirectory(prefix=".macemu-clt-verify-", dir=Path(__file__).resolve().parents[1]) as tmp:
+    scratch_root = os.environ.get("MACEMU_STREAM_TMPDIR") or str(Path(__file__).resolve().parents[1])
+    with tempfile.TemporaryDirectory(prefix=".macemu-clt-verify-", dir=scratch_root) as tmp:
         payload_size = verify_xar_prefix(compressed_toc, toc_xml, heap_prefix, heap_start, opener, Path(tmp), openssl)
     payload = LimitedReader(package, payload_size)
     with tarfile.open(fileobj=output, mode="w|gz", compresslevel=1) as archive:
@@ -546,6 +584,17 @@ def stream_package(response, output, opener, openssl, *, linker_runtime_only=Fal
                 required_paths=("usr/bin/clang", "usr/lib/libtapi.dylib"),
             )
             selection_policy = "Apple clang driver and libtapi runtime only"
+        elif PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
+            selection = PROFILE["selection"]
+            summary = scan_payload(
+                payload,
+                archive,
+                minimum_entries=selection.get("minimum_entries", 8),
+                minimum_file_bytes=selection.get("minimum_file_bytes", 1_000_000),
+                path_selector=selected_swift_toolchain_path,
+                required_paths=tuple(selection.get("required_paths", ())),
+            )
+            selection_policy = selection["description"]
         else:
             summary = scan_payload(payload, archive)
             selection_policy = "Apple clang, ld/ar/as/libtool/make/nm/otool, libtapi and ld runtime dylibs, and Clang 17 builtin headers; unrelated CLT tools excluded"
@@ -627,6 +676,11 @@ def make_odc_entry(name, mode=0o100644, contents=b""):
 
 
 def self_test():
+    if PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
+        assert selected_swift_toolchain_path("usr/bin/swiftc")
+        assert selected_swift_toolchain_path("usr/lib/clang/15.0.0/include/stdarg.h")
+        assert not selected_swift_toolchain_path("usr/bin/xcodebuild")
+        assert not selected_swift_toolchain_path("usr/lib/clang/17/include/stdarg.h")
     sample = (
         make_odc_entry(CPIO_ROOT + "/usr/bin/ld", contents=b"ld-linker" * 20000)
         + make_odc_entry(CPIO_ROOT + "/usr/bin/clang", contents=b"Apple clang")
@@ -719,10 +773,12 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--profile", default=str(PROFILE_PATH), help="pinned Apple CLTools package profile")
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--linker-runtime-only", action="store_true", help="emit only Apple clang and libtapi for a bounded Cloud CLT install")
     subset.add_argument("--linker-dependencies-only", action="store_true", help="emit only the pinned Apple ld runtime dylibs missing from a bounded CLT install")
     args = parser.parse_args()
+    configure_profile(args.profile)
     if args.self_test:
         self_test()
         return 0
@@ -735,7 +791,8 @@ def main():
     except (OSError, urllib.error.URLError, ValueError, EOFError, lzma.LZMAError, tarfile.TarError, zlib.error, subprocess.CalledProcessError) as exc:
         print(f"Apple CLTools selective stream failed: {exc}", file=sys.stderr, flush=True)
         return 1
-    print(json.dumps(result, sort_keys=True), file=sys.stderr, flush=True)
+    report = {key: value for key, value in result.items() if key != "selected_files"}
+    print(json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
     return 0
 
 
