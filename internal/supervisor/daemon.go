@@ -496,6 +496,8 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var nativeReadiness *NativeReadinessEvidence
 	var validationCancel context.CancelFunc
 	var guestIdentity RunGuestIdentity
+	nativeValidationStart := make(chan struct{})
+	var nativeValidationStarted bool
 	readyForJob := make(chan time.Time, 1)
 	idleTimeoutTriggered := make(chan struct{}, 1)
 	var idleDeadline time.Time
@@ -588,6 +590,25 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		nativeReadiness = cloneNativeReadinessEvidence(&evidence)
 		signalReadyForJob()
+		return nil
+	}
+	startProvisionedNativeValidation := func(context.Context) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if config.Network.Mode != NetworkModeProvisioning || config.ValidationReadiness == nil {
+			return errors.New("supervisor daemon: run is not awaiting provisioned native validation")
+		}
+		if process.exited() || readyEvidence == nil {
+			return errors.New("supervisor daemon: native validation requires a live OS_READY guest")
+		}
+		if nativeValidationStarted {
+			return nil
+		}
+		if journal.State() != StateOSReady {
+			return fmt.Errorf("supervisor daemon: cannot release native validation from %s", journal.State())
+		}
+		nativeValidationStarted = true
+		close(nativeValidationStart)
 		return nil
 	}
 	var jobService *daemonGuestJobService
@@ -835,7 +856,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			fmt.Fprintf(os.Stderr, "supervisor daemon: close guest-job store: %v\n", err)
 		}
 	}()
-	server, err := NewControlServerWithHandlers(ctx, config.RunID, config.ControlSocketPath, process, stopHandler, jobService.handlers())
+	handlers := jobService.handlers()
+	if config.Network.Mode == NetworkModeProvisioning && config.ValidationReadiness != nil {
+		handlers.NativeValidationStart = startProvisionedNativeValidation
+	}
+	server, err := NewControlServerWithHandlers(ctx, config.RunID, config.ControlSocketPath, process, stopHandler, handlers)
 	if err != nil {
 		if readinessCancel != nil {
 			readinessCancel()
@@ -863,6 +888,15 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			evidence, probeErr := readGuestReadiness(readinessCtx, config, guestReadinessRetryInterval)
 			if probeErr == nil {
 				probeErr = recordOSReady(evidence)
+			}
+			if probeErr == nil && config.ValidationReadiness != nil {
+				if config.Network.Mode == NetworkModeProvisioning {
+					select {
+					case <-nativeValidationStart:
+					case <-ctx.Done():
+						probeErr = ctx.Err()
+					}
+				}
 			}
 			if probeErr == nil && config.ValidationReadiness != nil {
 				validationCtx, validationDone, err := beginNativeValidation()

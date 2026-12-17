@@ -22,6 +22,9 @@ func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
 	if _, err := decodeControlRequest([]byte(valid)); err != nil {
 		t.Fatalf("decode valid request: %v", err)
 	}
+	if _, err := decodeControlRequest([]byte(`{"version":1,"run_id":"run-control-001","operation":"native_validation_start"}`)); err != nil {
+		t.Fatalf("decode valid native validation request: %v", err)
+	}
 	for _, test := range []struct {
 		name string
 		data string
@@ -35,6 +38,42 @@ func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
 				t.Fatal("invalid control JSON was accepted")
 			}
 		})
+	}
+}
+
+func TestControlServerDispatchesNativeValidationStart(t *testing.T) {
+	process := newHelperProcess(t, "graceful")
+	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
+	started := make(chan struct{}, 1)
+	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, ControlJobHandlers{
+		NativeValidationStart: func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			started <- struct{}{}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewControlServerWithHandlers: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Close(ctx); err != nil {
+			t.Errorf("close control server: %v", err)
+		}
+	})
+	response, err := Control(context.Background(), socket, ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "native_validation_start",
+	})
+	if err != nil || response.OperationStatus != "succeeded" || !response.ProcessRunning {
+		t.Fatalf("native validation start response=%+v error=%v", response, err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("native validation start handler was not invoked")
 	}
 }
 

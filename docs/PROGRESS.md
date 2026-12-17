@@ -3,6 +3,18 @@
 **Active work item:** MV-001/MV-005 — wire first-boot account/SSH and toolchain/cache provisioning into the managed Cloud run, then capture durable native readiness evidence.
 **Status:** `in_progress`
 
+## MV-005 · Gate native readiness on Cloud provisioning (D-297)
+
+**Status:** managed sequencing is implemented but not qualified; the current full-installer transfer design cannot run in the measured Cloud capacity.
+
+The host `vm start` path now waits for durable `OS_READY`, stages and installs the pinned CLT/SDK plan, runs the fixed native smoke to prepare the cache, then releases a supervisor-owned `native_validation_start` operation. The supervisor holds the journal at `OS_READY` until that operation and performs its normal bounded native probe before recording `VALIDATION_READY`. A 30-minute provisioning prewarm ceiling is separate from the SPEC's 300-second per-attempt and 600-second readiness budgets. The changes cover `internal/vmstart`, `internal/supervisor`, `internal/runconfig`, and `internal/guestprobe`; focused test cases and static formatting checks were added, but Go execution tests could not run because `/usr/bin/go` is an unrelated wrapper (`Go: Unknown option: test`) and the cached Go 1.26.5 executable is absent.
+
+The new manifest downloads full CLT Executables and SDK packages totaling 774,205,577 bytes into the host run directory before guest transfer. The current Cloud filesystems have 22 MiB free on `/`, 249 MiB free on `/dev/shm`, and 52 MiB free on `/run`. `/dev/shm` contains the 8.5 GiB M0 disk shard required by the restored guest and is preserved. The CLT package also declares a 3,268,892 KiB installed footprint, incompatible with the current bounded guest-write design. No managed run was attempted with this plan because it cannot pass capacity preflight.
+
+The material alternative already has actual Cloud guest evidence: `stream-apple-cltools-subset.py` and `stream-macos-sdk-subset.py` fetched official packages by bounded HTTP ranges, checked full package SHA-256 and Apple signer, and emitted selected trees directly to a 2 GiB guest APFS RAM volume. The selected trees are 819,223,266 bytes and 101,074,891 bytes. The exact `/Volumes/MacEmuBuild` compiler/SDK paths from that run produced the corrected fixed ARM64 Swift smoke in 21.96 seconds. Next integrate these streamers with an authenticated SSH pipe and guest RAM-volume extraction; keep this evidence distinct from managed readiness.
+
+**Next dependencies:** (1) wire bounded HTTP-range streamer output directly into the Cloud macOS guest and verify package markers/tree digests, without host package files; (2) update readiness to use the exact staged paths and warm the compiler cache there; (3) make RAM-volume creation/mount and cleanup managed lifecycle steps; (4) execute managed `OS_READY` → provisioning → `VALIDATION_READY`; and (5) continue first-account boot integration/APFS first-run service diagnosis independently. This does not add an external Mac prerequisite or make an Apple-use determination.
+
 ## MV-005 · Corrected Swift native smoke runs in the Cloud macOS guest (D-296)
 
 **Status:** actual M3 Swift compile/run evidence is achieved in Cloud. The managed provisioning-to-`VALIDATION_READY` path, cold module-cache handling, and first-boot account integration remain open.

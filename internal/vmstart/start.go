@@ -23,6 +23,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/provisionproxy"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
@@ -37,6 +38,7 @@ const (
 	bootDeadlineGrace               = 60 * time.Second
 	artifactAllocationSlack         = uint64(1) << 20
 	defaultQualificationWriteBudget = uint64(1) << 30
+	nativeSmokeProvisioningTimeout  = 30 * time.Minute
 )
 
 // Inputs names non-secret configuration for one run. The actual SSH private
@@ -75,12 +77,25 @@ type Result struct {
 // ProvisioningStage records host-side downloads and their guest-side verified
 // locations. It contains no source URLs or credential paths.
 type ProvisioningStage struct {
-	PlanID     string                                        `json:"plan_id"`
-	PlanSHA256 string                                        `json:"plan_sha256"`
-	Downloads  []provisioning.ArtifactResult                 `json:"downloads"`
-	Transfer   guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
-	Packages   []provisioning.Package                        `json:"packages,omitempty"`
-	Install    *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
+	PlanID             string                                        `json:"plan_id"`
+	PlanSHA256         string                                        `json:"plan_sha256"`
+	Downloads          []provisioning.ArtifactResult                 `json:"downloads"`
+	Transfer           guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
+	Packages           []provisioning.Package                        `json:"packages,omitempty"`
+	Install            *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
+	NativeSmokePrewarm *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
+}
+
+type nativeSmokePrewarmEvidence struct {
+	SourceSHA256        string               `json:"source_sha256"`
+	CompilerToolchainID string               `json:"compiler_toolchain_id"`
+	CompilerVersion     string               `json:"compiler_version"`
+	SDKIdentity         string               `json:"sdk_identity"`
+	SDKPath             string               `json:"sdk_path"`
+	CompileTarget       string               `json:"compile_target"`
+	ExecutableSHA256    string               `json:"executable_sha256"`
+	Passed              bool                 `json:"passed"`
+	Evaluation          readiness.Evaluation `json:"evaluation"`
 }
 
 // StartError carries the SPEC CLI exit code separately from its safe reason.
@@ -326,10 +341,41 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		result.Recovered = &recovered
 		result.ProcessRunning = recovered.State != supervisor.StateFinished
 		if provisioningManifest != nil {
-			stage, stageErr := stageProvisioningArtifacts(ctx, inputs, resolution.DaemonConfig, *provisioningManifest)
+			if recovered.OSReady == nil {
+				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, errors.New("provisioning requires durable OS_READY evidence"), runID, inputs.RunRoot)
+			}
+			stage, stageErr := stageProvisioningArtifacts(ctx, inputs, resolution.DaemonConfig, *provisioningManifest, *recovered.OSReady)
 			result.Provisioning = stage
 			if stageErr != nil {
 				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, stageErr, runID, inputs.RunRoot)
+			}
+			if resolution.DaemonConfig.ValidationReadiness != nil {
+				response, signalErr := supervisor.Control(ctx, resolution.DaemonConfig.ControlSocketPath, supervisor.ControlRequest{
+					Version: supervisor.ControlProtocolVersion, RunID: runID, Operation: "native_validation_start",
+				})
+				if signalErr != nil || response.OperationStatus != "succeeded" {
+					if signalErr == nil {
+						signalErr = errors.New(response.Error)
+					}
+					return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, fmt.Errorf("start native readiness after provisioning: %w", signalErr), runID, inputs.RunRoot)
+				}
+				validationTimeout := time.Duration(resolution.DaemonConfig.ValidationReadiness.TimeoutSeconds)*time.Second + bootDeadlineGrace
+				validationCtx, cancelValidation := context.WithTimeout(ctx, validationTimeout)
+				validated, validationErr := waitForReadiness(validationCtx, resolution.DaemonConfig, "native-smoke")
+				cancelValidation()
+				if validationErr != nil {
+					result.Recovered = recoveredRunPointer(validated)
+					if ctx.Err() != nil {
+						return result, stopAfterCallerCancellation(resolution.DaemonConfig, validationErr, runID, inputs.RunRoot)
+					}
+					if validated.State == supervisor.StateFinished {
+						return result, startErrorForOutcome(validated)
+					}
+					return result, stopAfterReadinessDeadline(resolution.DaemonConfig, validationErr, runID, inputs.RunRoot)
+				}
+				recovered = validated
+				result.Recovered = &recovered
+				result.ProcessRunning = recovered.State != supervisor.StateFinished
 			}
 		}
 		return result, nil
@@ -597,6 +643,12 @@ type provisioningInstallRecord struct {
 	Result        guestprotocol.ProvisioningInstallResult `json:"result"`
 }
 
+type nativeSmokePrewarmRecord struct {
+	SchemaVersion int                        `json:"schema_version"`
+	RunID         string                     `json:"run_id"`
+	Evidence      nativeSmokePrewarmEvidence `json:"evidence"`
+}
+
 func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return provisioning.Manifest{}, errors.New("provisioning manifest path must be absolute and clean")
@@ -624,7 +676,7 @@ func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 	return provisioning.Parse(data)
 }
 
-func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest) (*ProvisioningStage, error) {
+func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning {
 		return nil, errors.New("provisioning run lacks the managed network or guest readiness configuration")
@@ -691,6 +743,38 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
 			return stage, fmt.Errorf("install pinned guest packages: %w", installErr)
+		}
+	}
+	if config.ValidationReadiness != nil {
+		prewarmCtx, cancel := context.WithTimeout(ctx, nativeSmokeProvisioningTimeout)
+		prewarm, prewarmErr := guestprobe.ProbeNativeSmoke(prewarmCtx, guestprobe.Request{
+			SSHProgram: config.GuestReadiness.SSHProgram, Port: config.Network.SSHHostPort,
+			Credentials: credentials, RunDir: runDir,
+			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+			ExpectedArchitecture: expected.GuestArchitecture, Timeout: nativeSmokeProvisioningTimeout,
+		})
+		cancel()
+		if prewarmErr != nil {
+			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", prewarmErr)
+		}
+		stage.NativeSmokePrewarm = &nativeSmokePrewarmEvidence{
+			SourceSHA256: prewarm.Observation.SourceSHA256, CompilerToolchainID: prewarm.Observation.CompilerToolchainID,
+			CompilerVersion: prewarm.Observation.CompilerVersion, SDKIdentity: prewarm.Observation.SDKIdentity,
+			SDKPath: prewarm.Observation.SDKPath, CompileTarget: prewarm.Observation.CompileTarget,
+			ExecutableSHA256: prewarm.Observation.ExecutableSHA256, Passed: prewarm.Evaluation.Passed,
+			Evaluation: prewarm.Evaluation,
+		}
+		if err := writeNativeSmokePrewarmRecord(runDir, config.RunID, *stage.NativeSmokePrewarm); err != nil {
+			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+			return stage, fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
+		}
+		if !prewarm.Evaluation.Passed {
+			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
+			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+			return stage, errors.New("Cloud guest native-smoke prewarm did not pass the fixed profile assertions")
 		}
 	}
 	return stage, nil
@@ -847,6 +931,47 @@ func writeProvisioningInstallRecord(runDir string, record provisioningInstallRec
 	syncErr := dir.Sync()
 	closeErr := dir.Close()
 	if err := errors.Join(syncErr, closeErr); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func writeNativeSmokePrewarmRecord(runDir, runID string, evidence nativeSmokePrewarmEvidence) error {
+	privateDir := filepath.Join(runDir, "private")
+	if err := requirePrivateRunDirectory(privateDir); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(nativeSmokePrewarmRecord{SchemaVersion: 1, RunID: runID, Evidence: evidence}, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(privateDir, "native-smoke-prewarm.json")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	dir, err := os.Open(privateDir)
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
 		_ = os.Remove(path)
 		return err
 	}

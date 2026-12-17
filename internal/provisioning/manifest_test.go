@@ -153,6 +153,26 @@ func TestManifestValidatesPinnedPackageInstallActions(t *testing.T) {
 	}
 }
 
+func TestCloudNativeSmokePlanPinsMatchedAppleCLTAndSDKPackages(t *testing.T) {
+	path := filepath.Join("..", "..", "profiles", "toolchains", "native-smoke-macos14.6-clt-6.1.2.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := Parse(data)
+	if err != nil {
+		t.Fatalf("parse Cloud native-smoke package plan: %v", err)
+	}
+	if manifest.PlanID != "native-smoke-macos14.6-clt-6.1.2-sdk-15.5" || len(manifest.Artifacts) != 2 || len(manifest.Packages) != 2 {
+		t.Fatalf("Cloud native-smoke manifest=%+v", manifest)
+	}
+	for _, pkg := range manifest.Packages {
+		if pkg.TeamID != "" || pkg.SignerCertificateSHA256 != "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4" {
+			t.Fatalf("package %q does not use Apple's pinned Software Update signer: %+v", pkg.PackageID, pkg)
+		}
+	}
+}
+
 func TestParseRejectsDuplicateAndUnknownJSONFields(t *testing.T) {
 	for name, data := range map[string]string{
 		"duplicate": `{"schema_version":1,"schema_version":1}`,

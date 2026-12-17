@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/readiness"
 )
@@ -20,6 +21,7 @@ const (
 	maximumNativeSmokeSSHOutput   = 3 << 20
 	maximumNativeSmokeText        = 128 << 10
 	MaxNativeSmokeExecutableBytes = 2 << 20
+	maximumNativeSmokeSSHTimeout  = 30 * time.Minute
 )
 
 // NativeSmokeResult holds the fixed-profile observation and the guest-built
@@ -40,7 +42,14 @@ func ProbeNativeSmoke(ctx context.Context, request Request) (NativeSmokeResult, 
 	if ctx == nil {
 		return NativeSmokeResult{}, probeError("NATIVE_SMOKE_INVALID", errors.New("nil context"))
 	}
-	if err := validateRequest(request); err != nil {
+	if request.Timeout > maximumNativeSmokeSSHTimeout {
+		return NativeSmokeResult{}, probeError("NATIVE_SMOKE_INVALID", fmt.Errorf("native-smoke SSH timeout exceeds %s", maximumNativeSmokeSSHTimeout))
+	}
+	validationRequest := request
+	if validationRequest.Timeout > maximumSSHTimeout {
+		validationRequest.Timeout = maximumSSHTimeout
+	}
+	if err := validateRequest(validationRequest); err != nil {
 		code := probeValidationCode(err)
 		if code == "SSH_PROBE_INVALID" {
 			code = "NATIVE_SMOKE_INVALID"

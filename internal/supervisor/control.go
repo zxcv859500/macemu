@@ -324,6 +324,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		response.OperationStatus = "succeeded"
 		response.ProcessRunning = !s.process.exited()
 		return response
+	case "native_validation_start":
+		if s.jobs.NativeValidationStart == nil {
+			response.OperationStatus = "failed"
+			response.Error = "native validation cannot be started for this run"
+			return response
+		}
+		if err := s.jobs.NativeValidationStart(s.ctx); err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = !s.process.exited()
+		return response
 	case "finalize":
 		if !s.process.exited() {
 			response.OperationStatus = "failed"
@@ -455,6 +469,10 @@ func validateControlRequest(request ControlRequest) error {
 		}
 		if request.StorageProgress.Component != storage.ComponentDownloadExtractionPeak {
 			return errors.New("control request storage_progress supports download allocation only")
+		}
+	case "native_validation_start":
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
+			return errors.New("control request native_validation_start accepts no payload")
 		}
 	case "finalize":
 		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {

@@ -16354,8 +16354,7 @@
     "attempt19_allocated_bytes_at_2026_12_15T07_13_51Z": 5243846656,
     "attempt19_past_prior_failure_point_bytes": 4884611072,
     "attempt19_allocated_bytes_at_2026_12_15T07_31_00Z": 9898590208
-  }
-,
+  },
   "mv001_cloud_m3_clt164_sdk155_run062537_d294": {
     "decision": "D-294",
     "work_item": "MV-005",
@@ -16476,5 +16475,49 @@
       "complete managed vm start through durable VALIDATION_READY"
     ],
     "private_evidence": "../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/run-20261217T080200Z-349a6342f8f664d9/"
+  },
+  "mv005_managed_native_readiness_d297": {
+    "decision": "D-297",
+    "work_item": "MV-005",
+    "gate": "M3",
+    "provider": "codex_cloud_linux",
+    "status": "orchestration_implemented_full_package_delivery_blocked_by_measured_capacity",
+    "code_changes": [
+      "internal/vmstart/start.go",
+      "internal/supervisor/daemon.go",
+      "internal/supervisor/control.go",
+      "internal/runconfig/resolve.go",
+      "internal/guestprobe/native_smoke.go"
+    ],
+    "package_manifest": "profiles/toolchains/native-smoke-macos14.6-clt-6.1.2.json",
+    "package_manifest_sha256": "7a95a060eb1b13aebc70cce7230d64be65ccc1ce635bbc4ebe2bbb25d1083518",
+    "pinned_artifact_bytes": 774205577,
+    "cloud_storage_observation": {
+      "workspace_overlay_total_bytes": 34359738368,
+      "workspace_overlay_available_bytes": 23068672,
+      "dev_shm_available_bytes": 261095424,
+      "run_available_bytes": 54525952,
+      "preserved_dev_shm_m0_shard_bytes_approx": 9126805504
+    },
+    "guest_storage_observation": {
+      "clt_declared_install_kbytes": 3268892,
+      "existing_range_stream_selected_clt_bytes": 819223266,
+      "existing_range_stream_selected_sdk_bytes": 101074891,
+      "existing_streamed_guest_volume": "2 GiB APFS RAM volume",
+      "verified_compiler_path": "/Volumes/MacEmuBuild/Library/Developer/CommandLineTools/usr/bin/swiftc",
+      "verified_sdk_path": "/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk",
+      "verified_warm_compile_seconds": 21.96
+    },
+    "implementation": {
+      "ordering": "OS_READY, provision, native-smoke cache prewarm, supervisor native_validation_start, VALIDATION_READY",
+      "prewarm_timeout_seconds": 1800,
+      "spec_native_probe_timeout_seconds": 300,
+      "spec_validation_phase_timeout_seconds": 600,
+      "verification": "gofmt and git diff --check pass; Go tests unavailable because /usr/bin/go is not Go and cached Go 1.26.5 is absent",
+      "managed_run_attempted": false
+    },
+    "qualification_boundary": "No managed provisioning or VALIDATION_READY result is claimed. The current path still buffers full Apple packages on the host and installs the full CLT footprint; it cannot pass the measured storage preflight. The M0 shard is preserved. Direct actual macOS M2/M3 evidence remains in D-292 and D-296.",
+    "next_action": "Replace full package materialization with authenticated range-stream-to-guest-RAM extraction; verify package markers and selected-tree digests; use the exact mounted compiler/SDK paths; then execute managed readiness inside Cloud.",
+    "private_evidence": "../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/"
   }
 }

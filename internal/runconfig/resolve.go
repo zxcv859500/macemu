@@ -544,7 +544,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			Root: request.SecretRoot, IndexPath: request.SecretIndexPath,
 		}
 	}
-	if !request.Qualification && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID && networkMode != supervisor.NetworkModeProvisioning {
+	if !request.Qualification && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
 			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
 			TimeoutSeconds: request.Runtime.Timeouts.Readiness,

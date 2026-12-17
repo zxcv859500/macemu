@@ -128,6 +128,20 @@ func TestProbeNativeSmokeAcceptsPinnedAppleCLTToolchain(t *testing.T) {
 	}
 }
 
+func TestProbeNativeSmokeAllowsBoundedProvisioningPrewarmTimeout(t *testing.T) {
+	request := newProbeFixture(t, "")
+	request.Timeout = 20 * time.Minute
+	response := nativeSmokeTestResponseWithToolchain(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256, readiness.NativeSmokeV1AppleCLTToolchainID)
+	shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + response + "'\n"
+	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ProbeNativeSmoke(context.Background(), request)
+	if err != nil || !result.Evaluation.Passed {
+		t.Fatalf("bounded provisioning prewarm failed: passed=%v err=%v", result.Evaluation.Passed, err)
+	}
+}
+
 func TestProbeNativeSmokeReturnsStructuredCapabilityFailures(t *testing.T) {
 	for _, test := range []struct {
 		name          string

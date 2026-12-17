@@ -334,6 +334,42 @@ func TestWriteProvisioningInstallRecordUsesPrivateDurableShape(t *testing.T) {
 	}
 }
 
+func TestWriteNativeSmokePrewarmRecordUsesPrivateDurableShape(t *testing.T) {
+	root := t.TempDir()
+	privateDir := filepath.Join(root, "private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evidence := nativeSmokePrewarmEvidence{
+		SourceSHA256:        readiness.NativeSmokeV1().SourceSHA256,
+		CompilerToolchainID: readiness.NativeSmokeV1AppleCLTToolchainID,
+		CompilerVersion:     "Apple Swift version 6.1.2", SDKIdentity: readiness.NativeSmokeV1SDKVersion,
+		SDKPath: readiness.NativeSmokeV1SDKPath, CompileTarget: readiness.NativeSmokeV1Target,
+		ExecutableSHA256: strings.Repeat("a", 64), Passed: true,
+		Evaluation: readiness.Evaluation{ProfileID: readiness.NativeSmokeV1ID, ProfileVersion: readiness.NativeSmokeV1Version, Passed: true},
+	}
+	if err := writeNativeSmokePrewarmRecord(root, "run-prewarm-001", evidence); err != nil {
+		t.Fatalf("write native-smoke prewarm record: %v", err)
+	}
+	path := filepath.Join(privateDir, "native-smoke-prewarm.json")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("prewarm record info=%v err=%v; want private mode 0600", info, err)
+	}
+	var decoded nativeSmokePrewarmRecord
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != "run-prewarm-001" ||
+		decoded.Evidence.CompilerToolchainID != readiness.NativeSmokeV1AppleCLTToolchainID || !decoded.Evidence.Passed {
+		t.Fatalf("decoded prewarm record=%+v err=%v", decoded, err)
+	}
+	if err := writeNativeSmokePrewarmRecord(root, "run-prewarm-001", evidence); err == nil {
+		t.Fatal("prewarm record writer overwrote existing evidence")
+	}
+}
+
 func TestWaitForNativeReadinessRequiresDurableValidationReady(t *testing.T) {
 	t.Run("does not return on OS_READY alone", func(t *testing.T) {
 		config, journal := bootingJournal(t)

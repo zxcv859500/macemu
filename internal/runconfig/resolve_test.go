@@ -186,7 +186,7 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 	}
 }
 
-func TestResolveBuildsRestrictedProvisioningNetworkWithoutNativeReadiness(t *testing.T) {
+func TestResolveBuildsRestrictedProvisioningNetworkWithDeferredNativeReadiness(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")
 	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: "native-smoke", Version: readiness.NativeSmokeV1Version}
 	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
@@ -201,7 +201,9 @@ func TestResolveBuildsRestrictedProvisioningNetworkWithoutNativeReadiness(t *tes
 		len(config.Network.ProvisioningHosts) != 2 || config.Network.ProvisioningHosts[0] != "packages.example" || config.Network.ProvisioningHosts[1] != "updates.example" {
 		t.Fatalf("provisioning network config=%+v", config.Network)
 	}
-	if config.GuestReadiness == nil || config.ValidationReadiness != nil {
+	if config.GuestReadiness == nil || config.ValidationReadiness == nil ||
+		config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.ValidationReadiness.TimeoutSeconds != fixture.request.Runtime.Timeouts.Readiness {
 		t.Fatalf("provisioning readiness config guest=%+v validation=%+v", config.GuestReadiness, config.ValidationReadiness)
 	}
 	if config.IdleTimeoutSeconds != int(provisioningIdleTimeout.Seconds()) ||
