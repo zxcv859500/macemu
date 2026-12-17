@@ -16647,5 +16647,63 @@
       "live_managed_os_ready_validation_ready": "not claimed"
     },
     "qualification_boundary": "D-292/D-296 still provide the actual Cloud guest boot, strict SSH/file I/O, and native guest build/run evidence. D-299 adds source-level provisioning integration only. Fresh writable QEMU overlay capacity and pristine restore root-key enrollment still block end-to-end managed qualification. No external Mac or macOS CI prerequisite is introduced; Apple software-use applicability remains separate."
+  },
+  "mv001_cloud_capacity_and_root_ssh_recheck_d300": {
+    "decision": "D-300",
+    "work_item": "MV-001/MV-005",
+    "status": "storage_preflight_reconciled; initial_root_ssh_pending",
+    "provider": "codex_cloud_linux",
+    "storage_archive": [
+      {
+        "original_path": "../macemu-private/evidence/mv001-eacs-append-capacity-2026-12-16-01/pre-resume-044617/root-overlay.before-resume.qcow2",
+        "archive_path": "../macemu-private/evidence/mv001-eacs-append-capacity-2026-12-16-01/pre-resume-044617/root-overlay.before-resume.qcow2.gz",
+        "original_sha256": "93a28ecd545cefa543846d3e1c0704c459fd20c7a6209a32e7a67d1457dee999",
+        "archive_sha256": "f2fb9edcbd044c6656c4a58cc7d4439108b6d21b814002bf5a986f7a5b080c4a",
+        "logical_bytes": 673185792
+      },
+      {
+        "original_path": "../macemu-private/evidence/mv001-virtio-barrier-flush-2026-12-16-01/resume-031214-at-3000mib-448mib-reims/observed-run-031947/root-overlay.before-finish.qcow2",
+        "archive_path": "../macemu-private/evidence/mv001-virtio-barrier-flush-2026-12-16-01/resume-031214-at-3000mib-448mib-reims/observed-run-031947/root-overlay.before-finish.qcow2.gz",
+        "original_sha256": "9ff7c48cc701fb744e9295d3891453e82a1fcea7e32c4abd6b2d86bff677c586",
+        "archive_sha256": "ec95fe061e2162227c7e11d03f0c0137b927d0560fe1aed6a88bab700154527f",
+        "logical_bytes": 673185792
+      }
+    ],
+    "reclamation": {
+      "recovered_workspace_bytes": 70250496,
+      "gzip_integrity": "pass",
+      "decompressed_original_sha256": "pass_byte_for_byte",
+      "m0_shards_modified": false,
+      "restore": "gzip -dc ARCHIVE.qcow2.gz > ORIGINAL.qcow2"
+    },
+    "storage_bytes": {
+      "workspace_overlay_available": 90574848,
+      "dev_shm_available": 260055040,
+      "run_tmpfs_available": 53751808,
+      "current_workspace_plus_dev_shm": 350629888,
+      "previous_exact_preflight_available": 352571392,
+      "previous_exact_preflight_required": 236703744,
+      "current_aggregate_headroom_over_previous_requirement": 113926144
+    },
+    "root_ssh_probe": {
+      "single_user_observations": [
+        "stock ssh.plist disabled",
+        "no root authorized_keys or ssh_host_* before the probe",
+        "Data writes succeeded",
+        "OpenDirectory unavailable",
+        "launchctl enable unsupported in single-user domain",
+        "sshd -t could not resolve privilege-separation account"
+      ],
+      "normal_guest_root_authentication": "not tested",
+      "D299_dependency": "root SSH and OS_READY must exist before post-OS_READY account bootstrap can run"
+    },
+    "technical_boundary": "The prior QEMU storage preflight passed; current per-filesystem placement has not been rerun. D-300 adds no guest boot, root SSH, native build, or VALIDATION_READY evidence.",
+    "verification": {
+      "gzip_test": "pass",
+      "decompressed_hashes": "pass",
+      "df": "recorded",
+      "go_tests": "unavailable: /usr/bin/go is an unrelated wrapper; compiler binary absent",
+      "current_source_build": "unavailable: existing rebuilt CLI predates D-298/D-299"
+    }
   }
 }
