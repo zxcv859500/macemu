@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "profile_id": "apple-clt-sdk-macos-14.4",
+  "source_hosts": [
+    "swscan.apple.com",
+    "swdist.apple.com",
+    "swcdn.apple.com",
+    "www.apple.com"
+  ],
+  "catalog": {
+    "url": "https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
+    "etag": "\"5569020C165B6B7759A20F53BA0D79F2\"",
+    "size_bytes": 7097029,
+    "sha256": "7efab83822ca9f349515ff40e44fc7056ffdef15d53148d57aa4bb4c847d0c39",
+    "product_id": "052-59890",
+    "post_date": "2024-03-05 21:14:36"
+  },
+  "distribution": {
+    "url": "https://swdist.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/052-59890.English.dist",
+    "etag": "\"0425A7FAAF390852BC93296401BCE758-1\"",
+    "size_bytes": 30623,
+    "sha256": "bad053f0f2928f338eae159b1f90f6ced3931dfd7d35d906643b7c3a3458922d",
+    "host_architectures": ["x86_64", "arm64"]
+  },
+  "package": {
+    "artifact_id": "apple-cltools-macos14.4-sdk.pkg",
+    "url": "https://swcdn.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_macOSNMOS_SDK.pkg",
+    "etag": "\"47D4C7F9BAFA31444B1A0B1C1F3EF836-1\"",
+    "size_bytes": 59320979,
+    "sha256": "6f35bd96401f2a07a8ab8f21321f2706a51d2309da7406fb81fbefd16af3c9d0",
+    "catalog_xar_toc_sha1": "62e4e81eb9ab5dc4af40bb6a3a3e601bb2a8a316",
+    "metadata_url": "https://swdist.apple.com/content/downloads/14/48/052-59890-A_I0F5YGAY0Y/p9n40hio7892gou31o1v031ng6fnm9sb3c/CLTools_macOSNMOS_SDK.pkm",
+    "metadata_etag": "\"71E6FAE2CA5AC472624B40B084BE66D7-1\"",
+    "metadata_size_bytes": 344,
+    "metadata_sha256": "833004f7d77103cf14572501163bd60dfb45d95e7a71d46553dae76509a17ca2",
+    "package_id": "com.apple.pkg.CLTools_SDK_macOS14",
+    "version": "15.3.0.0.1.1708646388",
+    "install_kbytes": 624862,
+    "number_of_files": 39726,
+    "payload_start": 1501175,
+    "payload_size": 57819804
+  },
+  "xar_signature": {
+    "leaf_sha1": "758600b279b3ed1db552465b1763e5898785d573",
+    "leaf_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+    "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
+    "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+    "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  },
+  "sdk": {
+    "path": "Library/Developer/CommandLineTools/SDKs/MacOSX14.4.sdk",
+    "version": "14.4",
+    "minimum_deployment_target": "10.13",
+    "valid_macos_deployment_target_include": "14.4",
+    "architectures": ["x86_64", "arm64"],
+    "marker_name": ".macemu-sdk14.4-package-validated.json",
+    "cpio_entry_count": 47382,
+    "entry_count": 47376,
+    "payload_entry_bytes": 617720416
+  },
+  "selection": {
+    "description": "MacOSX14.4 settings, SDK headers and public stubs/module metadata, and arm64/arm64e macOS Swift interfaces for Foundation, CoreFoundation, CoreServices, DiskArbitration, CFNetwork, Security, SystemConfiguration, IOKit, ObjectiveC, and OSLog",
+    "minimum_entries": 100,
+    "minimum_file_bytes": 10000000
+  }
+}

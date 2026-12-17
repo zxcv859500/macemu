@@ -12,7 +12,7 @@ Verify the exact remote body without creating a package file:
 python3 scripts/verify-swift-toolchain-pin.py
 ```
 
-The Swift compiler package does not provide a matching macOS SDK. The Cloud path streams only the required compiler/runtime, macOS modules, and metadata from the pinned package, verifies the full package digest, and avoids materializing its 6.38 GB installer footprint. The booted Cloud guest now has a selected Swift 6.2.4 subset and a separately verified Apple macOS 15.5 SDK subset staged on a 1 GiB APFS RAM disk. Its SDK selection includes ARM64 and ARM64E Swift interfaces and the framework headers reached by the native-smoke imports. This is a temporary guest install, not a persistent image change.
+The Swift compiler package does not provide a matching macOS SDK. Cloud streams only the required compiler/runtime, macOS modules, and metadata from pinned packages, verifies package digests, and avoids materializing multi-gigabyte installer footprints. Swift 6.2.4 with SDK 15.5 was incompatible with the macOS 14.6 guest: the SDK interfaces were built with Swift 5.10 and the compiler could not load the binary Swift modules. The compatible official package pair is Swift 5.10 from Apple CLT 15.3 and SDK 14.4. Guest-side compiler version checks passed; fixed native-smoke v1 still needs a successful build and run. Selected files stage on a 2 GiB guest APFS RAM disk.
 
 ## Apple macOS 15.5 SDK
 
@@ -28,10 +28,24 @@ python3 scripts/verify-apple-sdk-package.py --scratch-dir /dev/shm
 
 `--self-test` runs only local parser fixtures. The full verifier needs `openssl` and network access to the four pinned Apple hosts. Successful source verification does not establish guest installation, `xcrun` discovery, compilation, or Apple image-use authorization.
 
+## Apple macOS 14.4 SDK
+
+[`apple-macos14.4-sdk.json`](apple-macos14.4-sdk.json) pins the SDK package from Apple Software Update catalog product `052-59890`, including its package metadata, catalog XAR digest, receipt, signer chain, payload offsets, and SDK settings. The package is 59,320,979 bytes and installs a 624,862 KB SDK. Its distribution supports macOS 14.0 through versions before 15.4; `MacOSX14.4.sdk` supports arm64 and a 14.4 deployment target.
+
+The profile was checked against Apple's live catalog and package metadata. The verifier confirmed the complete package SHA-256, XAR RSA signature and Apple certificate chain, and SDK payload counts (47,382 CPIO entries; 47,376 SDK entries; 617,720,416 file bytes). It uses temporary scratch storage and removes the package after verification.
+
+```sh
+python3 scripts/verify-apple-sdk-package.py --profile profiles/toolchains/apple-macos14.4-sdk.json --scratch-dir /run/codex-browser-auth
+python3 scripts/stream-macos-sdk-subset.py --profile profiles/toolchains/apple-macos14.4-sdk.json
+python3 scripts/stream-apple-cltools-subset.py --profile profiles/toolchains/apple-cltools-swift-5.10-macos14.4.json
+```
+
+The streamers emit only selected files as gzip tar to stdout for SSH extraction inside the guest. The full SDK or CLT package is not retained by the streaming path.
+
 ## Combined native-smoke provisioning profile
 
 [`native-smoke-macos14.6.json`](native-smoke-macos14.6.json) combines the pinned Swift 6.2.4 compiler and Apple macOS 15.5 SDK artifacts into one package-only provisioning plan for the existing macOS 14.6 native-smoke target. Each download is pinned by exact byte length and SHA-256. The Swift package uses its Developer ID Team ID; the Apple SDK package pins the SHA-256 fingerprint of its XAR signer certificate. The guest installer independently requires Gatekeeper-trusted package signatures and exact receipt IDs and versions.
 
-The conventional installer plan downloads about 1.73 GB and declares the two signed installer actions. That full-install route exceeds current staging capacity. Cloud instead uses selective streaming from the same pinned sources and has also staged a signed CLT linker/resource subset. Current blocker: `xcrun` rejects the minimal `/Library/Developer/CommandLineTools` path as malformed. Direct `swiftc` found an incompatible binary Swift standard-library module and crashed during SIL deserialization, despite the module matching the official package digest; an interface-only compile is being evaluated. No native-smoke executable or run has yet been accepted.
+The conventional installer plan still pins the original Swift 6.2.4/SDK 15.5 pair and needs revision before use on macOS 14.6. Current Cloud qualification uses selective streaming from the signed Swift 5.10/CLT 15.3 and SDK 14.4 package profiles. The `xcrun` partial-directory issue remains; direct `swiftc` is used with explicit `DEVELOPER_DIR`, `SDKROOT`, target, and Clang resource directory. The fixed native-smoke build/run is not accepted until actual guest evidence records the executable and its successful output.
 
 `scripts/run-native-smoke-macos.sh` is an optional Apple Silicon comparison harness; its host architecture guard is not a Cloud gate. Cloud acceptance must run the same pinned Swift toolchain, SDK path/version, fixed source digest, arm64 target, file-I/O assertions, and exact output inside the macOS guest. A compiler version query or cross-compile alone is not native-smoke evidence.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stream the pinned macOS 15.5 SDK build subset directly into a guest.
+"""Stream a profile-pinned macOS SDK build subset directly into a guest.
 
 The Apple installer is read once over its pinned HTTPS range, SHA-256 checked,
 and never saved. Its XAR/PBZX/XZ/ODC CPIO layers are decoded as streams. Only
@@ -25,23 +25,28 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
-URL = "https://swcdn.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_macOSNMOS_SDK.pkg"
-HOST = "swcdn.apple.com"
-ETAG = '"6D900271FDF9E1B83F7F6D343DA89C34-1"'
-OBJECT_SIZE = 58_513_026
-OBJECT_SHA256 = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
-SIGNER_CERT_SHA256 = "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4"
-SDK_VERSION = "15.5"
-SDK_CPIO_ROOT = "./Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
-SDK_TAR_ROOT = "MacOSX15.5.sdk"
-EXPECTED_PAYLOAD_START = 1_451_550
-EXPECTED_PAYLOAD_SIZE = 57_061_476
+PROFILE_PATH = Path(__file__).resolve().parents[1] / "profiles/toolchains/apple-macos15.5-sdk.json"
+PROFILE = json.loads(PROFILE_PATH.read_text())
+PACKAGE = PROFILE["package"]
+SDK = PROFILE["sdk"]
+URL = PACKAGE["url"]
+HOST = urlsplit(URL).hostname
+ETAG = PACKAGE["etag"]
+OBJECT_SIZE = PACKAGE["size_bytes"]
+OBJECT_SHA256 = PACKAGE["sha256"]
+SIGNER_CERT_SHA256 = PROFILE["xar_signature"]["leaf_sha256"]
+SDK_VERSION = SDK["version"]
+SDK_CPIO_ROOT = "./" + SDK["path"]
+SDK_TAR_ROOT = Path(SDK["path"]).name
+EXPECTED_PAYLOAD_START = PACKAGE["payload_start"]
+EXPECTED_PAYLOAD_SIZE = PACKAGE["payload_size"]
 FRAME_MAX = 16 * 1024 * 1024
 READ_BYTES = 1 << 20
-MARKER = ".macemu-sdk-package-validated.json"
+MARKER = SDK.get("marker_name", ".macemu-sdk-package-validated.json")
 TARGET_MODULE_NAMES = ("arm64-apple-macos", "arm64e-apple-macos")
 HEADER_FRAMEWORKS = {
     "CFNetwork.framework",
@@ -63,6 +68,40 @@ class SameHostHTTPSRedirect(urllib.request.HTTPRedirectHandler):
         if parsed.scheme != "https" or parsed.hostname != HOST or parsed.username or parsed.password:
             raise urllib.error.URLError("SDK package redirect left the pinned HTTPS host")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def configure_profile(profile_path):
+    global PROFILE, PACKAGE, SDK, URL, HOST, ETAG, OBJECT_SIZE, OBJECT_SHA256
+    global SIGNER_CERT_SHA256, SDK_VERSION, SDK_CPIO_ROOT, SDK_TAR_ROOT
+    global EXPECTED_PAYLOAD_START, EXPECTED_PAYLOAD_SIZE, MARKER
+    profile = json.loads(Path(profile_path).read_text(encoding="utf-8"))
+    package = profile.get("package", {})
+    sdk = profile.get("sdk", {})
+    if profile.get("schema_version") != 1 or not profile.get("source_hosts"):
+        raise ValueError("unsupported Apple SDK profile schema or source-host list")
+    required_package = (
+        "url", "etag", "size_bytes", "sha256", "catalog_xar_toc_sha1",
+        "payload_start", "payload_size",
+    )
+    if any(field not in package for field in required_package) or not sdk.get("path") or not sdk.get("version"):
+        raise ValueError("Apple SDK profile is missing package or SDK pins")
+    PROFILE = profile
+    PACKAGE = package
+    SDK = sdk
+    URL = package["url"]
+    HOST = urlsplit(URL).hostname
+    ETAG = package["etag"]
+    OBJECT_SIZE = package["size_bytes"]
+    OBJECT_SHA256 = package["sha256"]
+    SIGNER_CERT_SHA256 = profile.get("xar_signature", {}).get("leaf_sha256")
+    SDK_VERSION = sdk["version"]
+    SDK_CPIO_ROOT = "./" + sdk["path"]
+    SDK_TAR_ROOT = Path(sdk["path"]).name
+    EXPECTED_PAYLOAD_START = package["payload_start"]
+    EXPECTED_PAYLOAD_SIZE = package["payload_size"]
+    MARKER = sdk.get("marker_name", ".macemu-sdk-package-validated.json")
+    if not SIGNER_CERT_SHA256 or HOST not in profile["source_hosts"]:
+        raise ValueError("Apple SDK profile has no signer pin or package host allowlist")
 
 
 class HashingReader:
@@ -206,16 +245,14 @@ def safe_cpio_path(name):
     return parts
 
 
-SDK_PARTS = tuple(SDK_CPIO_ROOT[2:].split("/"))
-
-
 def sdk_relative_path(name):
     parts = safe_cpio_path(name)
     if not parts:
         return None
-    if tuple(parts[: len(SDK_PARTS)]) != SDK_PARTS:
+    sdk_parts = tuple(SDK_CPIO_ROOT[2:].split("/"))
+    if tuple(parts[: len(sdk_parts)]) != sdk_parts:
         return None
-    return "/".join(parts[len(SDK_PARTS) :])
+    return "/".join(parts[len(sdk_parts) :])
 
 
 def allowed_tree(relative):
@@ -316,7 +353,11 @@ def add_symlink(tar, name, mode, source, relative):
     return hashlib.sha256(target.encode()).hexdigest()
 
 
-def scan_payload(payload, tar, *, minimum_entries=100, minimum_file_bytes=10_000_000):
+def scan_payload(payload, tar, *, minimum_entries=None, minimum_file_bytes=None):
+    if minimum_entries is None:
+        minimum_entries = PROFILE.get("selection", {}).get("minimum_entries", 100)
+    if minimum_file_bytes is None:
+        minimum_file_bytes = PROFILE.get("selection", {}).get("minimum_file_bytes", 10_000_000)
     decoded = PBZXReader(payload)
     entries = emitted = selected_bytes = 0
     selected_tree = hashlib.sha256()
@@ -432,8 +473,11 @@ def parse_xar(reader):
         raise ValueError("unsupported XAR package header")
     if not 0 < compressed_len <= 1_000_000 or not 0 < uncompressed_len <= 2_000_000:
         raise ValueError("XAR table of contents exceeds bounds")
+    compressed_toc = read_exact(reader, compressed_len)
+    if hashlib.sha1(compressed_toc).hexdigest() != PACKAGE["catalog_xar_toc_sha1"]:
+        raise ValueError("Apple catalog XAR table-of-contents digest differs from its pin")
     try:
-        toc = zlib.decompress(read_exact(reader, compressed_len))
+        toc = zlib.decompress(compressed_toc)
     except zlib.error as exc:
         raise ValueError("invalid XAR compressed table of contents") from exc
     if len(toc) != uncompressed_len:
@@ -486,7 +530,7 @@ def stream_package(response, output):
             "sdk_version": SDK_VERSION,
             "xar_payload_start": payload_start,
             "xar_payload_bytes": payload_size,
-            "selection_policy": "MacOSX15.5 settings; usr/include; usr/lib public stubs and arm64/arm64e macOS modules; all public framework stubs/module metadata and arm64/arm64e interfaces; headers limited to Foundation/CoreFoundation/CoreServices/DiskArbitration/CFNetwork/Security/SystemConfiguration/IOKit/ObjectiveC/OSLog",
+            "selection_policy": PROFILE.get("selection", {}).get("description", "Apple SDK headers and public module metadata"),
             **summary,
         }
         marker_bytes = (json.dumps(marker_data, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -501,7 +545,7 @@ def fetch_and_stream(output):
             "Accept-Encoding": "identity",
             "Range": f"bytes=0-{OBJECT_SIZE - 1}",
             "If-Match": ETAG,
-            "User-Agent": "macemu-selective-apple-sdk/1",
+            "User-Agent": "macemu-selective-apple-sdk/2",
         },
     )
     started = time.monotonic()
@@ -530,7 +574,7 @@ def make_odc_entry(name, mode=0o100644, contents=b""):
 
 def self_test():
     sample = (
-        make_odc_entry(SDK_CPIO_ROOT + "/SDKSettings.plist", contents=plistlib.dumps({"Version": "15.5"}))
+        make_odc_entry(SDK_CPIO_ROOT + "/SDKSettings.plist", contents=plistlib.dumps({"Version": SDK_VERSION}))
         + make_odc_entry(SDK_CPIO_ROOT + "/System", mode=0o040755)
         + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/Foundation.framework/Foundation.tbd", contents=b"--- !tapi-tbd\n")
         + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/Foundation.framework/Versions/C/Modules/Foundation.swiftmodule/arm64e-apple-macos.swiftinterface", contents=b"public struct Data {}\n")
@@ -557,7 +601,7 @@ def self_test():
     tar_buffer = io.BytesIO()
     with tarfile.open(fileobj=tar_buffer, mode="w:gz") as tar:
         result = scan_payload(limited, tar, minimum_entries=3, minimum_file_bytes=100)
-    assert result["sdk_settings_version"] == "15.5"
+    assert result["sdk_settings_version"] == SDK_VERSION
     assert result["pbzx_frames"] == 2
     assert result["emitted_entries"] >= 4
     tar_buffer.seek(0)
@@ -586,8 +630,10 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", default=str(PROFILE_PATH), help="pinned Apple SDK package profile")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    configure_profile(args.profile)
     if args.self_test:
         self_test()
         return 0

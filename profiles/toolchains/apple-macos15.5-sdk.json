@@ -40,7 +40,9 @@
     "package_id": "com.apple.pkg.CLTools_SDK_macOS_NMOS",
     "version": "16.4.0.0.1.1747106510",
     "install_kbytes": 663132,
-    "number_of_files": 37456
+    "number_of_files": 37456,
+    "payload_start": 1451550,
+    "payload_size": 57061476
   },
   "sdk": {
     "path": "Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk",
@@ -55,7 +57,8 @@
     ],
     "cpio_entry_count": 46246,
     "entry_count": 46240,
-    "payload_entry_bytes": 657012279
+    "payload_entry_bytes": 657012279,
+    "marker_name": ".macemu-sdk-package-validated.json"
   },
   "xar_signature": {
     "style": "RSA-SHA1",
@@ -65,5 +68,10 @@
     "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
     "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
     "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  },
+  "selection": {
+    "description": "MacOSX15.5 settings; usr/include; usr/lib public stubs and arm64/arm64e macOS modules; all public framework stubs/module metadata and arm64/arm64e interfaces; headers limited to Foundation/CoreFoundation/CoreServices/DiskArbitration/CFNetwork/Security/SystemConfiguration/IOKit/ObjectiveC/OSLog",
+    "minimum_entries": 100,
+    "minimum_file_bytes": 10000000
   }
 }

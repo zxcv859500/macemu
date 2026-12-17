@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the pinned Apple macOS 15.5 SDK package without installing it."""
+"""Verify a profile-pinned Apple macOS SDK package without installing it."""
 
 import argparse
 import base64
@@ -60,7 +60,7 @@ def load_profile(path):
 
     with open(path, "r", encoding="utf-8") as source:
         profile = json.load(source, object_pairs_hook=unique_pairs)
-    if profile.get("schema_version") != 1 or profile.get("profile_id") != "apple-clt-sdk-macos-15.5":
+    if profile.get("schema_version") != 1 or not profile.get("profile_id", "").startswith("apple-clt-sdk-macos-"):
         raise ValueError("unsupported Apple SDK profile")
     return profile
 
@@ -478,16 +478,22 @@ def scan_cpio_stream(stream, profile):
     if not saw_trailer:
         raise ValueError("Apple SDK CPIO trailer is missing")
     padding = stream.drain_zero_padding()
-    if entry_count != sdk["cpio_entry_count"] or sdk_entries != sdk["entry_count"] or sdk_file_bytes != sdk["payload_entry_bytes"]:
-        raise ValueError("Apple SDK CPIO entry count or payload byte total does not match the profile")
+    for key, actual in (
+        ("cpio_entry_count", entry_count),
+        ("entry_count", sdk_entries),
+        ("payload_entry_bytes", sdk_file_bytes),
+    ):
+        if key in sdk and actual != sdk[key]:
+            raise ValueError(f"Apple SDK CPIO {key} does not match the profile")
     if settings_bytes is None:
         raise ValueError("Apple SDKSettings.plist is missing")
     settings = plistlib.loads(settings_bytes)
     supported = settings.get("SupportedTargets", {}).get("macosx", {})
+    expected_valid_target = sdk.get("valid_macos_deployment_target_include", "14.6")
     if (
         settings.get("Version") != sdk["version"]
         or supported.get("MinimumDeploymentTarget") != sdk["minimum_deployment_target"]
-        or "14.6" not in supported.get("ValidDeploymentTargets", [])
+        or expected_valid_target not in supported.get("ValidDeploymentTargets", [])
         or "arm64" not in supported.get("Archs", [])
     ):
         raise ValueError("Apple SDKSettings do not match the pinned version, deployment target, or arm64 support")
@@ -600,12 +606,13 @@ def audit(profile_path=PROFILE, scratch_dir=None):
         with open(package_path, "rb") as source:
             cpio_entries, sdk_entries, payload_bytes, padding, settings = scan_sdk_payload(source, payload_offset, payload_size, profile)
 
+    valid_target = profile["sdk"].get("valid_macos_deployment_target_include", "14.6")
     print(f"Apple catalog product {catalog['product_id']} lists the pinned SDK package; catalog SHA-256 {catalog['sha256']}")
     print(f"Package: {received} bytes SHA-256 {package['sha256']}")
     print(f"XAR TOC SHA-1 {package['catalog_xar_toc_sha1']}; RSA signature and Apple certificate chain verified")
     print(f"Receipt {package['package_id']} version {package['version']}; host architectures arm64,x86_64")
     print(f"SDK MacOSX{profile['sdk']['version']}.sdk: {sdk_entries} entries, {payload_bytes} entry bytes; CPIO archive {cpio_entries} entries with {padding} zero padding bytes")
-    print(f"SDK deployment range {settings['SupportedTargets']['macosx']['MinimumDeploymentTarget']} through {settings['SupportedTargets']['macosx']['MaximumDeploymentTarget']}; arm64 supported; target 14.6 is valid")
+    print(f"SDK deployment range {settings['SupportedTargets']['macosx']['MinimumDeploymentTarget']} through {settings['SupportedTargets']['macosx']['MaximumDeploymentTarget']}; arm64 supported; target {valid_target} is valid")
     print("Package was verified in temporary scratch storage and not installed.")
     return 0
 
