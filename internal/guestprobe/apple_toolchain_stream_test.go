@@ -76,11 +76,20 @@ func TestAppleToolchainSDKExtractRequiresNonemptySettings(t *testing.T) {
 		"MACEMU_APPLE_SDK_STREAM_V1_OK",
 	)
 	for _, expected := range []string{
+		"/usr/bin/mktemp -d",
+		`trap '/bin/rm -rf "$stage"' EXIT`,
+		appleSDKArtifactSHA256,
+		appleSDKTreeSHA256,
 		"/bin/test -s \"$stage/MacOSX15.5.sdk/SDKSettings.plist\"",
 		"/bin/mv \"$stage/MacOSX15.5.sdk\" '/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk'",
 	} {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("SDK extraction command %q does not check %q", command, expected)
 		}
+	}
+	validateIndex := strings.Index(command, `/bin/test -s "$stage/MacOSX15.5.sdk/SDKSettings.plist"`)
+	replaceIndex := strings.Index(command, "/bin/rm -rf '/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk'")
+	if validateIndex < 0 || replaceIndex < validateIndex {
+		t.Fatalf("extraction command replaces the installed SDK before validating the staged archive: %q", command)
 	}
 }
