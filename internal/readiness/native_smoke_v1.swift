@@ -1,71 +1,85 @@
 import Darwin
-import Foundation
 
 let successToken = "MACEMU_NATIVE_SMOKE_V1_OK\n"
-let fileContents = Data("macemu-native-smoke-v1\n".utf8)
+let fileContents = Array("macemu-native-smoke-v1\n".utf8)
 
 func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data((message + "\n").utf8))
+    let bytes = Array((message + "\n").utf8)
+    _ = writeAll(STDERR_FILENO, bytes)
     Darwin.exit(1)
+}
+
+func writeAll(_ descriptor: Int32, _ bytes: [UInt8]) -> Bool {
+    var offset = 0
+    while offset < bytes.count {
+        let written = bytes.withUnsafeBufferPointer { buffer -> Int in
+            guard let baseAddress = buffer.baseAddress else { return -1 }
+            return Darwin.write(descriptor, baseAddress.advanced(by: offset), bytes.count - offset)
+        }
+        if written < 0 {
+            if errno == EINTR { continue }
+            return false
+        }
+        if written == 0 { return false }
+        offset += written
+    }
+    return true
+}
+
+func readAll(_ descriptor: Int32) -> [UInt8]? {
+    var result = [UInt8]()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let count = buffer.withUnsafeMutableBufferPointer { bytes -> Int in
+            guard let baseAddress = bytes.baseAddress else { return -1 }
+            return Darwin.read(descriptor, baseAddress, bytes.count)
+        }
+        if count < 0 {
+            if errno == EINTR { continue }
+            return nil
+        }
+        if count == 0 { return result }
+        result.append(contentsOf: buffer.prefix(count))
+    }
 }
 
 guard CommandLine.arguments.count == 2 else {
     fail("expected exactly one run-owned directory argument")
 }
 
-let runDirectory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let fileURL = runDirectory.appendingPathComponent(".macemu-native-smoke-v1", isDirectory: false)
-let descriptor = fileURL.path.withCString {
+let filePath = CommandLine.arguments[1] + "/.macemu-native-smoke-v1"
+let descriptor = filePath.withCString {
     Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
 }
 guard descriptor >= 0 else {
     fail("exclusive file creation failed: \(String(cString: strerror(errno)))")
 }
-
-var descriptorOpen = true
-defer {
-    if descriptorOpen {
-        _ = Darwin.close(descriptor)
-    }
-}
-
-var offset = 0
-while offset < fileContents.count {
-    let written = fileContents.withUnsafeBytes { rawBytes -> Int in
-        guard let baseAddress = rawBytes.baseAddress else { return -1 }
-        return Darwin.write(descriptor, baseAddress.advanced(by: offset), fileContents.count - offset)
-    }
-    if written < 0 {
-        if errno == EINTR { continue }
-        fail("file write failed: \(String(cString: strerror(errno)))")
-    }
-    if written == 0 {
-        fail("file write made no progress")
-    }
-    offset += written
+guard writeAll(descriptor, fileContents) else {
+    _ = Darwin.close(descriptor)
+    fail("file write failed: \(String(cString: strerror(errno)))")
 }
 if Darwin.fsync(descriptor) != 0 {
+    _ = Darwin.close(descriptor)
     fail("file sync failed: \(String(cString: strerror(errno)))")
 }
 if Darwin.close(descriptor) != 0 {
-    descriptorOpen = false
     fail("file close failed: \(String(cString: strerror(errno)))")
 }
-descriptorOpen = false
 
-let readBack: Data
-do {
-    readBack = try Data(contentsOf: fileURL)
-} catch {
-    fail("file read failed: \(error)")
+let readDescriptor = filePath.withCString { Darwin.open($0, O_RDONLY) }
+guard readDescriptor >= 0 else {
+    fail("file open for read failed: \(String(cString: strerror(errno)))")
 }
-guard readBack == fileContents else {
+let readBack = readAll(readDescriptor)
+if Darwin.close(readDescriptor) != 0 {
+    fail("file close after read failed: \(String(cString: strerror(errno)))")
+}
+guard let readBack, readBack == fileContents else {
     fail("file contents did not match")
 }
-do {
-    try FileManager.default.removeItem(at: fileURL)
-} catch {
-    fail("file removal failed: \(error)")
+if filePath.withCString({ Darwin.unlink($0) }) != 0 {
+    fail("file removal failed: \(String(cString: strerror(errno)))")
 }
-
-FileHandle.standardOutput.write(Data(successToken.utf8))
+guard writeAll(STDOUT_FILENO, Array(successToken.utf8)) else {
+    fail("success output write failed: \(String(cString: strerror(errno)))")
+}

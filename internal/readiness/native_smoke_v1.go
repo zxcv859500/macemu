@@ -19,7 +19,7 @@ const (
 	NativeSmokeV1ToolchainID  = "org.swift.624202602241a"
 	NativeSmokeV1SDKVersion   = "15.5"
 	NativeSmokeV1SDKPath      = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
-	nativeSmokeV1SourceSHA256 = "bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3"
+	nativeSmokeV1SourceSHA256 = "b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
 )
 
 //go:embed native_smoke_v1.swift

@@ -4,7 +4,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_dir="$(cd -- "${script_dir}/.." && pwd -P)"
 source_file="${repo_dir}/internal/readiness/native_smoke_v1.swift"
-expected_sha256="bc6d41b52d23b70c21424078bcae49d595a82ede837cbc8728edad59aaa780e3"
+expected_sha256="b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
 expected_toolchain_id="org.swift.624202602241a"
 expected_sdk_version="15.5"
 expected_sdk_path="/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"

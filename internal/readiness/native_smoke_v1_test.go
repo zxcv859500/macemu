@@ -17,8 +17,8 @@ func TestNativeSmokeV1ProfileSourceIsLockedAndImmutable(t *testing.T) {
 	if profile.ID != NativeSmokeV1ID || profile.Version != 1 || profile.Target != NativeSmokeV1Target || profile.SuccessText != "MACEMU_NATIVE_SMOKE_V1_OK\n" {
 		t.Fatalf("profile=%+v", profile)
 	}
-	if !strings.Contains(string(profile.Source), "O_EXCL") || !strings.Contains(string(profile.Source), "Data(contentsOf: fileURL)") ||
-		!strings.Contains(string(profile.Source), "removeItem(at: fileURL)") || !strings.Contains(string(profile.Source), "MACEMU_NATIVE_SMOKE_V1_OK") {
+	if !strings.Contains(string(profile.Source), "O_EXCL") || !strings.Contains(string(profile.Source), "func readAll(") ||
+		!strings.Contains(string(profile.Source), "Darwin.unlink") || !strings.Contains(string(profile.Source), "MACEMU_NATIVE_SMOKE_V1_OK") {
 		t.Fatal("locked source does not create, read, verify, remove, and then report the smoke file")
 	}
 	profile.Source[0] ^= 1
