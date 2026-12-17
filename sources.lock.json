@@ -16596,5 +16596,56 @@
     },
     "qualification_boundary": "Direct actual Cloud M2/M3 evidence is retained in D-292/D-296. The new range-stream path, first-boot root helper, package marker checks, and managed readiness sequence have no end-to-end guest run yet. Current host capacity also blocks a new writable QEMU overlay; M0 shards are preserved.",
     "next_action": "Integrate root account/RAM volume setup into the Cloud guest first-boot root-key path, devise a bounded Cloud-local writable overlay/reuse approach, then execute the real managed macOS path and record durable OS_READY, VALIDATION_READY, guest build/run, and clean shutdown."
+  },
+  "mv001_cloud_root_key_account_bootstrap_d299": {
+    "decision": "D-299",
+    "work_item": "MV-001/MV-005",
+    "gates": ["M0", "M2", "M3"],
+    "provider": "codex_cloud_linux",
+    "status": "root_key_account_bootstrap_wired_after_os_ready_live_managed_qualification_pending",
+    "bootstrap": {
+      "invocation": "native-smoke-cloud-range-v1 after durable OS_READY, only when GuestReadiness.Username=root",
+      "account": "macemu",
+      "account_kind": "admin",
+      "public_key_source": "derived noninteractively from the enrolled host root SSH identity; private key stays on host",
+      "remote_login": "must report On before package streaming",
+      "ram_volume": {
+        "device": "ram://4194304",
+        "size_bytes": 2147483648,
+        "filesystem": "APFS",
+        "mount_point": "/Volumes/MacEmuBuild"
+      },
+      "account_script": "scripts/bootstrap-macos-account.sh",
+      "account_script_sha256": "6a3dfd79d109368382bdc294b42fe4f74508a3c7dc8fdadf59de75be965f46c9",
+      "ramdisk_script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
+      "ramdisk_script_sha256": "3073445f78bca7dc79e2eed499881484fededb2ae2dc47ebf983e950158866f5",
+      "transport": "small gzip tar containing two pinned scripts and one public key -> strict SSH stdin -> guest tar; guest temporary directory is removed on shell exit"
+    },
+    "implementation": {
+      "files": [
+        "internal/guestprobe/macos_account_bootstrap.go",
+        "internal/guestprobe/macos_account_bootstrap_test.go",
+        "internal/guestprobe/apple_toolchain_stream.go",
+        "internal/vmstart/start.go",
+        "scripts/bootstrap-macos-account.sh"
+      ],
+      "residual_first_boot_dependency": "a pristine restored image must still obtain an enrolled root SSH key and stable host-key enrollment before OS_READY; APFS shadow-root EEXIST/c002 and tzinit fallback remain unresolved"
+    },
+    "cloud_storage_bytes_available": {
+      "workspace_overlay": 20324352,
+      "dev_shm": 260075520,
+      "run": 53751808
+    },
+    "verification": {
+      "gofmt_parse_and_format": "pass",
+      "bootstrap_shell_syntax": "pass",
+      "apple_streamer_self_tests": "pass",
+      "json_profiles": "pass",
+      "git_diff_check": "pass",
+      "go_focused_tests": "added but not run: /usr/bin/go is an unrelated wrapper (Go: Unknown option: test); cached Go compiler absent",
+      "live_account_bootstrap": "not run",
+      "live_managed_os_ready_validation_ready": "not claimed"
+    },
+    "qualification_boundary": "D-292/D-296 still provide the actual Cloud guest boot, strict SSH/file I/O, and native guest build/run evidence. D-299 adds source-level provisioning integration only. Fresh writable QEMU overlay capacity and pristine restore root-key enrollment still block end-to-end managed qualification. No external Mac or macOS CI prerequisite is introduced; Apple software-use applicability remains separate."
   }
 }

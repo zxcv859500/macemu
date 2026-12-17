@@ -78,14 +78,15 @@ type Result struct {
 // ProvisioningStage records host-side downloads and their guest-side verified
 // locations. It contains no source URLs or credential paths.
 type ProvisioningStage struct {
-	PlanID                string                                        `json:"plan_id"`
-	PlanSHA256            string                                        `json:"plan_sha256"`
-	Downloads             []provisioning.ArtifactResult                 `json:"downloads"`
-	Transfer              guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
-	Packages              []provisioning.Package                        `json:"packages,omitempty"`
-	Install               *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
-	NativeToolchainStream *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
-	NativeSmokePrewarm    *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
+	PlanID                    string                                        `json:"plan_id"`
+	PlanSHA256                string                                        `json:"plan_sha256"`
+	Downloads                 []provisioning.ArtifactResult                 `json:"downloads"`
+	Transfer                  guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
+	Packages                  []provisioning.Package                        `json:"packages,omitempty"`
+	Install                   *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
+	FirstBootAccountBootstrap *guestprobe.MacOSAccountBootstrapResult       `json:"first_boot_account_bootstrap,omitempty"`
+	NativeToolchainStream     *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
+	NativeSmokePrewarm        *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
 }
 
 type nativeSmokePrewarmEvidence struct {
@@ -652,11 +653,12 @@ type nativeSmokePrewarmRecord struct {
 }
 
 type nativeToolchainStreamRecord struct {
-	SchemaVersion int                                   `json:"schema_version"`
-	RunID         string                                `json:"run_id"`
-	PlanID        string                                `json:"plan_id"`
-	PlanSHA256    string                                `json:"plan_sha256"`
-	Stream        guestprobe.AppleToolchainStreamResult `json:"stream"`
+	SchemaVersion    int                                     `json:"schema_version"`
+	RunID            string                                  `json:"run_id"`
+	PlanID           string                                  `json:"plan_id"`
+	PlanSHA256       string                                  `json:"plan_sha256"`
+	AccountBootstrap *guestprobe.MacOSAccountBootstrapResult `json:"account_bootstrap,omitempty"`
+	Stream           guestprobe.AppleToolchainStreamResult   `json:"stream"`
 }
 
 func readProvisioningManifest(path string) (provisioning.Manifest, error) {
@@ -795,10 +797,28 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 	if !filepath.IsAbs(resourceRoot) || filepath.Clean(resourceRoot) != resourceRoot {
 		return nil, errors.New("Cloud toolchain streamer root must be an absolute clean directory")
 	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("encode streamed toolchain manifest: %w", err)
+	}
+	manifestDigest := sha256.Sum256(manifestBytes)
+	stage := &ProvisioningStage{PlanID: manifest.PlanID, PlanSHA256: hex.EncodeToString(manifestDigest[:])}
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	credentials := guestprobe.Credentials{
 		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
 		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+	}
+	if credentials.Username == "root" {
+		accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
+			SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
+			Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
+			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
+		})
+		if bootstrapErr != nil {
+			return stage, fmt.Errorf("bootstrap Cloud guest account, Remote Login, and APFS RAM volume: %w", bootstrapErr)
+		}
+		stage.FirstBootAccountBootstrap = &accountBootstrap
 	}
 	stream, err := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
 		SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
@@ -807,16 +827,9 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		ExpectedArchitecture: expected.GuestArchitecture, Timeout: 20 * time.Minute,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest: %w", err)
+		return stage, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest: %w", err)
 	}
-	manifestBytes, err := json.Marshal(manifest)
-	if err != nil {
-		return nil, fmt.Errorf("encode streamed toolchain manifest: %w", err)
-	}
-	manifestDigest := sha256.Sum256(manifestBytes)
-	stage := &ProvisioningStage{
-		PlanID: manifest.PlanID, PlanSHA256: hex.EncodeToString(manifestDigest[:]), NativeToolchainStream: &stream,
-	}
+	stage.NativeToolchainStream = &stream
 	if err := writeNativeToolchainStreamRecord(runDir, config.RunID, *stage); err != nil {
 		return stage, fmt.Errorf("persist Cloud native toolchain stream evidence: %w", err)
 	}
@@ -1074,7 +1087,8 @@ func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningSt
 		return err
 	}
 	data, err := json.MarshalIndent(nativeToolchainStreamRecord{
-		SchemaVersion: 1, RunID: runID, PlanID: stage.PlanID, PlanSHA256: stage.PlanSHA256, Stream: *stage.NativeToolchainStream,
+		SchemaVersion: 1, RunID: runID, PlanID: stage.PlanID, PlanSHA256: stage.PlanSHA256,
+		AccountBootstrap: stage.FirstBootAccountBootstrap, Stream: *stage.NativeToolchainStream,
 	}, "", "  ")
 	if err != nil {
 		return err

@@ -3,6 +3,18 @@
 **Active work item:** MV-001/MV-005 — wire first-boot account/SSH and toolchain/cache provisioning into the managed Cloud run, then capture durable native readiness evidence.
 **Status:** `in_progress`
 
+## MV-001/MV-005 · Automate account and RAM-volume bootstrap after OS_READY (D-299)
+
+**Status:** the root-key-to-account step is now wired into streamed native provisioning; the pristine restore-to-root-SSH edge and live managed run remain open.
+
+When a stream-only native manifest reaches durable `OS_READY` with the image's enrolled root SSH identity, `vm start` derives the matching public key locally and streams a small tar containing the two hash-pinned bootstrap scripts and that public key over strict authenticated SSH. The guest creates or verifies the `macemu` admin account, adds the public key without replacing existing keys, prepares `/Volumes/MacEmuBuild` as a 2 GiB APFS RAM volume, and ensures Remote Login reports On. The managed stage records the account UID/creation state and RAM-volume identity before continuing the package streams. No private key or Apple package is copied into the guest or materialized as a host file.
+
+This closes a code integration gap after root SSH is available; it does not claim that a pristine IPSW restore already has that root SSH path. The current M0 flow still needs a reliable first root-key enrollment/host-key pin and normal Data integration before `OS_READY`. Existing Cloud evidence reports a shadow-root firmlink collision (`EEXIST` for the synthetic inode `1152921504606781441`), `setup_rosv_data` status `c002`, and `tzinit` fallback. Current measured free capacity also cannot admit another writable QEMU overlay. The account and stream route has not been exercised as an integrated managed run.
+
+Static checks: Go files were parsed/formatted with the cached `gofmt`; shell syntax, JSON parsing, both Apple range-streamer self-tests, and `git diff --check` passed. The package tests are still unavailable because `/usr/bin/go` is an unrelated wrapper (`Go: Unknown option: test`) and no Go compiler is cached. No live `OS_READY`, account-bootstrap, RAM-volume, streamed marker, or managed `VALIDATION_READY` evidence is added by this change.
+
+**Next dependencies:** make the first root SSH identity available from a pristine Cloud restore, diagnose or safely work around the APFS shadow-root collision, find a Cloud-local source of fresh overlay capacity without deleting M0 shards, then run the managed stream profile end to end.
+
 ## MV-005 · Stream pinned Apple toolchain subsets into the Cloud guest (D-298)
 
 **Status:** the storage-bounded managed provisioning code is implemented; guest bootstrap, writable-root capacity, and live qualification remain open.

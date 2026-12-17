@@ -173,9 +173,15 @@ func validateAppleStreamerResources(root, scriptRelative, scriptDigest, profileR
 		if filepath.Clean(path) != path || !pathWithin(root, path) {
 			return "", "", errors.New("Apple streamer resource path is invalid")
 		}
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", "", errors.New("pinned Apple streamer resource is missing or unsafe")
+		current := root
+		parts := strings.Split(relative, string(filepath.Separator))
+		for partIndex, part := range parts {
+			current = filepath.Join(current, part)
+			info, err := os.Lstat(current)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 ||
+				partIndex < len(parts)-1 && !info.IsDir() || partIndex == len(parts)-1 && !info.Mode().IsRegular() {
+				return "", "", errors.New("pinned Apple streamer resource is missing or unsafe")
+			}
 		}
 		want := scriptDigest
 		if index == 1 {

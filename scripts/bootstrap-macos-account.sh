@@ -121,5 +121,5 @@ if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
 
-printf 'account=%s\nuid=%s\ncreated=%s\nadmin=%s\n%s\n' \
+printf 'account=%s\nuid=%s\ncreated=%s\naccount_kind=%s\n%s\n' \
 	"$username" "$uid" "$created" "$account_kind" "$remote_login"
