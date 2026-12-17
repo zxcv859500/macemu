@@ -389,6 +389,57 @@ func TestResolveQualificationAllowsHostRestrictedBootstrapNetworking(t *testing.
 	}
 }
 
+func TestResolveQualificationProvisioningKeepsStrictSSHAndNativeReadiness(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationProvisioning = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version}
+	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
+	fixture.request.ProvisioningHosts = []string{"swcdn.apple.com"}
+	fixture.request.SSHHostPort = 22222
+	fixture.request.GuestSSH.Username = "root"
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.VMappleDisks == nil || !config.VMappleDisks.Qualification || !config.VMappleDisks.QualificationProvisioning ||
+		config.Network.Mode != supervisor.NetworkModeProvisioning || config.Network.SSHHostPort != 22222 ||
+		!reflect.DeepEqual(config.Network.ProvisioningHosts, fixture.request.ProvisioningHosts) ||
+		config.GuestReadiness == nil || config.GuestReadiness.Username != "root" ||
+		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.JobSecretStore != nil || config.PromotionBootstrap != nil ||
+		config.Storage.Budget.RunWritableGrowthBytes.Bytes != 2<<20 {
+		t.Fatalf("candidate provisioning config=%+v; want private SSH, pinned native readiness, restricted networking, and a bounded non-promotable disk", config)
+	}
+}
+
+func TestResolveQualificationProvisioningRejectsUnsafeInputs(t *testing.T) {
+	t.Run("ordinary mode", func(t *testing.T) {
+		fixture := newResolveFixture(t, "unverified")
+		fixture.request.QualificationProvisioning = true
+		fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
+		fixture.request.ProvisioningHosts = []string{"swcdn.apple.com"}
+		if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "qualification provisioning requires an unverified candidate") {
+			t.Fatalf("qualification provisioning outside candidate mode error=%v", err)
+		}
+	})
+	t.Run("unrestricted network shape", func(t *testing.T) {
+		fixture := newResolveFixture(t, "unverified")
+		fixture.request.Qualification = true
+		fixture.request.QualificationProvisioning = true
+		fixture.request.QualificationWriteBudgetBytes = 2 << 20
+		fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+		fixture.request.GuestSSH = guestprobe.Credentials{}
+		fixture.request.SecretRoot = ""
+		fixture.request.SecretIndexPath = ""
+		if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "qualification provisioning requires an unverified candidate") {
+			t.Fatalf("qualification provisioning without restricted networking error=%v", err)
+		}
+	})
+}
+
 func TestResolveRetentionReservesAFullBaselineCopy(t *testing.T) {
 	fixture := newResolveFixture(t, "qualified")
 	fixture.request.Runtime.Storage.RetainForPromotion = true

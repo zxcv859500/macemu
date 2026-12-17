@@ -16,9 +16,39 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
+
+func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) {
+	if nativeSmokeProvisioningTimeout < 60*time.Minute {
+		t.Fatalf("native smoke provisioning timeout=%s; want at least 60 minutes after the measured cold compile took 29m25s", nativeSmokeProvisioningTimeout)
+	}
+}
+
+func TestStreamedReadinessWorkflowAddsPrewarmBudgetOutsidePhaseLimits(t *testing.T) {
+	runtime := runtimeconfig.Runtime{Timeouts: runtimeconfig.Timeouts{Boot: 900, Readiness: 600}}
+	streamed := &provisioning.Manifest{StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile}
+	want := 1500*time.Second + bootDeadlineGrace + nativeSmokeProvisioningTimeout
+	if got := readinessWorkflowTimeout(runtime, streamed); got != want {
+		t.Fatalf("streamed readiness workflow timeout=%s, want %s", got, want)
+	}
+	ordinary := &provisioning.Manifest{SchemaVersion: provisioning.ManifestVersion}
+	if got, normal := readinessWorkflowTimeout(runtime, ordinary), 1500*time.Second+bootDeadlineGrace; got != normal {
+		t.Fatalf("ordinary readiness workflow timeout=%s, want unchanged %s", got, normal)
+	}
+}
+
+func TestStreamedToolchainDoesNotRequireGuestRunner(t *testing.T) {
+	streamed := provisioning.Manifest{StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile}
+	if provisioningNeedsGuestRunner(streamed) {
+		t.Fatal("streamed Cloud toolchain incorrectly requires the unrelated guest-runner binary")
+	}
+	if !provisioningNeedsGuestRunner(provisioning.Manifest{}) {
+		t.Fatal("artifact transfer provisioning no longer requires the pinned guest runner")
+	}
+}
 
 func TestProvisioningStorageReservationIncludesFilesystemSlack(t *testing.T) {
 	manifest := provisioning.Manifest{

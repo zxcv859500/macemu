@@ -65,6 +65,7 @@ type Backend struct {
 type Request struct {
 	Runtime                       runtimeconfig.Runtime
 	Qualification                 bool
+	QualificationProvisioning     bool
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	NetworkMode                   string
@@ -278,6 +279,9 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if networkMode == "" {
 		networkMode = supervisor.NetworkModeOfflineValidation
 	}
+	if request.QualificationProvisioning && (!request.Qualification || networkMode != supervisor.NetworkModeProvisioning || request.ProvisioningInputBytes != 0) {
+		return Resolution{}, errors.New("run config: qualification provisioning requires an unverified candidate, restricted provisioning network, and streamed inputs")
+	}
 	switch networkMode {
 	case supervisor.NetworkModeDisabled:
 		if !request.Qualification {
@@ -312,7 +316,8 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err := requirePrivateDirectory(request.RunRoot); err != nil {
 		return Resolution{}, fmt.Errorf("run config: run root: %w", err)
 	}
-	if !request.Qualification {
+	needsGuestReadiness := !request.Qualification || request.QualificationProvisioning
+	if needsGuestReadiness {
 		if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
 			return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
 		}
@@ -322,6 +327,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	if (request.SecretRoot == "") != (request.SecretIndexPath == "") {
 		return Resolution{}, errors.New("run config: private secret root and index must be configured together")
+	}
+	if request.QualificationProvisioning && (request.SecretRoot == "" ||
+		!runPathIsWithin(request.SecretRoot, request.GuestSSH.IdentityFile) ||
+		!runPathIsWithin(request.SecretRoot, request.GuestSSH.KnownHostsFile)) {
+		return Resolution{}, errors.New("run config: qualification provisioning requires SSH identity and host trust inside the private secret root")
 	}
 	if request.SecretRoot != "" {
 		if !filepath.IsAbs(request.SecretRoot) || filepath.Clean(request.SecretRoot) != request.SecretRoot ||
@@ -505,12 +515,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			ProvisioningHosts: append([]string(nil), request.ProvisioningHosts...),
 		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
-			ImageStoreDir:      request.ImageStoreDir,
-			ImageID:            request.Runtime.ImageID,
-			BackendID:          request.Backend.ID,
-			QEMUImg:            request.Backend.QEMUImg,
-			Qualification:      request.Qualification,
-			RetainForPromotion: request.Runtime.Storage.RetainForPromotion,
+			ImageStoreDir:             request.ImageStoreDir,
+			ImageID:                   request.Runtime.ImageID,
+			BackendID:                 request.Backend.ID,
+			QEMUImg:                   request.Backend.QEMUImg,
+			Qualification:             request.Qualification,
+			QualificationProvisioning: request.QualificationProvisioning,
+			RetainForPromotion:        request.Runtime.Storage.RetainForPromotion,
 		},
 		PromotionBootstrap: promotionBootstrap,
 		Storage:            supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},
@@ -532,19 +543,19 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			KILLTimeout:         3 * time.Second,
 		},
 	}
-	if !request.Qualification {
+	if needsGuestReadiness {
 		config.GuestReadiness = &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
 			HostKeyAlias: request.GuestSSH.HostKeyAlias, TimeoutSeconds: request.Runtime.Timeouts.Boot,
 		}
 	}
-	if request.SecretRoot != "" {
+	if request.SecretRoot != "" && !request.Qualification {
 		config.JobSecretStore = &supervisor.JobSecretStoreConfig{
 			Root: request.SecretRoot, IndexPath: request.SecretIndexPath,
 		}
 	}
-	if !request.Qualification && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
+	if needsGuestReadiness && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
 			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
 			TimeoutSeconds: request.Runtime.Timeouts.Readiness,

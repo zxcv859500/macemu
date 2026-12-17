@@ -1041,13 +1041,16 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.provisioningManifest != "/private/provisioning.json" {
 		t.Fatalf("provisioning start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"})
+	if err != nil || !args.qualification || args.provisioningManifest != "/private/provisioning.json" {
+		t.Fatalf("candidate provisioning start args=%+v, err=%v", args, err)
+	}
 	for _, invalid := range [][]string{
 		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/../provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--provisioning-manifest", "/private/second.json", "--json"},
 		{"vm", "status", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--json"},
 		{"vm", "status", "--run", "run-001", "--qualification", "--json"},
-		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-display", "vga", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--retain-for-eacs", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--resume-eacs-run", "run-eacs-source-001", "--json"},

@@ -38,7 +38,7 @@ const (
 	bootDeadlineGrace               = 60 * time.Second
 	artifactAllocationSlack         = uint64(1) << 20
 	defaultQualificationWriteBudget = uint64(1) << 30
-	nativeSmokeProvisioningTimeout  = 30 * time.Minute
+	nativeSmokeProvisioningTimeout  = 60 * time.Minute
 )
 
 // Inputs names non-secret configuration for one run. The actual SSH private
@@ -137,15 +137,19 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		return Result{}, startError("RUNTIME_CONFIG_INVALID", 2, err)
 	}
 	var provisioningManifest *provisioning.Manifest
+	qualificationProvisioning := false
 	if inputs.ProvisioningManifestPath != "" {
-		if inputs.Qualification {
-			return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("qualification runs do not accept provisioning manifests"))
-		}
 		manifest, err := readProvisioningManifest(inputs.ProvisioningManifestPath)
 		if err != nil {
 			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
 		}
-		if inputs.GuestRunnerProgram == "" {
+		if inputs.Qualification {
+			if manifest.StreamedToolchainProfile != provisioning.CloudNativeSmokeStreamProfile || inputs.RetainForEACS || len(inputs.BootstrapHosts) != 0 {
+				return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("unverified candidate provisioning is limited to the pinned streamed native-smoke toolchain profile"))
+			}
+			qualificationProvisioning = true
+		}
+		if inputs.GuestRunnerProgram == "" && provisioningNeedsGuestRunner(manifest) {
 			return Result{}, startError("GUEST_RUNNER_UNAVAILABLE", 3, errors.New("MACEMU_GUEST_RUNNER must name the pinned darwin/arm64 guest-runner binary"))
 		}
 		provisioningManifest = &manifest
@@ -163,7 +167,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		"image store":     inputs.ImageStoreDir,
 		"run root":        inputs.RunRoot,
 	}
-	if !inputs.Qualification {
+	needsGuestReadiness := !inputs.Qualification || qualificationProvisioning
+	if needsGuestReadiness {
 		paths["secret root"] = inputs.SecretRoot
 		paths["secret index"] = inputs.SecretIndexPath
 	}
@@ -191,11 +196,13 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	var credentials guestprobe.Credentials
 	var promotionCredentials guestprobe.Credentials
-	if !inputs.Qualification {
+	if needsGuestReadiness {
 		credentials, err = secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
 		if err != nil {
 			return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
 		}
+	}
+	if !inputs.Qualification {
 		if runtime.Storage.RetainForPromotion {
 			promotionCredentials, err = secretrefs.ResolveCredential(
 				manifest, runtime.Storage.PromotionBootstrapCredentialRef, inputs.SecretRoot, inputs.SecretIndexPath,
@@ -211,7 +218,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	var portListener net.Listener
 	port := 0
-	if !inputs.Qualification || len(inputs.BootstrapHosts) != 0 {
+	if needsGuestReadiness || len(inputs.BootstrapHosts) != 0 {
 		portListener, err = net.Listen("tcp4", sshPortReservationAddress)
 		if err != nil {
 			return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, err)
@@ -244,7 +251,10 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 	}
 	if inputs.Qualification {
-		if len(inputs.BootstrapHosts) == 0 {
+		if qualificationProvisioning {
+			networkMode = supervisor.NetworkModeProvisioning
+			provisioningHosts = append([]string(nil), provisioningManifest.SourceHosts...)
+		} else if len(inputs.BootstrapHosts) == 0 {
 			networkMode = supervisor.NetworkModeDisabled
 		} else {
 			networkMode = supervisor.NetworkModeProvisioning
@@ -259,13 +269,14 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		qualificationBudget = defaultQualificationWriteBudget
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
-		Runtime: runtime, Qualification: inputs.Qualification, QualificationDisplay: inputs.QualificationDisplay,
+		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
+		QualificationDisplay:          inputs.QualificationDisplay,
 		QualificationWriteBudgetBytes: qualificationBudget,
 		RunID:                         runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,
-		SecretRoot:      optionalCleanPath(inputs.SecretRoot, inputs.Qualification),
-		SecretIndexPath: optionalCleanPath(inputs.SecretIndexPath, inputs.Qualification), SSHHostPort: port,
+		SecretRoot:      optionalCleanPath(inputs.SecretRoot, !needsGuestReadiness),
+		SecretIndexPath: optionalCleanPath(inputs.SecretIndexPath, !needsGuestReadiness), SSHHostPort: port,
 		GuestSSH: credentials, PromotionBootstrap: promotionCredentials, Backend: backend,
 	})
 	if err != nil {
@@ -308,7 +319,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{RunID: runID}, startError("SSH_PORT_UNAVAILABLE", 3, err)
 		}
 	}
-	bootAndReadiness := time.Duration(runtime.Timeouts.Boot+runtime.Timeouts.Readiness)*time.Second + bootDeadlineGrace
+	bootAndReadiness := readinessWorkflowTimeout(runtime, provisioningManifest)
 	bootCtx, cancelBoot := context.WithTimeout(ctx, bootAndReadiness)
 	defer cancelBoot()
 	launch, err := supervisor.Launch(bootCtx, supervisor.LaunchConfig{
@@ -332,7 +343,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		return result, startError("SUPERVISOR_LAUNCH_FAILED", 4, err)
 	}
-	if inputs.Qualification {
+	if inputs.Qualification && !qualificationProvisioning {
 		return result, nil
 	}
 	readinessProfile := runtime.Readiness.Profile
@@ -470,6 +481,14 @@ func validResumeRunID(runID string) bool {
 
 func waitForOSReady(ctx context.Context, config supervisor.DaemonConfig) (supervisor.RecoveredRun, error) {
 	return waitForReadiness(ctx, config, "os-probe")
+}
+
+func readinessWorkflowTimeout(runtime runtimeconfig.Runtime, manifest *provisioning.Manifest) time.Duration {
+	timeout := (time.Duration(runtime.Timeouts.Boot)+time.Duration(runtime.Timeouts.Readiness))*time.Second + bootDeadlineGrace
+	if manifest != nil && manifest.StreamedToolchainProfile == provisioning.CloudNativeSmokeStreamProfile {
+		timeout += nativeSmokeProvisioningTimeout
+	}
+	return timeout
 }
 
 func waitForReadiness(ctx context.Context, config supervisor.DaemonConfig, profile string) (supervisor.RecoveredRun, error) {
@@ -686,6 +705,10 @@ func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 		return provisioning.Manifest{}, errors.New("provisioning manifest could not be read within its size bound")
 	}
 	return provisioning.Parse(data)
+}
+
+func provisioningNeedsGuestRunner(manifest provisioning.Manifest) bool {
+	return manifest.StreamedToolchainProfile != provisioning.CloudNativeSmokeStreamProfile
 }
 
 func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {

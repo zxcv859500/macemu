@@ -302,7 +302,13 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	response.SSHHostPort = result.SSHHostPort
 	response.SerialLogPath = result.SerialLogPath
 	if result.Qualification {
-		response.EvidenceBoundary = "QMP process launch only; serial log is diagnostic output and does not establish macOS boot, identity, authenticated SSH, or native execution."
+		response.EvidenceBoundary = "QMP launch only; serial output is diagnostic and does not establish macOS boot, guest identity, authenticated SSH, or native execution."
+		if result.Recovered != nil && result.Recovered.OSReady != nil {
+			response.EvidenceBoundary = "Unverified candidate reached authenticated OS_READY; this qualification run is non-promotable and does not qualify the image."
+		}
+		if result.Recovered != nil && result.Recovered.ValidationReady != nil {
+			response.EvidenceBoundary = "Unverified candidate reached authenticated OS_READY and passed native-smoke VALIDATION_READY; this non-promotable run does not qualify the image."
+		}
 	}
 	if result.Recovered != nil {
 		applyRecoveredRun(&response, *result.Recovered)
@@ -446,9 +452,6 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if len(parsed.bootstrapHosts) != 0 && (!parsed.qualification || parsed.operation != "start") {
 		return parsed, errors.New("--bootstrap-host requires vm start --qualification")
-	}
-	if parsed.qualification && parsed.provisioningManifest != "" {
-		return parsed, errors.New("qualification cannot be combined with --provisioning-manifest")
 	}
 	if parsed.provisioningManifest != "" && (!filepath.IsAbs(parsed.provisioningManifest) || filepath.Clean(parsed.provisioningManifest) != parsed.provisioningManifest) {
 		return parsed, errors.New("--provisioning-manifest must name an absolute clean path")

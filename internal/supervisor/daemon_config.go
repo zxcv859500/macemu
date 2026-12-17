@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const daemonConfigVersion = 12
+const daemonConfigVersion = 13
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -74,14 +74,15 @@ type ValidationReadinessConfig struct {
 // VMappleDiskConfig selects one verified private image tuple and the pinned
 // qemu-img utility used to prepare its per-run writable disks.
 type VMappleDiskConfig struct {
-	ImageStoreDir      string `json:"image_store_dir"`
-	ImageID            string `json:"image_id"`
-	BackendID          string `json:"backend_id"`
-	QEMUImg            string `json:"qemu_img"`
-	Qualification      bool   `json:"qualification,omitempty"`
-	RetainForEACS      bool   `json:"retain_for_eacs,omitempty"`
-	EACSResumeRunDir   string `json:"eacs_resume_run_dir,omitempty"`
-	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
+	ImageStoreDir             string `json:"image_store_dir"`
+	ImageID                   string `json:"image_id"`
+	BackendID                 string `json:"backend_id"`
+	QEMUImg                   string `json:"qemu_img"`
+	Qualification             bool   `json:"qualification,omitempty"`
+	QualificationProvisioning bool   `json:"qualification_provisioning,omitempty"`
+	RetainForEACS             bool   `json:"retain_for_eacs,omitempty"`
+	EACSResumeRunDir          string `json:"eacs_resume_run_dir,omitempty"`
+	RetainForPromotion        bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
 	// runs that included an auxiliary raw data device. An EACS resume validates
 	// the source run identity but resolves devices afresh for its new run.
@@ -298,8 +299,17 @@ func validateDaemonConfig(config DaemonConfig) error {
 			config.GuestReadiness != nil || config.ValidationReadiness != nil || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
 			return errors.New("supervisor config: EACS retention requires an uncredentialed, non-promotable qualification run")
 		}
+		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
+			return errors.New("supervisor config: qualification provisioning requires an unverified candidate run")
+		}
 		if config.VMappleDisks.Qualification {
-			if config.GuestReadiness != nil || config.ValidationReadiness != nil ||
+			if config.VMappleDisks.QualificationProvisioning {
+				if config.GuestReadiness == nil || config.ValidationReadiness == nil || config.Network.Mode != NetworkModeProvisioning ||
+					config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
+					!config.Storage.Budget.RunWritableGrowthBytes.Known || config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
+					return errors.New("supervisor config: qualification provisioning requires restricted networking, private SSH readiness, native validation, and a bounded non-promotable disk")
+				}
+			} else if config.GuestReadiness != nil || config.ValidationReadiness != nil ||
 				(config.Network.Mode != NetworkModeDisabled && config.Network.Mode != NetworkModeProvisioning) ||
 				config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
 				config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
@@ -374,7 +384,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 	}
 	if config.ValidationReadiness != nil {
-		if config.GuestReadiness == nil || config.VMappleDisks == nil || config.Network.Mode != NetworkModeOfflineValidation {
+		qualificationProvisioning := config.VMappleDisks != nil && config.VMappleDisks.Qualification &&
+			config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning
+		if config.GuestReadiness == nil || config.VMappleDisks == nil ||
+			(config.Network.Mode != NetworkModeOfflineValidation && !qualificationProvisioning) {
 			return errors.New("supervisor config: native readiness requires a managed guest with restricted loopback SSH")
 		}
 		if config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID || config.ValidationReadiness.Version != readiness.NativeSmokeV1Version {
