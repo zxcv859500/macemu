@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.macemu.firstboot-ssh</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>/Library/MacEmu/bootstrap-macos-firstboot-ssh.sh</string>
+		<string>/Library/MacEmu/root-authorized-key.pub</string>
+		<string>/Library/MacEmu/firstboot-ssh.done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Library/MacEmu/firstboot-ssh-launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/MacEmu/firstboot-ssh-launchd.log</string>
+</dict>
+</plist>

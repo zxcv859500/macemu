@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Stage a one-shot SSH enablement job into a mounted macOS Data volume."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GUEST_ROOT = Path("/System/Volumes/Data")
+CHUNK_SIZE = 256
+
+
+def vm_input(cli: str, run_id: str, run_root: Path, serial_log: Path, command: str) -> int:
+	start_offset = serial_log.stat().st_size
+	env = os.environ.copy()
+	env.setdefault("MACEMU_RUN_ROOT", str(run_root))
+	result = subprocess.run(
+		[cli, "vm", "input", "--run", run_id, "--text", command + "\r", "--json"],
+		check=True,
+		capture_output=True,
+		text=True,
+		env=env,
+	)
+	try:
+		response = json.loads(result.stdout)
+	except json.JSONDecodeError as exc:
+		raise RuntimeError(f"vm input returned invalid JSON: {result.stdout!r}") from exc
+	if response.get("operation_status") != "succeeded":
+		raise RuntimeError(f"vm input failed: {result.stdout.strip()}")
+	return start_offset
+
+
+def wait_for_marker(serial_log: Path, marker: bytes, start_offset: int, timeout_seconds: float = 20.0) -> None:
+	deadline = time.monotonic() + timeout_seconds
+	while time.monotonic() < deadline:
+		with serial_log.open("rb") as stream:
+			stream.seek(start_offset)
+			if marker in stream.read():
+				return
+		time.sleep(0.25)
+	raise RuntimeError(f"guest did not report {marker.decode('ascii')} within {timeout_seconds:g}s")
+
+
+def wait_for_either(serial_log: Path, success: bytes, failure: bytes, start_offset: int, timeout_seconds: float) -> None:
+	deadline = time.monotonic() + timeout_seconds
+	while time.monotonic() < deadline:
+		with serial_log.open("rb") as stream:
+			stream.seek(start_offset)
+			output = stream.read()
+		if success in output:
+			return
+		if failure in output:
+			raise RuntimeError(f"guest reported {failure.decode('ascii')}")
+		time.sleep(0.25)
+	raise RuntimeError(f"guest did not report {success.decode('ascii')} within {timeout_seconds:g}s")
+
+
+def stage_bytes(
+	cli: str,
+	run_id: str,
+	run_root: Path,
+	serial_log: Path,
+	data: bytes,
+	target: Path,
+	mode: str,
+	stage_name: str,
+) -> None:
+	encoded = base64.b64encode(data).decode("ascii")
+	temporary = Path(f"{target}.macemu-b64")
+	stage_slug = "".join(ch if ch.isalnum() else "_" for ch in stage_name).upper()
+	stage_token = f"MACEMU_{stage_slug}_{secrets.token_hex(12).upper()}"
+	begin_marker = f"{stage_token}_BEGIN".encode("ascii")
+	start = vm_input(cli, run_id, run_root, serial_log, f": > {temporary} && echo {begin_marker.decode('ascii')}")
+	wait_for_marker(serial_log, begin_marker, start)
+	for index, offset in enumerate(range(0, len(encoded), CHUNK_SIZE)):
+		marker = f"{stage_token}_PART_{index:02d}".encode("ascii")
+		chunk = encoded[offset : offset + CHUNK_SIZE]
+		command = f"printf %s {chunk} >> {temporary} && echo {marker.decode('ascii')}"
+		start = vm_input(cli, run_id, run_root, serial_log, command)
+		wait_for_marker(serial_log, marker, start)
+	complete_marker = f"{stage_token}_COMPLETE".encode("ascii")
+	command = f"base64 -D -i {temporary} -o {target} && rm -f {temporary} && chmod {mode} {target} && echo {complete_marker.decode('ascii')}"
+	start = vm_input(cli, run_id, run_root, serial_log, command)
+	wait_for_marker(serial_log, complete_marker, start)
+
+
+def main() -> int:
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--run-id", required=True)
+	parser.add_argument("--cli", default=os.environ.get("MACEMU_CLI", "macemu"))
+	parser.add_argument("--run-root", type=Path, default=Path(os.environ.get("MACEMU_RUN_ROOT", "/dev/shm/macemu-runs")))
+	parser.add_argument("--root-public-key", type=Path, required=True)
+	args = parser.parse_args()
+
+	if not args.run_id.startswith("run-") or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in args.run_id):
+		parser.error("--run-id must be a safe MacEmu run identifier")
+	serial_log = args.run_root / args.run_id / "serial.log"
+	if not serial_log.is_file():
+		parser.error(f"run serial log does not exist: {serial_log}")
+	if not serial_log.read_bytes()[-8192:].rstrip().endswith(b"-sh-3.2#"):
+		parser.error("guest is not at the single-user shell prompt; refusing to send bootstrap files")
+
+	public_key = args.root_public_key.read_text(encoding="utf-8").strip()
+	if len(public_key.split()) < 2 or not public_key.startswith("ssh-"):
+		parser.error("root public key file is not a supported SSH public key")
+
+	mount_token = secrets.token_hex(12).upper()
+	mount_ready = f"MACEMU_DATA_{mount_token}_READY".encode("ascii")
+	mount_missing = f"MACEMU_DATA_{mount_token}_MISSING".encode("ascii")
+	mount_command = (
+		f"/sbin/mount -P 2 >/dev/null 2>&1; "
+		f"if /sbin/mount | /usr/bin/grep -Fq ' on /System/Volumes/Data '; "
+		f"then echo {mount_ready.decode('ascii')}; else echo {mount_missing.decode('ascii')}; fi"
+	)
+	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, mount_command)
+	wait_for_either(serial_log, mount_ready, mount_missing, start, timeout_seconds=30.0)
+	macemu_dir = GUEST_ROOT / "Library/MacEmu"
+	launch_daemons = GUEST_ROOT / "Library/LaunchDaemons"
+	dir_token = secrets.token_hex(12).upper()
+	dir_marker = f"MACEMU_DIRS_{dir_token}_READY".encode("ascii")
+	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"mkdir -p {macemu_dir} {launch_daemons} && echo {dir_marker.decode('ascii')}")
+	wait_for_marker(serial_log, dir_marker, start)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
+		(REPO_ROOT / "scripts/bootstrap-macos-firstboot-ssh.sh").read_bytes(),
+		macemu_dir / "bootstrap-macos-firstboot-ssh.sh",
+		"755",
+		"script",
+	)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
+		(REPO_ROOT / "scripts/com.macemu.firstboot-ssh.plist").read_bytes(),
+		launch_daemons / "com.macemu.firstboot-ssh.plist",
+		"644",
+		"plist",
+	)
+	key_b64 = base64.b64encode((public_key + "\n").encode("utf-8")).decode("ascii")
+	key_marker = f"MACEMU_KEY_{secrets.token_hex(12).upper()}_READY".encode("ascii")
+	start = vm_input(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
+		f"printf %s {key_b64} | base64 -D > {macemu_dir}/root-authorized-key.pub && chmod 644 {macemu_dir}/root-authorized-key.pub && echo {key_marker.decode('ascii')}",
+	)
+	wait_for_marker(serial_log, key_marker, start)
+	final_marker = f"MACEMU_STAGED_{secrets.token_hex(12).upper()}_READY".encode("ascii")
+	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {final_marker.decode('ascii')}")
+	wait_for_marker(serial_log, final_marker, start)
+	print(f"staged first-boot SSH job into {args.run_id}")
+	return 0
+
+
+if __name__ == "__main__":
+	try:
+		raise SystemExit(main())
+	except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+		print(f"stage macOS first-boot SSH: {exc}", file=sys.stderr)
+		raise SystemExit(1)
