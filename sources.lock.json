@@ -16705,5 +16705,46 @@
       "go_tests": "unavailable: /usr/bin/go is an unrelated wrapper; compiler binary absent",
       "current_source_build": "unavailable: existing rebuilt CLI predates D-298/D-299"
     }
+  },
+  "mv001_fresh_normalboot_ssh_service_probe_d301": {
+    "decision": "D-301",
+    "work_item": "MV-001/MV-005",
+    "status": "partial_serial_boot; guest_ssh_banner_unavailable; OS_READY_not_reached",
+    "provider": "codex_cloud_linux",
+    "run_id": "run-20261217T111817Z-f77fa1c7657e13a7",
+    "image_id": "macos-14.6.1-23G93-cloud-attempt-21-lp-sip0-localtime-normalboot",
+    "backend_id": "ambrosia-vmapple-tcg-candidate",
+    "storage_preflight": {
+      "status": "passed",
+      "available_bytes": 403615744,
+      "required_bytes": 272367616,
+      "missing_bytes": 0,
+      "aux_copy_bytes": 34603008,
+      "writable_growth_bytes": 103546880,
+      "retained_floor_bytes": 134217728
+    },
+    "guest_observation": {
+      "serial": "Early boot complete",
+      "supervisor_os_ready": false,
+      "supervisor_guest_identity": "unknown",
+      "ssh_forward_port": 40775,
+      "ssh_tcp_forward": "accepted",
+      "ssh_protocol": "reset before banner; exit 255",
+      "strict_host_key_fingerprint_expected": "SHA256:gAp5ZZey3zvWa/KAi6uzisHVXh5IJLV/sjqSG9RggXg",
+      "host_key_verification_reached": false,
+      "root_public_key_authentication_reached": false
+    },
+    "shutdown": {
+      "method": "qmp-quit",
+      "forced": true,
+      "qemu_process_exited": true,
+      "guest_shutdown": false,
+      "eacs_overlay_retained": true,
+      "overlay_use": "diagnostic_only"
+    },
+    "evidence_dir": "../macemu-private/evidence/mv001-pristine-root-ssh-normalboot-2026-12-17-01/",
+    "m0_shards_modified": false,
+    "verification_boundary": "Actual Cloud QEMU launch, host storage preflight, serial output, SSH forwarding attempt, and supervisor stop status are recorded. This is not OS_READY, SSH, root-key acceptance, native execution, or VALIDATION_READY.",
+    "next_dependency": "Enable or seed the guest SSH service/account from a Cloud-local single-user/Recovery first-run path after OpenDirectory is available; then verify strict root SSH."
   }
 }
