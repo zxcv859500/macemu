@@ -125,13 +125,17 @@ func nativeSmokeScript(nonce string) string {
 		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then\n" +
 		"  if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then sdk_status=1; sdk_error='pinned macOS SDK version mismatch'; fi\n" +
 		"else sdk_status=$?; sdk_error=$sdk_identity; sdk_identity=''; fi\n" +
+		"module_cache_path=\"${HOME:-/Users/macemu}/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
+		"module_cache_status=0\n" +
+		"if /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then :; else module_cache_status=$?; fi\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
 		"compile_status=0\n" +
 		": > \"$run_dir/compile.stdout\"\n" +
 		": > \"$run_dir/compile.stderr\"\n" +
 		"if [ \"$compiler_status\" -ne 0 ]; then compile_status=$compiler_status; printf '%s\\n' \"$compiler_error\" >> \"$run_dir/compile.stderr\"\n" +
 		"elif [ \"$sdk_status\" -ne 0 ]; then compile_status=$sdk_status; printf '%s\\n' \"$sdk_error\" >> \"$run_dir/compile.stderr\"\n" +
-		"elif xcrun_toolchain swiftc -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"elif [ \"$module_cache_status\" -ne 0 ]; then compile_status=$module_cache_status; /bin/cat \"$run_dir/module-cache.stderr\" >> \"$run_dir/compile.stderr\"\n" +
+		"elif xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
 		"/bin/cat \"$run_dir/compile.stdout\" \"$run_dir/compile.stderr\" > \"$run_dir/compile.output\"\n" +
 		"executable_architecture=''\n" +
 		"executable_sha256=''\n" +
@@ -141,7 +145,12 @@ func nativeSmokeScript(nonce string) string {
 		"  executable_architecture=$(/usr/bin/lipo -archs \"$executable\")\n" +
 		"  executable_sha256=$(/usr/bin/shasum -a 256 \"$executable\" | /usr/bin/awk '{print $1}')\n" +
 		"  if \"$executable\" \"$run_dir\" > \"$run_dir/execution.stdout\" 2> \"$run_dir/execution.stderr\"; then execution_status=0; else execution_status=$?; fi\n" +
-		"  if [ -e \"$run_dir/.macemu-native-smoke-v1\" ]; then execution_status=1; printf '%s' 'native-smoke left its temporary file behind' >> \"$run_dir/execution.stderr\"; /bin/rm -f \"$run_dir/.macemu-native-smoke-v1\"; fi\n" +
+		"  for temporary_file in \"$run_dir\"/.macemu-native-smoke-v1-*; do\n" +
+		"    [ -e \"$temporary_file\" ] || continue\n" +
+		"    execution_status=1\n" +
+		"    printf '%s' 'native-smoke left a temporary file behind' >> \"$run_dir/execution.stderr\"\n" +
+		"    /bin/rm -f \"$temporary_file\"\n" +
+		"  done\n" +
 		"  executable_base64=$(/usr/bin/base64 < \"$executable\" | /usr/bin/tr -d '\\r\\n')\n" +
 		"fi\n" +
 		"emit_b64() { /usr/bin/printf '%s' \"$1\" | /usr/bin/base64 | /usr/bin/tr -d '\\r\\n'; }\n" +

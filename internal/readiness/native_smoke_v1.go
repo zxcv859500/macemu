@@ -12,16 +12,16 @@ import (
 )
 
 const (
-	NativeSmokeV1ID                    = "native-smoke"
-	NativeSmokeV1Version               = 1
-	NativeSmokeV1Target                = "arm64-apple-macosx14.0"
-	NativeSmokeV1SuccessText           = "MACEMU_NATIVE_SMOKE_V1_OK\n"
-	NativeSmokeV1ToolchainID           = "org.swift.624202602241a"
-	NativeSmokeV1AppleCLTToolchainID   = "apple-cltools-swift-6.1.2-macos15.5"
-	NativeSmokeV1AppleCLTSwiftcPath    = "/Library/Developer/CommandLineTools/usr/bin/swiftc"
-	NativeSmokeV1SDKVersion            = "15.5"
-	NativeSmokeV1SDKPath               = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
-	nativeSmokeV1SourceSHA256          = "b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
+	NativeSmokeV1ID                  = "native-smoke"
+	NativeSmokeV1Version             = 1
+	NativeSmokeV1Target              = "arm64-apple-macosx14.0"
+	NativeSmokeV1SuccessText         = "MACEMU_NATIVE_SMOKE_V1_OK\n"
+	NativeSmokeV1ToolchainID         = "org.swift.624202602241a"
+	NativeSmokeV1AppleCLTToolchainID = "apple-cltools-swift-6.1.2-macos15.5"
+	NativeSmokeV1AppleCLTSwiftcPath  = "/Library/Developer/CommandLineTools/usr/bin/swiftc"
+	NativeSmokeV1SDKVersion          = "15.5"
+	NativeSmokeV1SDKPath             = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
+	nativeSmokeV1SourceSHA256        = "c30e445e67b01e67f6a695ca36f16ac8c75d7a2ed3f664f23521e2379a464327"
 )
 
 //go:embed native_smoke_v1.swift
@@ -82,8 +82,8 @@ type Command struct {
 	Args    []string
 }
 
-// NativeSmokeV1CompileCommand returns the pinned xcrun/swiftc invocation using
-// the exact SDK installed by the combined native-smoke provisioning profile.
+// NativeSmokeV1CompileCommand invokes the pinned Swift compiler directly. This
+// works in Cloud installs that stage the CLT compiler without Apple's xcrun shim.
 func NativeSmokeV1CompileCommand(runDir string) (Command, error) {
 	if err := ValidateNativeSmokeV1(); err != nil {
 		return Command{}, err
@@ -95,8 +95,8 @@ func NativeSmokeV1CompileCommand(runDir string) (Command, error) {
 	source := filepath.Join(dir, "native-smoke-v1.swift")
 	executable := filepath.Join(dir, "native-smoke-v1")
 	return Command{
-		Program: "/usr/bin/xcrun",
-		Args:    []string{"swiftc", "-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target, source, "-o", executable},
+		Program: NativeSmokeV1AppleCLTSwiftcPath,
+		Args:    []string{"-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target, source, "-o", executable},
 	}, nil
 }
 

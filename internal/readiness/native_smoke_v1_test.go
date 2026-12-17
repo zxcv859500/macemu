@@ -36,10 +36,10 @@ func TestNativeSmokeV1CommandsUseFixedARM64Profile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCompile := []string{"swiftc", "-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target,
+	wantCompile := []string{"-sdk", NativeSmokeV1SDKPath, "-target", NativeSmokeV1Target,
 		filepath.Join(runDir, "native-smoke-v1.swift"), "-o", filepath.Join(runDir, "native-smoke-v1")}
-	if compile.Program != "/usr/bin/xcrun" || !equalStrings(compile.Args, wantCompile) {
-		t.Fatalf("compile command=%+v, want program=%q args=%q", compile, "/usr/bin/xcrun", wantCompile)
+	if compile.Program != NativeSmokeV1AppleCLTSwiftcPath || !equalStrings(compile.Args, wantCompile) {
+		t.Fatalf("compile command=%+v, want program=%q args=%q", compile, NativeSmokeV1AppleCLTSwiftcPath, wantCompile)
 	}
 	run, err := NativeSmokeV1RunCommand(runDir)
 	if err != nil {

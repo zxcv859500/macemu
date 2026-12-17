@@ -1,13 +1,31 @@
 # Implementation progress
 
-**Active work item:** MV-001/MV-005 — integrate Cloud headless account bootstrap, repair stable first-run services, and pass the fixed Swift native-smoke v1 inside macOS.
+**Active work item:** MV-001/MV-005 — wire first-boot account/SSH and toolchain/cache provisioning into the managed Cloud run, then capture durable native readiness evidence.
 **Status:** `in_progress`
+
+## MV-005 · Corrected Swift native smoke runs in the Cloud macOS guest (D-296)
+
+**Status:** actual M3 Swift compile/run evidence is achieved in Cloud. The managed provisioning-to-`VALIDATION_READY` path, cold module-cache handling, and first-boot account integration remain open.
+
+Cloud QEMU run `run-20261217T080200Z-349a6342f8f664d9` booted macOS 14.6.1/23G93, Darwin 23.6.0 `RELEASE_ARM64_VMAPPLE`, `arm64`, `VirtualMac2,1`. SSH on the forwarded port used strict host-key checking; the live ED25519 key fingerprint `SHA256:gAp5ZZey3zvWa/KAi6uzisHVXh5IJLV/sjqSG9RggXg` matched the previously enrolled guest key. The guest identified UID 501 `macemu`. Existing accepted M2 evidence remains the OS_READY run `run-20261216T184041Z-905439f5873551f9`; the current investigation run was launched directly and is not claimed as a durable supervisor OS_READY transition.
+
+The host streamed signed Apple CLT 16.4 / Swift 6.1.2 and SDK 15.5 into the guest's 2 GiB APFS RAM volume; full installer packages were not retained. The fixed source now avoids the SDK's incompatible `Darwin` Clang import and calls only the required POSIX symbols through explicit ABI declarations. It uses `mkstemp` for exclusive mode-0600 creation, writes and fsyncs, seeks and reads from the same descriptor, verifies bytes, and unlinks. This also fixes the prior C-varargs `open` ABI issue that created the wrong mode. Source SHA-256 is `c30e445e67b01e67f6a695ca36f16ac8c75d7a2ed3f664f23521e2379a464327`.
+
+The compiler reported Swift 6.1.2 / driver 1.120.5 and target `arm64-apple-macosx14.0`; SDKSettings reported 15.5. A warm-cache compile completed in 21.96 seconds. `/usr/bin/file` identified an ARM64 Mach-O with SHA-256 `7306d986cfac000deee0fbe12ac9ad02cc061facfc859d7f246e5dfa2961a851`. Running it inside macOS as UID 501 returned exit 0, exact stdout `MACEMU_NATIVE_SMOKE_V1_OK\n`, empty stderr, successful file equality/fsync/unlink assertions, and no leftover temporary file. The full run serial and SSH identity, compiler, SDK, and executable evidence are retained in `../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/`.
+
+Cache experiments isolated a missing compiler option. Two early cold invocations set `SWIFT_MODULE_CACHE_PATH` but omitted Swift's explicit `-module-cache-path`; the standard-path compile remained in `ImplicitModuleInterfaceBuilder::buildSwiftModuleFromInterface` / SIL optimization and was interrupted after 1,151.53 seconds. Sampling at 9 minutes 34 seconds showed the frontend at 81% CPU; a later sample showed 92%. Passing `-module-cache-path` with the populated guest cache and the same staged compiler/SDK paths compiled in 21.96 seconds. Symlinking that cache to the production user cache location and switching the SDK argument to `/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk` did not reuse it; that compile was interrupted after 153.82 seconds while the frontend remained CPU-bound. This does not yet isolate which path identity changes the cache key. The SPEC's 300-second attempt and 600-second readiness budgets stay unchanged. Cloud provisioning must generate or deliver a cache built with the exact production compiler and SDK paths before readiness. The failed manual first execution was a relative-path shell mistake (`command not found`); an absolute-path retry ran the same ARM64 binary successfully with empty stderr. These are Cloud implementation issues, not external-Mac requirements.
+
+The guest readiness code now invokes the signed CLT `swiftc` path when `xcrun --find swiftc` is unavailable, and checks randomized `mkstemp` leftovers. The temporary timeout widening was reverted to the SPEC's 5-minute probe / 10-minute phase budgets. Focused Go validation and a complete supervised `VALIDATION_READY` run remain pending; do not equate this actual manual guest run with durable supervisor acceptance.
+
+After evidence capture, `vm stop` could not reach the missing control socket. The supervisor attempted graceful powerdown, then forced QMP quit; the final journal is `FINISHED`/`CANCELLED`, with `guest_shutdown=false`, `run_disks_retained=false`, and `eacs_overlay_retained=true`. The serial and final journal were saved. This run has no durable `OS_READY` or `VALIDATION_READY` transition and is not clean-shutdown evidence.
+
+M0 provenance remains the ranged IPSW/TSS/restore/import and EACS recovery record in `../macemu-private/evidence/m0-http-tss-attempt-21-m2/` and `../macemu-private/evidence/m0-http-attempt21-eacs/`.
 
 ## MV-005 · Matched Apple CLT/SDK staging and Cloud native build (D-294)
 
-**Status:** the guest-native Clang build/run is reproduced; fixed Swift native-smoke v1 remains open.
+**Historical status at the time (superseded by D-296):** the guest-native Clang build/run was reproduced; fixed Swift native-smoke had not yet passed.
 
-Cloud run `run-20261217T062537Z-06d717c908691be2` booted macOS 14.6.1/23G93, Darwin 23.6.0 `RELEASE_ARM64_VMAPPLE`, arm64, `VirtualMac2,1`. Strict host-key-verified SSH as UID 501 passed guest identity checks and create/read/hash/delete on the APFS Data volume. Serial, QEMU, preflight, run journal, host-key, toolchain marker, and Apple stream evidence are in `../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/`.
+This entry records the earlier Cloud run `run-20261217T062537Z-06d717c908691be2` booted macOS 14.6.1/23G93, Darwin 23.6.0 `RELEASE_ARM64_VMAPPLE`, arm64, `VirtualMac2,1`. Strict host-key-verified SSH as UID 501 passed guest identity checks and create/read/hash/delete on the APFS Data volume. Serial, QEMU, preflight, run journal, host-key, toolchain marker, and Apple stream evidence are in `../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/`.
 
 The host streamed Apple's full pinned CLT 16.4 package and SDK 15.5 package as HTTPS ranges, verified each package digest and Apple signer, selected ARM64 files, and extracted directly into a 2 GiB guest APFS RAM disk. Selected sizes were 819,223,266 bytes (CLT) and 101,074,891 bytes (SDK). The full installer packages were never stored. Apple Clang 17.0.0 (`clang-1700.0.13.5`) compiled `scripts/native-smoke-clang-v1.c` for `arm64-apple-macosx14.0` with `-Wall -Wextra -Werror`; the guest ran the ARM64 Mach-O as UID 501. Binary SHA-256: `2baa0c6cf576081a80e2496e089bfe9a827c8e2ef2778441387d713a2c611a66`. Exact success output, empty execution stderr, and exclusive create/write/fsync/read/unlink/no-leftover checks passed.
 

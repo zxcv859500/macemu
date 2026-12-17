@@ -58,7 +58,7 @@ func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T)
 		"xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
 		"Print :Version", "pinned macOS SDK version mismatch",
-		"xcrun_toolchain swiftc -sdk \"$sdk_path\"", readiness.NativeSmokeV1Target,
+		"xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\"", readiness.NativeSmokeV1Target,
 		"lipo -archs", "MACEMU_NATIVE_SMOKE_V1_RESULT",
 	} {
 		if !strings.Contains(joined, required) {
@@ -176,7 +176,8 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"xcrun_toolchain() { [ \"$1\" = swiftc ] || return 127; shift; \"$clt_swiftc\" \"$@\"; }",
 		"selected_toolchain='default'",
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
-		"xcrun_toolchain swiftc -sdk \"$sdk_path\"",
+		"module_cache_path=\"${HOME:-/Users/macemu}/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"",
+		"xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\"",
 		"if compiler_version=$(xcrun_toolchain swiftc --version 2>&1); then",
 		"compiler_error=$compiler_version; compiler_version=''",
 		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then",

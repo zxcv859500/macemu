@@ -4,7 +4,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_dir="$(cd -- "${script_dir}/.." && pwd -P)"
 source_file="${repo_dir}/internal/readiness/native_smoke_v1.swift"
-expected_sha256="b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
+expected_sha256="c30e445e67b01e67f6a695ca36f16ac8c75d7a2ed3f664f23521e2379a464327"
 expected_toolchain_id="org.swift.624202602241a"
 expected_sdk_version="15.5"
 expected_sdk_path="/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
@@ -78,10 +78,11 @@ if [[ -s "${execution_stderr}" ]]; then
 	printf '%s\n' 'native-smoke stderr was not empty' >&2
 	exit 1
 fi
-if [[ -e "${run_dir}/.macemu-native-smoke-v1" ]]; then
+for temporary_file in "${run_dir}"/.macemu-native-smoke-v1-*; do
+	[[ -e "${temporary_file}" ]] || continue
 	printf '%s\n' 'native-smoke left its temporary file behind' >&2
 	exit 1
-fi
+done
 
 printf 'profile=native-smoke-v1\nsource_sha256=%s\narchitecture=%s\ntoolchain_id=%s\nsdk_identity=%s\nsdk_path=%s\n' \
 	"${actual_sha256}" "${binary_architectures}" "${selected_toolchain}" "${sdk_identity}" "${sdk_path}"
