@@ -4,8 +4,8 @@
 
 - Date: 2026-12-10, Asia/Seoul.
 - Audience: implementation agents and human reviewers.
-- Status: implementation in progress; the Cloud macOS 14.6.1 guest has accepted M2 P0 evidence and a later Cloud run created a key-only local account through `dscl`, verified strict SSH/file I/O, and built/ran an ARM64 C Mach-O with Apple Clang and a signed SDK. M3 remains open because the fixed Swift 6.2.4/15.5 native-smoke v1 and its assertions have not passed.
-- Runtime status: **M2 P0 was accepted in Cloud run `run-20261216T184041Z-905439f5873551f9`, which booted macOS 14.6.1 (23G93), Darwin 23.6.0 RELEASE_ARM64_VMAPPLE, arm64, VirtualMac2,1 under QEMU TCG and recorded strict SSH plus guest file-I/O evidence. Follow-up Cloud run `run-20261217T044327Z-fe10f294a398c058` created a local UID 501 key-only account with `dscl`, confirmed Remote Login and strict nonroot SSH, and executed an ARM64 program built inside the guest with Apple Clang 15.0/SDK 14.4. The fixed Swift 6.2.4/SDK 15.5 profile and M3 assertions remain open. No GUI or Setup Assistant session is established.
+- Status: implementation in progress; actual Cloud M2 P0 boot, strict SSH, ARM64 identity and guest file I/O are reproduced, and the matched Apple CLT 16.4/SDK 15.5 packages have been streamed into the guest. Apple Clang 17 built and ran the ARM64 C smoke in run `run-20261217T062537Z-06d717c908691be2`. The fixed Swift native-smoke v1 has not passed; Swift 6.1.2 remained CPU-bound for 527.49 seconds without an executable under Cloud TCG. The Swift profile and M3 fixed assertions remain open.
+- Runtime status: **M2 P0 was accepted in Cloud run `run-20261216T184041Z-905439f5873551f9`. Follow-up run `run-20261217T062537Z-06d717c908691be2` booted macOS 14.6.1 (23G93), Darwin 23.6.0 `RELEASE_ARM64_VMAPPLE`, arm64, VirtualMac2,1 under QEMU TCG. Strict SSH as UID 501 verified OS/build/architecture and guest Data-volume file I/O. The same run streamed Apple-signed CLT 16.4 and SDK 15.5 subsets, then built and ran an ARM64 C Mach-O inside the guest. Fixed Swift M3 and first-boot bootstrap integration remain open; no GUI or Setup Assistant session is established.
 - Scope: a standalone environment project, independent of any application repository.
 - Working name: `macemu`; the final product name is undecided.
 - This English document is the authoritative implementation specification for this version.
@@ -1000,7 +1000,7 @@ Implementation agents MUST work through these gates in dependency order. They MA
 | Orchard image with Ambrosia | Unverified | M2 | Record incompatibility; obtain a qualified matching tuple |
 | Disk copy/reflink/overlay path | Unresolved | M0/M2 | Budget full copy; do not apply qcow2 arbitrarily |
 | Boot within limits on 4 CPUs/16 GiB | Unverified | M2 | Measure and revise budgets transparently; do not promise success |
-| Toolchain supply without a separate Mac | Apple-signed Clang/SDK subsets streamed and used for an actual guest-native ARM64 C build/run | Continue in Cloud; fixed Swift 6.2.4/SDK 15.5 profile and its assertions remain open |
+| Toolchain supply without a separate Mac | Apple-signed CLT 16.4/Swift 6.1.2 and SDK 15.5 subsets streamed and used for an actual guest-native ARM64 Clang build/run | Continue the fixed Swift smoke inside Cloud; 527.49-second Swift TCG compile produced no executable |
 | CPU graphics/Metal coverage | Research | MV-009 | Retain V1; do not claim GUI completion |
 | Artifact persistence after Cloud restart | Environment-specific | M0/M4 | Document retention limits and support explicit export |
 
@@ -1059,7 +1059,7 @@ The following sources informed the 2026-12-10 investigation. Mutable external pa
 - **[S17] Third-party macOS 14.6.1 IPSW URL/size metadata:** <https://github.com/Leviidev/Henge/blob/7b557301195f130f900b1b4cd105c9ecf0fbc109/ios/Henge/Installer.swift\>. This is source metadata, not an Apple response verified in this Cloud instance.
 - **[S18] Official macOS Sonoma Software License Agreement:** <https://www.apple.com/legal/sla/docs/macOSSonoma.pdf>. The PDF was downloaded and source-inspected; its digest and relevant provisions are recorded in [sources.lock.json](sources.lock.json). Applicability to the selected Cloud host remains unresolved.
 
-Current implementation status: the original design research and progress are distinguished in [implementation progress](docs/PROGRESS.md). Cloud M2 P0 is accepted from actual macOS boot, authenticated SSH, OS/build/ARM64 identity, and guest file I/O. Follow-up Cloud evidence now includes a key-only `dscl` account bootstrap and an Apple Clang/SDK-backed ARM64 C build/run inside the guest. M3 remains open because the fixed Swift 6.2.4/15.5 native-smoke v1 assertions have not passed. No external Mac or macOS CI is a technical prerequisite; Apple software-use applicability remains undetermined and separate.
+Current implementation status: the original design research and progress are distinguished in [implementation progress](docs/PROGRESS.md). Cloud M2 P0 is accepted from actual macOS boot, authenticated SSH, OS/build/ARM64 identity, and guest file I/O. Run `run-20261217T062537Z-06d717c908691be2` adds signed CLT/SDK streaming and a native ARM64 Apple Clang build/run inside the guest. M3 remains open for the fixed Swift native-smoke v1 and its assertions; compiler/runtime performance under TCG is the measured technical issue. No external Mac or macOS CI is a prerequisite; Apple software-use applicability remains undetermined and separate.
 
 ## Change history
 
@@ -1095,4 +1095,5 @@ Current implementation status: the original design research and progress are dis
 - **2026-12-15:** D-275 records the EACS Data-volume boot's measured `/run` shard reserve failure and filters filesystems without 64 MiB beyond their persisted floor from initial overlay placement. The fix has passed host and pinned-QEMU checks; a fresh guest boot with the fix, Setup Assistant, SSH, and native M3 execution remain open inside Cloud.
 
 - **2026-12-17:** D-292 records authenticated Cloud P0 macOS readiness and a real SDK-backed C build/run. The result closes M2 P0 but leaves Swift native-smoke v1/M3 open; an unrecognized generic VirtIO sidecar is excluded from the storage path.
-- **2026-12-17:** D-293 records a Cloud-local `dscl` account/SSH bootstrap and a real guest-native Apple Clang/SDK C build/run. The fixed Swift 6.2.4/15.5 M3 profile remains open; no external-Mac prerequisite is introduced.
+- **2026-12-17:** D-293 records a Cloud-local `dscl` account/SSH bootstrap and a real guest-native Apple Clang/SDK C build/run. The fixed Swift profile remained open.
+- **2026-12-17:** D-294 records matched Apple CLT 16.4/SDK 15.5 streaming in Cloud, a successful Clang 17 native ARM64 build/run, and the 527.49-second fixed Swift compile limit under TCG. A direct CLT `swiftc` path was added because the selective CLT tree has no `xcrun`; Swift M3 remains open, with no external-Mac prerequisite.

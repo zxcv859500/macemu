@@ -501,7 +501,7 @@ func validNativeReadinessEvidence() supervisor.NativeReadinessEvidence {
 	digest := hex.EncodeToString(executableHash[:])
 	zero := 0
 	observation := readiness.Observation{
-		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test",
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version test", CompilerToolchainID: "default",
 		SDKIdentity: readiness.NativeSmokeV1SDKVersion, SDKPath: readiness.NativeSmokeV1SDKPath,
 		GuestOSVersion: "14.6.1", GuestOSBuild: "23G93", GuestArchitecture: "arm64",
 		CompileTarget: profile.Target, CompilerOutput: "compile output\n",

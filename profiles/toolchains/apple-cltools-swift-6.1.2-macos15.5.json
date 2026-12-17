@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "profile_id": "apple-cltools-swift-6.1.2-macos15.5",
+  "source_hosts": [
+    "swscan.apple.com",
+    "swcdn.apple.com",
+    "www.apple.com"
+  ],
+  "catalog": {
+    "url": "https://swscan.apple.com/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
+    "etag": "\"04606F37EF75C10460FC85129607BFD4\"",
+    "size_bytes": 7097029,
+    "sha256": "5dd1fec7c5ffd360d84a43d1bf3f9a6da0817a7258856483b604ac2219ad31d1",
+    "product_id": "082-41241",
+    "post_date": "2025-05-28 17:21:50",
+    "package_digest_sha1": "d1d5bf166a88ba1b59d982fa27f96d6b16601a94"
+  },
+  "package": {
+    "artifact_id": "apple-cltools-executables-macos15.5.pkg",
+    "url": "https://swcdn.apple.com/content/downloads/52/01/082-41241-A_0747ZN8FHV/dectd075r63pppkkzsb75qk61s0lfee22j/CLTools_Executables.pkg",
+    "etag": "\"E3C2249603E50A34C2A59FD888E17ECD-11\"",
+    "size_bytes": 715692551,
+    "sha256": "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6",
+    "xar_toc_sha1": "d1d5bf166a88ba1b59d982fa27f96d6b16601a94",
+    "payload_start": 165074,
+    "payload_size": 715526348,
+    "package_id": "com.apple.pkg.CLTools_Executables",
+    "version": "16.4.0.0.1.1747106510",
+    "install_kbytes": 3268892,
+    "number_of_files": 4118
+  },
+  "xar_signature": {
+    "style": "RSA-SHA1",
+    "leaf_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+    "intermediate_sha256": "1299e9bfe776a29ff452f8c4f5e55f3b4dfd2934349dd1850b8274f35c71745c",
+    "apple_root_url": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+    "apple_root_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  },
+  "selection": {
+    "mode": "swift-toolchain",
+    "install_root": "Library/Developer/CommandLineTools",
+    "marker_name": ".macemu-cltools-swift-6.1.2-validated.json",
+    "compiler_major_version": "6.1.2",
+    "description": "Apple CLT 16.4 Swift 6.1.2 compiler/runtime, macOS ARM64 modules, Clang 17 headers and linker tools matched to Apple macOS 15.5 SDK",
+    "included": [
+      "usr/bin/swift*",
+      "usr/bin/xcrun",
+      "usr/bin/clang*",
+      "usr/bin/ar",
+      "usr/bin/as",
+      "usr/bin/ld",
+      "usr/bin/libtool",
+      "usr/bin/make",
+      "usr/bin/nm",
+      "usr/bin/otool",
+      "usr/lib/swift/host/**",
+      "usr/lib/swift/macosx/**",
+      "usr/lib/swift/apinotes/**",
+      "usr/lib/clang/17/**",
+      "usr/lib/libclang*.dylib",
+      "usr/lib/libtapi.dylib",
+      "usr/lib/libcodedirectory.dylib",
+      "usr/lib/libLTO.dylib",
+      "usr/lib/libswiftDemangle.dylib",
+      "usr/lib/swift/pm/**"
+    ],
+    "required_paths": [
+      "usr/bin/swift",
+      "usr/bin/swiftc",
+      "usr/bin/swift-frontend",
+      "usr/bin/ld",
+      "usr/lib/clang/17/include/stdarg.h",
+      "usr/lib/clang/17/include/stddef.h",
+      "usr/lib/swift/host/compiler/XcodeDefault/toolchain.h",
+      "usr/lib/swift/pm/llbuild/llbuild.framework/Versions/A/llbuild"
+    ],
+    "minimum_entries": 12,
+    "minimum_file_bytes": 1000000,
+    "excluded": [
+      "usr/lib/swift/host/lib_InternalSwiftScan.dylib",
+      "usr/lib/swift/host/compiler/lib_InternalSwiftScan.dylib"
+    ]
+  }
+}

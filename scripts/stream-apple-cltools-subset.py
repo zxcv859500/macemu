@@ -52,6 +52,8 @@ CPIO_ROOT = "./Library/Developer/CommandLineTools"
 MARKER_NAME = ".macemu-cltools-package-validated.json"
 FRAME_MAX = 16 * 1024 * 1024
 READ_BYTES = 1 << 20
+TARGET_CPU_ARM64 = 0x0100000C
+MAX_FAT_ARCHES = 16
 DSIG = "http://www.w3.org/2000/09/xmldsig#"
 SELECTED_BINARIES = {"ar", "as", "clang", "clang++", "clang-17", "clang-cl", "clang-cpp", "ld", "libtool", "make", "nm", "otool", "xcodebuild"}
 
@@ -148,6 +150,36 @@ class EntryReader:
             size -= len(data)
 
 
+class PrefixReader:
+    def __init__(self, prefix, reader):
+        self.prefix = memoryview(prefix)
+        self.offset = 0
+        self.reader = reader
+
+    def read(self, size=-1):
+        if size < 0:
+            size = len(self.prefix) - self.offset
+            if size == 0:
+                return self.reader.read(-1)
+        available = len(self.prefix) - self.offset
+        if available:
+            take = min(size, available)
+            data = bytes(self.prefix[self.offset:self.offset + take])
+            self.offset += take
+            if take == size:
+                return data
+            return data + self.reader.read(size - take)
+        return self.reader.read(size)
+
+    def skip(self, size):
+        available = len(self.prefix) - self.offset
+        take = min(size, available)
+        self.offset += take
+        remaining = size - take
+        if remaining:
+            self.reader.skip(remaining)
+
+
 def read_exact(reader, size, *, allow_eof=False):
     result = bytearray()
     while len(result) < size:
@@ -186,9 +218,98 @@ def selected_path(relative):
 
 
 def selected_swift_toolchain_path(relative):
-    """Select a matched CLT Swift compiler/runtime plus its Clang resources."""
+    """Select only the host compiler and ARM64 macOS runtime from Apple CLT."""
     patterns = PROFILE.get("selection", {}).get("included", ())
-    return any(fnmatch.fnmatchcase(relative, pattern) for pattern in patterns)
+    if not any(fnmatch.fnmatchcase(relative, pattern) for pattern in patterns):
+        return False
+    if relative in PROFILE.get("selection", {}).get("excluded", ()):
+        return False
+    if relative.startswith("usr/lib/swift/host/"):
+        if relative.startswith("usr/lib/swift/host/compiler/XcodeDefault/"):
+            return True
+        return relative.endswith(".dylib") and not relative.endswith("lib_InternalSwiftScan.dylib")
+    if relative.startswith("usr/lib/swift/macosx/"):
+        basename = relative.rsplit("/", 1)[-1]
+        if basename.endswith(".dylib"):
+            return True
+        if ".swiftmodule/" in relative:
+            return "arm64-apple-macos" in basename and not basename.endswith(".swiftdoc")
+        if basename.endswith(".swiftinterface"):
+            return "arm64-apple-macos" in basename
+        return False
+    if relative.startswith("usr/lib/swift/apinotes/"):
+        return relative.endswith(".apinotes")
+    return True
+
+
+def fat_architecture_table(header):
+    if len(header) < 8:
+        return None
+    magic = int.from_bytes(header[:4], "big")
+    if magic in (0xCAFEBABE, 0xCAFEBABF):
+        endian = ">"
+        is_64 = magic == 0xCAFEBABF
+    elif magic in (0xBEBAFECA, 0xBFBAFECA):
+        endian = "<"
+        is_64 = magic == 0xBFBAFECA
+    else:
+        return None
+    count = int.from_bytes(header[4:8], "big" if endian == ">" else "little")
+    if count < 1 or count > MAX_FAT_ARCHES:
+        raise ValueError("universal Mach-O has an invalid architecture count")
+    record_size = 32 if is_64 else 20
+    if len(header) != 8 + count * record_size:
+        raise ValueError("universal Mach-O architecture table is truncated")
+    architectures = []
+    for index in range(count):
+        record = header[8 + index * record_size:8 + (index + 1) * record_size]
+        if is_64:
+            cpu, subtype, offset, size, _align, _reserved = struct.unpack(endian + "iiQQII", record)
+        else:
+            cpu, subtype, offset, size, _align = struct.unpack(endian + "iiIII", record)
+        architectures.append((cpu & 0xFFFFFFFF, subtype, offset, size))
+    return architectures, 8 + count * record_size
+
+
+def arm64_slice(reader, file_size):
+    prefix = reader.read(min(8, file_size))
+    if len(prefix) < 4:
+        return None
+    magic_big = int.from_bytes(prefix[:4], "big")
+    magic_little = int.from_bytes(prefix[:4], "little")
+    if magic_big in (0xCAFEBABE, 0xCAFEBABF) or magic_big in (0xBEBAFECA, 0xBFBAFECA):
+        if len(prefix) < 8:
+            raise ValueError("universal Mach-O header is truncated")
+        endian = ">" if magic_big in (0xCAFEBABE, 0xCAFEBABF) else "<"
+        count = int.from_bytes(prefix[4:8], "big" if endian == ">" else "little")
+        if count < 1 or count > MAX_FAT_ARCHES:
+            raise ValueError("universal Mach-O has an invalid architecture count")
+        is_64 = magic_big in (0xCAFEBABF, 0xBFBAFECA)
+        record_size = 32 if is_64 else 20
+        table_bytes = read_exact(reader, count * record_size)
+        arches, header_size = fat_architecture_table(prefix + table_bytes)
+        matching = [entry for entry in arches if entry[0] == TARGET_CPU_ARM64]
+        if len(matching) != 1:
+            reader.skip(file_size - 8 - len(table_bytes))
+            return None
+        _cpu, _subtype, offset, size = matching[0]
+        if offset < header_size or size < 4 or offset > file_size or size > file_size - offset:
+            raise ValueError("arm64 Mach-O slice has invalid bounds")
+        reader.skip(offset - header_size)
+        return size, reader
+    if magic_little in (0xFEEDFACF, 0xFEEDFACE):
+        if len(prefix) < 8:
+            raise ValueError("thin Mach-O header is truncated")
+        cpu = int.from_bytes(prefix[4:8], "little") & 0xFFFFFFFF
+        combined = PrefixReader(prefix, reader)
+        return (file_size, combined) if cpu == TARGET_CPU_ARM64 else None
+    if magic_big in (0xFEEDFACF, 0xFEEDFACE):
+        if len(prefix) < 8:
+            raise ValueError("thin Mach-O header is truncated")
+        cpu = int.from_bytes(prefix[4:8], "big") & 0xFFFFFFFF
+        combined = PrefixReader(prefix, reader)
+        return (file_size, combined) if cpu == TARGET_CPU_ARM64 else None
+    return file_size, PrefixReader(prefix, reader)
 
 
 def linker_runtime_path(relative):
@@ -484,8 +605,17 @@ def scan_payload(
             digest = hashlib.sha256(target.encode()).hexdigest()
             size = 0
         else:
-            digest = add_tar_file(archive, relative, mode, file_size, source)
             size = file_size
+            selected_source = source
+            if PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
+                prefix = source.read(min(8, file_size))
+                selected = arm64_slice(PrefixReader(prefix, source), file_size)
+                if selected is None:
+                    if source.remaining:
+                        source.skip(source.remaining)
+                    continue
+                size, selected_source = selected
+            digest = add_tar_file(archive, relative, mode, size, selected_source)
             selected_bytes += size
         if source.remaining:
             source.skip(source.remaining)
@@ -678,9 +808,30 @@ def make_odc_entry(name, mode=0o100644, contents=b""):
 def self_test():
     if PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
         assert selected_swift_toolchain_path("usr/bin/swiftc")
-        assert selected_swift_toolchain_path("usr/lib/clang/15.0.0/include/stdarg.h")
+        assert selected_swift_toolchain_path("usr/lib/swift/host/libSwiftParser.dylib")
+        assert selected_swift_toolchain_path("usr/lib/swift/host/compiler/XcodeDefault/toolchain.h")
+        assert selected_swift_toolchain_path("usr/lib/swift/pm/llbuild/llbuild.framework/Versions/A/llbuild")
+        assert selected_swift_toolchain_path("usr/lib/swift/macosx/Swift.swiftmodule/arm64-apple-macos.swiftmodule")
+        assert not selected_swift_toolchain_path("usr/lib/swift/host/lib_InternalSwiftScan.dylib")
+        assert not selected_swift_toolchain_path("usr/lib/swift/iphoneos/Swift.swiftmodule/arm64-apple-ios.swiftmodule")
+        clang_header_candidates = []
+        for pattern in PROFILE["selection"].get("included", ()):
+            if pattern.startswith("usr/lib/clang/"):
+                version = pattern[len("usr/lib/clang/"):].split("/", 1)[0]
+                if version not in ("*", "**"):
+                    clang_header_candidates.append(f"usr/lib/clang/{version}/include/stdarg.h")
+        assert clang_header_candidates
+        assert any(selected_swift_toolchain_path(path) for path in clang_header_candidates)
         assert not selected_swift_toolchain_path("usr/bin/xcodebuild")
-        assert not selected_swift_toolchain_path("usr/lib/clang/17/include/stdarg.h")
+        x86_slice = b"x86!"
+        arm_slice = b"arm!"
+        fat_header = struct.pack(">II", 0xCAFEBABE, 2)
+        first_offset = 8 + 2 * 20
+        fat_records = struct.pack(">iiIII", 0x01000007, 3, first_offset, len(x86_slice), 0)
+        fat_records += struct.pack(">iiIII", TARGET_CPU_ARM64, 0, first_offset + len(x86_slice), len(arm_slice), 0)
+        fat_binary = fat_header + fat_records + x86_slice + arm_slice
+        sliced_size, sliced_reader = arm64_slice(EntryReader(io.BytesIO(fat_binary), len(fat_binary)), len(fat_binary))
+        assert sliced_size == len(arm_slice) and sliced_reader.read(sliced_size) == arm_slice
     sample = (
         make_odc_entry(CPIO_ROOT + "/usr/bin/ld", contents=b"ld-linker" * 20000)
         + make_odc_entry(CPIO_ROOT + "/usr/bin/clang", contents=b"Apple clang")

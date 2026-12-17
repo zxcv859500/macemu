@@ -3,6 +3,18 @@
 **Active work item:** MV-001/MV-005 — integrate Cloud headless account bootstrap, repair stable first-run services, and pass the fixed Swift native-smoke v1 inside macOS.
 **Status:** `in_progress`
 
+## MV-005 · Matched Apple CLT/SDK staging and Cloud native build (D-294)
+
+**Status:** the guest-native Clang build/run is reproduced; fixed Swift native-smoke v1 remains open.
+
+Cloud run `run-20261217T062537Z-06d717c908691be2` booted macOS 14.6.1/23G93, Darwin 23.6.0 `RELEASE_ARM64_VMAPPLE`, arm64, `VirtualMac2,1`. Strict host-key-verified SSH as UID 501 passed guest identity checks and create/read/hash/delete on the APFS Data volume. Serial, QEMU, preflight, run journal, host-key, toolchain marker, and Apple stream evidence are in `../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/`.
+
+The host streamed Apple's full pinned CLT 16.4 package and SDK 15.5 package as HTTPS ranges, verified each package digest and Apple signer, selected ARM64 files, and extracted directly into a 2 GiB guest APFS RAM disk. Selected sizes were 819,223,266 bytes (CLT) and 101,074,891 bytes (SDK). The full installer packages were never stored. Apple Clang 17.0.0 (`clang-1700.0.13.5`) compiled `scripts/native-smoke-clang-v1.c` for `arm64-apple-macosx14.0` with `-Wall -Wextra -Werror`; the guest ran the ARM64 Mach-O as UID 501. Binary SHA-256: `2baa0c6cf576081a80e2496e089bfe9a827c8e2ef2778441387d713a2c611a66`. Exact success output, empty execution stderr, and exclusive create/write/fsync/read/unlink/no-leftover checks passed.
+
+The matched Swift 6.1.2 compiler reports its version, but the fixed Swift profile compile used 527.49 seconds of wall time and produced no executable before interruption. A much smaller Swift program without `import Darwin` also remained CPU-bound for 4m25s without an artifact. This indicates that ARM64 compiler execution under current QEMU TCG is the current Swift bottleneck, not solely textual SDK module import. The selective CLT tree does not contain `usr/bin/xcrun`; `internal/guestprobe` now recognizes the signed CLT profile and invokes its pinned `swiftc` path directly. That branch was exercised in the actual guest and returned the expected Swift 6.1.2/SDK 15.5 identities. The next experiment is TCG translation/cache tuning or another materially faster in-guest Swift compilation path, followed by the unchanged fixed assertions. These measurements do not establish technical impossibility or an external Mac requirement.
+
+M0 provenance remains the ranged IPSW/TSS/restore/import and EACS recovery record in `../macemu-private/evidence/m0-http-tss-attempt-21-m2/` and `../macemu-private/evidence/m0-http-attempt21-eacs/`.
+
 ## MV-001/MV-005 · Cloud account bootstrap and native Clang execution (D-293)
 
 **Status:** a Cloud-local account/SSH path and a real guest-native compiler/run path are reproduced; fixed Swift M3 acceptance remains open.

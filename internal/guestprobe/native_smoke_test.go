@@ -114,6 +114,20 @@ func TestProbeNativeSmokeRecordsDefaultToolchainFallback(t *testing.T) {
 	}
 }
 
+func TestProbeNativeSmokeAcceptsPinnedAppleCLTToolchain(t *testing.T) {
+	request := newProbeFixture(t, "")
+	binary := fixtureARM64MachO()
+	response := nativeSmokeTestResponseWithToolchain(binary, readiness.NativeSmokeV1().SourceSHA256, readiness.NativeSmokeV1AppleCLTToolchainID)
+	shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + response + "'\n"
+	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ProbeNativeSmoke(context.Background(), request)
+	if err != nil || !result.Evaluation.Passed || result.Observation.CompilerToolchainID != readiness.NativeSmokeV1AppleCLTToolchainID {
+		t.Fatalf("ProbeNativeSmoke() toolchain=%q passed=%v error=%v", result.Observation.CompilerToolchainID, result.Evaluation.Passed, err)
+	}
+}
+
 func TestProbeNativeSmokeReturnsStructuredCapabilityFailures(t *testing.T) {
 	for _, test := range []struct {
 		name          string
@@ -157,6 +171,9 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 	for _, required := range []string{
 		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
 		"selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'",
+		"clt_swiftc='" + readiness.NativeSmokeV1AppleCLTSwiftcPath + "'",
+		"selected_toolchain='" + readiness.NativeSmokeV1AppleCLTToolchainID + "'",
+		"xcrun_toolchain() { [ \"$1\" = swiftc ] || return 127; shift; \"$clt_swiftc\" \"$@\"; }",
 		"selected_toolchain='default'",
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
 		"xcrun_toolchain swiftc -sdk \"$sdk_path\"",
@@ -238,11 +255,18 @@ func nativeSmokeTestResponseWithToolchain(executable []byte, sourceDigest, toolc
 
 func nativeSmokeTestResponseWithToolchainAndDigest(executable []byte, sourceDigest, executableDigest, toolchainID string) string {
 	encode := func(value []byte) string { return base64.StdEncoding.EncodeToString(value) }
+	compilerVersion := "Apple Swift version 5.9.2"
+	switch toolchainID {
+	case readiness.NativeSmokeV1ToolchainID:
+		compilerVersion = "Apple Swift version 6.2.4"
+	case readiness.NativeSmokeV1AppleCLTToolchainID:
+		compilerVersion = "swift-driver version: 1.120.5 Apple Swift version 6.1.2 (swiftlang-6.1.2.1.2 clang-1700.0.13.5)"
+	}
 	return strings.Join([]string{
 		"MACEMU_NATIVE_SMOKE_V1_RESULT",
 		"source_sha256=" + sourceDigest,
 		"toolchain_id=" + toolchainID,
-		"compiler_version_b64=" + encode([]byte("Apple Swift version 5.9.2")),
+		"compiler_version_b64=" + encode([]byte(compilerVersion)),
 		"sdk_identity_b64=" + encode([]byte(readiness.NativeSmokeV1SDKVersion)),
 		"sdk_path_b64=" + encode([]byte(readiness.NativeSmokeV1SDKPath)),
 		"compile_target=" + readiness.NativeSmokeV1Target,

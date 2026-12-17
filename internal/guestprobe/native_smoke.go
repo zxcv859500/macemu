@@ -105,9 +105,13 @@ func nativeSmokeScript(nonce string) string {
 		"trap '/bin/rm -rf \"$run_dir\"' 0\n" +
 		"/bin/cat > \"$source\"\n" +
 		"source_sha256=$(/usr/bin/shasum -a 256 \"$source\" | /usr/bin/awk '{print $1}')\n" +
+		"clt_swiftc='" + readiness.NativeSmokeV1AppleCLTSwiftcPath + "'\n" +
 		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc >/dev/null 2>&1; then\n" +
 		"  selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'\n" +
 		"  xcrun_toolchain() { /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' \"$@\"; }\n" +
+		"elif [ -x \"$clt_swiftc\" ]; then\n" +
+		"  selected_toolchain='" + readiness.NativeSmokeV1AppleCLTToolchainID + "'\n" +
+		"  xcrun_toolchain() { [ \"$1\" = swiftc ] || return 127; shift; \"$clt_swiftc\" \"$@\"; }\n" +
 		"else\n" +
 		"  selected_toolchain='default'\n" +
 		"  xcrun_toolchain() { /usr/bin/xcrun \"$@\"; }\n" +
@@ -184,7 +188,10 @@ func parseNativeSmokeResponse(output string) (map[string]string, error) {
 	if len(fields) != len(allowed) {
 		return nil, errors.New("guest native-smoke response omits a required field")
 	}
-	if fields["toolchain_id"] != "default" && fields["toolchain_id"] != readiness.NativeSmokeV1ToolchainID {
+	if fields["toolchain_id"] == "" {
+		return nil, errors.New("guest native-smoke response omits its compiler toolchain")
+	}
+	if _, ok := readiness.NativeSmokeV1ToolchainVersion(fields["toolchain_id"]); !ok {
 		return nil, errors.New("guest native-smoke response names an unrecognized compiler toolchain")
 	}
 	return fields, nil

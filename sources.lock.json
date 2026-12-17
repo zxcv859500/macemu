@@ -16355,4 +16355,66 @@
     "attempt19_past_prior_failure_point_bytes": 4884611072,
     "attempt19_allocated_bytes_at_2026_12_15T07_31_00Z": 9898590208
   }
+,
+  "mv001_cloud_m3_clt164_sdk155_run062537_d294": {
+    "decision": "D-294",
+    "work_item": "MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "actual_guest_arm64_clang_build_run_passed_fixed_swift_profile_open",
+    "run_id": "run-20261217T062537Z-06d717c908691be2",
+    "backend": "QEMU TCG; vmapple; no /dev/kvm",
+    "guest": {
+      "product_version": "14.6.1",
+      "build": "23G93",
+      "darwin_kernel": "23.6.0",
+      "kernel_flavor": "RELEASE_ARM64_VMAPPLE",
+      "architecture": "arm64",
+      "hw_model": "VirtualMac2,1"
+    },
+    "ssh": {
+      "strict_host_key_verification": true,
+      "host_key_sha256": "SHA256:gAp5ZZey3zvWa/KAi6uzisHVXh5IJLV/sjqSG9RggXg",
+      "account": "macemu",
+      "uid": 501,
+      "data_volume_file_io": "create_read_hash_delete_passed"
+    },
+    "toolchain": {
+      "clt_profile": "profiles/toolchains/apple-cltools-swift-6.1.2-macos15.5.json",
+      "clt_profile_sha256": "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df",
+      "clt_package_sha256": "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6",
+      "clt_selected_tree_sha256": "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461",
+      "clt_selected_bytes": 819223266,
+      "sdk_profile": "profiles/toolchains/apple-macos15.5-sdk.json",
+      "sdk_profile_sha256": "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745",
+      "sdk_package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
+      "sdk_selected_tree_sha256": "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b",
+      "sdk_selected_bytes": 101074891,
+      "apple_signer_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+      "direct_clt_swiftc_selection": "verified; Swift 6.1.2 and SDK 15.5"
+    },
+    "native_clang_smoke": {
+      "source": "scripts/native-smoke-clang-v1.c",
+      "source_sha256": "0640f3a44a246976e1d6c665e0f994c0017e925514f60c626ff7f00069d802db",
+      "compiler": "Apple clang 17.0.0 (clang-1700.0.13.5)",
+      "target": "arm64-apple-macosx14.0",
+      "binary_file": "Mach-O 64-bit executable arm64",
+      "binary_sha256": "2baa0c6cf576081a80e2496e089bfe9a827c8e2ef2778441387d713a2c611a66",
+      "execution_uid": 501,
+      "execution_exit_code": 0,
+      "stdout": "MACEMU_NATIVE_SMOKE_V1_OK\n",
+      "stderr_empty": true,
+      "file_io_assertions": "exclusive_create_write_fsync_read_back_unlink_no_leftover_passed"
+    },
+    "swift_fixed_profile": {
+      "source_sha256": "b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6",
+      "compiler": "Apple Swift 6.1.2",
+      "sdk": "15.5",
+      "compile_elapsed_seconds": 527.49,
+      "executable_produced": false,
+      "termination": "manually interrupted after CPU-bound guest TCG execution",
+      "minimal_no_import_probe_elapsed_seconds_at_interrupt": 265,
+      "external_mac_required": false
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/"
+  }
 }

@@ -59,7 +59,7 @@ func TestNativeSmokeV1CommandsUseFixedARM64Profile(t *testing.T) {
 func TestEvaluateNativeSmokeV1RequiresEveryFixedAssertion(t *testing.T) {
 	observation := validNativeSmokeObservation()
 	evaluation := EvaluateNativeSmokeV1(observation)
-	if !evaluation.Passed || evaluation.ProfileID != NativeSmokeV1ID || evaluation.ProfileVersion != 1 || len(evaluation.Assertions) != 13 {
+	if !evaluation.Passed || evaluation.ProfileID != NativeSmokeV1ID || evaluation.ProfileVersion != 1 || len(evaluation.Assertions) != 15 {
 		t.Fatalf("evaluation=%+v", evaluation)
 	}
 	for _, assertion := range evaluation.Assertions {
@@ -110,6 +110,26 @@ func TestEvaluateNativeSmokeV1RequiresEveryFixedAssertion(t *testing.T) {
 	}
 }
 
+func TestEvaluateNativeSmokeV1PinsAppleCLTToolchainVersion(t *testing.T) {
+	observation := validNativeSmokeObservation()
+	observation.CompilerToolchainID = NativeSmokeV1AppleCLTToolchainID
+	observation.CompilerVersion = "swift-driver version: 1.120.5 Apple Swift version 6.1.2 (swiftlang-6.1.2.1.2 clang-1700.0.13.5)"
+	if evaluation := EvaluateNativeSmokeV1(observation); !evaluation.Passed {
+		t.Fatalf("matched Apple CLT toolchain did not pass: %+v", evaluation)
+	}
+	observation.CompilerVersion = "Apple Swift version 6.2.4"
+	evaluation := EvaluateNativeSmokeV1(observation)
+	for _, assertion := range evaluation.Assertions {
+		if assertion.Name == "compiler_version_matches_toolchain" {
+			if assertion.Passed {
+				t.Fatal("mismatched compiler version passed the Apple CLT profile")
+			}
+			return
+		}
+	}
+	t.Fatal("evaluation omitted compiler_version_matches_toolchain")
+}
+
 func TestNativeSmokeV1ProfileDigestMatchesSource(t *testing.T) {
 	profile := NativeSmokeV1()
 	digest := sha256.Sum256(profile.Source)
@@ -138,7 +158,7 @@ func validNativeSmokeObservation() Observation {
 	executableDigest := sha256.Sum256([]byte("synthetic ARM64 Mach-O executable"))
 	zero := 0
 	return Observation{
-		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version fixture", SDKIdentity: NativeSmokeV1SDKVersion,
+		SourceSHA256: profile.SourceSHA256, CompilerVersion: "Apple Swift version fixture", CompilerToolchainID: "default", SDKIdentity: NativeSmokeV1SDKVersion,
 		SDKPath: NativeSmokeV1SDKPath, GuestOSVersion: "14.6.1", GuestOSBuild: "23G93",
 		GuestArchitecture: "arm64", CompileTarget: profile.Target, CompilerOutput: "compile success",
 		Compile: CommandOutcome{ExitCode: &zero}, ExecutableArchitecture: "arm64", ExecutableSHA256: hex.EncodeToString(executableDigest[:]),

@@ -12,14 +12,16 @@ import (
 )
 
 const (
-	NativeSmokeV1ID           = "native-smoke"
-	NativeSmokeV1Version      = 1
-	NativeSmokeV1Target       = "arm64-apple-macosx14.0"
-	NativeSmokeV1SuccessText  = "MACEMU_NATIVE_SMOKE_V1_OK\n"
-	NativeSmokeV1ToolchainID  = "org.swift.624202602241a"
-	NativeSmokeV1SDKVersion   = "15.5"
-	NativeSmokeV1SDKPath      = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
-	nativeSmokeV1SourceSHA256 = "b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
+	NativeSmokeV1ID                    = "native-smoke"
+	NativeSmokeV1Version               = 1
+	NativeSmokeV1Target                = "arm64-apple-macosx14.0"
+	NativeSmokeV1SuccessText           = "MACEMU_NATIVE_SMOKE_V1_OK\n"
+	NativeSmokeV1ToolchainID           = "org.swift.624202602241a"
+	NativeSmokeV1AppleCLTToolchainID   = "apple-cltools-swift-6.1.2-macos15.5"
+	NativeSmokeV1AppleCLTSwiftcPath    = "/Library/Developer/CommandLineTools/usr/bin/swiftc"
+	NativeSmokeV1SDKVersion            = "15.5"
+	NativeSmokeV1SDKPath               = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
+	nativeSmokeV1SourceSHA256          = "b8a5ffbc06386b43f3bdd64b076f2c8c624235e1526e49c01a053610fb8136f6"
 )
 
 //go:embed native_smoke_v1.swift
@@ -42,6 +44,22 @@ func NativeSmokeV1() Profile {
 		ID: NativeSmokeV1ID, Version: NativeSmokeV1Version, Target: NativeSmokeV1Target,
 		Source: append([]byte(nil), nativeSmokeV1Source...), SourceSHA256: nativeSmokeV1SourceSHA256,
 		SuccessText: NativeSmokeV1SuccessText,
+	}
+}
+
+// NativeSmokeV1ToolchainVersion identifies the exact Swift major/minor/patch
+// expected for a reported toolchain. The default selection remains supported
+// for hosts whose active Xcode toolchain is managed outside this profile.
+func NativeSmokeV1ToolchainVersion(id string) (string, bool) {
+	switch id {
+	case "", "default":
+		return "", true
+	case NativeSmokeV1ToolchainID:
+		return "6.2.4", true
+	case NativeSmokeV1AppleCLTToolchainID:
+		return "6.1.2", true
+	default:
+		return "", false
 	}
 }
 
@@ -145,8 +163,11 @@ type Evaluation struct {
 // EvaluateNativeSmokeV1 applies the checked-in, non-user-configurable readiness assertions.
 func EvaluateNativeSmokeV1(observation Observation) Evaluation {
 	profile := NativeSmokeV1()
+	expectedToolchainVersion, supportedToolchain := NativeSmokeV1ToolchainVersion(observation.CompilerToolchainID)
 	assertions := []Assertion{
 		check("compiler_version_recorded", strings.TrimSpace(observation.CompilerVersion) != "", "compiler version was not recorded"),
+		check("compiler_toolchain_supported", supportedToolchain, "compiler toolchain is not in the pinned native-smoke profile"),
+		check("compiler_version_matches_toolchain", expectedToolchainVersion == "" || strings.Contains(observation.CompilerVersion, expectedToolchainVersion), "compiler version does not match the selected toolchain"),
 		check("sdk_identity_pinned", observation.SDKIdentity == NativeSmokeV1SDKVersion, "SDK version does not match the pinned macOS 15.5 SDK"),
 		check("sdk_path_pinned", filepath.Clean(observation.SDKPath) == NativeSmokeV1SDKPath, "SDK path does not match the pinned Command Line Tools SDK"),
 		check("guest_os_identity_recorded", strings.TrimSpace(observation.GuestOSVersion) != "" && strings.TrimSpace(observation.GuestOSBuild) != "", "guest OS version or build was not recorded"),
