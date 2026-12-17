@@ -82,6 +82,10 @@ type VMappleDiskConfig struct {
 	RetainForEACS      bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir   string `json:"eacs_resume_run_dir,omitempty"`
 	RetainForPromotion bool   `json:"retain_for_promotion,omitempty"`
+	// QualificationDataDiskPaths preserves metadata from Cloud qualification
+	// runs that included an auxiliary raw data device. An EACS resume validates
+	// the source run identity but resolves devices afresh for its new run.
+	QualificationDataDiskPaths []string `json:"qualification_data_disk_paths,omitempty"`
 }
 
 // PromotionBootstrapConfig names the replacement client identity used only
@@ -268,6 +272,21 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
+		if len(config.VMappleDisks.QualificationDataDiskPaths) > 0 {
+			if !config.VMappleDisks.Qualification {
+				return errors.New("supervisor config: qualification data-disk paths require candidate qualification")
+			}
+			seen := make(map[string]struct{}, len(config.VMappleDisks.QualificationDataDiskPaths))
+			for _, path := range config.VMappleDisks.QualificationDataDiskPaths {
+				if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+					return errors.New("supervisor config: qualification data-disk paths must be absolute and clean")
+				}
+				if _, exists := seen[path]; exists {
+					return errors.New("supervisor config: qualification data-disk paths must be unique")
+				}
+				seen[path] = struct{}{}
+			}
+		}
 		if config.VMappleDisks.EACSResumeRunDir != "" {
 			resumeDir := config.VMappleDisks.EACSResumeRunDir
 			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||

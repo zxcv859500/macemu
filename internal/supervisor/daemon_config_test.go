@@ -80,6 +80,26 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDaemonConfigReadsQualificationDataDiskPaths(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.GuestReadiness = nil
+	config.Network = NetworkConfig{Mode: NetworkModeDisabled}
+	config.VMappleDisks.Qualification = true
+	config.VMappleDisks.QualificationDataDiskPaths = []string{"/dev/shm/macemu-tools.raw"}
+	config.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	path := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")
+	if err := WriteDaemonConfig(path, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	got, err := ReadDaemonConfig(path)
+	if err != nil {
+		t.Fatalf("ReadDaemonConfig: %v", err)
+	}
+	if got.VMappleDisks == nil || !reflect.DeepEqual(got.VMappleDisks.QualificationDataDiskPaths, config.VMappleDisks.QualificationDataDiskPaths) {
+		t.Fatalf("qualification data-disk paths=%v, want %v", got.VMappleDisks, config.VMappleDisks.QualificationDataDiskPaths)
+	}
+}
+
 func TestDaemonConfigAllowsProvisioningForManagedGuestButNotValidation(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.Network = NetworkConfig{
@@ -325,7 +345,7 @@ func TestDaemonConfigVMappleDiskRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.VMappleDisks == nil || *got.VMappleDisks != *config.VMappleDisks {
+	if got.VMappleDisks == nil || !reflect.DeepEqual(got.VMappleDisks, config.VMappleDisks) {
 		t.Fatalf("vmapple disk config=%+v, want %+v", got.VMappleDisks, config.VMappleDisks)
 	}
 	if got.ValidationReadiness == nil || *got.ValidationReadiness != *config.ValidationReadiness {
