@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 // GarbageCollectionRun describes one managed run found beneath the selected root.
@@ -27,12 +29,13 @@ type GarbageCollectionResult struct {
 }
 
 type gcRunState struct {
-	id        string
-	directory string
-	info      os.FileInfo
-	encoded   []byte
-	status    string
-	reason    string
+	id                string
+	directory         string
+	info              os.FileInfo
+	encoded           []byte
+	overlayShardPaths []string
+	status            string
+	reason            string
 }
 
 // GarbageCollect performs a reference-checked run-root scan. An empty
@@ -113,6 +116,10 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 			id: entry.Name(), directory: filepath.Join(runRoot, entry.Name()), info: info,
 			encoded: encoded, status: "not_finalized", reason: "journal is absent, incomplete, invalid, or not finalized",
 		}
+		state.overlayShardPaths, err = readRunOverlayShardPaths(state.directory)
+		if err != nil {
+			return result, fmt.Errorf("gc: inspect run overlay %q: %w", entry.Name(), err)
+		}
 		journal, err := ReadJournal(filepath.Join(runRoot, entry.Name(), "journal"), entry.Name())
 		if err == nil && journal.State == StateFinished && journal.Finalization == "complete" {
 			state.status = "eligible"
@@ -161,6 +168,18 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 	if runs[selected].status != "eligible" {
 		return result, fmt.Errorf("gc: refusing to delete %q: %s", deleteRunID, runs[selected].reason)
 	}
+	for index := range runs {
+		if index == selected {
+			continue
+		}
+		for _, targetPath := range runs[selected].overlayShardPaths {
+			for _, otherPath := range runs[index].overlayShardPaths {
+				if targetPath == otherPath {
+					return result, fmt.Errorf("gc: refusing to delete %q: writable overlay shard is also referenced by %q", deleteRunID, runs[index].id)
+				}
+			}
+		}
+	}
 	current, err := root.Lstat(deleteRunID)
 	if err != nil || current.Mode()&os.ModeSymlink != 0 || !current.IsDir() || current.Mode().Perm()&0o077 != 0 || !os.SameFile(runs[selected].info, current) {
 		if err != nil {
@@ -168,8 +187,11 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		}
 		return result, fmt.Errorf("gc: delete target %q changed during validation", deleteRunID)
 	}
+	if err := removeRunOverlayShardDirectories(runs[selected].overlayShardPaths); err != nil {
+		return result, fmt.Errorf("gc: clean writable overlay for finalized run %q: %w", deleteRunID, err)
+	}
 	if err := root.RemoveAll(deleteRunID); err != nil {
-		return result, fmt.Errorf("gc: remove finalized run %q: %w", deleteRunID, err)
+		return result, fmt.Errorf("gc: remove finalized run %q after overlay cleanup: %w", deleteRunID, err)
 	}
 	if _, err := root.Lstat(deleteRunID); !errors.Is(err, fs.ErrNotExist) {
 		if err == nil {
@@ -190,4 +212,191 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		}
 	}
 	return result, nil
+}
+
+func readRunOverlayShardPaths(runDir string) ([]string, error) {
+	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	info, err := os.Lstat(descriptorPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect striped root descriptor: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("striped root descriptor is not a private regular file")
+	}
+	descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
+	if err != nil {
+		return nil, fmt.Errorf("validate striped root descriptor: %w", err)
+	}
+	paths := make([]string, 0, len(descriptor.Shards))
+	seen := make(map[string]struct{}, len(descriptor.Shards))
+	for _, shard := range descriptor.Shards {
+		if _, duplicate := seen[shard.Path]; duplicate {
+			return nil, errors.New("striped root descriptor repeats a shard path")
+		}
+		seen[shard.Path] = struct{}{}
+		paths = append(paths, shard.Path)
+	}
+	return paths, nil
+}
+
+// removeRunOverlayShardDirectories removes only run-private striped overlay
+// directories named by the selected run's descriptor. Base image shards do
+// not use the .macemu-overlay-* directory namespace and are never candidates.
+func removeRunOverlayShardDirectories(paths []string) error {
+	directories := make(map[string]map[string]struct{})
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return errors.New("overlay shard path is not absolute and clean")
+		}
+		parent := filepath.Dir(path)
+		if !isPrivateOverlayDirectory(filepath.Base(parent)) || !isOverlayShardFile(filepath.Base(path)) {
+			continue
+		}
+		if directories[parent] == nil {
+			directories[parent] = make(map[string]struct{})
+		}
+		directories[parent][filepath.Base(path)] = struct{}{}
+	}
+
+	parents := make([]string, 0, len(directories))
+	for parent := range directories {
+		parents = append(parents, parent)
+	}
+	sort.Strings(parents)
+	for _, parent := range parents {
+		parentInfo, err := os.Lstat(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect overlay directory %q: %w", parent, err)
+		}
+		if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() || parentInfo.Mode().Perm() != 0o700 {
+			return fmt.Errorf("overlay directory %q is not a private real directory", parent)
+		}
+		storeRoot := filepath.Dir(parent)
+		if err := rejectSymlinkPathComponents(storeRoot); err != nil {
+			return fmt.Errorf("validate overlay store root %q: %w", storeRoot, err)
+		}
+		storeInfo, err := os.Lstat(storeRoot)
+		if err != nil {
+			return fmt.Errorf("inspect overlay store root %q: %w", storeRoot, err)
+		}
+		if storeInfo.Mode()&os.ModeSymlink != 0 || !storeInfo.IsDir() || storeInfo.Mode().Perm() != 0o700 {
+			return fmt.Errorf("overlay store root %q is not a private real directory", storeRoot)
+		}
+		opened, err := os.OpenRoot(parent)
+		if err != nil {
+			return fmt.Errorf("open overlay directory %q: %w", parent, err)
+		}
+		openedInfo, statErr := opened.Stat(".")
+		if statErr != nil || !os.SameFile(parentInfo, openedInfo) {
+			_ = opened.Close()
+			if statErr != nil {
+				return fmt.Errorf("inspect overlay directory %q after opening: %w", parent, statErr)
+			}
+			return fmt.Errorf("overlay directory %q changed while opening", parent)
+		}
+		directory, err := opened.Open(".")
+		if err != nil {
+			_ = opened.Close()
+			return fmt.Errorf("read overlay directory %q: %w", parent, err)
+		}
+		entries, readErr := directory.ReadDir(-1)
+		closeDirErr := directory.Close()
+		if readErr != nil || closeDirErr != nil {
+			_ = opened.Close()
+			var failures []error
+			if readErr != nil {
+				failures = append(failures, fmt.Errorf("read overlay directory %q: %w", parent, readErr))
+			}
+			if closeDirErr != nil {
+				failures = append(failures, fmt.Errorf("close overlay directory %q: %w", parent, closeDirErr))
+			}
+			return errors.Join(failures...)
+		}
+		for _, entry := range entries {
+			if _, listed := directories[parent][entry.Name()]; !listed || entry.IsDir() {
+				_ = opened.Close()
+				return fmt.Errorf("overlay directory %q contains an unlisted entry", parent)
+			}
+			before, err := opened.Lstat(entry.Name())
+			if err != nil {
+				_ = opened.Close()
+				return fmt.Errorf("inspect overlay shard %q: %w", filepath.Join(parent, entry.Name()), err)
+			}
+			if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 {
+				_ = opened.Close()
+				return fmt.Errorf("overlay shard %q is not a private regular file", filepath.Join(parent, entry.Name()))
+			}
+		}
+		// Missing listed shards are allowed so a GC interrupted between
+		// unlinking shards can be retried safely.
+		for _, entry := range entries {
+			if err := opened.Remove(entry.Name()); err != nil {
+				_ = opened.Close()
+				return fmt.Errorf("remove overlay shard %q: %w", filepath.Join(parent, entry.Name()), err)
+			}
+		}
+		if err := opened.Close(); err != nil {
+			return fmt.Errorf("close overlay directory %q: %w", parent, err)
+		}
+		if err := os.Remove(parent); err != nil {
+			return fmt.Errorf("remove empty overlay directory %q: %w", parent, err)
+		}
+		if err := syncDirectory(filepath.Dir(parent)); err != nil {
+			return fmt.Errorf("sync overlay parent after removing %q: %w", parent, err)
+		}
+	}
+	return nil
+}
+
+func rejectSymlinkPathComponents(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("path must be absolute and clean")
+	}
+	current := string(os.PathSeparator)
+	remainder := strings.TrimPrefix(path, current)
+	for _, component := range strings.Split(remainder, current) {
+		if component == "" {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return fmt.Errorf("inspect path component %q: %w", current, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("path component %q is a symlink", current)
+		}
+	}
+	return nil
+}
+
+func isPrivateOverlayDirectory(name string) bool {
+	const prefix = ".macemu-overlay-"
+	if !strings.HasPrefix(name, prefix) || len(name) == len(prefix) {
+		return false
+	}
+	for _, char := range name[len(prefix):] {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func isOverlayShardFile(name string) bool {
+	const prefix, suffix = "macemu-disk-", ".shard"
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+		return false
+	}
+	index := name[len(prefix) : len(name)-len(suffix)]
+	if len(index) != 2 || index[0] < '0' || index[0] > '9' || index[1] < '0' || index[1] > '9' {
+		return false
+	}
+	return true
 }

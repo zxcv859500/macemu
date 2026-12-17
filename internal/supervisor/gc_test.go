@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 func TestGarbageCollectDefaultsToDryRunAndProtectsIncompleteRuns(t *testing.T) {
@@ -50,6 +52,94 @@ func TestGarbageCollectDeletesOnlyExplicitFinalizedRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "run-gc-keep")); err != nil {
 		t.Fatalf("unselected run was removed: %v", err)
+	}
+}
+
+func TestGarbageCollectDeletesFinalizedRunOverlayShards(t *testing.T) {
+	root := privateRunRoot(t)
+	runDir := writeGarbageCollectionRun(t, root, "run-gc-overlay-delete", true, nil)
+	shardRoot := filepath.Join(t.TempDir(), "macemu-m0-http-shard-gc")
+	if err := os.Mkdir(shardRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	overlayDir := filepath.Join(shardRoot, ".macemu-overlay-gc1234")
+	if err := os.Mkdir(overlayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardPath := filepath.Join(overlayDir, "macemu-disk-00.shard")
+	shard, err := os.OpenFile(shardPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.Truncate(1 << 20); err != nil {
+		_ = shard.Close()
+		t.Fatal(err)
+	}
+	if err := shard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	descriptor := stripenbd.Descriptor{
+		Version: stripenbd.DescriptorVersion, SizeBytes: 1 << 20, StripeSizeBytes: 64 << 10,
+		Shards: []stripenbd.DescriptorShard{{Path: shardPath, SizeBytes: 1 << 20, StripeWeight: 1}},
+	}
+	if err := stripenbd.WriteDescriptor(filepath.Join(runDir, "root-overlay.shards.json"), descriptor); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := GarbageCollect(root, "run-gc-overlay-delete")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DryRun || len(result.Deleted) != 1 {
+		t.Fatalf("delete result=%+v", result)
+	}
+	if _, err := os.Lstat(overlayDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected run overlay directory still exists: %v", err)
+	}
+}
+
+func TestGarbageCollectPreservesOverlayShardReferencedByAnotherRun(t *testing.T) {
+	root := privateRunRoot(t)
+	selectedDir := writeGarbageCollectionRun(t, root, "run-gc-overlay-selected", true, nil)
+	referenceDir := writeGarbageCollectionRun(t, root, "run-gc-overlay-reference", true, nil)
+	shardRoot := filepath.Join(t.TempDir(), "macemu-m0-http-shard-gc")
+	if err := os.Mkdir(shardRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	overlayDir := filepath.Join(shardRoot, ".macemu-overlay-gc5678")
+	if err := os.Mkdir(overlayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardPath := filepath.Join(overlayDir, "macemu-disk-00.shard")
+	shard, err := os.OpenFile(shardPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.Truncate(1 << 20); err != nil {
+		_ = shard.Close()
+		t.Fatal(err)
+	}
+	if err := shard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	descriptor := stripenbd.Descriptor{
+		Version: stripenbd.DescriptorVersion, SizeBytes: 1 << 20, StripeSizeBytes: 64 << 10,
+		Shards: []stripenbd.DescriptorShard{{Path: shardPath, SizeBytes: 1 << 20, StripeWeight: 1}},
+	}
+	for _, runDir := range []string{selectedDir, referenceDir} {
+		if err := stripenbd.WriteDescriptor(filepath.Join(runDir, "root-overlay.shards.json"), descriptor); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := GarbageCollect(root, "run-gc-overlay-selected"); err == nil {
+		t.Fatal("run deletion succeeded while another run references the same writable shard")
+	}
+	if _, err := os.Stat(selectedDir); err != nil {
+		t.Fatalf("selected run was removed after reference refusal: %v", err)
+	}
+	if _, err := os.Stat(shardPath); err != nil {
+		t.Fatalf("shared writable shard was removed after reference refusal: %v", err)
 	}
 }
 
