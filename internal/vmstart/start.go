@@ -46,6 +46,7 @@ const (
 type Inputs struct {
 	RuntimePath                   string
 	ProvisioningManifestPath      string
+	ToolchainResourceRoot         string
 	Qualification                 bool
 	RetainForEACS                 bool
 	ResumeEACSRunID               string
@@ -77,13 +78,14 @@ type Result struct {
 // ProvisioningStage records host-side downloads and their guest-side verified
 // locations. It contains no source URLs or credential paths.
 type ProvisioningStage struct {
-	PlanID             string                                        `json:"plan_id"`
-	PlanSHA256         string                                        `json:"plan_sha256"`
-	Downloads          []provisioning.ArtifactResult                 `json:"downloads"`
-	Transfer           guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
-	Packages           []provisioning.Package                        `json:"packages,omitempty"`
-	Install            *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
-	NativeSmokePrewarm *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
+	PlanID                string                                        `json:"plan_id"`
+	PlanSHA256            string                                        `json:"plan_sha256"`
+	Downloads             []provisioning.ArtifactResult                 `json:"downloads"`
+	Transfer              guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
+	Packages              []provisioning.Package                        `json:"packages,omitempty"`
+	Install               *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
+	NativeToolchainStream *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
+	NativeSmokePrewarm    *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
 }
 
 type nativeSmokePrewarmEvidence struct {
@@ -649,6 +651,14 @@ type nativeSmokePrewarmRecord struct {
 	Evidence      nativeSmokePrewarmEvidence `json:"evidence"`
 }
 
+type nativeToolchainStreamRecord struct {
+	SchemaVersion int                                   `json:"schema_version"`
+	RunID         string                                `json:"run_id"`
+	PlanID        string                                `json:"plan_id"`
+	PlanSHA256    string                                `json:"plan_sha256"`
+	Stream        guestprobe.AppleToolchainStreamResult `json:"stream"`
+}
+
 func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return provisioning.Manifest{}, errors.New("provisioning manifest path must be absolute and clean")
@@ -677,6 +687,9 @@ func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 }
 
 func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {
+	if manifest.StreamedToolchainProfile == provisioning.CloudNativeSmokeStreamProfile {
+		return stageCloudNativeToolchainStream(ctx, inputs, config, manifest, expected)
+	}
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning {
 		return nil, errors.New("provisioning run lacks the managed network or guest readiness configuration")
@@ -746,26 +759,13 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 		}
 	}
 	if config.ValidationReadiness != nil {
-		prewarmCtx, cancel := context.WithTimeout(ctx, nativeSmokeProvisioningTimeout)
-		prewarm, prewarmErr := guestprobe.ProbeNativeSmoke(prewarmCtx, guestprobe.Request{
-			SSHProgram: config.GuestReadiness.SSHProgram, Port: config.Network.SSHHostPort,
-			Credentials: credentials, RunDir: runDir,
-			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-			ExpectedArchitecture: expected.GuestArchitecture, Timeout: nativeSmokeProvisioningTimeout,
-		})
-		cancel()
+		prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
 		if prewarmErr != nil {
 			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
 			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", prewarmErr)
 		}
-		stage.NativeSmokePrewarm = &nativeSmokePrewarmEvidence{
-			SourceSHA256: prewarm.Observation.SourceSHA256, CompilerToolchainID: prewarm.Observation.CompilerToolchainID,
-			CompilerVersion: prewarm.Observation.CompilerVersion, SDKIdentity: prewarm.Observation.SDKIdentity,
-			SDKPath: prewarm.Observation.SDKPath, CompileTarget: prewarm.Observation.CompileTarget,
-			ExecutableSHA256: prewarm.Observation.ExecutableSHA256, Passed: prewarm.Evaluation.Passed,
-			Evaluation: prewarm.Evaluation,
-		}
+		stage.NativeSmokePrewarm = prewarm
 		if err := writeNativeSmokePrewarmRecord(runDir, config.RunID, *stage.NativeSmokePrewarm); err != nil {
 			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
@@ -778,6 +778,89 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 		}
 	}
 	return stage, nil
+}
+
+func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {
+	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning || config.ValidationReadiness == nil {
+		return nil, errors.New("streamed Cloud toolchain requires provisioning mode, guest SSH readiness, and native validation")
+	}
+	resourceRoot := inputs.ToolchainResourceRoot
+	if resourceRoot == "" {
+		var err error
+		resourceRoot, err = os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve Cloud toolchain streamer root: %w", err)
+		}
+	}
+	if !filepath.IsAbs(resourceRoot) || filepath.Clean(resourceRoot) != resourceRoot {
+		return nil, errors.New("Cloud toolchain streamer root must be an absolute clean directory")
+	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	credentials := guestprobe.Credentials{
+		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
+		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+	}
+	stream, err := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
+		SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
+		Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
+		ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+		ExpectedArchitecture: expected.GuestArchitecture, Timeout: 20 * time.Minute,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest: %w", err)
+	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("encode streamed toolchain manifest: %w", err)
+	}
+	manifestDigest := sha256.Sum256(manifestBytes)
+	stage := &ProvisioningStage{
+		PlanID: manifest.PlanID, PlanSHA256: hex.EncodeToString(manifestDigest[:]), NativeToolchainStream: &stream,
+	}
+	if err := writeNativeToolchainStreamRecord(runDir, config.RunID, *stage); err != nil {
+		return stage, fmt.Errorf("persist Cloud native toolchain stream evidence: %w", err)
+	}
+	prewarm, err := runNativeSmokePrewarm(ctx, config, expected)
+	if err != nil {
+		return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err)
+	}
+	stage.NativeSmokePrewarm = prewarm
+	if err := writeNativeSmokePrewarmRecord(runDir, config.RunID, *prewarm); err != nil {
+		return stage, fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
+	}
+	if !prewarm.Passed {
+		return stage, errors.New("Cloud guest native-smoke prewarm did not pass the fixed profile assertions")
+	}
+	return stage, nil
+}
+
+func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, expected supervisor.OSReadyEvidence) (*nativeSmokePrewarmEvidence, error) {
+	if config.GuestReadiness == nil || config.ValidationReadiness == nil {
+		return nil, errors.New("native-smoke prewarm requires guest and validation readiness configuration")
+	}
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	credentials := guestprobe.Credentials{
+		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
+		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+	}
+	prewarmCtx, cancel := context.WithTimeout(ctx, nativeSmokeProvisioningTimeout)
+	defer cancel()
+	prewarm, err := guestprobe.ProbeNativeSmoke(prewarmCtx, guestprobe.Request{
+		SSHProgram: config.GuestReadiness.SSHProgram, Port: config.Network.SSHHostPort,
+		Credentials: credentials, RunDir: runDir,
+		ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+		ExpectedArchitecture: expected.GuestArchitecture, Timeout: nativeSmokeProvisioningTimeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &nativeSmokePrewarmEvidence{
+		SourceSHA256: prewarm.Observation.SourceSHA256, CompilerToolchainID: prewarm.Observation.CompilerToolchainID,
+		CompilerVersion: prewarm.Observation.CompilerVersion, SDKIdentity: prewarm.Observation.SDKIdentity,
+		SDKPath: prewarm.Observation.SDKPath, CompileTarget: prewarm.Observation.CompileTarget,
+		ExecutableSHA256: prewarm.Observation.ExecutableSHA256, Passed: prewarm.Evaluation.Passed,
+		Evaluation: prewarm.Evaluation,
+	}, nil
 }
 
 func provisioningStorageReservationBytes(manifest provisioning.Manifest) (uint64, error) {
@@ -948,6 +1031,56 @@ func writeNativeSmokePrewarmRecord(runDir, runID string, evidence nativeSmokePre
 	}
 	data = append(data, '\n')
 	path := filepath.Join(privateDir, "native-smoke-prewarm.json")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	dir, err := os.Open(privateDir)
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningStage) error {
+	if stage.NativeToolchainStream == nil || stage.PlanID == "" || len(stage.PlanSHA256) != 64 ||
+		strings.ToLower(stage.PlanSHA256) != stage.PlanSHA256 {
+		return errors.New("native toolchain stream evidence is incomplete")
+	}
+	if _, err := hex.DecodeString(stage.PlanSHA256); err != nil {
+		return errors.New("native toolchain stream evidence has an invalid plan digest")
+	}
+	privateDir := filepath.Join(runDir, "private")
+	if err := requirePrivateRunDirectory(privateDir); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(nativeToolchainStreamRecord{
+		SchemaVersion: 1, RunID: runID, PlanID: stage.PlanID, PlanSHA256: stage.PlanSHA256, Stream: *stage.NativeToolchainStream,
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(privateDir, "native-toolchain-stream.json")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

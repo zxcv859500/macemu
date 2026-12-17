@@ -105,6 +105,13 @@ if [[ "$account_kind" == 'admin' ]]; then
 	fi
 fi
 
+script_dir="$(cd -- "$(/usr/bin/dirname -- "${BASH_SOURCE[0]}")" && /bin/pwd -P)"
+ramdisk_script="$script_dir/bootstrap-macos-toolchain-ramdisk.sh"
+if [[ ! -x "$ramdisk_script" ]]; then
+	fail 'toolchain RAM disk bootstrap script is missing or not executable'
+fi
+"$ramdisk_script" "$username"
+
 remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
 if [[ "$remote_login" == *Off* ]]; then
 	/usr/sbin/systemsetup -setremotelogin on

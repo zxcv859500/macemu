@@ -18,9 +18,9 @@ const (
 	NativeSmokeV1SuccessText         = "MACEMU_NATIVE_SMOKE_V1_OK\n"
 	NativeSmokeV1ToolchainID         = "org.swift.624202602241a"
 	NativeSmokeV1AppleCLTToolchainID = "apple-cltools-swift-6.1.2-macos15.5"
-	NativeSmokeV1AppleCLTSwiftcPath  = "/Library/Developer/CommandLineTools/usr/bin/swiftc"
+	NativeSmokeV1AppleCLTSwiftcPath  = "/Volumes/MacEmuBuild/Library/Developer/CommandLineTools/usr/bin/swiftc"
 	NativeSmokeV1SDKVersion          = "15.5"
-	NativeSmokeV1SDKPath             = "/Library/Developer/CommandLineTools/SDKs/MacOSX15.5.sdk"
+	NativeSmokeV1SDKPath             = "/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk"
 	nativeSmokeV1SourceSHA256        = "c30e445e67b01e67f6a695ca36f16ac8c75d7a2ed3f664f23521e2379a464327"
 )
 

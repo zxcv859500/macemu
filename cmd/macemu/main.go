@@ -289,7 +289,8 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 		BackendProfilePath:            os.Getenv("MACEMU_BACKEND_PROFILE"),
 		ImageStoreDir:                 os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
 		SecretRoot: os.Getenv("MACEMU_SECRET_ROOT"), SecretIndexPath: os.Getenv("MACEMU_SECRET_INDEX"),
-		SupervisorProgram: os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
+		SupervisorProgram:     os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
+		ToolchainResourceRoot: os.Getenv("MACEMU_TOOLCHAIN_RESOURCE_ROOT"),
 	})
 	if result.RunID != "" {
 		response.RunID = result.RunID

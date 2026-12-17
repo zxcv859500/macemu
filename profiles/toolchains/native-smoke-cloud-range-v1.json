@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "plan_id": "native-smoke-cloud-range-v1",
+  "source_hosts": [
+    "swcdn.apple.com"
+  ],
+  "artifacts": [],
+  "streamed_toolchain_profile": "apple-clt-16.4-swift-6.1.2-sdk-15.5"
+}

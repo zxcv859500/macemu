@@ -16,23 +16,25 @@ import (
 )
 
 const (
-	ManifestVersion    = 1
-	maxManifestBytes   = 256 << 10
-	maxArtifactCount   = 64
-	maxPackageCount    = 64
-	maxArtifactBytes   = uint64(8) << 30
-	maxTotalBytes      = uint64(16) << 30
-	maxSourceURLLength = 4096
+	ManifestVersion               = 1
+	maxManifestBytes              = 256 << 10
+	maxArtifactCount              = 64
+	maxPackageCount               = 64
+	maxArtifactBytes              = uint64(8) << 30
+	maxTotalBytes                 = uint64(16) << 30
+	maxSourceURLLength            = 4096
+	CloudNativeSmokeStreamProfile = "apple-clt-16.4-swift-6.1.2-sdk-15.5"
 )
 
 // Manifest pins exact HTTPS artifact locations, sizes, and SHA-256 digests.
 // It contains no install commands, credentials, or destination paths.
 type Manifest struct {
-	SchemaVersion int        `json:"schema_version"`
-	PlanID        string     `json:"plan_id"`
-	SourceHosts   []string   `json:"source_hosts"`
-	Artifacts     []Artifact `json:"artifacts"`
-	Packages      []Package  `json:"packages,omitempty"`
+	SchemaVersion            int        `json:"schema_version"`
+	PlanID                   string     `json:"plan_id"`
+	SourceHosts              []string   `json:"source_hosts"`
+	Artifacts                []Artifact `json:"artifacts"`
+	Packages                 []Package  `json:"packages,omitempty"`
+	StreamedToolchainProfile string     `json:"streamed_toolchain_profile,omitempty"`
 }
 
 // Artifact identifies one create-only file to download into the private run
@@ -96,6 +98,18 @@ func (manifest Manifest) Validate() error {
 	}
 	if _, err := provisionproxy.New(manifest.SourceHosts); err != nil {
 		return fmt.Errorf("provisioning manifest: invalid source host list: %w", err)
+	}
+	if manifest.StreamedToolchainProfile != "" {
+		if manifest.StreamedToolchainProfile != CloudNativeSmokeStreamProfile {
+			return errors.New("provisioning manifest: streamed toolchain profile is not supported")
+		}
+		if len(manifest.Artifacts) != 0 || len(manifest.Packages) != 0 {
+			return errors.New("provisioning manifest: streamed toolchain plans cannot also materialize installer artifacts")
+		}
+		if len(manifest.SourceHosts) != 1 || !strings.EqualFold(strings.TrimSuffix(manifest.SourceHosts[0], "."), "swcdn.apple.com") {
+			return errors.New("provisioning manifest: streamed Apple toolchain must use only swcdn.apple.com")
+		}
+		return nil
 	}
 	if len(manifest.Artifacts) == 0 || len(manifest.Artifacts) > maxArtifactCount {
 		return fmt.Errorf("provisioning manifest: artifacts count must be between 1 and %d", maxArtifactCount)

@@ -38,6 +38,18 @@ func TestProvisioningStorageReservationIncludesFilesystemSlack(t *testing.T) {
 	}
 }
 
+func TestStreamedToolchainPlanReservesNoHostInstallerBytes(t *testing.T) {
+	manifest := provisioning.Manifest{
+		SchemaVersion: provisioning.ManifestVersion, PlanID: "native-smoke-cloud-range-v1",
+		SourceHosts:              []string{"swcdn.apple.com"},
+		StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile,
+	}
+	got, err := provisioningStorageReservationBytes(manifest)
+	if err != nil || got != 0 {
+		t.Fatalf("streamed toolchain reservation=%d err=%v, want zero host installer bytes", got, err)
+	}
+}
+
 func TestRetainedEACSStorageDirRejectsStaleAncestor(t *testing.T) {
 	runRoot := t.TempDir()
 	previousDir := filepath.Join(runRoot, "run-latest")

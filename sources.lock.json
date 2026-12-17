@@ -16494,9 +16494,9 @@
     "pinned_artifact_bytes": 774205577,
     "cloud_storage_observation": {
       "workspace_overlay_total_bytes": 34359738368,
-      "workspace_overlay_available_bytes": 23068672,
-      "dev_shm_available_bytes": 261095424,
-      "run_available_bytes": 54525952,
+      "workspace_overlay_available_bytes": 21184512,
+      "dev_shm_available_bytes": 260091904,
+      "run_available_bytes": 53751808,
       "preserved_dev_shm_m0_shard_bytes_approx": 9126805504
     },
     "guest_storage_observation": {
@@ -16517,7 +16517,84 @@
       "managed_run_attempted": false
     },
     "qualification_boundary": "No managed provisioning or VALIDATION_READY result is claimed. The current path still buffers full Apple packages on the host and installs the full CLT footprint; it cannot pass the measured storage preflight. The M0 shard is preserved. Direct actual macOS M2/M3 evidence remains in D-292 and D-296.",
-    "next_action": "Replace full package materialization with authenticated range-stream-to-guest-RAM extraction; verify package markers and selected-tree digests; use the exact mounted compiler/SDK paths; then execute managed readiness inside Cloud.",
+    "next_action": "Superseded for toolchain transfer by D-298: direct pinned range streaming and guest RAM extraction are implemented; first-boot invocation, writable-overlay capacity, and live qualification remain open.",
     "private_evidence": "../macemu-private/evidence/mv001-cloud-m3-clt164-sdk155-2026-12-17-01/"
+  },
+  "mv005_cloud_range_toolchain_stream_d298": {
+    "decision": "D-298",
+    "work_item": "MV-005",
+    "gates": [
+      "M0",
+      "M2",
+      "M3"
+    ],
+    "provider": "codex_cloud_linux",
+    "status": "range_stream_and_guest_ram_bootstrap_implemented_live_managed_qualification_pending",
+    "manifest": {
+      "path": "profiles/toolchains/native-smoke-cloud-range-v1.json",
+      "sha256": "b97be1266490613f4f06cc1ea025d74822c1523b53cf0c36181e0aceff6def6b",
+      "plan_id": "native-smoke-cloud-range-v1",
+      "host_installer_bytes_reserved": 0
+    },
+    "range_streamers": {
+      "clt_script": "scripts/stream-apple-cltools-subset.py",
+      "clt_script_sha256": "497dc13e95fd827a5ef0ba6dabd2f45ac0c66c7926a76016995f25d074ea3df1",
+      "clt_profile": "profiles/toolchains/apple-cltools-swift-6.1.2-macos15.5.json",
+      "clt_profile_sha256": "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df",
+      "clt_package_sha256": "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6",
+      "clt_selected_tree_sha256": "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461",
+      "clt_selected_bytes": 819223266,
+      "sdk_script": "scripts/stream-macos-sdk-subset.py",
+      "sdk_script_sha256": "68aa7c7b9c1910128d903afe59810ad6c57cd4e656cc89a44834fc43e3bd6913",
+      "sdk_profile": "profiles/toolchains/apple-macos15.5-sdk.json",
+      "sdk_profile_sha256": "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745",
+      "sdk_package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
+      "sdk_selected_tree_sha256": "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b",
+      "sdk_selected_bytes": 101074891,
+      "signer_certificate_sha256": "e074d204ac2498e9dc904a7bc7ced8464119b79d05668028920583b1e896ebb4",
+      "transport": "HTTP range parser stdout -> strict pinned SSH StdinPipe -> guest /usr/bin/tar"
+    },
+    "guest_ram_volume": {
+      "script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
+      "script_sha256": "3073445f78bca7dc79e2eed499881484fededb2ae2dc47ebf983e950158866f5",
+      "account_bootstrap_script": "scripts/bootstrap-macos-account.sh",
+      "account_bootstrap_script_sha256": "37047434a7c0cd7a134abaafac4a829f2535033fd50f298883e2a63e57def78e",
+      "device": "ram://4194304",
+      "size_bytes": 2147483648,
+      "filesystem": "APFS",
+      "mount_point": "/Volumes/MacEmuBuild",
+      "swiftc_path": "/Volumes/MacEmuBuild/Library/Developer/CommandLineTools/usr/bin/swiftc",
+      "sdk_path": "/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk"
+    },
+    "implementation": {
+      "files": [
+        "internal/guestprobe/apple_toolchain_stream.go",
+        "internal/provisioning/manifest.go",
+        "internal/vmstart/start.go",
+        "internal/readiness/native_smoke_v1.go",
+        "cmd/macemu/main.go"
+      ],
+      "first_boot_invocation": "not yet connected to MacEmu root-key/first-boot path",
+      "marker_checks": "full package sha256 and selected tree sha256; required swiftc and SDKSettings paths",
+      "cache_preparation": "fixed native-smoke probe using exact staged paths before supervisor VALIDATION_READY"
+    },
+    "cloud_storage_bytes_available": {
+      "workspace_overlay": 21184512,
+      "dev_shm": 260091904,
+      "run": 53751808
+    },
+    "verification": {
+      "gofmt_parse_and_format": "pass",
+      "clt_streamer_self_test": "pass",
+      "sdk_streamer_self_test": "pass",
+      "bootstrap_shell_syntax": "pass",
+      "json_profiles": "pass",
+      "git_diff_check": "pass",
+      "go_package_tests": "unavailable: /usr/bin/go is an unrelated wrapper and cached Go compiler is absent",
+      "live_guest_stream": "not run",
+      "managed_os_ready_validation_ready": "not claimed"
+    },
+    "qualification_boundary": "Direct actual Cloud M2/M3 evidence is retained in D-292/D-296. The new range-stream path, first-boot root helper, package marker checks, and managed readiness sequence have no end-to-end guest run yet. Current host capacity also blocks a new writable QEMU overlay; M0 shards are preserved.",
+    "next_action": "Integrate root account/RAM volume setup into the Cloud guest first-boot root-key path, devise a bounded Cloud-local writable overlay/reuse approach, then execute the real managed macOS path and record durable OS_READY, VALIDATION_READY, guest build/run, and clean shutdown."
   }
 }

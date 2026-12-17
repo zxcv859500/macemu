@@ -173,6 +173,36 @@ func TestCloudNativeSmokePlanPinsMatchedAppleCLTAndSDKPackages(t *testing.T) {
 	}
 }
 
+func TestStreamedAppleToolchainPlanDoesNotReserveInstallerDownloads(t *testing.T) {
+	path := filepath.Join("..", "..", "profiles", "toolchains", "native-smoke-cloud-range-v1.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(data)
+	if err != nil || parsed.StreamedToolchainProfile != CloudNativeSmokeStreamProfile {
+		t.Fatalf("parse streamed Apple toolchain plan=%+v error=%v", parsed, err)
+	}
+	manifest := Manifest{
+		SchemaVersion:            ManifestVersion,
+		PlanID:                   "native-smoke-cloud-range-v1",
+		SourceHosts:              []string{"swcdn.apple.com"},
+		StreamedToolchainProfile: CloudNativeSmokeStreamProfile,
+	}
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("validate streamed Apple toolchain plan: %v", err)
+	}
+	manifest.Artifacts = []Artifact{{ID: "full-installer", URL: "https://swcdn.apple.com/full.pkg", SizeBytes: 1, SHA256: strings.Repeat("a", 64)}}
+	if err := manifest.Validate(); err == nil {
+		t.Fatal("streaming plan accepted a host-materialized installer")
+	}
+	manifest.Artifacts = nil
+	manifest.StreamedToolchainProfile = "unknown-profile"
+	if err := manifest.Validate(); err == nil {
+		t.Fatal("streaming plan accepted an unknown profile")
+	}
+}
+
 func TestParseRejectsDuplicateAndUnknownJSONFields(t *testing.T) {
 	for name, data := range map[string]string{
 		"duplicate": `{"schema_version":1,"schema_version":1}`,
