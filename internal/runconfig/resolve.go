@@ -425,13 +425,19 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
 		graphicsMode = "on"
 	}
+	tcgAccelerator := "tcg"
+	if request.Qualification {
+		// Exercise the parallel TCG path in non-promotable Cloud qualification
+		// runs before using it for ordinary managed guests.
+		tcgAccelerator = "tcg,thread=multi"
+	}
 	qemuArgs := []string{
 		"-L", request.Backend.QEMUDataDir,
 		// The supervisor binds vmapple's UUID to this image's verified ECID.
 		// A placeholder here would reject every real imported tuple whose ECID
 		// is not the synthetic value 1.
 		"-machine", "vmapple,graphics=" + graphicsMode,
-		"-accel", "tcg",
+		"-accel", tcgAccelerator,
 		"-bios", request.Backend.Firmware,
 		"-display", "none",
 		"-monitor", "none",

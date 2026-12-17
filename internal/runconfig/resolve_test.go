@@ -156,13 +156,23 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 		runtimeEvidence.ImageManifestSHA256 != resolved.ImageManifestSHA256 || runtimeEvidence.Runtime == nil || *runtimeEvidence.Runtime != fixture.request.Runtime {
 		t.Fatalf("resolved runtime evidence=%+v err=%v", runtimeEvidence, err)
 	}
+	accelConfigured := false
 	for i, arg := range config.QEMU.Args {
+		if arg == "-accel" {
+			if i+1 >= len(config.QEMU.Args) || config.QEMU.Args[i+1] != "tcg" {
+				t.Fatalf("TCG accelerator args=%q, want tcg for an ordinary managed run", config.QEMU.Args[i+1:])
+			}
+			accelConfigured = true
+		}
 		if arg == "-S" {
 			t.Fatal("resolved boot arguments pause QEMU before guest execution")
 		}
 		if arg == "-machine" && i+1 < len(config.QEMU.Args) && !strings.HasPrefix(config.QEMU.Args[i+1], "vmapple,") {
 			t.Fatalf("machine argument=%q", config.QEMU.Args[i+1])
 		}
+	}
+	if !accelConfigured {
+		t.Fatalf("resolved QEMU args %q omit the TCG accelerator", config.QEMU.Args)
 	}
 	if err := supervisor.WriteDaemonConfig(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json"), config); err != nil {
 		t.Fatalf("WriteDaemonConfig resolved config: %v", err)
@@ -272,6 +282,18 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 		config.Storage.Budget.JobArtifactBytes.Bytes != 0 ||
 		config.Storage.Budget.RetainedFreeSpaceBytes.Bytes != minimumQualificationRetainedFreeSpaceBytes {
 		t.Fatalf("qualification config=%+v budget=%+v; want no SSH/network, a qualification disk, a 2 MiB growth cap, and the bounded qualification storage reserve", config.VMappleDisks, config.Storage.Budget)
+	}
+	accelConfigured := false
+	for i, arg := range config.QEMU.Args {
+		if arg == "-accel" {
+			if i+1 >= len(config.QEMU.Args) || config.QEMU.Args[i+1] != "tcg,thread=multi" {
+				t.Fatalf("qualification TCG accelerator args=%q, want tcg,thread=multi", config.QEMU.Args[i+1:])
+			}
+			accelConfigured = true
+		}
+	}
+	if !accelConfigured {
+		t.Fatalf("qualification QEMU args %q omit the multi-threaded TCG accelerator", config.QEMU.Args)
 	}
 	args := strings.Join(config.QEMU.Args, " ")
 	if !strings.Contains(args, "vmapple,graphics=off") || strings.Contains(args, "uuid=") || strings.Contains(args, "reims-graphics-pci") || strings.Contains(args, "-device VGA") {
