@@ -1,7 +1,17 @@
 # Implementation progress
 
-**Active work item:** MV-001/MV-005 — enable the first SSH service/account on a pristine Cloud boot, then build and qualify the managed stream/native-smoke path.
+**Active work item:** MV-001/MV-005 — make first-boot SSH activation survive normal Cloud boot, then qualify the managed stream/native-smoke path.
 **Status:** `in_progress`
+
+## MV-001/MV-005 · Verify Cloud single-user SSH and size normal-boot storage (D-303)
+
+**Status:** strict SSH and guest file I/O now work in the EACS-prepared single-user guest; normal-boot service persistence and the managed readiness pipeline remain open.
+
+Cloud run `run-20261217T134332Z-c1eb9ce102a5682a` resumed the EACS-prepared macOS 14.6.1/23G93/ARM64 root. In single-user mode, `configd` and Open Directory were bootstrapped manually; `_sshd` resolved to UID/GID 75 and `/usr/sbin/sshd -t` passed. The manually started guest SSH daemon presented all three host keys on forwarded port 45745. Host OpenSSH pinned the captured host keys with `StrictHostKeyChecking=yes`, authenticated as `root` using the Cloud-held key, and observed `sw_vers` 14.6.1/23G93 plus `uname -m=arm64`. A guest `/tmp` file was written, SHA-256 hashed, read back, and deleted. This is actual Cloud macOS execution and strict authenticated guest I/O.
+
+`systemsetup -setremotelogin on` remained blocked in single-user because `com.apple.systemadministration.writeconfig` was unavailable; starting `configd` and Open Directory alone did not start that service. After sending `exit`, the same VM reached serial `Early boot complete`, but SSH did not remain available. QEMU later stopped on an actual guest 4 KiB write at NBD offset 273,600,512: export size was 272,936,960 bytes and the request end was 273,604,608, exceeding the export by 667,648 bytes. The status records `process_cleanup_verified=true`, `guest_shutdown=false`, `run_disks_retained=false`, and the exact out-of-range cause. The nonretained run shard was removed only after QEMU exit was verified; the run logs and descriptor remain, as do the M0 base and independent successful M3 overlay.
+
+The Cloud-only capacity measurement after cleanup was 83,165,184 bytes free on `/`, 292,552,704 on `/dev/shm`, and 53,751,808 on `/run`. `writableOverlayDescriptor` currently selects only base-shard filesystems with more than their persisted floor plus 64 MiB of extra headroom; with this layout, the EACS resume used one `/dev/shm` shard. Next test an append-only multi-filesystem capacity extension or recalculate a safe bound from the actual selected shard(s), then test the firstboot SSH LaunchDaemon with normal launchd and the required `writeconfig` dependency. Do not treat single-user SSH, serial `Early boot complete`, or the QEMU shutdown as normal `OS_READY`. Evidence is under `../macemu-private/runs/run-20261217T134332Z-c1eb9ce102a5682a/`. No external Mac or license determination is involved.
 
 ## MV-001/MV-005 · Diagnose first normal-boot SSH service (D-301)
 
