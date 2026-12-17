@@ -21,7 +21,10 @@ fi
 
 mount_point='/Volumes/MacEmuBuild'
 if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
-	device="$(/usr/bin/hdiutil attach -nomount ram://4194304 | /usr/bin/awk '/^\/dev\/disk[0-9]+$/ { print; exit }')"
+	# hdiutil prints the device followed by tab-separated empty columns on
+	# current macOS builds (for example, "/dev/disk4\t\t"). Match the first
+	# field so harmless trailing columns do not strand an attached RAM disk.
+	device="$(/usr/bin/hdiutil attach -nomount ram://4194304 | /usr/bin/awk '$1 ~ /^\/dev\/disk[0-9]+$/ { print $1; exit }')"
 	if [[ ! "$device" =~ ^/dev/disk[0-9]+$ ]]; then
 		fail 'hdiutil did not return a RAM disk device'
 	fi

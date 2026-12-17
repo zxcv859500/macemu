@@ -45,19 +45,20 @@ root_ssh='/private/var/root/.ssh'
 # Directory Services backend.
 /usr/bin/ssh-keygen -A
 /usr/sbin/systemsetup -setremotelogin on
-/usr/bin/launchctl enable system/com.openssh.sshd
-/usr/bin/launchctl kickstart -k system/com.openssh.sshd
+/bin/launchctl enable system/com.openssh.sshd
+/bin/launchctl kickstart -k system/com.openssh.sshd
 
 remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
 if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
-/usr/bin/launchctl print system/com.openssh.sshd >/dev/null
+/bin/launchctl print system/com.openssh.sshd >/dev/null
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
 /usr/bin/install -o root -g wheel -m 0600 /dev/null "$completion_marker"
 
-# The bootstrap is a one-shot. Removing its job prevents it from running on
-# later boots; the completion marker lets an operator safely rerun the script.
-/usr/bin/launchctl bootout system/com.macemu.firstboot-ssh >/dev/null 2>&1 || true
+# The bootstrap is a one-shot. Remove the plist before unloading this job:
+# launchd may terminate the job as soon as bootout succeeds. The completion
+# marker lets an operator safely rerun the script.
 /bin/rm -f "$launch_daemon"
 printf 'root_key=installed\nremote_login=%s\nsshd=enabled\n' "$remote_login"
+/bin/launchctl bootout system/com.macemu.firstboot-ssh >/dev/null 2>&1 || true

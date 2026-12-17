@@ -16556,7 +16556,7 @@
     },
     "guest_ram_volume": {
       "script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
-      "script_sha256": "3073445f78bca7dc79e2eed499881484fededb2ae2dc47ebf983e950158866f5",
+      "script_sha256": "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99",
       "account_bootstrap_script": "scripts/bootstrap-macos-account.sh",
       "account_bootstrap_script_sha256": "37047434a7c0cd7a134abaafac4a829f2535033fd50f298883e2a63e57def78e",
       "device": "ram://4194304",
@@ -16618,7 +16618,7 @@
       "account_script": "scripts/bootstrap-macos-account.sh",
       "account_script_sha256": "6a3dfd79d109368382bdc294b42fe4f74508a3c7dc8fdadf59de75be965f46c9",
       "ramdisk_script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
-      "ramdisk_script_sha256": "3073445f78bca7dc79e2eed499881484fededb2ae2dc47ebf983e950158866f5",
+      "ramdisk_script_sha256": "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99",
       "transport": "small gzip tar containing two pinned scripts and one public key -> strict SSH stdin -> guest tar; guest temporary directory is removed on shell exit"
     },
     "implementation": {

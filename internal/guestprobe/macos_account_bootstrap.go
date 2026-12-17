@@ -23,7 +23,7 @@ const (
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
 	macOSAccountScriptSHA256     = "6a3dfd79d109368382bdc294b42fe4f74508a3c7dc8fdadf59de75be965f46c9"
-	macOSRAMDiskScriptSHA256     = "3073445f78bca7dc79e2eed499881484fededb2ae2dc47ebf983e950158866f5"
+	macOSRAMDiskScriptSHA256     = "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99"
 )
 
 // MacOSAccountBootstrapRequest binds the first-account setup operation to the

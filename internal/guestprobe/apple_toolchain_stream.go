@@ -134,10 +134,10 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 		return AppleToolchainStreamResult{}, probeError("TOOLCHAIN_RAM_VOLUME_UNAVAILABLE", errors.New("guest APFS RAM volume is not mounted writable at the pinned path"))
 	}
 	cltCommand := appleToolchainExtractCommand(
-		appleToolchainRAMVolume, "Library/Developer/CommandLineTools",
+		appleToolchainRAMVolume, "Library/Developer/CommandLineTools", ".",
 		".macemu-cltools-swift-6.1.2-validated.json",
 		appleCLTArtifactSHA256, appleCLTTreeSHA256,
-		"Library/Developer/CommandLineTools/usr/bin/swiftc", true,
+		"usr/bin/swiftc", true,
 		"MACEMU_APPLE_CLT_STREAM_V1_OK",
 	)
 	if err := streamApplePackage(ctx, request, sshRequest, request.PythonProgram, cltScript, cltProfile, cltCommand, "MACEMU_APPLE_CLT_STREAM_V1_OK"); err != nil {
@@ -145,10 +145,10 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	}
 	sdkTarget := filepath.Join(appleToolchainRAMVolume, "SDKs")
 	sdkCommand := appleToolchainExtractCommand(
-		sdkTarget, "MacOSX15.5.sdk",
+		sdkTarget, "MacOSX15.5.sdk", "MacOSX15.5.sdk",
 		"MacOSX15.5.sdk/.macemu-sdk-package-validated.json",
 		appleSDKArtifactSHA256, appleSDKTreeSHA256,
-		"MacOSX15.5.sdk/SDKSettings.plist", false,
+		"SDKSettings.plist", false,
 		"MACEMU_APPLE_SDK_STREAM_V1_OK",
 	)
 	if err := streamApplePackage(ctx, request, sshRequest, request.PythonProgram, sdkScript, sdkProfile, sdkCommand, "MACEMU_APPLE_SDK_STREAM_V1_OK"); err != nil {
@@ -196,21 +196,36 @@ func validateAppleStreamerResources(root, scriptRelative, scriptDigest, profileR
 	return paths[0], paths[1], nil
 }
 
-func appleToolchainExtractCommand(destination, treeRoot, marker, packageDigest, treeDigest, requiredPath string, requiredExecutable bool, successToken string) string {
+func appleToolchainExtractCommand(destination, treeRoot, archiveRoot, marker, packageDigest, treeDigest, requiredPath string, requiredExecutable bool, successToken string) string {
 	markerPath := filepath.Join(destination, marker)
+	treePath := filepath.Join(destination, treeRoot)
 	requiredCheck := "/bin/test -s "
 	if requiredExecutable {
 		requiredCheck = "/bin/test -x "
 	}
-	return "set -eu; /bin/rm -f " + shellQuote(markerPath) +
-		"; /bin/rm -rf " + shellQuote(filepath.Join(destination, treeRoot)) +
-		"; /bin/mkdir -p " + shellQuote(destination) +
-		"; /usr/bin/tar -xzf - -C " + shellQuote(destination) +
-		"; /bin/test -s " + shellQuote(markerPath) +
-		"; /usr/bin/grep -Fq " + shellQuote(`"artifact_sha256":"`+packageDigest+`"`) + " " + shellQuote(markerPath) +
-		"; /usr/bin/grep -Fq " + shellQuote(`"selected_tree_sha256":"`+treeDigest+`"`) + " " + shellQuote(markerPath) +
-		"; " + requiredCheck + shellQuote(filepath.Join(destination, requiredPath)) +
-		"; /usr/bin/printf '%s\\n' " + shellQuote(successToken)
+	stageTemplate := filepath.Join(destination, ".macemu-stream.XXXXXX")
+	stageMarker := filepath.Join("$stage", marker)
+	stageRequired := filepath.Join("$stage", archiveRoot, requiredPath)
+	// Validate the archive's selected root before replacing an installed tree.
+	// CLT selection starts at usr/, while the SDK selection keeps its SDK folder.
+	command := "set -eu; /bin/mkdir -p " + shellQuote(destination) +
+		"; /bin/rm -f " + shellQuote(markerPath) +
+		"; stage=$(/usr/bin/mktemp -d " + shellQuote(stageTemplate) + ")" +
+		`; trap '/bin/rm -rf "$stage"' EXIT` +
+		`; /usr/bin/tar -xzf - -C "$stage"` +
+		`; /bin/test -s "` + stageMarker + `"` +
+		"; /usr/bin/grep -Fq " + shellQuote(`"artifact_sha256":"`+packageDigest+`"`) + ` "` + stageMarker + `"` +
+		"; /usr/bin/grep -Fq " + shellQuote(`"selected_tree_sha256":"`+treeDigest+`"`) + ` "` + stageMarker + `"` +
+		"; " + requiredCheck + `"` + stageRequired + `"` +
+		"; /bin/rm -rf " + shellQuote(treePath) +
+		"; /bin/mkdir -p " + shellQuote(filepath.Dir(treePath))
+	if archiveRoot == "." {
+		command += `; /bin/mv "` + stageMarker + `" ` + shellQuote(markerPath) +
+			`; /bin/mv "$stage" ` + shellQuote(treePath)
+	} else {
+		command += `; /bin/mv "` + filepath.Join("$stage", archiveRoot) + `" ` + shellQuote(treePath)
+	}
+	return command + `; /usr/bin/printf '%s\n' ` + shellQuote(successToken)
 }
 
 func streamApplePackage(ctx context.Context, request AppleToolchainStreamRequest, sshRequest Request, python, script, profile, remoteCommand, successToken string) error {
