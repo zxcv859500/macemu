@@ -1219,7 +1219,7 @@ func stopAfterProvisioningFailure(ctx context.Context, result Result, config sup
 		}
 		return result, startError("PROVISIONING_TIMEOUT", 6, cause)
 	}
-	return result, startError("PROVISIONING_FAILED", 4, fmt.Errorf("run %s was stopped after provisioning failed (%s)", runID, recovered.Outcome))
+	return result, startError("PROVISIONING_FAILED", 4, fmt.Errorf("run %s was stopped after provisioning failed (%s): %w", runID, recovered.Outcome, cause))
 }
 
 func recoveredRunPointer(run supervisor.RecoveredRun) *supervisor.RecoveredRun {

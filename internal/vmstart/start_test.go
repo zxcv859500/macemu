@@ -247,7 +247,7 @@ func TestWaitForOSReadyReturnsTerminalRunWithoutClaimingReadiness(t *testing.T) 
 	}
 }
 
-func TestStopAndReadWaitsForDurableFinalizationAfterProcessExit(t *testing.T) {
+func TestStopAfterProvisioningFailureWaitsForDurableFinalizationAndPreservesCause(t *testing.T) {
 	runRoot, err := os.MkdirTemp("/tmp", "vmst-")
 	if err != nil {
 		t.Fatal(err)
@@ -305,11 +305,16 @@ func TestStopAndReadWaitsForDurableFinalizationAfterProcessExit(t *testing.T) {
 		finished <- journal.Close()
 	}()
 
+	cause := errors.New("prewarm failed: NATIVE_SMOKE_FAILED: guest command exited with status 1")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	recovered, err := stopAndRead(ctx, config, runRoot)
-	if err != nil || recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" {
-		t.Fatalf("stopAndRead recovered=%+v error=%v, want durable FINISHED result", recovered, err)
+	result, err := stopAfterProvisioningFailure(ctx, Result{}, config, cause, config.RunID, runRoot)
+	var startErr *StartError
+	if !errors.As(err, &startErr) || startErr.Code != "PROVISIONING_FAILED" || !strings.Contains(err.Error(), cause.Error()) {
+		t.Fatalf("provisioning stop error=%v; want preserved failure cause", err)
+	}
+	if result.ProcessRunning || result.Recovered == nil || result.Recovered.State != supervisor.StateFinished || result.Recovered.Finalization != "complete" {
+		t.Fatalf("stop result=%+v; want stopped run with durable FINISHED result", result)
 	}
 	if err := <-serverErr; err != nil {
 		t.Fatalf("control test server: %v", err)
