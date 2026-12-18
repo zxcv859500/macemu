@@ -215,10 +215,32 @@ func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, ba
 	for _, shard := range base.Shards {
 		roots = append(roots, filepath.Dir(shard.Path))
 	}
-	// Use only selected base-shard filesystems as overlay storage. A separate
-	// run filesystem has no persisted per-shard floor, so adding it can create a
-	// logically valid shard with only one stripe of physical headroom.
-	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, logicalCapacity, retained, nil)
+	roots, err := stripenbd.UniqueFilesystemPaths(roots)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve each selected filesystem's reserve in its corresponding overlay
+	// shard. This lets a run filesystem and one or more base-shard filesystems
+	// share bounded guest writes without spending their retained free space.
+	reserves := make([]stripenbd.ShardReserve, 0, len(roots))
+	for _, root := range roots {
+		var floor uint64
+		for _, shard := range base.Shards {
+			filesystems, err := stripenbd.UniqueFilesystemPaths([]string{root, filepath.Dir(shard.Path)})
+			if err != nil {
+				return nil, err
+			}
+			if len(filesystems) == 1 && shard.MinFreeBytes > floor {
+				floor = shard.MinFreeBytes
+			}
+		}
+		if floor == 0 {
+			reserves = nil
+			break
+		}
+		reserves = append(reserves, stripenbd.ShardReserve{Path: root, Bytes: floor})
+	}
+	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, logicalCapacity, retained, reserves)
 }
 
 func createStripedOverlayOnRoots(ctx context.Context, runDir, descriptorPath string, roots []string, logicalCapacity, retained uint64, shardReserves []stripenbd.ShardReserve) (*stripedOverlayEndpoint, error) {
@@ -494,15 +516,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		}
 		baseDescriptorOriginal := baseDescriptor
 		baseDescriptorOriginal.Shards = append([]stripenbd.DescriptorShard(nil), baseDescriptor.Shards...)
-		baseDescriptor, err = writableOverlayDescriptor(baseDescriptor)
-		if err != nil {
-			return Overlay{}, fmt.Errorf("qcow2 overlay: select writable overlay shard filesystems: %w", err)
-		}
-		overlayRetainedFloor, err := writableOverlayRetainedFloor(
-			baseDescriptorOriginal, baseDescriptor, runDir, request.RetainedFreeBytes,
+		var overlayRetainedFloor uint64
+		baseDescriptor, overlayRetainedFloor, err = writableOverlayLayout(
+			baseDescriptorOriginal, runDir, request.RootGrowthLimitBytes, request.RetainedFreeBytes,
 		)
 		if err != nil {
-			return Overlay{}, fmt.Errorf("qcow2 overlay: account for unselected storage filesystems: %w", err)
+			return Overlay{}, fmt.Errorf("qcow2 overlay: select bounded writable overlay storage: %w", err)
 		}
 		// The NBD export must match the full logical guest disk. RootGrowthLimitBytes
 		// bounds physical allocation in the supervisor; using it as the export size
@@ -943,6 +962,117 @@ func writableOverlayDescriptor(base stripenbd.Descriptor) (stripenbd.Descriptor,
 		return stripenbd.Descriptor{}, errors.New("qcow2 overlay: no root shard filesystem has 64 MiB of writable headroom beyond its retained floor")
 	}
 	return filtered, nil
+}
+
+// writableOverlayLayout prefers the run filesystem when it can hold the full
+// bounded guest write budget. If it cannot, it combines the run filesystem
+// with writable base-shard filesystems when their aggregate free space can hold
+// the budget, per-filesystem reserves, and safety margins. Otherwise it falls
+// back to the existing writable base-shard layout.
+func writableOverlayLayout(base stripenbd.Descriptor, runDir string, growthBudget, requestedFloor uint64) (stripenbd.Descriptor, uint64, error) {
+	const overlayPlacementHeadroom = uint64(64 << 20)
+	if growthBudget > 0 && requestedFloor <= ^uint64(0)-overlayPlacementHeadroom &&
+		growthBudget <= ^uint64(0)-requestedFloor-overlayPlacementHeadroom {
+		floor := requestedFloor
+		for _, shard := range base.Shards {
+			root := filepath.Dir(shard.Path)
+			filesystems, err := stripenbd.UniqueFilesystemPaths([]string{runDir, root})
+			if err != nil {
+				return stripenbd.Descriptor{}, 0, fmt.Errorf("identify run and base filesystem: %w", err)
+			}
+			if len(filesystems) == 1 && shard.MinFreeBytes > floor {
+				floor = shard.MinFreeBytes
+			}
+		}
+		if floor <= ^uint64(0)-overlayPlacementHeadroom && growthBudget <= ^uint64(0)-floor-overlayPlacementHeadroom {
+			available, err := storage.AvailableBytes(runDir)
+			if err != nil {
+				return stripenbd.Descriptor{}, 0, fmt.Errorf("measure run filesystem for overlay placement: %w", err)
+			}
+			if available >= growthBudget+floor+overlayPlacementHeadroom {
+				return stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{{
+					Path: filepath.Join(runDir, "macemu-overlay-storage"), MinFreeBytes: floor,
+				}}}, floor, nil
+			}
+		}
+	}
+	writable, err := writableOverlayDescriptor(base)
+	if err != nil {
+		return stripenbd.Descriptor{}, 0, err
+	}
+	if growthBudget > 0 {
+		candidateRoots := []string{runDir}
+		for _, shard := range writable.Shards {
+			candidateRoots = append(candidateRoots, filepath.Dir(shard.Path))
+		}
+		roots, err := stripenbd.UniqueFilesystemPaths(candidateRoots)
+		if err != nil {
+			return stripenbd.Descriptor{}, 0, fmt.Errorf("identify aggregate overlay filesystems: %w", err)
+		}
+		if len(roots) > 1 {
+			floors := make([]uint64, len(roots))
+			var retained uint64
+			for index, root := range roots {
+				for _, shard := range writable.Shards {
+					filesystems, err := stripenbd.UniqueFilesystemPaths([]string{root, filepath.Dir(shard.Path)})
+					if err != nil {
+						return stripenbd.Descriptor{}, 0, fmt.Errorf("compare overlay filesystem reserves: %w", err)
+					}
+					if len(filesystems) == 1 && shard.MinFreeBytes > floors[index] {
+						floors[index] = shard.MinFreeBytes
+					}
+				}
+				if floors[index] == 0 {
+					floors[index] = 1 << 20
+				}
+				if retained > ^uint64(0)-floors[index] {
+					return stripenbd.Descriptor{}, 0, errors.New("aggregate overlay retained space overflows")
+				}
+				retained += floors[index]
+			}
+			if retained < requestedFloor {
+				additional := requestedFloor - retained
+				if floors[0] > ^uint64(0)-additional {
+					return stripenbd.Descriptor{}, 0, errors.New("aggregate overlay retained space overflows")
+				}
+				floors[0] += additional
+				retained = requestedFloor
+			}
+
+			var availableTotal, headroomTotal uint64
+			fitsEachFilesystem := true
+			for index, root := range roots {
+				available, err := storage.AvailableBytes(root)
+				if err != nil {
+					return stripenbd.Descriptor{}, 0, fmt.Errorf("measure aggregate overlay filesystem: %w", err)
+				}
+				if floors[index] > ^uint64(0)-overlayPlacementHeadroom || available < floors[index]+overlayPlacementHeadroom {
+					fitsEachFilesystem = false
+				}
+				if availableTotal > ^uint64(0)-available || headroomTotal > ^uint64(0)-overlayPlacementHeadroom {
+					return stripenbd.Descriptor{}, 0, errors.New("aggregate overlay capacity overflows")
+				}
+				availableTotal += available
+				headroomTotal += overlayPlacementHeadroom
+			}
+			if fitsEachFilesystem && retained <= ^uint64(0)-growthBudget &&
+				retained+growthBudget <= ^uint64(0)-headroomTotal &&
+				availableTotal >= retained+growthBudget+headroomTotal {
+				layout := stripenbd.Descriptor{Shards: make([]stripenbd.DescriptorShard, len(roots))}
+				for index, root := range roots {
+					layout.Shards[index] = stripenbd.DescriptorShard{
+						Path: filepath.Join(root, "macemu-overlay-storage"), MinFreeBytes: floors[index],
+					}
+				}
+				return layout, retained, nil
+			}
+		}
+	}
+	floor, err := writableOverlayRetainedFloor(base, writable, runDir, requestedFloor)
+	if err != nil {
+		return stripenbd.Descriptor{}, 0, err
+	}
+	return writable, floor, nil
 }
 
 // writableOverlayRetainedFloor subtracts free space on filesystems excluded

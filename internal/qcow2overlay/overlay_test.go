@@ -54,6 +54,199 @@ func TestWritableOverlayDescriptorFiltersShardAtRetainedFloor(t *testing.T) {
 	}
 }
 
+func TestWritableOverlayLayoutUsesRunDirectoryWhenBudgetFits(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	baseRoot := filepath.Join(t.TempDir(), "base")
+	if err := os.Mkdir(baseRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	available, err := storage.AvailableBytes(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available <= 70<<20 {
+		t.Skip("test filesystem needs more than 70 MiB for bounded overlay placement")
+	}
+	base := stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{{
+		Path: filepath.Join(baseRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: 4 << 20,
+	}}}
+
+	layout, retained, err := writableOverlayLayout(base, runDir, 1<<20, 2<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layout.Shards) != 1 || filepath.Dir(layout.Shards[0].Path) != runDir {
+		t.Fatalf("overlay layout=%+v, want one shard under the durable run directory", layout.Shards)
+	}
+	if retained != 4<<20 {
+		t.Fatalf("retained floor=%d, want the larger base filesystem floor of %d", retained, 4<<20)
+	}
+}
+
+func TestWritableOverlayLayoutFallsBackWhenRunDirectoryCannotHoldBudget(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	baseRoot := filepath.Join(t.TempDir(), "base")
+	if err := os.Mkdir(baseRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	available, err := storage.AvailableBytes(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available <= 70<<20 {
+		t.Skip("test filesystem needs more than 70 MiB for base-overlay fallback")
+	}
+	basePath := filepath.Join(baseRoot, "base.shard")
+	base := stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{{
+		Path: basePath, SizeBytes: 1 << 20,
+	}}}
+
+	layout, retained, err := writableOverlayLayout(base, runDir, available, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layout.Shards) != 1 || layout.Shards[0].Path != basePath {
+		t.Fatalf("overlay layout=%+v, want fallback to the base shard filesystem", layout.Shards)
+	}
+	if retained != 1<<20 {
+		t.Fatalf("retained floor=%d, want requested fallback floor %d", retained, 1<<20)
+	}
+}
+
+func TestWritableOverlayLayoutCombinesRunAndBaseFilesystems(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("independent workspace and tmpfs filesystems are exercised on Linux")
+	}
+	runDir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	baseRoot, err := os.MkdirTemp("/dev/shm", "macemu-overlay-layout-")
+	if err != nil {
+		t.Skipf("independent tmpfs is unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(baseRoot) })
+	filesystems, err := stripenbd.UniqueFilesystemPaths([]string{runDir, baseRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filesystems) != 2 {
+		t.Skip("workspace and tmpfs share one filesystem")
+	}
+
+	const growthBudget = uint64(2 << 30)
+	const requestedFloor = uint64(64 << 20)
+	const baseFloor = uint64(32 << 20)
+	runAvailable, err := storage.AvailableBytes(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseAvailable, err := storage.AvailableBytes(baseRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runAvailable >= growthBudget+requestedFloor+(64<<20) || baseAvailable >= growthBudget+baseFloor+(64<<20) {
+		t.Skip("one filesystem alone can hold the requested bounded growth")
+	}
+	if runAvailable+baseAvailable < growthBudget+requestedFloor+(128<<20) {
+		t.Skip("aggregate filesystem capacity is below the bounded growth plus reserves")
+	}
+
+	base := stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{{
+		Path: filepath.Join(baseRoot, "base.shard"), SizeBytes: 1 << 20, MinFreeBytes: baseFloor,
+	}}}
+	layout, retained, err := writableOverlayLayout(base, runDir, growthBudget, requestedFloor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layout.Shards) != 2 {
+		t.Fatalf("overlay layout has %d shards, want one on each filesystem: %+v", len(layout.Shards), layout.Shards)
+	}
+	roots := make([]string, 0, len(layout.Shards))
+	var retainedByShards uint64
+	for _, shard := range layout.Shards {
+		roots = append(roots, filepath.Dir(shard.Path))
+		if shard.MinFreeBytes == 0 {
+			t.Fatalf("overlay shard %q has no per-filesystem retained floor", shard.Path)
+		}
+		retainedByShards += shard.MinFreeBytes
+	}
+	uniqueRoots, err := stripenbd.UniqueFilesystemPaths(roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uniqueRoots) != 2 {
+		t.Fatalf("overlay roots=%v, want two distinct filesystems", roots)
+	}
+	if retained < requestedFloor || retainedByShards != retained {
+		t.Fatalf("retained floor=%d, shard reserves=%d, requested=%d", retained, retainedByShards, requestedFloor)
+	}
+}
+
+func TestCreateStripedOverlayKeepsPerFilesystemReserves(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("independent workspace and tmpfs filesystems are exercised on Linux")
+	}
+	runDir := t.TempDir()
+	workspaceRoot := filepath.Join(runDir, "workspace-root")
+	if err := os.Mkdir(workspaceRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tmpfsRoot, err := os.MkdirTemp("/dev/shm", "macemu-overlay-shard-")
+	if err != nil {
+		t.Skipf("independent tmpfs is unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpfsRoot) })
+	roots, err := stripenbd.UniqueFilesystemPaths([]string{workspaceRoot, tmpfsRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roots) != 2 {
+		t.Skip("workspace and tmpfs share one filesystem")
+	}
+
+	const logicalCapacity = uint64(64 << 20)
+	const perFilesystemFloor = uint64(1 << 20)
+	base := stripenbd.Descriptor{Shards: []stripenbd.DescriptorShard{
+		{Path: filepath.Join(workspaceRoot, "base-workspace.shard"), SizeBytes: logicalCapacity, MinFreeBytes: perFilesystemFloor},
+		{Path: filepath.Join(tmpfsRoot, "base-tmpfs.shard"), SizeBytes: logicalCapacity, MinFreeBytes: perFilesystemFloor},
+	}}
+	endpoint, err := createStripedOverlay(context.Background(), runDir, filepath.Join(runDir, "overlay.shards.json"), base, logicalCapacity, 2*perFilesystemFloor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := errors.Join(endpoint.close(), endpoint.removeFiles()); err != nil {
+			t.Errorf("clean up striped overlay: %v", err)
+		}
+	})
+
+	descriptor := endpoint.store.Descriptor()
+	if len(descriptor.Shards) != 2 {
+		t.Fatalf("overlay descriptor has %d shards, want two: %+v", len(descriptor.Shards), descriptor.Shards)
+	}
+	shardRoots := make([]string, 0, len(descriptor.Shards))
+	for _, shard := range descriptor.Shards {
+		shardRoots = append(shardRoots, filepath.Dir(shard.Path))
+		if shard.MinFreeBytes != perFilesystemFloor {
+			t.Errorf("shard %q retained floor=%d, want %d", shard.Path, shard.MinFreeBytes, perFilesystemFloor)
+		}
+	}
+	uniqueShardRoots, err := stripenbd.UniqueFilesystemPaths(shardRoots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uniqueShardRoots) != 2 {
+		t.Fatalf("overlay shard roots=%v, want two distinct filesystems", shardRoots)
+	}
+}
+
 func TestWritableOverlayRetainedFloorCreditsUnselectedFilesystem(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("independent tmpfs verification is exercised on Linux")
