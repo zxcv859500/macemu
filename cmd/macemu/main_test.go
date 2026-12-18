@@ -683,16 +683,8 @@ func TestParseGarbageCollectionArgs(t *testing.T) {
 }
 
 func TestRunGarbageCollectionDefaultsToDryRunAndDeletesOnlySelectedFinalizedRunWithoutConfig(t *testing.T) {
-	config, root, journal := testCLIValidationReadyRun(t)
-	if err := journal.Transition(supervisor.StateStopping, "gc CLI finalized fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Finish(supervisor.OutcomeCancelled, "gc CLI finalized fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Close(); err != nil {
-		t.Fatal(err)
-	}
+	config, configPath, _ := testCLIState(t, true)
+	root := filepath.Dir(filepath.Dir(configPath))
 	if err := os.Remove(filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -970,6 +962,19 @@ func TestRunControlResumeAndLiveStop(t *testing.T) {
 
 func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
 	config, configRoot, journal := testCLIValidationReadyRun(t)
+	shutdownMarker := filepath.Join(configRoot, config.RunID, "shutdown-requested")
+	previousShutdownRequest := requestGuestShutdown
+	requestGuestShutdown = func(_ context.Context, request guestprobe.Request) error {
+		if request.Port != config.Network.SSHHostPort || request.Credentials.Username != config.GuestReadiness.Username ||
+			request.Credentials.IdentityFile != config.GuestReadiness.IdentityFile ||
+			request.Credentials.KnownHostsFile != config.GuestReadiness.KnownHostsFile ||
+			request.Credentials.HostKeyAlias != config.GuestReadiness.HostKeyAlias ||
+			request.ExpectedOSVersion != "14.6.1" || request.ExpectedOSBuild != "23G93" || request.ExpectedArchitecture != "arm64" {
+			return errors.New("stop did not use the recovered guest identity and pinned SSH credentials")
+		}
+		return os.WriteFile(shutdownMarker, []byte("exec /sbin/shutdown -h now\n"), 0o600)
+	}
+	t.Cleanup(func() { requestGuestShutdown = previousShutdownRequest })
 	t.Setenv("MACEMU_RUN_ROOT", configRoot)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
 	if err != nil {
@@ -994,6 +999,14 @@ func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
 				_ = conn.Close()
 				serverDone <- fmt.Errorf("request %d is %q for %q; want %q: %w", index, request.Operation, request.RunID, wantOperation, os.ErrInvalid)
 				return
+			}
+			if wantOperation == "stop" {
+				args, err := os.ReadFile(shutdownMarker)
+				if err != nil || !strings.Contains(string(args), "exec /sbin/shutdown -h now") {
+					_ = conn.Close()
+					serverDone <- fmt.Errorf("guest shutdown was not requested before control stop: %w", err)
+					return
+				}
 			}
 			response := supervisor.ControlResponse{Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID}
 			if wantOperation == "stop" {
@@ -1035,6 +1048,9 @@ func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
 	if response.OperationStatus != "succeeded" || response.RunState == nil || *response.RunState != supervisor.StateFinished ||
 		response.RunOutcome == nil || *response.RunOutcome != supervisor.OutcomeCancelled || response.Finalization != "complete" {
 		t.Fatalf("stop response=%+v, want completed cancelled run after finalization", response)
+	}
+	if response.ShutdownRequestError != "" {
+		t.Fatalf("shutdown request error=%q, want successful pinned SSH request", response.ShutdownRequestError)
 	}
 }
 

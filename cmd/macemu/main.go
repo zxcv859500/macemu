@@ -15,39 +15,43 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/artifactsexport"
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 	"github.com/zxcv859500/macemu/internal/vmstart"
 )
 
 const cliSchemaVersion = 1
 
+var requestGuestShutdown = guestprobe.RequestShutdown
+
 type cliResponse struct {
-	SchemaVersion     int                                 `json:"schema_version"`
-	Operation         string                              `json:"operation"`
-	OperationStatus   string                              `json:"operation_status"`
-	ErrorCode         string                              `json:"error_code,omitempty"`
-	RunID             string                              `json:"run_id,omitempty"`
-	ProcessRunning    *bool                               `json:"process_running,omitempty"`
-	SupervisorPID     int                                 `json:"supervisor_pid,omitempty"`
-	QEMUStatus        *supervisor.Status                  `json:"qemu_status,omitempty"`
-	StopResult        *supervisor.StopResult              `json:"stop_result,omitempty"`
-	ScreenDumpPath    string                              `json:"screen_dump_path,omitempty"`
-	SerialBytesSent   int                                 `json:"serial_bytes_sent,omitempty"`
-	OSReady           *supervisor.OSReadyEvidence         `json:"os_ready,omitempty"`
-	ValidationReady   *supervisor.NativeReadinessEvidence `json:"validation_ready,omitempty"`
-	RunState          *supervisor.LifecycleState          `json:"run_state,omitempty"`
-	RunOutcome        *supervisor.RunOutcome              `json:"run_outcome,omitempty"`
-	Finalization      string                              `json:"finalization,omitempty"`
-	Result            *supervisor.FinalRunResult          `json:"result,omitempty"`
-	Job               *supervisor.ControlJobResponse      `json:"job,omitempty"`
-	GarbageCollection *supervisor.GarbageCollectionResult `json:"garbage_collection,omitempty"`
-	ArtifactExport    *artifactsexport.Result             `json:"artifact_export,omitempty"`
-	Provisioning      *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
-	QualificationMode bool                                `json:"qualification_mode,omitempty"`
-	SSHHostPort       int                                 `json:"ssh_host_port,omitempty"`
-	SerialLogPath     string                              `json:"serial_log_path,omitempty"`
-	EvidenceBoundary  string                              `json:"evidence_boundary,omitempty"`
-	Error             string                              `json:"error,omitempty"`
+	SchemaVersion        int                                 `json:"schema_version"`
+	Operation            string                              `json:"operation"`
+	OperationStatus      string                              `json:"operation_status"`
+	ErrorCode            string                              `json:"error_code,omitempty"`
+	ShutdownRequestError string                              `json:"shutdown_request_error,omitempty"`
+	RunID                string                              `json:"run_id,omitempty"`
+	ProcessRunning       *bool                               `json:"process_running,omitempty"`
+	SupervisorPID        int                                 `json:"supervisor_pid,omitempty"`
+	QEMUStatus           *supervisor.Status                  `json:"qemu_status,omitempty"`
+	StopResult           *supervisor.StopResult              `json:"stop_result,omitempty"`
+	ScreenDumpPath       string                              `json:"screen_dump_path,omitempty"`
+	SerialBytesSent      int                                 `json:"serial_bytes_sent,omitempty"`
+	OSReady              *supervisor.OSReadyEvidence         `json:"os_ready,omitempty"`
+	ValidationReady      *supervisor.NativeReadinessEvidence `json:"validation_ready,omitempty"`
+	RunState             *supervisor.LifecycleState          `json:"run_state,omitempty"`
+	RunOutcome           *supervisor.RunOutcome              `json:"run_outcome,omitempty"`
+	Finalization         string                              `json:"finalization,omitempty"`
+	Result               *supervisor.FinalRunResult          `json:"result,omitempty"`
+	Job                  *supervisor.ControlJobResponse      `json:"job,omitempty"`
+	GarbageCollection    *supervisor.GarbageCollectionResult `json:"garbage_collection,omitempty"`
+	ArtifactExport       *artifactsexport.Result             `json:"artifact_export,omitempty"`
+	Provisioning         *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
+	QualificationMode    bool                                `json:"qualification_mode,omitempty"`
+	SSHHostPort          int                                 `json:"ssh_host_port,omitempty"`
+	SerialLogPath        string                              `json:"serial_log_path,omitempty"`
+	EvidenceBoundary     string                              `json:"evidence_boundary,omitempty"`
+	Error                string                              `json:"error,omitempty"`
 }
 
 type controlArgs struct {
@@ -149,6 +153,28 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	}
 	response.Operation = parsed.operation
 	response.RunID = config.RunID
+	if parsed.operation == "stop" {
+		if recovered, journalErr := readRecoveredRun(config); journalErr == nil &&
+			recovered.State != supervisor.StateFinished && recovered.OSReady != nil && config.GuestReadiness != nil {
+			requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			ready := recovered.OSReady
+			requestErr := requestGuestShutdown(requestCtx, guestprobe.Request{
+				SSHProgram: config.GuestReadiness.SSHProgram,
+				Port:       config.Network.SSHHostPort,
+				Credentials: guestprobe.Credentials{
+					Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
+					KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
+				},
+				RunDir: filepath.Dir(config.QEMU.QMPPath), ExpectedOSVersion: ready.GuestOSVersion,
+				ExpectedOSBuild: ready.GuestOSBuild, ExpectedArchitecture: ready.GuestArchitecture,
+				Timeout: 15 * time.Second,
+			})
+			cancel()
+			if requestErr != nil {
+				response.ShutdownRequestError = requestErr.Error()
+			}
+		}
+	}
 
 	controlOperation := parsed.operation
 	if parsed.operation == "input" {

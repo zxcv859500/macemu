@@ -524,7 +524,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: create private NBD socket directory: %w", err)
 		}
 		socketPath := filepath.Join(socketDir, "b.sock")
-		server, err := stripenbd.Start(socketPath, store)
+		server, err := stripenbd.StartReadOnly(socketPath, store)
 		if err != nil {
 			_ = store.Close()
 			_ = os.Remove(socketDir)
@@ -1562,7 +1562,7 @@ func openStripedBaseEndpoint(descriptorPath string) (*stripedBaseEndpoint, error
 		return nil, err
 	}
 	socketPath := filepath.Join(socketDir, "b.sock")
-	server, err := stripenbd.Start(socketPath, store)
+	server, err := stripenbd.StartReadOnly(socketPath, store)
 	if err != nil {
 		_ = store.Close()
 		_ = os.Remove(socketDir)

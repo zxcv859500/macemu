@@ -42,6 +42,8 @@ const (
 	nbdReplyMagic             = uint32(0x67446698)
 	nbdTransmissionMask       = uint16(1 << 15)
 	nbdMaxRequestBytes        = 32 << 20
+	nbdParallelReadLimit      = 1 << 20
+	nbdMaxParallelReads       = 16
 )
 
 // Device is the block I/O surface exposed by the fixed-newstyle NBD server.
@@ -61,6 +63,7 @@ type Server struct {
 	conns      map[*net.UnixConn]struct{}
 	closing    bool
 	requestErr error
+	readSlots  chan struct{}
 	clients    sync.WaitGroup
 	accept     chan error
 	done       chan struct{}
@@ -90,15 +93,34 @@ func Start(socketPath string, store Device) (*Server, error) {
 		return nil, fmt.Errorf("striped NBD: set socket permissions: %w", err)
 	}
 	server := &Server{
-		listener: listener,
-		store:    store,
-		conns:    make(map[*net.UnixConn]struct{}),
-		accept:   make(chan error, 1),
-		done:     make(chan struct{}),
+		listener:  listener,
+		store:     store,
+		conns:     make(map[*net.UnixConn]struct{}),
+		readSlots: make(chan struct{}, nbdMaxParallelReads),
+		accept:    make(chan error, 1),
+		done:      make(chan struct{}),
 	}
 	go server.acceptLoop()
 	return server, nil
 }
+
+// StartReadOnly exposes a Device as an immutable NBD export. The wrapper
+// advertises read-only flags and rejects writes and trims before they can
+// reach the underlying device.
+func StartReadOnly(socketPath string, device Device) (*Server, error) {
+	if device == nil {
+		return nil, ErrInvalidStore
+	}
+	return Start(socketPath, readOnlyDevice{Device: device})
+}
+
+type readOnlyDevice struct{ Device }
+
+func (readOnlyDevice) ReadOnly() bool { return true }
+
+func (readOnlyDevice) WriteAt([]byte, int64) (int, error) { return 0, syscall.EROFS }
+
+func (readOnlyDevice) TrimAt(uint64, uint64) error { return syscall.EROFS }
 
 func requirePrivateDirectory(path string) error {
 	info, err := os.Lstat(path)
@@ -196,6 +218,13 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) serveClient(conn *net.UnixConn) error {
+	var pendingReads sync.WaitGroup
+	var responseMu sync.Mutex
+	defer pendingReads.Wait()
+	readOnly := false
+	if readOnlyStore, ok := s.store.(interface{ ReadOnly() bool }); ok {
+		readOnly = readOnlyStore.ReadOnly()
+	}
 	var greeting [18]byte
 	copy(greeting[:8], "NBDMAGIC")
 	copy(greeting[8:16], "IHAVEOPT")
@@ -292,18 +321,57 @@ transmission:
 		if requestErr != nil {
 			s.recordRequestError(fmt.Errorf("NBD command %d offset %d length %d: %w", command, offset, length, requestErr))
 		}
-		if err := writeReply(conn, handle, errno); err != nil {
-			return err
-		}
-		if errno != 0 || command != nbdCommandRead {
+		if command == nbdCommandRead && errno == 0 && readOnly && length <= nbdParallelReadLimit {
+			s.readSlots <- struct{}{}
+			pendingReads.Add(1)
+			go func(handle, offset uint64, length uint32) {
+				defer pendingReads.Done()
+				defer func() { <-s.readSlots }()
+				buffer := make([]byte, length)
+				if _, err := s.store.ReadAt(buffer, int64(offset)); err != nil {
+					s.recordRequestError(fmt.Errorf("NBD read offset %d length %d: %w", offset, length, err))
+					responseMu.Lock()
+					writeErr := writeReply(conn, handle, errnoCode(err))
+					responseMu.Unlock()
+					if writeErr != nil {
+						s.recordRequestError(fmt.Errorf("NBD read reply handle %d: %w", handle, writeErr))
+					}
+					return
+				}
+				responseMu.Lock()
+				writeErr := writeReply(conn, handle, 0)
+				if writeErr == nil {
+					writeErr = writeFull(conn, buffer)
+				}
+				responseMu.Unlock()
+				if writeErr != nil {
+					s.recordRequestError(fmt.Errorf("NBD read reply handle %d: %w", handle, writeErr))
+				}
+			}(handle, offset, length)
 			continue
 		}
-		readBuffer := make([]byte, length)
-		if _, err := s.store.ReadAt(readBuffer, int64(offset)); err != nil {
-			return err
+		if command == nbdCommandRead && errno == 0 {
+			buffer := make([]byte, length)
+			if _, err := s.store.ReadAt(buffer, int64(offset)); err != nil {
+				s.recordRequestError(fmt.Errorf("NBD read offset %d length %d: %w", offset, length, err))
+				errno = errnoCode(err)
+			}
+			responseMu.Lock()
+			writeErr := writeReply(conn, handle, errno)
+			if writeErr == nil && errno == 0 {
+				writeErr = writeFull(conn, buffer)
+			}
+			responseMu.Unlock()
+			if writeErr != nil {
+				return writeErr
+			}
+			continue
 		}
-		if err := writeFull(conn, readBuffer); err != nil {
-			return err
+		responseMu.Lock()
+		replyErr := writeReply(conn, handle, errno)
+		responseMu.Unlock()
+		if replyErr != nil {
+			return replyErr
 		}
 	}
 }
