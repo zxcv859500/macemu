@@ -21,7 +21,7 @@ const (
 	maximumNativeSmokeSSHOutput   = 3 << 20
 	maximumNativeSmokeText        = 128 << 10
 	MaxNativeSmokeExecutableBytes = 2 << 20
-	maximumNativeSmokeSSHTimeout  = 30 * time.Minute
+	maximumNativeSmokeSSHTimeout  = 60 * time.Minute
 )
 
 // NativeSmokeResult holds the fixed-profile observation and the guest-built

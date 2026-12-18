@@ -345,7 +345,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return result, stopAfterCallerCancellation(resolution.DaemonConfig, err, runID, inputs.RunRoot)
+			return stopAfterCallerCancellation(result, resolution.DaemonConfig, err, runID, inputs.RunRoot)
 		}
 		if errors.Is(bootCtx.Err(), context.DeadlineExceeded) {
 			return result, stopAfterReadinessDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
@@ -392,7 +392,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 				if validationErr != nil {
 					result.Recovered = recoveredRunPointer(validated)
 					if ctx.Err() != nil {
-						return result, stopAfterCallerCancellation(resolution.DaemonConfig, validationErr, runID, inputs.RunRoot)
+						return stopAfterCallerCancellation(result, resolution.DaemonConfig, validationErr, runID, inputs.RunRoot)
 					}
 					if validated.State == supervisor.StateFinished {
 						return result, startErrorForOutcome(validated)
@@ -408,7 +408,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	result.Recovered = recoveredRunPointer(recovered)
 	if ctx.Err() != nil {
-		return result, stopAfterCallerCancellation(resolution.DaemonConfig, err, runID, inputs.RunRoot)
+		return stopAfterCallerCancellation(result, resolution.DaemonConfig, err, runID, inputs.RunRoot)
 	}
 	if errors.Is(bootCtx.Err(), context.DeadlineExceeded) {
 		return result, stopAfterReadinessDeadline(resolution.DaemonConfig, err, runID, inputs.RunRoot)
@@ -550,15 +550,17 @@ func readinessTarget(profile string) string {
 	return string(supervisor.StateOSReady)
 }
 
-func stopAfterCallerCancellation(config supervisor.DaemonConfig, cause error, runID, runRoot string) error {
+func stopAfterCallerCancellation(result Result, config supervisor.DaemonConfig, cause error, runID, runRoot string) (Result, error) {
 	cleanupTimeout := time.Duration(config.QEMU.GracefulStopTimeout + 40*time.Second)
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	recovered, stopErr := stopAndRead(cleanupCtx, config, runRoot)
 	if stopErr != nil {
-		return startError("CANCEL_UNCONFIRMED", 4, errors.Join(cause, stopErr))
+		return result, startError("CANCEL_UNCONFIRMED", 4, errors.Join(cause, stopErr))
 	}
-	return startError("USER_CANCELLED", 7, fmt.Errorf("vm start cancelled after run %s was stopped (outcome %s)", runID, recovered.Outcome))
+	result.Recovered = &recovered
+	result.ProcessRunning = false
+	return result, startError("USER_CANCELLED", 7, fmt.Errorf("vm start cancelled after run %s was stopped (outcome %s)", runID, recovered.Outcome))
 }
 
 func stopAfterReadinessDeadline(config supervisor.DaemonConfig, cause error, runID, runRoot string) error {

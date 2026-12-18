@@ -324,6 +324,78 @@ func TestStopAfterProvisioningFailureWaitsForDurableFinalizationAndPreservesCaus
 	}
 }
 
+func TestStopAfterCallerCancellationReturnsDurablyStoppedResult(t *testing.T) {
+	runRoot, err := os.MkdirTemp("/tmp", "vmst-cancel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runRoot) })
+	config := supervisor.DaemonConfig{RunID: "run-vmstart-cancel-test-001"}
+	runDir := filepath.Join(runRoot, config.RunID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.QMPPath = filepath.Join(runDir, "qmp.sock")
+	config.ControlSocketPath = filepath.Join(runDir, "control.sock")
+	journal, err := supervisor.NewJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []supervisor.LifecycleState{supervisor.StatePreflight, supervisor.StatePreparing, supervisor.StateBooting, supervisor.StateStopping} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		if _, err := io.ReadAll(conn); err != nil {
+			serverErr <- err
+			return
+		}
+		response := supervisor.ControlResponse{
+			Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+			StopResult: &supervisor.StopResult{ProcessExited: true},
+		}
+		serverErr <- json.NewEncoder(conn).Encode(response)
+	}()
+	finished := make(chan error, 1)
+	go func() {
+		time.Sleep(75 * time.Millisecond)
+		if err := journal.Finish(supervisor.OutcomeCancelled, "test cancellation"); err != nil {
+			finished <- err
+			return
+		}
+		finished <- journal.Close()
+	}()
+
+	cause := errors.New("caller cancelled during native-smoke prewarm")
+	result, stopErr := stopAfterCallerCancellation(Result{RunID: config.RunID, ProcessRunning: true}, config, cause, config.RunID, runRoot)
+	var startErr *StartError
+	if !errors.As(stopErr, &startErr) || startErr.Code != "USER_CANCELLED" {
+		t.Fatalf("cancellation stop error=%v; want USER_CANCELLED", stopErr)
+	}
+	if result.ProcessRunning || result.Recovered == nil || result.Recovered.State != supervisor.StateFinished || result.Recovered.Finalization != "complete" {
+		t.Fatalf("cancellation result=%+v; want stopped run with durable FINISHED result", result)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("control test server: %v", err)
+	}
+	if err := <-finished; err != nil {
+		t.Fatalf("finish test journal: %v", err)
+	}
+}
+
 func TestWaitForOSReadyHonorsDeadline(t *testing.T) {
 	config, journal := bootingJournal(t)
 	if err := journal.Close(); err != nil {

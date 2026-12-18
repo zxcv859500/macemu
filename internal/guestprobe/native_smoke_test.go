@@ -130,7 +130,7 @@ func TestProbeNativeSmokeAcceptsPinnedAppleCLTToolchain(t *testing.T) {
 
 func TestProbeNativeSmokeAllowsBoundedProvisioningPrewarmTimeout(t *testing.T) {
 	request := newProbeFixture(t, "")
-	request.Timeout = 20 * time.Minute
+	request.Timeout = maximumNativeSmokeSSHTimeout
 	response := nativeSmokeTestResponseWithToolchain(fixtureARM64MachO(), readiness.NativeSmokeV1().SourceSHA256, readiness.NativeSmokeV1AppleCLTToolchainID)
 	shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s' '" + response + "'\n"
 	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
@@ -212,6 +212,14 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 }
 
 func TestProbeNativeSmokeRejectsTimeoutAndInsecureInputs(t *testing.T) {
+	t.Run("over maximum native smoke timeout", func(t *testing.T) {
+		request := newProbeFixture(t, "exit 0\n")
+		request.Timeout = maximumNativeSmokeSSHTimeout + time.Nanosecond
+		_, err := ProbeNativeSmoke(context.Background(), request)
+		if err == nil || !strings.Contains(err.Error(), "NATIVE_SMOKE_INVALID") {
+			t.Fatalf("ProbeNativeSmoke error=%v, want NATIVE_SMOKE_INVALID", err)
+		}
+	})
 	t.Run("timeout", func(t *testing.T) {
 		request := newProbeFixture(t, "while :; do :; done\n")
 		request.Timeout = 25 * time.Millisecond
