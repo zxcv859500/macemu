@@ -1,0 +1,718 @@
+// Package rangebacked provides a read-only NBD-compatible disk whose mapped
+// extents are fetched from pinned HTTP byte ranges on demand.
+package rangebacked
+
+import (
+	"container/list"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	manifestVersion       = 1
+	defaultCacheBytes     = 64 << 20
+	defaultRequestTimeout = 30 * time.Second
+	defaultRetries        = 2
+	defaultMaxFetches     = 2
+	defaultMaxReads       = 8
+	maxRequestRetries     = 8
+	maxAllowedCacheBytes  = 1 << 30
+	maxExtentBytes        = 64 << 20
+	maxConcurrentFetches  = 16
+	maxConcurrentReads    = 32
+)
+
+var (
+	ErrInvalidManifest = errors.New("range-backed disk: invalid extent manifest")
+	ErrOutOfBounds     = errors.New("range-backed disk: request exceeds virtual disk")
+	ErrUnmapped        = errors.New("range-backed disk: requested bytes have no source mapping")
+	ErrReadOnly        = errors.New("range-backed disk: source device is read-only")
+)
+
+// Manifest maps guest byte ranges to verified source ranges, local immutable
+// data, or explicitly declared zero ranges. Unmapped bytes are errors; they
+// are never silently synthesized as zeroes.
+type Manifest struct {
+	SchemaVersion int      `json:"schema_version"`
+	SizeBytes     uint64   `json:"size_bytes"`
+	BlockBytes    uint64   `json:"block_bytes"`
+	AllowedHosts  []string `json:"allowed_hosts"`
+	Sources       []Source `json:"sources"`
+	Extents       []Extent `json:"extents"`
+}
+
+// Source pins the identity and size of one HTTP object. ETag is optional when
+// the byte ranges themselves carry trusted SHA-256 digests in the manifest.
+type Source struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	SizeBytes uint64 `json:"size_bytes"`
+	ETag      string `json:"etag,omitempty"`
+}
+
+// Extent maps one guest interval. SourceID/SourceOffset selects an identity
+// encoded HTTP range. LocalPath/LocalOffset selects a private immutable file
+// under Options.LocalDir. Zero marks a logical zero range. Exactly one source
+// kind must be selected for every extent.
+type Extent struct {
+	LogicalOffset uint64 `json:"logical_offset"`
+	Length        uint64 `json:"length"`
+	SourceID      string `json:"source_id,omitempty"`
+	SourceOffset  uint64 `json:"source_offset,omitempty"`
+	LocalPath     string `json:"local_path,omitempty"`
+	LocalOffset   uint64 `json:"local_offset,omitempty"`
+	Zero          bool   `json:"zero,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
+}
+
+// Options bounds cache memory and remote work. CacheBytes must fit the largest
+// mapped non-zero extent because each range is authenticated before use. Read
+// and fetch concurrency also bound temporary extent buffers.
+type Options struct {
+	Client               *http.Client
+	LocalDir             string
+	CacheBytes           uint64
+	MaxConcurrentFetches int
+	MaxConcurrentReads   int
+	RequestTimeout       time.Duration
+	Retries              int
+}
+
+// Stats is a point-in-time view of disk reads and range-cache activity.
+type Stats struct {
+	ReadRequests  uint64 `json:"read_requests"`
+	ReadBytes     uint64 `json:"read_bytes"`
+	CacheHits     uint64 `json:"cache_hits"`
+	CacheMisses   uint64 `json:"cache_misses"`
+	RangeRequests uint64 `json:"range_requests"`
+	RangeBytes    uint64 `json:"range_bytes"`
+	CacheBytes    uint64 `json:"cache_bytes"`
+	ActiveFetches int    `json:"active_fetches"`
+	ActiveReads   int    `json:"active_reads"`
+}
+
+type cacheItem struct {
+	index int
+	data  []byte
+}
+
+type flight struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+// Device implements stripenbd.Device and advertises itself as read-only.
+type Device struct {
+	manifest Manifest
+	options  Options
+	sources  map[string]Source
+	allowed  map[string]struct{}
+	client   *http.Client
+
+	mu         sync.Mutex
+	cache      map[int]*list.Element
+	lru        list.List
+	inflight   map[int]*flight
+	fetchSlots chan struct{}
+	readSlots  chan struct{}
+	used       uint64
+
+	readRequests  atomic.Uint64
+	readBytes     atomic.Uint64
+	cacheHits     atomic.Uint64
+	cacheMisses   atomic.Uint64
+	rangeRequests atomic.Uint64
+	rangeBytes    atomic.Uint64
+}
+
+// New validates a source map and creates a block device with a byte-bounded
+// in-memory LRU. The caller may pass it directly to stripenbd.Start.
+func New(manifest Manifest, options Options) (*Device, error) {
+	if options.CacheBytes == 0 {
+		options.CacheBytes = defaultCacheBytes
+	}
+	if options.RequestTimeout == 0 {
+		options.RequestTimeout = defaultRequestTimeout
+	}
+	if options.MaxConcurrentFetches == 0 {
+		options.MaxConcurrentFetches = defaultMaxFetches
+	}
+	if options.MaxConcurrentReads == 0 {
+		options.MaxConcurrentReads = defaultMaxReads
+	}
+	if options.Retries == 0 {
+		options.Retries = defaultRetries
+	}
+	if options.CacheBytes == 0 || options.CacheBytes > maxAllowedCacheBytes || options.RequestTimeout <= 0 ||
+		options.MaxConcurrentFetches < 1 || options.MaxConcurrentFetches > maxConcurrentFetches ||
+		options.MaxConcurrentReads < 1 || options.MaxConcurrentReads > maxConcurrentReads ||
+		options.Retries < 0 || options.Retries > maxRequestRetries {
+		return nil, ErrInvalidManifest
+	}
+	if err := validateManifest(manifest, options); err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]struct{}, len(manifest.AllowedHosts))
+	for _, host := range manifest.AllowedHosts {
+		allowed[strings.ToLower(host)] = struct{}{}
+	}
+	sources := make(map[string]Source, len(manifest.Sources))
+	for _, source := range manifest.Sources {
+		sources[source.ID] = source
+	}
+	client := options.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	clientCopy := *client
+	clientCopy.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || !allowedURL(request.URL, allowed) {
+			return errors.New("range-backed disk: redirect violates source host policy")
+		}
+		return nil
+	}
+	manifest.Extents = append([]Extent(nil), manifest.Extents...)
+	sort.Slice(manifest.Extents, func(i, j int) bool {
+		return manifest.Extents[i].LogicalOffset < manifest.Extents[j].LogicalOffset
+	})
+	return &Device{
+		manifest:   manifest,
+		options:    options,
+		sources:    sources,
+		allowed:    allowed,
+		client:     &clientCopy,
+		cache:      make(map[int]*list.Element),
+		inflight:   make(map[int]*flight),
+		fetchSlots: make(chan struct{}, options.MaxConcurrentFetches),
+		readSlots:  make(chan struct{}, options.MaxConcurrentReads),
+	}, nil
+}
+
+func validateManifest(manifest Manifest, options Options) error {
+	if manifest.SchemaVersion != manifestVersion || manifest.SizeBytes == 0 || manifest.SizeBytes > math.MaxInt64 ||
+		manifest.BlockBytes < 512 || manifest.BlockBytes > 1<<20 || manifest.BlockBytes&(manifest.BlockBytes-1) != 0 ||
+		manifest.SizeBytes%manifest.BlockBytes != 0 ||
+		len(manifest.Extents) == 0 || len(manifest.AllowedHosts) == 0 {
+		return ErrInvalidManifest
+	}
+	allowed := make(map[string]struct{}, len(manifest.AllowedHosts))
+	for _, host := range manifest.AllowedHosts {
+		if host == "" || strings.TrimSpace(host) != host || strings.ContainsAny(host, "/?#@\\") || strings.ToLower(host) != host {
+			return ErrInvalidManifest
+		}
+		if _, exists := allowed[host]; exists {
+			return ErrInvalidManifest
+		}
+		allowed[host] = struct{}{}
+	}
+	sources := make(map[string]Source, len(manifest.Sources))
+	for _, source := range manifest.Sources {
+		if source.ID == "" || strings.TrimSpace(source.ID) != source.ID || source.SizeBytes == 0 || source.SizeBytes > math.MaxInt64 {
+			return ErrInvalidManifest
+		}
+		if _, exists := sources[source.ID]; exists {
+			return ErrInvalidManifest
+		}
+		parsed, err := url.Parse(source.URL)
+		if err != nil || !allowedURL(parsed, allowed) || parsed.User != nil || parsed.Fragment != "" {
+			return ErrInvalidManifest
+		}
+		if source.ETag != "" && (strings.HasPrefix(source.ETag, "W/") || len(source.ETag) < 2 || source.ETag[0] != '"' || source.ETag[len(source.ETag)-1] != '"') {
+			return ErrInvalidManifest
+		}
+		sources[source.ID] = source
+	}
+	localNeeded := false
+	var largestExtent uint64
+	extents := append([]Extent(nil), manifest.Extents...)
+	sort.Slice(extents, func(i, j int) bool { return extents[i].LogicalOffset < extents[j].LogicalOffset })
+	var previousEnd uint64
+	for i, extent := range extents {
+		if extent.Length == 0 || extent.LogicalOffset%manifest.BlockBytes != 0 || extent.Length%manifest.BlockBytes != 0 ||
+			extent.LogicalOffset > manifest.SizeBytes || extent.Length > manifest.SizeBytes-extent.LogicalOffset {
+			return ErrInvalidManifest
+		}
+		if i != 0 && extent.LogicalOffset < previousEnd {
+			return ErrInvalidManifest
+		}
+		previousEnd = extent.LogicalOffset + extent.Length
+		kinds := 0
+		if extent.SourceID != "" {
+			kinds++
+		}
+		if extent.LocalPath != "" {
+			kinds++
+		}
+		if extent.Zero {
+			kinds++
+		}
+		if kinds != 1 {
+			return ErrInvalidManifest
+		}
+		if extent.Zero {
+			if extent.SHA256 != "" || extent.SourceOffset != 0 || extent.LocalOffset != 0 {
+				return ErrInvalidManifest
+			}
+			continue
+		}
+		if _, err := decodeDigest(extent.SHA256); err != nil {
+			return ErrInvalidManifest
+		}
+		if extent.Length > largestExtent {
+			largestExtent = extent.Length
+		}
+		if extent.SourceID != "" {
+			source, exists := sources[extent.SourceID]
+			if !exists || extent.LocalOffset != 0 || extent.SourceOffset > source.SizeBytes || extent.Length > source.SizeBytes-extent.SourceOffset {
+				return ErrInvalidManifest
+			}
+		} else {
+			localNeeded = true
+			if extent.SourceOffset != 0 || !validLocalName(extent.LocalPath) || extent.LocalOffset%manifest.BlockBytes != 0 {
+				return ErrInvalidManifest
+			}
+		}
+	}
+	if largestExtent > options.CacheBytes || largestExtent > maxExtentBytes {
+		return ErrInvalidManifest
+	}
+	if localNeeded {
+		if !filepath.IsAbs(options.LocalDir) || filepath.Clean(options.LocalDir) != options.LocalDir {
+			return ErrInvalidManifest
+		}
+		info, err := os.Lstat(options.LocalDir)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return ErrInvalidManifest
+		}
+		for _, extent := range extents {
+			if extent.LocalPath == "" {
+				continue
+			}
+			info, err := inspectLocalExtent(options.LocalDir, extent.LocalPath)
+			if err != nil || info.Size() < 0 ||
+				extent.LocalOffset > uint64(info.Size()) || extent.Length > uint64(info.Size())-extent.LocalOffset {
+				return ErrInvalidManifest
+			}
+		}
+	}
+	return nil
+}
+
+func inspectLocalExtent(localDir, name string) (os.FileInfo, error) {
+	current := localDir
+	parts := strings.Split(name, "/")
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return nil, ErrInvalidManifest
+		}
+		if index == len(parts)-1 {
+			if !info.Mode().IsRegular() {
+				return nil, ErrInvalidManifest
+			}
+			return info, nil
+		}
+		if !info.IsDir() {
+			return nil, ErrInvalidManifest
+		}
+	}
+	return nil, ErrInvalidManifest
+}
+
+func validLocalName(name string) bool {
+	if name == "" || strings.ContainsRune(name, '\\') || strings.HasPrefix(name, "/") || filepath.IsAbs(name) || filepath.Clean(name) != name {
+		return false
+	}
+	for _, component := range strings.Split(name, "/") {
+		if component == "" || component == "." || component == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func allowedURL(parsed *url.URL, allowed map[string]struct{}) bool {
+	if parsed == nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Host)
+	if _, ok := allowed[host]; !ok {
+		return false
+	}
+	if parsed.Scheme == "https" {
+		return true
+	}
+	if parsed.Scheme != "http" {
+		return false
+	}
+	hostname := parsed.Hostname()
+	if strings.EqualFold(hostname, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(hostname)
+	return ip != nil && ip.IsLoopback()
+}
+
+func decodeDigest(value string) ([sha256.Size]byte, error) {
+	var result [sha256.Size]byte
+	if len(value) != hex.EncodedLen(len(result)) {
+		return result, errors.New("invalid sha256 digest")
+	}
+	_, err := hex.Decode(result[:], []byte(value))
+	return result, err
+}
+
+// Size returns the complete logical guest disk size.
+func (d *Device) Size() uint64 { return d.manifest.SizeBytes }
+
+// ReadOnly lets the striped NBD server advertise this export as read-only.
+func (d *Device) ReadOnly() bool { return true }
+
+// WriteAt rejects writes. Writable guest changes belong in the QCOW2 overlay
+// layered above this immutable range-backed export.
+func (d *Device) WriteAt([]byte, int64) (int, error) { return 0, ErrReadOnly }
+
+// TrimAt rejects discard against an immutable source image.
+func (d *Device) TrimAt(uint64, uint64) error { return ErrReadOnly }
+
+// Sync is a no-op for the immutable source export.
+func (d *Device) Sync() error { return nil }
+
+// ReadAt implements io.ReaderAt with a bounded request timeout.
+func (d *Device) ReadAt(buffer []byte, offset int64) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d.options.RequestTimeout)
+	defer cancel()
+	return d.ReadAtContext(ctx, buffer, offset)
+}
+
+// ReadAtContext reads guest bytes from verified ranges or explicit zero
+// extents. Concurrent requests to one extent share one fetch and digest check.
+func (d *Device) ReadAtContext(ctx context.Context, buffer []byte, offset int64) (int, error) {
+	if ctx == nil || offset < 0 {
+		return 0, ErrOutOfBounds
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	d.readRequests.Add(1)
+	if len(buffer) == 0 {
+		if uint64(offset) > d.manifest.SizeBytes {
+			return 0, ErrOutOfBounds
+		}
+		return 0, nil
+	}
+	if uint64(offset) >= d.manifest.SizeBytes {
+		return 0, ErrOutOfBounds
+	}
+	select {
+	case d.readSlots <- struct{}{}:
+		defer func() { <-d.readSlots }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	wanted := len(buffer)
+	if uint64(wanted) > d.manifest.SizeBytes-uint64(offset) {
+		wanted = int(d.manifest.SizeBytes - uint64(offset))
+	}
+	read := 0
+	for read < wanted {
+		logical := uint64(offset) + uint64(read)
+		index := d.findExtent(logical)
+		if index < 0 {
+			return read, fmt.Errorf("%w at byte %d", ErrUnmapped, logical)
+		}
+		extent := d.manifest.Extents[index]
+		within := logical - extent.LogicalOffset
+		count := wanted - read
+		if uint64(count) > extent.Length-within {
+			count = int(extent.Length - within)
+		}
+		if extent.Zero {
+			clear(buffer[read : read+count])
+			read += count
+			continue
+		}
+		data, err := d.extentData(ctx, index)
+		if err != nil {
+			return read, err
+		}
+		copy(buffer[read:read+count], data[within:within+uint64(count)])
+		read += count
+	}
+	d.readBytes.Add(uint64(read))
+	if wanted < len(buffer) {
+		return read, io.EOF
+	}
+	return read, nil
+}
+
+func (d *Device) findExtent(offset uint64) int {
+	index := sort.Search(len(d.manifest.Extents), func(i int) bool {
+		return d.manifest.Extents[i].LogicalOffset+d.manifest.Extents[i].Length > offset
+	})
+	if index == len(d.manifest.Extents) || d.manifest.Extents[index].LogicalOffset > offset {
+		return -1
+	}
+	return index
+}
+
+func (d *Device) extentData(ctx context.Context, index int) ([]byte, error) {
+	d.mu.Lock()
+	if item := d.cache[index]; item != nil {
+		d.lru.MoveToFront(item)
+		data := item.Value.(*cacheItem).data
+		d.cacheHits.Add(1)
+		d.mu.Unlock()
+		return data, nil
+	}
+	if pending := d.inflight[index]; pending != nil {
+		d.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-pending.done:
+			return pending.data, pending.err
+		}
+	}
+	pending := &flight{done: make(chan struct{})}
+	d.inflight[index] = pending
+	d.cacheMisses.Add(1)
+	d.mu.Unlock()
+
+	extent := d.manifest.Extents[index]
+	var data []byte
+	var err error
+	select {
+	case d.fetchSlots <- struct{}{}:
+		data, err = d.loadExtent(ctx, extent)
+		<-d.fetchSlots
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	d.mu.Lock()
+	delete(d.inflight, index)
+	if err == nil {
+		pending.data = data
+		d.evictFor(uint64(len(data)))
+		item := d.lru.PushFront(&cacheItem{index: index, data: data})
+		d.cache[index] = item
+		d.used += uint64(len(data))
+	}
+	pending.err = err
+	close(pending.done)
+	d.mu.Unlock()
+	return data, err
+}
+
+func (d *Device) evictFor(incoming uint64) {
+	for d.used+incoming > d.options.CacheBytes {
+		oldest := d.lru.Back()
+		if oldest == nil {
+			return
+		}
+		item := oldest.Value.(*cacheItem)
+		delete(d.cache, item.index)
+		d.used -= uint64(len(item.data))
+		d.lru.Remove(oldest)
+	}
+}
+
+func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) {
+	if extent.Length > uint64(math.MaxInt) {
+		return nil, ErrInvalidManifest
+	}
+	data := make([]byte, int(extent.Length))
+	if extent.SourceID != "" {
+		if err := d.fetchRange(ctx, d.sources[extent.SourceID], extent, data); err != nil {
+			return nil, err
+		}
+	} else {
+		path := filepath.Join(d.options.LocalDir, filepath.FromSlash(extent.LocalPath))
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, fmt.Errorf("range-backed disk: open local extent: %w", err)
+		}
+		opened, statErr := file.Stat()
+		pathInfo, pathErr := inspectLocalExtent(d.options.LocalDir, extent.LocalPath)
+		if statErr != nil || pathErr != nil || !os.SameFile(opened, pathInfo) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0o077 != 0 {
+			_ = file.Close()
+			return nil, errors.New("range-backed disk: local extent changed after manifest validation")
+		}
+		read, readErr := file.ReadAt(data, int64(extent.LocalOffset))
+		closeErr := file.Close()
+		if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data)) {
+			return nil, errors.Join(fmt.Errorf("range-backed disk: read local extent: %w", readErr), closeErr)
+		}
+		if read != len(data) {
+			return nil, errors.Join(io.ErrUnexpectedEOF, closeErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("range-backed disk: close local extent: %w", closeErr)
+		}
+	}
+	want, _ := decodeDigest(extent.SHA256)
+	got := sha256.Sum256(data)
+	if got != want {
+		return nil, errors.New("range-backed disk: extent SHA-256 mismatch")
+	}
+	return data, nil
+}
+
+func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, destination []byte) error {
+	end := extent.SourceOffset + extent.Length - 1
+	requestContext, cancel := context.WithTimeout(ctx, d.options.RequestTimeout)
+	defer cancel()
+	var lastErr error
+	for attempt := 0; attempt <= d.options.Retries; attempt++ {
+		if err := requestContext.Err(); err != nil {
+			return err
+		}
+		request, err := http.NewRequestWithContext(requestContext, http.MethodGet, source.URL, nil)
+		if err != nil {
+			return errors.New("range-backed disk: build source range request")
+		}
+		request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", extent.SourceOffset, end))
+		request.Header.Set("Accept-Encoding", "identity")
+		request.Header.Set("User-Agent", "macemu-range-disk/1")
+		if source.ETag != "" {
+			request.Header.Set("If-Match", source.ETag)
+		}
+		d.rangeRequests.Add(1)
+		response, err := d.client.Do(request)
+		if err != nil {
+			lastErr = err
+			if !retryableTransportError(err) || attempt == d.options.Retries {
+				break
+			}
+			if err := retryWait(requestContext, attempt); err != nil {
+				return err
+			}
+			continue
+		}
+		if response.StatusCode != http.StatusPartialContent {
+			status := response.StatusCode
+			_ = response.Body.Close()
+			lastErr = fmt.Errorf("range-backed disk: source returned HTTP %d for a byte range", status)
+			if !retryableStatus(status) || attempt == d.options.Retries {
+				break
+			}
+			if err := retryWait(requestContext, attempt); err != nil {
+				return err
+			}
+			continue
+		}
+		if response.Request == nil || !allowedURL(response.Request.URL, d.allowed) {
+			_ = response.Body.Close()
+			return errors.New("range-backed disk: final response violates source host policy")
+		}
+		if !validContentRange(response.Header.Get("Content-Range"), extent.SourceOffset, end, source.SizeBytes) ||
+			(response.ContentLength >= 0 && uint64(response.ContentLength) != extent.Length) ||
+			(source.ETag != "" && response.Header.Get("ETag") != source.ETag) ||
+			!identityEncoding(response.Header.Get("Content-Encoding")) {
+			_ = response.Body.Close()
+			return errors.New("range-backed disk: source range metadata failed validation")
+		}
+		read, readErr := io.ReadFull(io.LimitReader(response.Body, int64(extent.Length)+1), destination)
+		var extra [1]byte
+		extraRead, extraErr := response.Body.Read(extra[:])
+		closeErr := response.Body.Close()
+		d.rangeBytes.Add(uint64(read + extraRead))
+		if readErr != nil || read != len(destination) || extraRead != 0 || (extraErr != nil && !errors.Is(extraErr, io.EOF)) {
+			lastErr = errors.Join(errors.New("range-backed disk: source returned a truncated or oversized range"), readErr, closeErr)
+			if attempt == d.options.Retries {
+				break
+			}
+			if err := retryWait(requestContext, attempt); err != nil {
+				return err
+			}
+			continue
+		}
+		if closeErr != nil {
+			return fmt.Errorf("range-backed disk: close source response: %w", closeErr)
+		}
+		return nil
+	}
+	if requestContext.Err() != nil {
+		return requestContext.Err()
+	}
+	return errors.Join(errors.New("range-backed disk: source range request failed"), lastErr)
+}
+
+func validContentRange(value string, start, end, size uint64) bool {
+	if value == "" {
+		return false
+	}
+	var actualStart, actualEnd, actualSize uint64
+	if _, err := fmt.Sscanf(value, "bytes %d-%d/%d", &actualStart, &actualEnd, &actualSize); err != nil {
+		return false
+	}
+	return value == fmt.Sprintf("bytes %d-%d/%d", actualStart, actualEnd, actualSize) && actualStart == start && actualEnd == end && actualSize == size
+}
+
+func identityEncoding(value string) bool {
+	return value == "" || strings.EqualFold(strings.TrimSpace(value), "identity")
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
+func retryableTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var urlError *url.Error
+	if errors.As(err, &urlError) && urlError.Err != nil {
+		err = urlError.Err
+	}
+	var netError net.Error
+	return errors.As(err, &netError) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func retryWait(ctx context.Context, attempt int) error {
+	delay := 100 * time.Millisecond * time.Duration(1<<min(attempt, 4))
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// SnapshotStats returns cumulative I/O counters and current LRU occupancy.
+func (d *Device) SnapshotStats() Stats {
+	d.mu.Lock()
+	cacheBytes := d.used
+	d.mu.Unlock()
+	return Stats{
+		ReadRequests:  d.readRequests.Load(),
+		ReadBytes:     d.readBytes.Load(),
+		CacheHits:     d.cacheHits.Load(),
+		CacheMisses:   d.cacheMisses.Load(),
+		RangeRequests: d.rangeRequests.Load(),
+		RangeBytes:    d.rangeBytes.Load(),
+		CacheBytes:    cacheBytes,
+		ActiveFetches: len(d.fetchSlots),
+		ActiveReads:   len(d.readSlots),
+	}
+}

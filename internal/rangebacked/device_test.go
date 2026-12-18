@@ -1,0 +1,405 @@
+package rangebacked
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestReadAtUsesVerifiedRangeAndCachesExtent(t *testing.T) {
+	const sourceSize = 8192
+	source := patternedBytes(sourceSize, 37)
+	reads := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		reads.Add(1)
+		if request.Method != http.MethodGet || request.Header.Get("Range") != "bytes=1024-5119" || request.Header.Get("If-Match") != `"fixture-v1"` {
+			http.Error(writer, "unexpected range request", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", "bytes 1024-5119/8192")
+		writer.Header().Set("Content-Length", "4096")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(source[1024:5120])
+	}))
+	defer server.Close()
+	extentBytes := source[1024:5120]
+	manifest := fixtureManifest(server.URL, sourceSize, []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: 1024, SHA256: digest(extentBytes)},
+		{LogicalOffset: 4096, Length: 4096, Zero: true},
+	})
+	device, err := New(manifest, Options{CacheBytes: 4096, RequestTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := bytesOf(1024, 0xa5)
+	if n, err := device.ReadAt(buffer, 512); err != nil || n != len(buffer) {
+		t.Fatalf("first read=(%d,%v)", n, err)
+	}
+	if string(buffer) != string(extentBytes[512:1536]) {
+		t.Fatal("range-backed read did not return the mapped bytes")
+	}
+	if n, err := device.ReadAt(buffer, 1024); err != nil || n != len(buffer) {
+		t.Fatalf("cached read=(%d,%v)", n, err)
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("HTTP range requests=%d, want one cached extent fetch", reads.Load())
+	}
+	zeroes := bytesOf(4096, 0xa5)
+	if n, err := device.ReadAt(zeroes, 4096); err != nil || n != len(zeroes) {
+		t.Fatalf("explicit zero read=(%d,%v)", n, err)
+	}
+	for i, value := range zeroes {
+		if value != 0 {
+			t.Fatalf("explicit zero extent byte %d=%#x", i, value)
+		}
+	}
+	stats := device.SnapshotStats()
+	if stats.CacheMisses != 1 || stats.CacheHits != 1 || stats.RangeRequests != 1 || stats.RangeBytes != 4096 || stats.CacheBytes != 4096 {
+		t.Fatalf("range cache stats=%+v", stats)
+	}
+	if !device.ReadOnly() || device.Size() != 8192 {
+		t.Fatalf("device read-only=%v size=%d", device.ReadOnly(), device.Size())
+	}
+	if got := device.SnapshotStats(); got.ActiveFetches != 0 || got.ActiveReads != 0 {
+		t.Fatalf("completed reads left active work: %+v", got)
+	}
+	if _, err := device.WriteAt([]byte{1}, 0); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("write error=%v, want read-only", err)
+	}
+}
+
+func TestUnmappedRangeReturnsErrorWithoutSynthesizingZeroes(t *testing.T) {
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     12 << 10,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"example.com"},
+		Extents: []Extent{
+			{LogicalOffset: 0, Length: 4096, Zero: true},
+			{LogicalOffset: 8192, Length: 4096, Zero: true},
+		},
+	}
+	device, err := New(manifest, Options{CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := bytesOf(512, 0xa5)
+	if n, err := device.ReadAt(buffer, 4096); n != 0 || !errors.Is(err, ErrUnmapped) {
+		t.Fatalf("unmapped read=(%d,%v), want ErrUnmapped", n, err)
+	}
+	for i, value := range buffer {
+		if value != 0xa5 {
+			t.Fatalf("unmapped read modified byte %d to %#x", i, value)
+		}
+	}
+}
+
+func TestRejectsInvalidRangeMetadataAndIntegrityMismatch(t *testing.T) {
+	data := patternedBytes(4096, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", "bytes 0-4095/4096")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(data)
+	}))
+	defer server.Close()
+	manifest := fixtureManifest(server.URL, 4096, []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SHA256: strings.Repeat("0", 64)},
+	})
+	device, err := New(manifest, Options{CacheBytes: 4096, RequestTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 512)
+	for attempt := 0; attempt < 2; attempt++ {
+		if n, err := device.ReadAt(buffer, 0); n != 0 || err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+			t.Fatalf("integrity-mismatched read=(%d,%v)", n, err)
+		}
+	}
+	if stats := device.SnapshotStats(); stats.CacheBytes != 0 || stats.CacheMisses != 2 {
+		t.Fatalf("digest mismatch entered cache: %+v", stats)
+	}
+	invalid := fixtureManifest(server.URL, 4096, []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SHA256: digest(data)},
+		{LogicalOffset: 0, Length: 4096, Zero: true},
+	})
+	if _, err := New(invalid, Options{CacheBytes: 4096}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("overlapping extents error=%v", err)
+	}
+}
+
+func TestConcurrentReadsShareOneRangeFetchAndLRUEvicts(t *testing.T) {
+	data := patternedBytes(8192, 99)
+	var reads atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		reads.Add(1)
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		var start, end int
+		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || start < 0 || end < start || end >= len(data) {
+			http.Error(writer, "bad range", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(data[start : end+1])
+	}))
+	defer server.Close()
+	manifest := fixtureManifest(server.URL, uint64(len(data)), []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SHA256: digest(data[:4096])},
+		{LogicalOffset: 4096, Length: 4096, SourceID: "ipsw", SourceOffset: 4096, SHA256: digest(data[4096:])},
+	})
+	device, err := New(manifest, Options{CacheBytes: 4096, RequestTimeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const readers = 8
+	var wait sync.WaitGroup
+	errorsByReader := make(chan error, readers)
+	for range readers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			buffer := make([]byte, 512)
+			_, err := device.ReadAt(buffer, 0)
+			errorsByReader <- err
+		}()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("range request did not start")
+	}
+	deadline := time.Now().Add(time.Second)
+	for device.SnapshotStats().ReadRequests < readers && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	wait.Wait()
+	close(errorsByReader)
+	for err := range errorsByReader {
+		if err != nil {
+			t.Fatalf("concurrent read: %v", err)
+		}
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("concurrent HTTP requests=%d, want one", reads.Load())
+	}
+	buffer := make([]byte, 512)
+	if _, err := device.ReadAt(buffer, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.ReadAt(buffer, 0); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 3 || device.SnapshotStats().CacheBytes != 4096 {
+		t.Fatalf("LRU misses=%d cache bytes=%d", reads.Load(), device.SnapshotStats().CacheBytes)
+	}
+}
+
+func TestLocalExtentVerifiesPrivateFileBeforeCaching(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.Chmod(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localPath := filepath.Join(localDir, "generated", "metadata.bin")
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := patternedBytes(4096, 4)
+	if err := os.WriteFile(localPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     4096,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"127.0.0.1"},
+		Extents: []Extent{{
+			LogicalOffset: 0,
+			Length:        4096,
+			LocalPath:     "generated/metadata.bin",
+			SHA256:        digest(data),
+		}},
+	}
+	device, err := New(manifest, Options{LocalDir: localDir, CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make([]byte, 512)
+	if n, err := device.ReadAt(read, 1024); err != nil || n != len(read) || string(read) != string(data[1024:1536]) {
+		t.Fatalf("local extent read=(%d,%v)", n, err)
+	}
+	if _, err := New(manifest, Options{LocalDir: t.TempDir(), CacheBytes: 4096}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("local path escape error=%v", err)
+	}
+}
+
+func TestRejectsSymlinkedLocalExtentParent(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.Chmod(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Chmod(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := patternedBytes(4096, 7)
+	if err := os.WriteFile(filepath.Join(outside, "metadata.bin"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(localDir, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     4096,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"127.0.0.1"},
+		Extents: []Extent{{
+			LogicalOffset: 0,
+			Length:        4096,
+			LocalPath:     "escape/metadata.bin",
+			SHA256:        digest(data),
+		}},
+	}
+	if _, err := New(manifest, Options{LocalDir: localDir, CacheBytes: 4096}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("symlinked local extent parent error=%v", err)
+	}
+}
+
+func TestRetriesTransientHTTPRangeFailure(t *testing.T) {
+	data := patternedBytes(4096, 33)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if requests.Add(1) == 1 {
+			http.Error(writer, "temporary origin error", http.StatusServiceUnavailable)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", "bytes 0-4095/4096")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(data)
+	}))
+	defer server.Close()
+	manifest := fixtureManifest(server.URL, uint64(len(data)), []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SHA256: digest(data)},
+	})
+	device, err := New(manifest, Options{CacheBytes: 4096, RequestTimeout: time.Second, Retries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 512)
+	if n, err := device.ReadAt(buffer, 0); err != nil || n != len(buffer) || string(buffer) != string(data[:len(buffer)]) {
+		t.Fatalf("retried range read=(%d,%v)", n, err)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("HTTP range attempts=%d, want one retry after 503", requests.Load())
+	}
+}
+
+func TestReadAtContextHonorsCancelAndEOF(t *testing.T) {
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     4096,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"example.com"},
+		Extents:       []Extent{{LogicalOffset: 0, Length: 4096, Zero: true}},
+	}
+	device, err := New(manifest, Options{CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	buffer := make([]byte, 512)
+	if n, err := device.ReadAtContext(ctx, buffer, 0); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled read=(%d,%v), want cancellation", n, err)
+	}
+	if n, err := device.ReadAt(buffer, 4096); n != 0 || !errors.Is(err, ErrOutOfBounds) {
+		t.Fatalf("out-of-range read=(%d,%v)", n, err)
+	}
+	if _, err := device.ReadAt(make([]byte, 1024), 3584); !errors.Is(err, io.EOF) {
+		t.Fatalf("partial final read error=%v, want EOF", err)
+	}
+}
+
+func TestRejectsUnboundedExtentAndConcurrencyConfigurations(t *testing.T) {
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     128 << 20,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"example.com"},
+		Sources:       []Source{{ID: "ipsw", URL: "https://example.com/image.ipsw", SizeBytes: 128 << 20}},
+		Extents:       []Extent{{LogicalOffset: 0, Length: 128 << 20, SourceID: "ipsw", SHA256: strings.Repeat("a", 64)}},
+	}
+	if _, err := New(manifest, Options{CacheBytes: 128 << 20}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("oversized authenticated extent error=%v", err)
+	}
+	manifest.SizeBytes = 4096
+	manifest.Extents = []Extent{{LogicalOffset: 0, Length: 4096, Zero: true}}
+	manifest.Sources = nil
+	if _, err := New(manifest, Options{CacheBytes: 4096, MaxConcurrentReads: maxConcurrentReads + 1}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("excessive read concurrency error=%v", err)
+	}
+	if _, err := New(manifest, Options{CacheBytes: 4096, MaxConcurrentFetches: maxConcurrentFetches + 1}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("excessive fetch concurrency error=%v", err)
+	}
+	manifest.SizeBytes = 4097
+	if _, err := New(manifest, Options{CacheBytes: 4096}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("unaligned disk capacity error=%v", err)
+	}
+}
+
+func fixtureManifest(sourceURL string, sourceSize uint64, extents []Extent) Manifest {
+	parsedHost := strings.TrimPrefix(sourceURL, "http://")
+	return Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     8192,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{strings.ToLower(parsedHost)},
+		Sources:       []Source{{ID: "ipsw", URL: sourceURL, SizeBytes: sourceSize, ETag: `"fixture-v1"`}},
+		Extents:       extents,
+	}
+}
+
+func digest(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
+}
+
+func patternedBytes(size int, seed byte) []byte {
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = seed + byte(i*31)
+	}
+	return data
+}
+
+func bytesOf(size int, value byte) []byte {
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = value
+	}
+	return data
+}

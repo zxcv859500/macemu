@@ -3,6 +3,14 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
+## MV-001 · Add bounded range-backed NBD disk foundation (D-316)
+
+`internal/rangebacked` implements a read-only guest disk over identity-mapped HTTP ranges, private immutable local extents, and explicit zero extents. It checks source size and allowed host, requires HTTP 206 with the exact `Content-Range`, validates pinned ETag when present, exact response length, and a per-extent SHA-256 before exposing bytes. Unmapped ranges fail with `ErrUnmapped`; they are never replaced with zeroes. Local extents are confined below a private directory and reject symlink components.
+
+Concurrent reads of one extent share a fetch; other range requests are capped by a configurable concurrency limit. The in-memory LRU defaults to 64 MiB and rejects maps whose largest authenticated extent cannot fit in the configured cache. Transient network errors and 408/429/5xx responses retry with bounded backoff. Statistics expose reads, cache hits/misses, transferred bytes, cache occupancy, and active fetches.
+
+**Verification:** `go test ./internal/rangebacked -count=1` and `go test -race ./internal/rangebacked -count=1` pass. The pinned QEMU integration used the device as a raw NBD backing disk, read source and explicit-zero extents through a writable QCOW2 overlay, and verified overlay writes. The live Apple CDN check fetched only bytes 0–4095 of the pinned 14.6.1 IPSW; HTTP 206, exact `Content-Range` (`bytes 0-4095/14790601661`), ETag, and SHA-256 `b5783e996fb759d98f216bec92977522da4c9fb3a8f3fcb31d5434f40e628dbd` all passed through `rangebacked.Device`. No full IPSW was saved. This does not yet connect an IPSW/APFS source map to restore output or support Deflate, UDIF decompression, APFS extent generation, or reduce the retained base's 14.5 GiB allocation. Those remain P3–P6 work.
+
 ## MV-001 · Classify orderly guest shutdown after VALIDATION_READY (D-315)
 
 The retained EACS overlay was restarted in Cloud run `run-20261218T082301Z-bda6a1d7f9cc67f8`. macOS 14.6.1/23G93/ARM64 reached authenticated `OS_READY`; the pinned Swift 6.1.2 toolchain and SDK 15.5 were streamed into the guest's 2 GiB APFS RAM volume; the ARM64 Mach-O compiled and executed with `MACEMU_NATIVE_SMOKE_V1_OK`; and `VALIDATION_READY` passed. A guest-side `/sbin/shutdown -h now` over the pinned SSH key generated QMP `SHUTDOWN guest=true reason=guest-shutdown`; QEMU exited 0 without a forced quit, and the EACS overlay stayed retained.
