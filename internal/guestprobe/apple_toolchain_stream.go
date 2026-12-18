@@ -241,24 +241,25 @@ func appleToolchainExtractCommand(destination, treeRoot, archiveRoot, marker, pa
 	stageRequired := filepath.Join("$stage", archiveRoot, requiredPath)
 	// Validate the archive's selected root before replacing an installed tree.
 	// CLT selection starts at usr/, while the SDK selection keeps its SDK folder.
-	command := "set -eu; /bin/mkdir -p " + shellQuote(destination) +
-		"; /bin/rm -f " + shellQuote(markerPath) +
-		"; stage=$(/usr/bin/mktemp -d " + shellQuote(stageTemplate) + ")" +
-		`; trap '/bin/rm -rf "$stage"' EXIT` +
-		`; /usr/bin/tar -xzf - -C "$stage"` +
-		`; /bin/test -s "` + stageMarker + `"` +
-		"; /usr/bin/grep -Fq " + shellQuote(`"artifact_sha256":"`+packageDigest+`"`) + ` "` + stageMarker + `"` +
-		"; /usr/bin/grep -Fq " + shellQuote(`"selected_tree_sha256":"`+treeDigest+`"`) + ` "` + stageMarker + `"` +
-		"; " + requiredCheck + `"` + stageRequired + `"` +
-		"; /bin/rm -rf " + shellQuote(treePath) +
-		"; /bin/mkdir -p " + shellQuote(filepath.Dir(treePath))
+	command := "set -eu; step=prepare_destination; " +
+		`failure_handler() { status=$?; if [ "$status" -ne 0 ]; then /usr/bin/printf 'MACEMU_APPLE_STREAM_FAILURE step=%s status=%s\n' "$step" "$status" >&2; fi; if [ -n "${stage:-}" ]; then /bin/rm -rf "$stage"; fi; exit "$status"; }; trap failure_handler EXIT` +
+		"; /bin/mkdir -p " + shellQuote(destination) +
+		"; step=clear_validation_marker; /bin/rm -f " + shellQuote(markerPath) +
+		"; step=create_stage; stage=$(/usr/bin/mktemp -d " + shellQuote(stageTemplate) + ")" +
+		`; step=extract_tar; /usr/bin/tar -xzf - -C "$stage"` +
+		`; step=check_marker; /bin/test -s "` + stageMarker + `"` +
+		"; step=check_package_digest; /usr/bin/grep -Fq " + shellQuote(`"artifact_sha256":"`+packageDigest+`"`) + ` "` + stageMarker + `"` +
+		"; step=check_tree_digest; /usr/bin/grep -Fq " + shellQuote(`"selected_tree_sha256":"`+treeDigest+`"`) + ` "` + stageMarker + `"` +
+		"; step=check_required_asset; " + requiredCheck + `"` + stageRequired + `"` +
+		"; step=replace_old_tree; /bin/rm -rf " + shellQuote(treePath) +
+		"; step=prepare_install_parent; /bin/mkdir -p " + shellQuote(filepath.Dir(treePath))
 	if archiveRoot == "." {
-		command += `; /bin/mv "` + stageMarker + `" ` + shellQuote(markerPath) +
-			`; /bin/mv "$stage" ` + shellQuote(treePath)
+		command += `; step=install_marker; /bin/mv "` + stageMarker + `" ` + shellQuote(markerPath) +
+			`; step=install_tree; /bin/mv "$stage" ` + shellQuote(treePath)
 	} else {
-		command += `; /bin/mv "` + filepath.Join("$stage", archiveRoot) + `" ` + shellQuote(treePath)
+		command += `; step=install_tree; /bin/mv "` + filepath.Join("$stage", archiveRoot) + `" ` + shellQuote(treePath)
 	}
-	return command + `; /usr/bin/printf '%s\n' ` + shellQuote(successToken)
+	return command + `; step=report_success; /usr/bin/printf '%s\n' ` + shellQuote(successToken)
 }
 
 func streamApplePackage(ctx context.Context, request AppleToolchainStreamRequest, sshRequest Request, python, script, profile, remoteCommand, successToken string) error {
