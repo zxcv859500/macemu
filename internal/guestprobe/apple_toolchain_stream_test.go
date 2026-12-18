@@ -30,6 +30,29 @@ func TestStreamApplePackagePreservesGuestExtractionFailure(t *testing.T) {
 	}
 }
 
+func TestStreamApplePackagePreservesProducerFailureAfterGuestMarkerFailure(t *testing.T) {
+	probe := newProbeFixture(t, "")
+	sshScript := "#!/bin/sh\n/bin/cat >/dev/null\n/bin/printf '%s\\n' 'MACEMU_APPLE_STREAM_FAILURE step=check_marker status=1' >&2\nexit 1\n"
+	if err := os.WriteFile(probe.SSHProgram, []byte(sshScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	producerScript := filepath.Join(probe.RunDir, "package-producer.sh")
+	producer := "#!/bin/sh\nprintf 'package bytes'\nprintf '%s\\n' 'pinned package digest mismatch' >&2\nexit 7\n"
+	if err := os.WriteFile(producerScript, []byte(producer), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := AppleToolchainStreamRequest{
+		SSHProgram: probe.SSHProgram, PythonProgram: "/bin/sh", ResourceRoot: probe.RunDir,
+		Port: probe.Port, Credentials: probe.Credentials, RunDir: probe.RunDir, Timeout: time.Second,
+	}
+	err := streamApplePackage(context.Background(), request, probe, "/bin/sh", producerScript, "unused-profile.json", "tar -xzf -", "EXPECTED_OK")
+	if err == nil || !strings.Contains(err.Error(), "step=check_marker") ||
+		!strings.Contains(err.Error(), "pinned range streamer: exit status 7") ||
+		!strings.Contains(err.Error(), "pinned package digest mismatch") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("streamApplePackage error=%v; want both guest marker and original producer failures", err)
+	}
+}
+
 func TestPinnedAppleToolchainStreamerResources(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

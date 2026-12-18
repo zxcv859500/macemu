@@ -299,7 +299,12 @@ func streamApplePackage(ctx context.Context, request AppleToolchainStreamRequest
 	}()
 	consumerErr := consumer.Wait()
 	if consumerErr != nil {
-		cancel()
+		// Close only the guest's input pipe. Canceling the shared operation here
+		// can kill the range producer before it reports its own failure (for
+		// example, an incomplete SDK stream that made the guest marker check
+		// fail). Waiting for the producer preserves the original source error;
+		// a producer blocked on the pipe will observe the close and exit.
+		_ = consumerStdin.Close()
 	}
 	producerErr := <-producerDone
 	if err := ctx.Err(); err != nil {
@@ -312,8 +317,13 @@ func streamApplePackage(ctx context.Context, request AppleToolchainStreamRequest
 		return errors.New("Apple package stream diagnostics exceeded the bounded output limit")
 	}
 	if consumerErr != nil {
+		guestDiagnostic := formatAppleStreamDiagnostic(consumerStderr.String())
+		if producerErr != nil {
+			return fmt.Errorf("authenticated guest tar extraction or marker verification failed: %w%s; pinned range streamer: %v%s",
+				consumerErr, guestDiagnostic, producerErr, formatAppleStreamDiagnostic(producerStderr.String()))
+		}
 		return fmt.Errorf("authenticated guest tar extraction or marker verification failed: %w%s",
-			consumerErr, formatAppleStreamDiagnostic(consumerStderr.String()))
+			consumerErr, guestDiagnostic)
 	}
 	if producerErr != nil {
 		return fmt.Errorf("pinned Apple range streamer failed before completing package verification: %w%s",
