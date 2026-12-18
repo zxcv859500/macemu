@@ -49,6 +49,38 @@ func guestAccessProfilePath(runDir string) (string, error) {
 }
 
 func startGuestAccessEndpoint(qemuImg, runDir, libraryPath, rawSocket string, virtualBytes int64, profilePath string) (*guestAccessEndpoint, error) {
+	endpoint, err := startDecodedRawEndpoint(qemuImg, runDir, libraryPath, rawSocket, virtualBytes)
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func(cause error) (*guestAccessEndpoint, error) {
+		return nil, errors.Join(cause, endpoint.close())
+	}
+	if err := endpoint.proxy.EnableAccessProfile(profilePath); err != nil {
+		return cleanup(fmt.Errorf("enable guest-LBA access profile: %w", err))
+	}
+	profiledDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		return cleanup(fmt.Errorf("create guest-profile socket directory: %w", err))
+	}
+	endpoint.profiledDir = profiledDir
+	profiledSocket := filepath.Join(profiledDir, "g.sock")
+	server, err := stripenbd.Start(profiledSocket, endpoint.proxy)
+	if err != nil {
+		return cleanup(fmt.Errorf("serve decoded guest disk: %w", err))
+	}
+	endpoint.server = server
+	endpoint.uri, err = stripenbd.UnixSocketURI(profiledSocket)
+	if err != nil {
+		return cleanup(fmt.Errorf("build guest-profile NBD URI: %w", err))
+	}
+	return endpoint, nil
+}
+
+// startDecodedRawEndpoint exposes guest LBAs from a QCOW2 root through a
+// read-only NBD proxy. Callers can use the proxy directly as an io.ReaderAt;
+// startGuestAccessEndpoint adds access profiling and another export layer.
+func startDecodedRawEndpoint(qemuImg, runDir, libraryPath, rawSocket string, virtualBytes int64) (*guestAccessEndpoint, error) {
 	if !filepath.IsAbs(qemuImg) || !filepath.IsAbs(runDir) || !filepath.IsAbs(rawSocket) || virtualBytes <= 0 {
 		return nil, errors.New("invalid QCOW2 guest access profiler configuration")
 	}
@@ -101,24 +133,6 @@ func startGuestAccessEndpoint(qemuImg, runDir, libraryPath, rawSocket string, vi
 	endpoint.proxy = proxy
 	if proxy.Size() != uint64(virtualBytes) {
 		return cleanup(fmt.Errorf("decoded QCOW2 export has %d bytes, want %d", proxy.Size(), virtualBytes))
-	}
-	if err := proxy.EnableAccessProfile(profilePath); err != nil {
-		return cleanup(fmt.Errorf("enable guest-LBA access profile: %w", err))
-	}
-	profiledDir, err := stripenbd.CreatePrivateSocketDir()
-	if err != nil {
-		return cleanup(fmt.Errorf("create guest-profile socket directory: %w", err))
-	}
-	endpoint.profiledDir = profiledDir
-	profiledSocket := filepath.Join(profiledDir, "g.sock")
-	server, err := stripenbd.Start(profiledSocket, proxy)
-	if err != nil {
-		return cleanup(fmt.Errorf("serve decoded guest disk: %w", err))
-	}
-	endpoint.server = server
-	endpoint.uri, err = stripenbd.UnixSocketURI(profiledSocket)
-	if err != nil {
-		return cleanup(fmt.Errorf("build guest-profile NBD URI: %w", err))
 	}
 	return endpoint, nil
 }

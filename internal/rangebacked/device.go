@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 
 const (
 	manifestVersion       = 1
+	maxManifestFileBytes  = 64 << 20
 	defaultCacheBytes     = 64 << 20
 	defaultRequestTimeout = 30 * time.Second
 	defaultRetries        = 2
@@ -48,12 +50,14 @@ var (
 // data, or explicitly declared zero ranges. Unmapped bytes are errors; they
 // are never silently synthesized as zeroes.
 type Manifest struct {
-	SchemaVersion int      `json:"schema_version"`
-	SizeBytes     uint64   `json:"size_bytes"`
-	BlockBytes    uint64   `json:"block_bytes"`
-	AllowedHosts  []string `json:"allowed_hosts"`
-	Sources       []Source `json:"sources"`
-	Extents       []Extent `json:"extents"`
+	SchemaVersion       int      `json:"schema_version"`
+	SizeBytes           uint64   `json:"size_bytes"`
+	BlockBytes          uint64   `json:"block_bytes"`
+	AllowedHosts        []string `json:"allowed_hosts"`
+	Sources             []Source `json:"sources"`
+	Extents             []Extent `json:"extents"`
+	SourceRootSHA256    string   `json:"source_root_sha256,omitempty"`
+	AccessProfileSHA256 string   `json:"access_profile_sha256,omitempty"`
 }
 
 // Source pins the identity and size of one HTTP object. ETag is optional when
@@ -86,6 +90,7 @@ type Extent struct {
 type Options struct {
 	Client               *http.Client
 	LocalDir             string
+	UnmappedLogPath      string
 	CacheBytes           uint64
 	MaxConcurrentFetches int
 	MaxConcurrentReads   int
@@ -125,13 +130,16 @@ type Device struct {
 	allowed  map[string]struct{}
 	client   *http.Client
 
-	mu         sync.Mutex
-	cache      map[int]*list.Element
-	lru        list.List
-	inflight   map[int]*flight
-	fetchSlots chan struct{}
-	readSlots  chan struct{}
-	used       uint64
+	mu            sync.Mutex
+	cache         map[int]*list.Element
+	lru           list.List
+	inflight      map[int]*flight
+	fetchSlots    chan struct{}
+	readSlots     chan struct{}
+	used          uint64
+	unmappedMu    sync.Mutex
+	unmappedLog   *os.File
+	unmappedCount int
 
 	readRequests  atomic.Uint64
 	readBytes     atomic.Uint64
@@ -168,6 +176,14 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if err := validateManifest(manifest, options); err != nil {
 		return nil, err
 	}
+	var unmappedLog *os.File
+	if options.UnmappedLogPath != "" {
+		var err error
+		unmappedLog, err = os.OpenFile(options.UnmappedLogPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("range-backed disk: create unmapped-range log: %w", err)
+		}
+	}
 	allowed := make(map[string]struct{}, len(manifest.AllowedHosts))
 	for _, host := range manifest.AllowedHosts {
 		allowed[strings.ToLower(host)] = struct{}{}
@@ -192,24 +208,85 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		return manifest.Extents[i].LogicalOffset < manifest.Extents[j].LogicalOffset
 	})
 	return &Device{
-		manifest:   manifest,
-		options:    options,
-		sources:    sources,
-		allowed:    allowed,
-		client:     &clientCopy,
-		cache:      make(map[int]*list.Element),
-		inflight:   make(map[int]*flight),
-		fetchSlots: make(chan struct{}, options.MaxConcurrentFetches),
-		readSlots:  make(chan struct{}, options.MaxConcurrentReads),
+		manifest:    manifest,
+		options:     options,
+		sources:     sources,
+		allowed:     allowed,
+		client:      &clientCopy,
+		cache:       make(map[int]*list.Element),
+		inflight:    make(map[int]*flight),
+		fetchSlots:  make(chan struct{}, options.MaxConcurrentFetches),
+		readSlots:   make(chan struct{}, options.MaxConcurrentReads),
+		unmappedLog: unmappedLog,
 	}, nil
+}
+
+// LoadManifest opens a private, strict JSON source map and validates every
+// referenced local range before returning the block device. Local extents are
+// resolved relative to the manifest directory.
+func LoadManifest(path string, options Options) (*Device, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, ErrInvalidManifest
+	}
+	before, err := os.Lstat(path)
+	if err != nil || before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 || before.Size() <= 0 || before.Size() > maxManifestFileBytes {
+		return nil, ErrInvalidManifest
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("range-backed disk: open source map: %w", err)
+	}
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(before, opened) || opened.Size() != before.Size() {
+		_ = file.Close()
+		return nil, ErrInvalidManifest
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, maxManifestFileBytes+1))
+	decoder.DisallowUnknownFields()
+	var manifest Manifest
+	if err := decoder.Decode(&manifest); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("range-backed disk: decode source map: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		_ = file.Close()
+		return nil, errors.New("range-backed disk: source map has trailing JSON data")
+	}
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("range-backed disk: close source map: %w", err)
+	}
+	if options.LocalDir == "" {
+		options.LocalDir = filepath.Dir(path)
+	}
+	return New(manifest, options)
 }
 
 func validateManifest(manifest Manifest, options Options) error {
 	if manifest.SchemaVersion != manifestVersion || manifest.SizeBytes == 0 || manifest.SizeBytes > math.MaxInt64 ||
 		manifest.BlockBytes < 512 || manifest.BlockBytes > 1<<20 || manifest.BlockBytes&(manifest.BlockBytes-1) != 0 ||
 		manifest.SizeBytes%manifest.BlockBytes != 0 ||
-		len(manifest.Extents) == 0 || len(manifest.AllowedHosts) == 0 {
+		len(manifest.Extents) == 0 {
 		return ErrInvalidManifest
+	}
+	for _, digest := range []string{manifest.SourceRootSHA256, manifest.AccessProfileSHA256} {
+		if digest != "" {
+			if _, err := decodeDigest(digest); err != nil {
+				return ErrInvalidManifest
+			}
+		}
+	}
+	if options.UnmappedLogPath != "" {
+		if !filepath.IsAbs(options.UnmappedLogPath) || filepath.Clean(options.UnmappedLogPath) != options.UnmappedLogPath {
+			return ErrInvalidManifest
+		}
+		parent, err := os.Lstat(filepath.Dir(options.UnmappedLogPath))
+		if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 || parent.Mode().Perm()&0o077 != 0 {
+			return ErrInvalidManifest
+		}
+		if _, err := os.Lstat(options.UnmappedLogPath); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return ErrInvalidManifest
+		}
 	}
 	allowed := make(map[string]struct{}, len(manifest.AllowedHosts))
 	for _, host := range manifest.AllowedHosts {
@@ -385,6 +462,34 @@ func (d *Device) Size() uint64 { return d.manifest.SizeBytes }
 // ReadOnly lets the striped NBD server advertise this export as read-only.
 func (d *Device) ReadOnly() bool { return true }
 
+// Close syncs and closes the optional private unmapped-range diagnostic log.
+func (d *Device) Close() error {
+	if d == nil || d.unmappedLog == nil {
+		return nil
+	}
+	d.unmappedMu.Lock()
+	defer d.unmappedMu.Unlock()
+	if d.unmappedLog == nil {
+		return nil
+	}
+	err := errors.Join(d.unmappedLog.Sync(), d.unmappedLog.Close())
+	d.unmappedLog = nil
+	return err
+}
+
+func (d *Device) recordUnmapped(offset, length uint64) {
+	d.unmappedMu.Lock()
+	defer d.unmappedMu.Unlock()
+	if d.unmappedLog == nil || d.unmappedCount >= 256 {
+		return
+	}
+	d.unmappedCount++
+	if _, err := fmt.Fprintf(d.unmappedLog, "{\"offset_bytes\":%d,\"length_bytes\":%d}\n", offset, length); err != nil {
+		return
+	}
+	_ = d.unmappedLog.Sync()
+}
+
 // WriteAt rejects writes. Writable guest changes belong in the QCOW2 overlay
 // layered above this immutable range-backed export.
 func (d *Device) WriteAt([]byte, int64) (int, error) { return 0, ErrReadOnly }
@@ -436,6 +541,7 @@ func (d *Device) ReadAtContext(ctx context.Context, buffer []byte, offset int64)
 		logical := uint64(offset) + uint64(read)
 		index := d.findExtent(logical)
 		if index < 0 {
+			d.recordUnmapped(logical, uint64(wanted-read))
 			return read, fmt.Errorf("%w at byte %d", ErrUnmapped, logical)
 		}
 		extent := d.manifest.Extents[index]

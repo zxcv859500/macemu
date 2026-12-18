@@ -75,17 +75,18 @@ type ValidationReadinessConfig struct {
 // VMappleDiskConfig selects one verified private image tuple and the pinned
 // qemu-img utility used to prepare its per-run writable disks.
 type VMappleDiskConfig struct {
-	ImageStoreDir             string `json:"image_store_dir"`
-	ImageID                   string `json:"image_id"`
-	BackendID                 string `json:"backend_id"`
-	QEMUImg                   string `json:"qemu_img"`
-	Qualification             bool   `json:"qualification,omitempty"`
-	QualificationProvisioning bool   `json:"qualification_provisioning,omitempty"`
-	RetainForEACS             bool   `json:"retain_for_eacs,omitempty"`
-	EACSResumeRunDir          string `json:"eacs_resume_run_dir,omitempty"`
-	EACSForkRunDir            string `json:"eacs_fork_run_dir,omitempty"`
-	EACSAuxSeedRunDir         string `json:"eacs_aux_seed_run_dir,omitempty"`
-	RetainForPromotion        bool   `json:"retain_for_promotion,omitempty"`
+	ImageStoreDir               string `json:"image_store_dir"`
+	ImageID                     string `json:"image_id"`
+	BackendID                   string `json:"backend_id"`
+	QEMUImg                     string `json:"qemu_img"`
+	Qualification               bool   `json:"qualification,omitempty"`
+	QualificationProvisioning   bool   `json:"qualification_provisioning,omitempty"`
+	RetainForEACS               bool   `json:"retain_for_eacs,omitempty"`
+	EACSResumeRunDir            string `json:"eacs_resume_run_dir,omitempty"`
+	EACSForkRunDir              string `json:"eacs_fork_run_dir,omitempty"`
+	EACSAuxSeedRunDir           string `json:"eacs_aux_seed_run_dir,omitempty"`
+	RangeBackedBaseManifestPath string `json:"range_backed_base_manifest_path,omitempty"`
+	RetainForPromotion          bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
 	// runs that included an auxiliary raw data device. An EACS resume validates
 	// the source run identity but resolves devices afresh for its new run.
@@ -322,6 +323,11 @@ func validateDaemonConfig(config DaemonConfig) error {
 				!filepath.IsAbs(forkDir) || filepath.Clean(forkDir) != forkDir || filepath.Dir(forkDir) != filepath.Dir(runDir) || forkDir == runDir {
 				return errors.New("supervisor config: EACS fork requires a sibling retained qualification source and a disposable child run")
 			}
+		}
+		if config.VMappleDisks.RangeBackedBaseManifestPath != "" &&
+			(config.VMappleDisks.EACSForkRunDir == "" || !filepath.IsAbs(config.VMappleDisks.RangeBackedBaseManifestPath) ||
+				filepath.Clean(config.VMappleDisks.RangeBackedBaseManifestPath) != config.VMappleDisks.RangeBackedBaseManifestPath) {
+			return errors.New("supervisor config: range-backed source maps require an absolute manifest path on an EACS fork run")
 		}
 		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
 			seedDir := config.VMappleDisks.EACSAuxSeedRunDir

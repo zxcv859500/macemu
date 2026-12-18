@@ -14,6 +14,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/imagesnapshot"
+	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/restoreorchestrator"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
@@ -94,6 +95,14 @@ type imageRestoreArgs struct {
 	request restoreorchestrator.Request
 }
 
+type imageAccessMapResponse struct {
+	SchemaVersion int                           `json:"schema_version"`
+	Operation     string                        `json:"operation"`
+	Status        string                        `json:"operation_status"`
+	Result        *qcow2overlay.AccessMapResult `json:"result,omitempty"`
+	Error         string                        `json:"error,omitempty"`
+}
+
 type imageRestoreSummary struct {
 	ImageID          string                 `json:"image_id"`
 	Directory        string                 `json:"directory"`
@@ -117,6 +126,9 @@ type imageRestoreResponse struct {
 }
 
 func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
+	if len(args) >= 2 && args[0] == "image" && args[1] == "pack-access-map" {
+		return runImageAccessMapCLI(ctx, args, stdout)
+	}
 	if len(args) >= 2 && args[0] == "image" && args[1] == "seal" {
 		return runImageSealCLI(ctx, args, stdout)
 	}
@@ -146,6 +158,77 @@ func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	response.OperationStatus = "succeeded"
 	response.Snapshot = &result
 	return encodeImageSnapshotResponse(stdout, response, 0)
+}
+
+func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) int {
+	request, err := parseImageAccessMapArgs(args)
+	response := imageAccessMapResponse{SchemaVersion: cliSchemaVersion, Operation: "image_pack_access_map", Status: "failed"}
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageAccessMapResponse(stdout, response, 2)
+	}
+	result, err := qcow2overlay.BuildAccessMap(ctx, request)
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageAccessMapResponse(stdout, response, 4)
+	}
+	response.Status = "succeeded"
+	response.Result = &result
+	return encodeImageAccessMapResponse(stdout, response, 0)
+}
+
+func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, error) {
+	var request qcow2overlay.AccessMapRequest
+	if len(args) < 4 || args[0] != "image" || args[1] != "pack-access-map" {
+		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
+	}
+	values := map[string]*string{
+		"--image-store":  &request.ImageStoreDir,
+		"--image-id":     &request.ImageID,
+		"--profile":      &request.ProfilePath,
+		"--output-dir":   &request.OutputDir,
+		"--run-dir":      &request.RunDir,
+		"--qemu-img":     &request.QEMUImg,
+		"--library-path": &request.LibraryPath,
+	}
+	seen := make(map[string]struct{}, len(values)+1)
+	jsonRequested := false
+	for i := 2; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--json" {
+			if jsonRequested {
+				return request, errors.New("--json may be provided only once")
+			}
+			jsonRequested = true
+			continue
+		}
+		value, ok := values[flag]
+		if !ok || i+1 >= len(args) || args[i+1] == "" {
+			return request, fmt.Errorf("unknown flag or missing value %q", flag)
+		}
+		if _, duplicate := seen[flag]; duplicate {
+			return request, fmt.Errorf("%s may be provided only once", flag)
+		}
+		seen[flag] = struct{}{}
+		*value = args[i+1]
+		i++
+	}
+	for _, required := range []string{"--image-store", "--image-id", "--profile", "--output-dir", "--run-dir", "--qemu-img"} {
+		if _, ok := seen[required]; !ok {
+			return request, fmt.Errorf("%s is required", required)
+		}
+	}
+	if !jsonRequested {
+		return request, errors.New("--json is required")
+	}
+	return request, nil
+}
+
+func encodeImageAccessMapResponse(stdout io.Writer, response imageAccessMapResponse, exitCode int) int {
+	if err := json.NewEncoder(stdout).Encode(response); err != nil {
+		return 4
+	}
+	return exitCode
 }
 
 func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) int {

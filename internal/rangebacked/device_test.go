@@ -107,6 +107,34 @@ func TestUnmappedRangeReturnsErrorWithoutSynthesizingZeroes(t *testing.T) {
 	}
 }
 
+func TestUnmappedRangeDiagnosticRecordsExactGuestLBA(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.Chmod(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(localDir, "unmapped.jsonl")
+	device, err := New(Manifest{
+		SchemaVersion: manifestVersion, SizeBytes: 8192, BlockBytes: 4096,
+		Extents: []Extent{{LogicalOffset: 0, Length: 4096, Zero: true}},
+	}, Options{CacheBytes: 4096, UnmappedLogPath: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := device.ReadAt(make([]byte, 512), 4096); n != 0 || !errors.Is(err, ErrUnmapped) {
+		t.Fatalf("unmapped read=(%d,%v)", n, err)
+	}
+	if err := device.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"offset_bytes":4096`) || !strings.Contains(string(data), `"length_bytes":512`) {
+		t.Fatalf("unmapped diagnostic lacks requested guest LBA and length: %s", data)
+	}
+}
+
 func TestRejectsInvalidRangeMetadataAndIntegrityMismatch(t *testing.T) {
 	data := patternedBytes(4096, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

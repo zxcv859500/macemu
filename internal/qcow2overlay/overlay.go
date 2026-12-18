@@ -70,6 +70,9 @@ type Request struct {
 	// ForkRetainedRunDir keeps a finalized EACS root/AUX pair as the read-only
 	// parent of a disposable child overlay for one qualification run.
 	ForkRetainedRunDir string
+	// RangeBackedBaseManifestPath substitutes a verified sparse guest-LBA map
+	// for the original immutable QCOW2 backing source when reopening EACS.
+	RangeBackedBaseManifestPath string
 	// GuestAccessRunDir places guest-LBA profiler output beside the disposable
 	// run rather than modifying the retained source run's evidence directory.
 	GuestAccessRunDir string
@@ -92,11 +95,12 @@ type Overlay struct {
 	VirtualBytes      int64
 	// TransferredEACS marks a retained disk pair whose only live ownership was
 	// moved into this run. Preserve it if this run fails before QEMU launches.
-	TransferredEACS bool
-	runDir          string
-	stripedBase     *stripedBaseEndpoint
-	stripedOverlay  *stripedOverlayEndpoint
-	stripedParent   *stripedOverlayEndpoint
+	TransferredEACS    bool
+	runDir             string
+	stripedBase        *stripedBaseEndpoint
+	stripedBackingBase *stripedBaseEndpoint
+	stripedOverlay     *stripedOverlayEndpoint
+	stripedParent      *stripedOverlayEndpoint
 }
 
 type stripedBaseEndpoint struct {
@@ -105,6 +109,7 @@ type stripedBaseEndpoint struct {
 	socketDir string
 	uri       string
 	guest     *guestAccessEndpoint
+	rangeMap  *rangeMapEndpoint
 	once      sync.Once
 	err       error
 }
@@ -113,14 +118,27 @@ type stripedBaseEndpoint struct {
 // used by the tuple's striped root plus the run directory. A caller can use
 // the set for aggregate preflight before the writable overlay is created.
 func StorageDirectories(imageStoreDir, imageID, runDir string) ([]string, error) {
+	return StorageDirectoriesWithRangeMap(imageStoreDir, imageID, runDir, "")
+}
+
+// StorageDirectoriesWithRangeMap includes the source-map filesystem in the
+// aggregate preflight so compact base data and writable run growth are both
+// budgeted even when they live on different mounts.
+func StorageDirectoriesWithRangeMap(imageStoreDir, imageID, runDir, rangeMapManifestPath string) ([]string, error) {
 	if !filepath.IsAbs(imageStoreDir) || !filepath.IsAbs(runDir) || !validIdentifier(imageID) {
 		return nil, errors.New("qcow2 overlay: image store, run directory, and image ID are required")
+	}
+	if rangeMapManifestPath != "" && (!filepath.IsAbs(rangeMapManifestPath) || filepath.Clean(rangeMapManifestPath) != rangeMapManifestPath) {
+		return nil, errors.New("qcow2 overlay: range-map manifest path must be absolute and clean")
 	}
 	manifest, err := imagemanifest.LoadPrivate(imageStoreDir, imageID)
 	if err != nil {
 		return nil, fmt.Errorf("qcow2 overlay: load private image manifest: %w", err)
 	}
 	directories := []string{runDir}
+	if rangeMapManifestPath != "" {
+		directories = append(directories, filepath.Dir(rangeMapManifestPath))
+	}
 	if manifest.Root.StorageDescriptorPath != nil {
 		imageDir := filepath.Join(imageStoreDir, imageID)
 		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
@@ -354,23 +372,26 @@ func (endpoint *stripedBaseEndpoint) close() error {
 	}
 	endpoint.once.Do(func() {
 		var errorsToJoin []error
-		if endpoint.guest != nil {
+		if endpoint.rangeMap != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.rangeMap.close())
+		} else if endpoint.guest != nil {
 			errorsToJoin = append(errorsToJoin, endpoint.guest.close())
+			if endpoint.server != nil {
+				errorsToJoin = append(errorsToJoin, endpoint.server.Close())
+			}
+			if endpoint.store != nil {
+				errorsToJoin = append(errorsToJoin, endpoint.store.Close())
+			}
+			directoryErr := error(nil)
+			if endpoint.socketDir != "" {
+				directoryErr = os.Remove(endpoint.socketDir)
+			}
+			if errors.Is(directoryErr, os.ErrNotExist) {
+				directoryErr = nil
+			}
+			errorsToJoin = append(errorsToJoin, directoryErr)
 		}
-		if endpoint.server != nil {
-			errorsToJoin = append(errorsToJoin, endpoint.server.Close())
-		}
-		if endpoint.store != nil {
-			errorsToJoin = append(errorsToJoin, endpoint.store.Close())
-		}
-		directoryErr := error(nil)
-		if endpoint.socketDir != "" {
-			directoryErr = os.Remove(endpoint.socketDir)
-		}
-		if errors.Is(directoryErr, os.ErrNotExist) {
-			directoryErr = nil
-		}
-		endpoint.err = errors.Join(append(errorsToJoin, directoryErr)...)
+		endpoint.err = errors.Join(errorsToJoin...)
 	})
 	return endpoint.err
 }
@@ -744,9 +765,11 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 	defer cancel()
 
 	var baseEndpoint *stripedBaseEndpoint
+	var mappedBaseEndpoint *stripedBaseEndpoint
 	var overlayEndpoint *stripedOverlayEndpoint
 	cleanup := func() {
 		_ = overlayEndpoint.close()
+		_ = mappedBaseEndpoint.close()
 		_ = baseEndpoint.close()
 	}
 	baseBacking := basePath
@@ -776,7 +799,34 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 	}
 	overlayBacking := baseBacking
 	overlayBackingFormat := manifest.Root.Format
-	if request.ProfileGuestDiskAccess {
+	if request.RangeBackedBaseManifestPath != "" {
+		if baseEndpoint == nil {
+			cleanup()
+			return Overlay{}, errors.New("qcow2 overlay: range-backed root requires an original striped QCOW2 source")
+		}
+		diagnosticDir := request.GuestAccessRunDir
+		if diagnosticDir == "" {
+			diagnosticDir = runDir
+		}
+		profilePath := ""
+		if request.ProfileGuestDiskAccess {
+			profilePath, err = guestAccessProfilePath(diagnosticDir)
+			if err != nil {
+				cleanup()
+				return Overlay{}, err
+			}
+		}
+		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
+			request.RangeBackedBaseManifestPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
+			request.QEMUImg, request.LibraryPath, filepath.Join(baseEndpoint.socketDir, "b.sock"),
+		)
+		if err != nil {
+			cleanup()
+			return Overlay{}, err
+		}
+		overlayBacking = mappedBaseEndpoint.uri
+		overlayBackingFormat = "raw"
+	} else if request.ProfileGuestDiskAccess {
 		if baseEndpoint == nil {
 			cleanup()
 			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
@@ -885,7 +935,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		}(),
 		BaseFormat: manifest.Root.Format, BaseSHA256: verification.RootSHA256,
 		VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
-		stripedBase: baseEndpoint, stripedOverlay: overlayEndpoint,
+		stripedBase: baseEndpoint, stripedBackingBase: mappedBaseEndpoint, stripedOverlay: overlayEndpoint,
 	}, nil
 }
 
@@ -920,7 +970,7 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	cleanupSource := true
 	defer func() {
 		if cleanupSource {
-			retErr = errors.Join(retErr, source.stripedOverlay.close(), source.stripedBase.close())
+			retErr = errors.Join(retErr, source.stripedOverlay.close(), source.stripedBackingBase.close(), source.stripedBase.close())
 		}
 	}()
 	if source.stripedOverlay == nil || source.stripedBase == nil || source.NBDURI == "" {
@@ -996,7 +1046,7 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 	auxPath := filepath.Join(request.RunDir, "aux.img.trimmed")
 	cleanup := func() error {
 		var cleanupErr error
-		cleanupErr = errors.Join(cleanupErr, child.close(), child.removeFiles(), parent.stripedOverlay.close(), parent.stripedBase.close())
+		cleanupErr = errors.Join(cleanupErr, child.close(), child.removeFiles(), parent.stripedOverlay.close(), parent.stripedBackingBase.close(), parent.stripedBase.close())
 		if err := removePartial(auxPath); err != nil {
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove partial forked AUX: %w", err))
 		}
@@ -1008,8 +1058,9 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 			retErr = errors.Join(retErr, cleanup())
 		}
 	}()
+	validParentFormat := parent.BaseFormat == "qcow2" || (request.RangeBackedBaseManifestPath != "" && parent.BaseFormat == "raw")
 	if parent.stripedOverlay == nil || parent.stripedBase == nil || parent.NBDURI == "" || parent.BaseNBDURI == "" ||
-		parent.VirtualBytes <= 0 || parent.BaseFormat != "qcow2" {
+		parent.VirtualBytes <= 0 || !validParentFormat {
 		return Overlay{}, errors.New("qcow2 overlay: retained EACS parent is not a QCOW2 disk backed by the verified striped base")
 	}
 	if request.RetainedAUXPath != "" && filepath.Clean(request.RetainedAUXPath) != filepath.Clean(parent.AuxPath) {
@@ -1076,10 +1127,12 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		ImageID: parent.ImageID, ECIDDecimal: parent.ECIDDecimal, NBDURI: child.uri, AuxPath: auxPath,
 		RestoreConfigPath: parent.RestoreConfigPath, BasePath: parent.BasePath, BaseNBDURI: parent.BaseNBDURI,
 		BaseFormat: parent.BaseFormat, BaseSHA256: parent.BaseSHA256, VirtualBytes: parent.VirtualBytes,
-		runDir: request.RunDir, stripedBase: parent.stripedBase, stripedOverlay: child, stripedParent: parent.stripedOverlay,
+		runDir: request.RunDir, stripedBase: parent.stripedBase, stripedBackingBase: parent.stripedBackingBase,
+		stripedOverlay: child, stripedParent: parent.stripedOverlay,
 	}
 	child = nil
 	parent.stripedBase = nil
+	parent.stripedBackingBase = nil
 	parent.stripedOverlay = nil
 	return result, nil
 }
@@ -1177,7 +1230,7 @@ func transferRetainedEACS(source Overlay, targetRunDir string, request Request, 
 		BasePath: source.BasePath, BaseNBDURI: source.BaseNBDURI, BaseFormat: source.BaseFormat,
 		BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes, runDir: targetRunDir,
 		TransferredEACS: true,
-		stripedBase:     source.stripedBase, stripedOverlay: targetEndpoint,
+		stripedBase:     source.stripedBase, stripedBackingBase: source.stripedBackingBase, stripedOverlay: targetEndpoint,
 	}, nil
 }
 
@@ -1544,7 +1597,7 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 			retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: remove run disk: %w", err))
 		}
 	}
-	retErr = errors.Join(retErr, o.stripedOverlay.close(), o.stripedOverlay.removeFiles(), o.stripedParent.close(), syncDirectory(o.runDir), o.stripedBase.close())
+	retErr = errors.Join(retErr, o.stripedOverlay.close(), o.stripedOverlay.removeFiles(), o.stripedParent.close(), syncDirectory(o.runDir), o.stripedBackingBase.close(), o.stripedBase.close())
 	return retErr
 }
 
@@ -1589,7 +1642,7 @@ func (o Overlay) RetainAfterQEMUExit() error {
 	} else if err := syncPrivateRegular(o.Path, 0); err != nil {
 		result = errors.Join(result, fmt.Errorf("sync retained root overlay: %w", err))
 	}
-	result = errors.Join(result, o.stripedOverlay.close(), o.stripedBase.close(), syncDirectory(o.runDir))
+	result = errors.Join(result, o.stripedOverlay.close(), o.stripedBackingBase.close(), o.stripedBase.close(), syncDirectory(o.runDir))
 	return result
 }
 

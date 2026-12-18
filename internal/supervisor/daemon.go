@@ -267,8 +267,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var storageMonitor *storage.Monitor
 	var storageEstimate storage.Estimate
 	if config.VMappleDisks != nil {
-		storageDirectories, directoriesErr := qcow2overlay.StorageDirectories(
+		storageDirectories, directoriesErr := qcow2overlay.StorageDirectoriesWithRangeMap(
 			config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID, runDir,
+			config.VMappleDisks.RangeBackedBaseManifestPath,
 		)
 		if directoriesErr == nil && storageBudgetErr != nil {
 			directoriesErr = storageBudgetErr

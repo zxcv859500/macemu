@@ -59,6 +59,7 @@ type controlArgs struct {
 	retainForEACS                 bool
 	resumeEACSRunID               string
 	forkEACSRunID                 string
+	rangeBackedBaseMap            string
 	seedEACSAuxRunID              string
 	qualificationDisplay          string
 	qualificationWriteBudgetBytes uint64
@@ -297,6 +298,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 		RetainForEACS:                 parsed.retainForEACS,
 		ResumeEACSRunID:               parsed.resumeEACSRunID,
 		ForkEACSRunID:                 parsed.forkEACSRunID,
+		RangeBackedBaseManifestPath:   parsed.rangeBackedBaseMap,
 		EACSAuxSeedRunID:              parsed.seedEACSAuxRunID,
 		QualificationWriteBudgetBytes: parsed.qualificationWriteBudgetBytes,
 		BootstrapHosts:                append([]string(nil), parsed.bootstrapHosts...),
@@ -345,7 +347,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--range-backed-base-map MANIFEST]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -408,6 +410,12 @@ func parseArgs(args []string) (controlArgs, error) {
 			}
 			i++
 			parsed.forkEACSRunID = args[i]
+		case "--range-backed-base-map":
+			if parsed.rangeBackedBaseMap != "" || i+1 >= len(args) {
+				return parsed, errors.New("--range-backed-base-map must be provided exactly once with a manifest path")
+			}
+			i++
+			parsed.rangeBackedBaseMap = args[i]
 		case "--seed-eacs-aux-run":
 			if parsed.seedEACSAuxRunID != "" || i+1 >= len(args) {
 				return parsed, errors.New("--seed-eacs-aux-run must be provided exactly once with a prior run ID")
@@ -499,6 +507,9 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.forkEACSRunID != "" && (!parsed.qualification || parsed.retainForEACS || parsed.operation != "start" || !validRunID(parsed.forkEACSRunID)) {
 		return parsed, errors.New("--fork-eacs-run requires vm start --qualification, a disposable child, and a path-safe prior run ID")
+	}
+	if parsed.rangeBackedBaseMap != "" && (parsed.forkEACSRunID == "" || !filepath.IsAbs(parsed.rangeBackedBaseMap) || filepath.Clean(parsed.rangeBackedBaseMap) != parsed.rangeBackedBaseMap) {
+		return parsed, errors.New("--range-backed-base-map requires --fork-eacs-run and an absolute clean manifest path")
 	}
 	if parsed.seedEACSAuxRunID != "" && (!parsed.qualification || !parsed.retainForEACS || parsed.operation != "start" || !validRunID(parsed.seedEACSAuxRunID)) {
 		return parsed, errors.New("--seed-eacs-aux-run requires vm start --qualification --retain-for-eacs and a path-safe prior run ID")

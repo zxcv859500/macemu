@@ -1,6 +1,7 @@
 package qcow2overlay
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,9 +18,43 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
+
+func TestRangeMapReadThroughFallsBackOnlyForUnmappedGuestLBAs(t *testing.T) {
+	const diskBytes = 8192
+	mapped, err := rangebacked.New(rangebacked.Manifest{
+		SchemaVersion: 1,
+		SizeBytes:     diskBytes,
+		BlockBytes:    512,
+		Extents:       []rangebacked.Extent{{LogicalOffset: 0, Length: 4096, Zero: true}},
+	}, rangebacked.Options{CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceBytes := make([]byte, diskBytes)
+	for index := range sourceBytes {
+		sourceBytes[index] = byte(index%251 + 1)
+	}
+	device := &rangeMapReadThroughDevice{mapped: mapped, fallback: bytes.NewReader(sourceBytes)}
+	buffer := make([]byte, 1024)
+	if read, err := device.ReadAt(buffer, 3584); read != len(buffer) || err != nil {
+		t.Fatalf("cross-boundary read=(%d,%v), want (%d,nil)", read, err, len(buffer))
+	}
+	for index, value := range buffer[:512] {
+		if value != 0 {
+			t.Fatalf("mapped zero byte %d=%#x, want zero", index, value)
+		}
+	}
+	if !bytes.Equal(buffer[512:], sourceBytes[4096:4608]) {
+		t.Fatal("unmapped suffix was not read from the original source")
+	}
+	if !device.ReadOnly() {
+		t.Fatal("range-map read-through device must stay read-only")
+	}
+}
 
 func TestWritableOverlayDescriptorFiltersShardAtRetainedFloor(t *testing.T) {
 	lowRoot := filepath.Join(t.TempDir(), "low-root")
