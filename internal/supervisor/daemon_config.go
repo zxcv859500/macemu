@@ -19,6 +19,7 @@ import (
 )
 
 const daemonConfigVersion = 13
+const retainedEACSCompatibleDaemonConfigVersion = 12
 
 // DaemonConfigVersion is the current private supervisor configuration schema.
 const DaemonConfigVersion = daemonConfigVersion
@@ -156,6 +157,17 @@ func WriteDaemonConfig(path string, config DaemonConfig) error {
 
 // ReadDaemonConfig checks path privacy, file size, JSON schema, and run identity.
 func ReadDaemonConfig(path string) (DaemonConfig, error) {
+	return readDaemonConfig(path, false)
+}
+
+// ReadRetainedEACSConfig accepts the immediately previous private schema for
+// retained source runs. Version 12 differs only by the absence of the
+// qualification_provisioning field; it is normalized before current validation.
+func ReadRetainedEACSConfig(path string) (DaemonConfig, error) {
+	return readDaemonConfig(path, true)
+}
+
+func readDaemonConfig(path string, allowPreviousRetainedSchema bool) (DaemonConfig, error) {
 	if !filepath.IsAbs(path) {
 		return DaemonConfig{}, errors.New("supervisor config: path must be absolute")
 	}
@@ -204,6 +216,12 @@ func ReadDaemonConfig(path string) (DaemonConfig, error) {
 			return DaemonConfig{}, errors.New("supervisor config: trailing JSON value")
 		}
 		return DaemonConfig{}, fmt.Errorf("supervisor config: trailing data: %w", err)
+	}
+	if allowPreviousRetainedSchema && config.Version == retainedEACSCompatibleDaemonConfigVersion {
+		if config.VMappleDisks != nil && config.VMappleDisks.QualificationProvisioning {
+			return DaemonConfig{}, errors.New("supervisor config: previous retained schema cannot declare qualification provisioning")
+		}
+		config.Version = daemonConfigVersion
 	}
 	if err := validateDaemonConfig(config); err != nil {
 		return DaemonConfig{}, err
@@ -295,9 +313,13 @@ func validateDaemonConfig(config DaemonConfig) error {
 				return errors.New("supervisor config: EACS resume requires a sibling retained qualification run and continued EACS retention")
 			}
 		}
+		retainedCandidateProvisioning := config.VMappleDisks.QualificationProvisioning &&
+			config.VMappleDisks.EACSResumeRunDir != "" && config.GuestReadiness != nil &&
+			config.ValidationReadiness != nil && config.Network.Mode == NetworkModeProvisioning
+		managedReadinessConfigured := config.GuestReadiness != nil || config.ValidationReadiness != nil
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
-			config.GuestReadiness != nil || config.ValidationReadiness != nil || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
-			return errors.New("supervisor config: EACS retention requires an uncredentialed, non-promotable qualification run")
+			(managedReadinessConfigured && !retainedCandidateProvisioning) || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
+			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or a resumed non-promotable candidate run")
 		}
 		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
 			return errors.New("supervisor config: qualification provisioning requires an unverified candidate run")

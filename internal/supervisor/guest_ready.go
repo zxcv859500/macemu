@@ -131,7 +131,7 @@ func validateOSReadyForRun(config DaemonConfig, evidence OSReadyEvidence) error 
 	if err != nil {
 		return fmt.Errorf("OS_READY cannot load this run's image identity: %w", err)
 	}
-	if err := imagemanifest.CheckUsable(manifest, config.VMappleDisks.BackendID); err != nil {
+	if err := validateGuestReadinessManifest(manifest, *config.VMappleDisks); err != nil {
 		return fmt.Errorf("OS_READY run image is not usable: %w", err)
 	}
 	if manifest.Guest.Build == nil || manifest.Guest.Version != evidence.GuestOSVersion || *manifest.Guest.Build != evidence.GuestOSBuild ||
@@ -166,7 +166,7 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 	if err != nil {
 		return OSReadyEvidence{}, fmt.Errorf("guest readiness: load image identity: %w", err)
 	}
-	if err := imagemanifest.CheckUsable(manifest, config.VMappleDisks.BackendID); err != nil {
+	if err := validateGuestReadinessManifest(manifest, *config.VMappleDisks); err != nil {
 		return OSReadyEvidence{}, fmt.Errorf("guest readiness: image is not usable: %w", err)
 	}
 	if manifest.Guest.Build == nil {
@@ -215,6 +215,19 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 		case <-timer.C:
 		}
 	}
+}
+
+func validateGuestReadinessManifest(manifest imagemanifest.Manifest, disks VMappleDiskConfig) error {
+	if !disks.QualificationProvisioning {
+		return imagemanifest.CheckUsable(manifest, disks.BackendID)
+	}
+	if manifest.Status != "unverified" || manifest.Qualification != nil {
+		return errors.New("candidate readiness requires an unverified image that has not been qualified")
+	}
+	if manifest.Guest.OS != "macos" || manifest.Guest.Arch != "arm64" || manifest.Guest.Build == nil || manifest.Machine.ECIDDecimal == nil {
+		return errors.New("candidate readiness requires a pinned macOS arm64 build and ECID")
+	}
+	return nil
 }
 
 func fatalGuestProbeFailure(err error) bool {

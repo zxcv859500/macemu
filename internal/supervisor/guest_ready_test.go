@@ -45,6 +45,31 @@ func TestWaitForGuestReadinessFailsClosedOnManifestMismatch(t *testing.T) {
 	}
 }
 
+func TestWaitForGuestReadinessAcceptsUnverifiedCandidateOnlyDuringProvisioning(t *testing.T) {
+	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n")
+	manifest := validOSReadyManifest()
+	manifest.Status = "unverified"
+	manifest.Qualification = nil
+	manifest.Bootstrap = imagemanifest.Bootstrap{}
+	if err := os.RemoveAll(config.VMappleDisks.ImageStoreDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := imagemanifest.SavePrivate(config.VMappleDisks.ImageStoreDir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitForGuestReadiness(context.Background(), config, 0); err == nil || !strings.Contains(err.Error(), "image is not usable") {
+		t.Fatalf("ordinary run accepted an unverified image: %v", err)
+	}
+	config.VMappleDisks.Qualification = true
+	config.VMappleDisks.QualificationProvisioning = true
+	config.Network.Mode = NetworkModeProvisioning
+	config.Network.ProvisioningHosts = []string{"swcdn.apple.com"}
+	got, err := waitForGuestReadiness(context.Background(), config, 0)
+	if err != nil || !got.Authenticated || !got.FileIOVerified || got.GuestOSBuild != "23G93" {
+		t.Fatalf("candidate OS_READY=%+v error=%v; want authenticated readiness before qualification", got, err)
+	}
+}
+
 func guestReadinessFixture(t *testing.T, shimBody string) DaemonConfig {
 	t.Helper()
 	root := t.TempDir()

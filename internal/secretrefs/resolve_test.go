@@ -28,6 +28,21 @@ func TestResolveQualifiedImageReferencesToPrivateSSHInputs(t *testing.T) {
 	}
 }
 
+func TestResolveBootstrapReferencesForUnverifiedCandidate(t *testing.T) {
+	fixture := newFixture(t)
+	credentials, err := ResolveBootstrapReferences(credentialReference, hostKeyReference, fixture.root, fixture.indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials.Username != "macemu" || credentials.IdentityFile != fixture.identityPath ||
+		credentials.KnownHostsFile != fixture.knownHostsPath || credentials.HostKeyAlias != guestprobe.HostKeyAlias(hostKeyReference) {
+		t.Fatalf("resolved candidate credentials=%+v", credentials)
+	}
+	if _, err := ResolveBootstrapReferences("", hostKeyReference, fixture.root, fixture.indexPath); err == nil || !strings.Contains(err.Error(), "credential reference") {
+		t.Fatalf("empty candidate credential reference error=%v", err)
+	}
+}
+
 func TestResolveCredentialResolvesDistinctReplacementWithSameHostPin(t *testing.T) {
 	fixture := newFixture(t)
 	newReference := "secret://macemu/rotated"

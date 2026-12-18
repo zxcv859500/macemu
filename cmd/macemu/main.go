@@ -61,6 +61,8 @@ type controlArgs struct {
 	qualificationDisplay          string
 	qualificationWriteBudgetBytes uint64
 	bootstrapHosts                []string
+	qualificationCredentialRef    string
+	qualificationHostKeyRef       string
 	serialInput                   string
 	serialInputSet                bool
 }
@@ -225,6 +227,16 @@ func finalizeAndWaitRun(config supervisor.DaemonConfig) (supervisor.RecoveredRun
 				if recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
 					return recovered, nil
 				}
+				if recovered.State == supervisor.StateStopping || recovered.State == supervisor.StateFinished {
+					if err := ctx.Err(); err != nil {
+						return recovered, fmt.Errorf("wait for run finalization after control socket closed: %w", err)
+					}
+					// The supervisor may close its socket after QEMU exits but before
+					// the durable FINISHED journal record is committed. Keep polling
+					// the journal within the same bounded stop deadline.
+					waitForRunFinalizationTick(ctx)
+					continue
+				}
 				return recovered, fmt.Errorf("request run finalization: %w", err)
 			}
 			return supervisor.RecoveredRun{}, fmt.Errorf("request run finalization: %w", err)
@@ -260,17 +272,16 @@ func finalizeAndWaitRun(config supervisor.DaemonConfig) (supervisor.RecoveredRun
 		if err := ctx.Err(); err != nil {
 			return recovered, fmt.Errorf("wait for durable run finalization: %w", err)
 		}
-		timer := time.NewTimer(25 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-		case <-timer.C:
-		}
+		waitForRunFinalizationTick(ctx)
+	}
+}
+
+func waitForRunFinalizationTick(ctx context.Context) {
+	timer := time.NewTimer(25 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
 	}
 }
 
@@ -285,6 +296,8 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 		ResumeEACSRunID:               parsed.resumeEACSRunID,
 		QualificationWriteBudgetBytes: parsed.qualificationWriteBudgetBytes,
 		BootstrapHosts:                append([]string(nil), parsed.bootstrapHosts...),
+		QualificationCredentialRef:    parsed.qualificationCredentialRef,
+		QualificationHostKeyRef:       parsed.qualificationHostKeyRef,
 		GuestRunnerProgram:            os.Getenv("MACEMU_GUEST_RUNNER"),
 		BackendProfilePath:            os.Getenv("MACEMU_BACKEND_PROFILE"),
 		ImageStoreDir:                 os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
@@ -328,7 +341,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID]] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -357,6 +370,18 @@ func parseArgs(args []string) (controlArgs, error) {
 			}
 			i++
 			parsed.provisioningManifest = args[i]
+		case "--qualification-ssh-credential-ref":
+			if parsed.qualificationCredentialRef != "" || i+1 >= len(args) {
+				return parsed, errors.New("--qualification-ssh-credential-ref must be provided exactly once with a secret:// reference")
+			}
+			i++
+			parsed.qualificationCredentialRef = args[i]
+		case "--qualification-ssh-host-key-ref":
+			if parsed.qualificationHostKeyRef != "" || i+1 >= len(args) {
+				return parsed, errors.New("--qualification-ssh-host-key-ref must be provided exactly once with a hostkey:// reference")
+			}
+			i++
+			parsed.qualificationHostKeyRef = args[i]
 		case "--qualification":
 			if parsed.qualification {
 				return parsed, errors.New("--qualification may be provided only once")
@@ -437,6 +462,15 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.qualification && parsed.operation != "start" {
 		return parsed, errors.New("--qualification is supported only by vm start")
+	}
+	if (parsed.qualificationCredentialRef != "") != (parsed.qualificationHostKeyRef != "") {
+		return parsed, errors.New("qualification provisioning requires both SSH credential and host-key references")
+	}
+	if parsed.qualificationCredentialRef != "" && (!parsed.qualification || parsed.provisioningManifest == "" || parsed.operation != "start") {
+		return parsed, errors.New("qualification SSH references require vm start --qualification --provisioning-manifest")
+	}
+	if parsed.qualification && parsed.provisioningManifest != "" && parsed.qualificationCredentialRef == "" {
+		return parsed, errors.New("qualification provisioning requires explicit SSH credential and host-key references")
 	}
 	if parsed.qualificationDisplay != "" && !parsed.qualification {
 		return parsed, errors.New("--qualification-display requires --qualification")

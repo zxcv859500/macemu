@@ -54,8 +54,21 @@ func Resolve(manifest imagemanifest.Manifest, root, indexPath string) (guestprob
 		manifest.Bootstrap.CredentialRef == nil || manifest.Bootstrap.HostKeyEnrollment == nil {
 		return guestprobe.Credentials{}, errors.New("secret refs: image does not declare usable SSH bootstrap references")
 	}
+	return ResolveBootstrapReferences(*manifest.Bootstrap.CredentialRef, *manifest.Bootstrap.HostKeyEnrollment, root, indexPath)
+}
+
+// ResolveBootstrapReferences resolves caller-supplied references for an
+// unverified candidate without adding bootstrap credentials to its immutable
+// image manifest. The index maps both references to private local files.
+func ResolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath string) (guestprobe.Credentials, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(indexPath) {
 		return guestprobe.Credentials{}, errors.New("secret refs: root and index paths must be absolute")
+	}
+	if err := validateReference(credentialRef, "secret"); err != nil {
+		return guestprobe.Credentials{}, fmt.Errorf("secret refs: credential reference: %w", err)
+	}
+	if err := validateReference(hostKeyRef, "hostkey"); err != nil {
+		return guestprobe.Credentials{}, fmt.Errorf("secret refs: host-key reference: %w", err)
 	}
 	if err := requirePrivateDirectory(root); err != nil {
 		return guestprobe.Credentials{}, fmt.Errorf("secret refs: root: %w", err)
@@ -75,21 +88,13 @@ func Resolve(manifest imagemanifest.Manifest, root, indexPath string) (guestprob
 	if err != nil {
 		return guestprobe.Credentials{}, err
 	}
-	credentialRef := *manifest.Bootstrap.CredentialRef
-	if err := validateReference(credentialRef, "secret"); err != nil {
-		return guestprobe.Credentials{}, fmt.Errorf("secret refs: credential reference: %w", err)
-	}
 	credential, ok := index.Credentials[credentialRef]
 	if !ok {
-		return guestprobe.Credentials{}, errors.New("secret refs: image credential reference is unresolved")
-	}
-	hostKeyRef := *manifest.Bootstrap.HostKeyEnrollment
-	if err := validateReference(hostKeyRef, "hostkey"); err != nil {
-		return guestprobe.Credentials{}, fmt.Errorf("secret refs: host-key reference: %w", err)
+		return guestprobe.Credentials{}, errors.New("secret refs: bootstrap credential reference is unresolved")
 	}
 	hostKeyPath, ok := index.HostKeys[hostKeyRef]
 	if !ok {
-		return guestprobe.Credentials{}, errors.New("secret refs: image host-key reference is unresolved")
+		return guestprobe.Credentials{}, errors.New("secret refs: bootstrap host-key reference is unresolved")
 	}
 	identityPath, err := resolvePrivateFile(root, credential.IdentityFile)
 	if err != nil {

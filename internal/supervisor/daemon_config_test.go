@@ -80,6 +80,42 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReadRetainedEACSConfigMigratesOnlyPreviousSchema(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.GuestReadiness = nil
+	config.Network = NetworkConfig{Mode: NetworkModeDisabled}
+	config.VMappleDisks.Qualification = true
+	config.VMappleDisks.RetainForEACS = true
+	config.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	config.Version = retainedEACSCompatibleDaemonConfigVersion
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "daemon.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadDaemonConfig(path); err == nil || !strings.Contains(err.Error(), "version must be") {
+		t.Fatalf("ReadDaemonConfig accepted previous schema: %v", err)
+	}
+	got, err := ReadRetainedEACSConfig(path)
+	if err != nil || got.Version != daemonConfigVersion || got.RunID != config.RunID {
+		t.Fatalf("ReadRetainedEACSConfig=%+v error=%v; want normalized schema %d", got, err, daemonConfigVersion)
+	}
+	config.VMappleDisks.QualificationProvisioning = true
+	data, err = json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRetainedEACSConfig(path); err == nil || !strings.Contains(err.Error(), "cannot declare qualification provisioning") {
+		t.Fatalf("ReadRetainedEACSConfig accepted unsupported field in previous schema: %v", err)
+	}
+}
+
 func TestDaemonConfigReadsQualificationDataDiskPaths(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.GuestReadiness = nil
@@ -139,7 +175,7 @@ func TestDaemonConfigAllowsRestrictedNetworkingForCandidateQualification(t *test
 	}
 }
 
-func TestDaemonConfigAllowsEACSRetentionOnlyForUncredentialedQualification(t *testing.T) {
+func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQualification(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.GuestReadiness = nil
 	config.ValidationReadiness = nil
@@ -167,6 +203,23 @@ func TestDaemonConfigAllowsEACSRetentionOnlyForUncredentialedQualification(t *te
 	config.VMappleDisks.EACSResumeRunDir = ""
 	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
 		t.Fatalf("ValidateDaemonConfig accepted EACS retention outside qualification: %v", err)
+	}
+
+	candidate := testDaemonConfigForGuestReadiness(t)
+	candidate.VMappleDisks.Qualification = true
+	candidate.VMappleDisks.QualificationProvisioning = true
+	candidate.VMappleDisks.RetainForEACS = true
+	candidate.VMappleDisks.EACSResumeRunDir = filepath.Join(filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath)), "run-eacs-source-002")
+	candidate.Network = NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 10022, ProvisioningHosts: []string{"swcdn.apple.com"}}
+	candidate.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	candidate.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60}
+	candidate.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained candidate provisioning resume: %v", err)
+	}
+	candidate.VMappleDisks.EACSResumeRunDir = ""
+	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
+		t.Fatalf("ValidateDaemonConfig accepted candidate retention without a resumed source: %v", err)
 	}
 }
 

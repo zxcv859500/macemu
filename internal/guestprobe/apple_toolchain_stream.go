@@ -2,6 +2,8 @@ package guestprobe
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -187,13 +189,43 @@ func validateAppleStreamerResources(root, scriptRelative, scriptDigest, profileR
 		if index == 1 {
 			want = profileDigest
 		}
-		actual, err := secureFileSHA256(path)
+		actual, err := pinnedResourceSHA256(path)
 		if err != nil || actual != want {
 			return "", "", errors.New("pinned Apple streamer resource digest mismatch")
 		}
 		paths[index] = path
 	}
 	return paths[0], paths[1], nil
+}
+
+// pinnedResourceSHA256 checks immutable public resources without applying the
+// restrictive mode bits required for private SSH credentials. Repository
+// scripts are intentionally executable and readable by other users.
+func pinnedResourceSHA256(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", errors.New("pinned resource must be a regular non-symlink file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(info, opened) {
+		return "", errors.New("pinned resource changed while opening")
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func appleToolchainExtractCommand(destination, treeRoot, archiveRoot, marker, packageDigest, treeDigest, requiredPath string, requiredExecutable bool, successToken string) string {

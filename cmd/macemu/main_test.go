@@ -292,6 +292,56 @@ func TestFinalizeAndWaitRunRetriesWhileQEMUIsStopping(t *testing.T) {
 	}
 }
 
+func TestFinalizeAndWaitRunWaitsForJournalAfterControlSocketCloses(t *testing.T) {
+	config, _, journal := testCLIValidationReadyRun(t)
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Errorf("close test run journal: %v", err)
+		}
+	})
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		var request supervisor.ControlRequest
+		if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&request); err != nil {
+			_ = conn.Close()
+			serverDone <- err
+			return
+		}
+		if request.Operation != "finalize" || request.RunID != config.RunID {
+			_ = conn.Close()
+			serverDone <- fmt.Errorf("request operation=%q run=%q; want finalize for %s", request.Operation, request.RunID, config.RunID)
+			return
+		}
+		if err := journal.Transition(supervisor.StateStopping, "simulated QEMU stop completed"); err != nil {
+			_ = conn.Close()
+			serverDone <- err
+			return
+		}
+		_ = conn.Close()
+		_ = listener.Close()
+		_ = os.Remove(config.ControlSocketPath)
+		time.Sleep(50 * time.Millisecond)
+		serverDone <- journal.Finish(supervisor.OutcomeCancelled, "simulated control socket closed before journal commit")
+	}()
+
+	recovered, err := finalizeAndWaitRun(config)
+	if err != nil || recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Outcome != supervisor.OutcomeCancelled {
+		t.Fatalf("finalized run=%+v error=%v; want successful journal recovery after control socket closure", recovered, err)
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("fake control server: %v", err)
+	}
+}
+
 func TestRunJobRequiresValidationReadyBeforeStaging(t *testing.T) {
 	_, path, _ := testCLIState(t, false)
 	root := filepath.Dir(filepath.Dir(path))
@@ -1041,8 +1091,8 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.provisioningManifest != "/private/provisioning.json" {
 		t.Fatalf("provisioning start args=%+v, err=%v", args, err)
 	}
-	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"})
-	if err != nil || !args.qualification || args.provisioningManifest != "/private/provisioning.json" {
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--qualification-ssh-credential-ref", "secret://macemu/candidate", "--qualification-ssh-host-key-ref", "hostkey://macemu/candidate", "--json"})
+	if err != nil || !args.qualification || args.provisioningManifest != "/private/provisioning.json" || args.qualificationCredentialRef != "secret://macemu/candidate" || args.qualificationHostKeyRef != "hostkey://macemu/candidate" {
 		t.Fatalf("candidate provisioning start args=%+v, err=%v", args, err)
 	}
 	for _, invalid := range [][]string{
@@ -1061,6 +1111,9 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "0", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "1", "--qualification-write-budget-bytes", "2", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--bootstrap-host", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--qualification-ssh-credential-ref", "secret://macemu/candidate", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification-ssh-credential-ref", "secret://macemu/candidate", "--qualification-ssh-host-key-ref", "hostkey://macemu/candidate", "--json"},
 	} {
 		if _, err := parseArgs(invalid); err == nil {
 			t.Errorf("parseArgs(%q) accepted invalid provisioning flag use", invalid)

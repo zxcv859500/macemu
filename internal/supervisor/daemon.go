@@ -21,6 +21,7 @@ import (
 
 const daemonShutdownMargin = 10 * time.Second
 const daemonStoragePollInterval = time.Second
+const controlFinalizationGrace = 30 * time.Second
 
 type runOverlayCleanup interface {
 	RemoveAfterQEMUExit() error
@@ -931,10 +932,15 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var readinessErr error
 	var idleTimer *time.Timer
 	var idleTimerC <-chan time.Time
+	var finalizationTimer *time.Timer
+	var finalizationGraceC <-chan time.Time
 	var readyForJobC <-chan time.Time = readyForJob
 	defer func() {
 		if idleTimer != nil {
 			idleTimer.Stop()
+		}
+		if finalizationTimer != nil {
+			finalizationTimer.Stop()
 		}
 	}()
 	processDone := (<-chan struct{})(process.done)
@@ -963,6 +969,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			stopMu.Unlock()
 		case <-idleTimeoutTriggered:
 			active = false
+		case <-finalizationGraceC:
+			finalizationGraceC = nil
+			active = false
 		case err := <-readinessPending:
 			readinessPending = nil
 			if err != nil && !(errors.Is(err, context.Canceled) && (ctx.Err() != nil || journal.State() != StateBooting)) {
@@ -976,6 +985,24 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		case <-processDone:
 			processDone = nil
 			state := journal.State()
+			if state == StateStopping {
+				// Preserve the control socket briefly after QEMU exits. A stop
+				// client can then request durable finalization and observe its
+				// result instead of racing the supervisor's socket teardown.
+				if finalizationTimer == nil {
+					finalizationTimer = time.NewTimer(controlFinalizationGrace)
+					finalizationGraceC = finalizationTimer.C
+				}
+				readyForJobC = nil
+				readinessPending = nil
+				if readinessCancel != nil {
+					readinessCancel()
+				}
+				if validationCancel != nil {
+					validationCancel()
+				}
+				continue
+			}
 			if state != StateStopping && state != StateFinished {
 				code := "QEMU_EXITED_BEFORE_OS_READY"
 				if state == StateOSReady || state == StateValidatingCapabilities || state == StateValidationReady {
@@ -987,6 +1014,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		case <-server.Done():
 			active = false
 		case <-monitorTicker.C:
+			if finalizationGraceC != nil {
+				break
+			}
 			if overlay != nil && !process.exited() {
 				if err := reportVMappleWritableGrowth(storageMonitor, overlay, resumedRootAllocation); err != nil {
 					if errors.Is(err, storage.ErrComponentLimitExceeded) || !process.exited() {

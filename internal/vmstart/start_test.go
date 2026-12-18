@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,6 +48,31 @@ func TestStreamedToolchainDoesNotRequireGuestRunner(t *testing.T) {
 	}
 	if !provisioningNeedsGuestRunner(provisioning.Manifest{}) {
 		t.Fatal("artifact transfer provisioning no longer requires the pinned guest runner")
+	}
+}
+
+func TestQualificationProvisioningCanResumeRetainedEACSState(t *testing.T) {
+	inputs := Inputs{
+		Qualification: true, RetainForEACS: true, ResumeEACSRunID: "run-eacs-source-001",
+		QualificationCredentialRef: "secret://macemu/candidate", QualificationHostKeyRef: "hostkey://macemu/candidate",
+	}
+	manifest := provisioning.Manifest{StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile}
+	if err := validateQualificationProvisioningInputs(inputs, manifest); err != nil {
+		t.Fatalf("validate qualification provisioning with retained EACS source: %v", err)
+	}
+	inputs.ResumeEACSRunID = ""
+	if err := validateQualificationProvisioningInputs(inputs, manifest); err == nil || !strings.Contains(err.Error(), "requires resuming an existing retained EACS run") {
+		t.Fatalf("candidate EACS retention without a source error=%v", err)
+	}
+	inputs.ResumeEACSRunID = "run-eacs-source-001"
+	inputs.QualificationCredentialRef = ""
+	if err := validateQualificationProvisioningInputs(inputs, manifest); err == nil || !strings.Contains(err.Error(), "explicit private SSH credential and host-key references") {
+		t.Fatalf("candidate EACS resume without private refs error=%v", err)
+	}
+	inputs.QualificationCredentialRef = "secret://macemu/candidate"
+	inputs.BootstrapHosts = []string{"example.com"}
+	if err := validateQualificationProvisioningInputs(inputs, manifest); err == nil || !strings.Contains(err.Error(), "pinned streamed native-smoke toolchain profile") {
+		t.Fatalf("candidate EACS resume with an unrelated bootstrap host error=%v", err)
 	}
 }
 
@@ -218,6 +244,78 @@ func TestWaitForOSReadyReturnsTerminalRunWithoutClaimingReadiness(t *testing.T) 
 	}
 	if recovered.State != supervisor.StateFinished || recovered.OSReady != nil || recovered.Outcome != supervisor.OutcomeTimedOut {
 		t.Fatalf("recovered run=%+v", recovered)
+	}
+}
+
+func TestStopAndReadWaitsForDurableFinalizationAfterProcessExit(t *testing.T) {
+	runRoot, err := os.MkdirTemp("/tmp", "vmst-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runRoot) })
+	config := supervisor.DaemonConfig{RunID: "run-vmstart-test-001"}
+	runDir := filepath.Join(runRoot, config.RunID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.QMPPath = filepath.Join(runDir, "qmp.sock")
+	config.ControlSocketPath = filepath.Join(runDir, "control.sock")
+	journal, err := supervisor.NewJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []supervisor.LifecycleState{supervisor.StatePreflight, supervisor.StatePreparing, supervisor.StateBooting} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.Transition(supervisor.StateStopping, "test stop"); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: config.ControlSocketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		if _, err := io.ReadAll(conn); err != nil {
+			serverErr <- err
+			return
+		}
+		response := supervisor.ControlResponse{
+			Version: supervisor.ControlProtocolVersion, OperationStatus: "succeeded", RunID: config.RunID,
+			StopResult: &supervisor.StopResult{ProcessExited: true},
+		}
+		serverErr <- json.NewEncoder(conn).Encode(response)
+	}()
+	finished := make(chan error, 1)
+	go func() {
+		time.Sleep(75 * time.Millisecond)
+		if err := journal.Finish(supervisor.OutcomeCancelled, "test stop"); err != nil {
+			finished <- err
+			return
+		}
+		finished <- journal.Close()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	recovered, err := stopAndRead(ctx, config, runRoot)
+	if err != nil || recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" {
+		t.Fatalf("stopAndRead recovered=%+v error=%v, want durable FINISHED result", recovered, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("control test server: %v", err)
+	}
+	if err := <-finished; err != nil {
+		t.Fatalf("finish test journal: %v", err)
 	}
 }
 

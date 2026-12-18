@@ -41,8 +41,8 @@ const (
 	nativeSmokeProvisioningTimeout  = 60 * time.Minute
 )
 
-// Inputs names non-secret configuration for one run. The actual SSH private
-// key remains a path resolved from the image manifest's private references.
+// Inputs names non-secret configuration for one run. SSH private keys remain
+// files resolved from the private reference index.
 type Inputs struct {
 	RuntimePath                   string
 	ProvisioningManifestPath      string
@@ -53,6 +53,8 @@ type Inputs struct {
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	BootstrapHosts                []string
+	QualificationCredentialRef    string
+	QualificationHostKeyRef       string
 	GuestRunnerProgram            string
 	BackendProfilePath            string
 	ImageStoreDir                 string
@@ -144,8 +146,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{}, startError("PROVISIONING_MANIFEST_INVALID", 2, err)
 		}
 		if inputs.Qualification {
-			if manifest.StreamedToolchainProfile != provisioning.CloudNativeSmokeStreamProfile || inputs.RetainForEACS || len(inputs.BootstrapHosts) != 0 {
-				return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("unverified candidate provisioning is limited to the pinned streamed native-smoke toolchain profile"))
+			if err := validateQualificationProvisioningInputs(inputs, manifest); err != nil {
+				return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, err)
 			}
 			qualificationProvisioning = true
 		}
@@ -153,6 +155,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{}, startError("GUEST_RUNNER_UNAVAILABLE", 3, errors.New("MACEMU_GUEST_RUNNER must name the pinned darwin/arm64 guest-runner binary"))
 		}
 		provisioningManifest = &manifest
+	}
+	if !qualificationProvisioning && (inputs.QualificationCredentialRef != "" || inputs.QualificationHostKeyRef != "") {
+		return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("explicit bootstrap references are supported only with qualification provisioning"))
 	}
 	if len(inputs.BootstrapHosts) != 0 {
 		if !inputs.Qualification {
@@ -197,7 +202,14 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	var credentials guestprobe.Credentials
 	var promotionCredentials guestprobe.Credentials
 	if needsGuestReadiness {
-		credentials, err = secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
+		if qualificationProvisioning {
+			credentials, err = secretrefs.ResolveBootstrapReferences(
+				inputs.QualificationCredentialRef, inputs.QualificationHostKeyRef,
+				inputs.SecretRoot, inputs.SecretIndexPath,
+			)
+		} else {
+			credentials, err = secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
+		}
 		if err != nil {
 			return Result{}, startError("SSH_TRUST_UNRESOLVED", 3, err)
 		}
@@ -407,6 +419,19 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	return result, startError("OS_READY_WAIT_FAILED", 4, err)
 }
 
+func validateQualificationProvisioningInputs(inputs Inputs, manifest provisioning.Manifest) error {
+	if manifest.StreamedToolchainProfile != provisioning.CloudNativeSmokeStreamProfile || len(inputs.BootstrapHosts) != 0 {
+		return errors.New("unverified candidate provisioning is limited to the pinned streamed native-smoke toolchain profile")
+	}
+	if inputs.QualificationCredentialRef == "" || inputs.QualificationHostKeyRef == "" {
+		return errors.New("candidate provisioning requires explicit private SSH credential and host-key references")
+	}
+	if inputs.RetainForEACS && inputs.ResumeEACSRunID == "" {
+		return errors.New("candidate EACS retention requires resuming an existing retained EACS run")
+	}
+	return nil
+}
+
 func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig) (string, error) {
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot || !validResumeRunID(runID) {
 		return "", errors.New("EACS resume requires an absolute private run root and path-safe run ID")
@@ -419,7 +444,7 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
 		return "", errors.New("prior EACS run directory must be private and not a symlink")
 	}
-	previous, err := supervisor.ReadDaemonConfig(filepath.Join(previousDir, "daemon.json"))
+	previous, err := supervisor.ReadRetainedEACSConfig(filepath.Join(previousDir, "daemon.json"))
 	if err != nil {
 		return "", fmt.Errorf("read prior EACS run config: %w", err)
 	}
@@ -557,26 +582,45 @@ func stopAndRead(ctx context.Context, config supervisor.DaemonConfig, runRoot st
 	response, err := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
 		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: "stop",
 	})
-	if err != nil {
-		journalRoot := filepath.Join(runRoot, config.RunID, "journal")
-		if recovered, journalErr := supervisor.ReadJournal(journalRoot, config.RunID); journalErr == nil &&
-			recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
-			return recovered, nil
-		}
-		return supervisor.RecoveredRun{}, err
-	}
-	if response.OperationStatus != "succeeded" || response.StopResult == nil || !response.StopResult.ProcessExited {
+	journalRoot := filepath.Join(runRoot, config.RunID, "journal")
+	if err == nil && (response.OperationStatus != "succeeded" || response.StopResult == nil || !response.StopResult.ProcessExited) {
 		return supervisor.RecoveredRun{}, errors.New("supervisor did not confirm process exit")
 	}
-	journalRoot := filepath.Join(runRoot, config.RunID, "journal")
-	recovered, err := supervisor.ReadJournal(journalRoot, config.RunID)
-	if err != nil {
-		return supervisor.RecoveredRun{}, err
+	for {
+		recovered, journalErr := supervisor.ReadJournal(journalRoot, config.RunID)
+		if journalErr == nil && recovered.State == supervisor.StateFinished && recovered.Finalization == "complete" {
+			return recovered, nil
+		}
+		if ctx.Err() != nil {
+			if err != nil {
+				return recovered, errors.Join(err, ctx.Err())
+			}
+			if journalErr != nil {
+				return recovered, errors.Join(journalErr, ctx.Err())
+			}
+			return recovered, fmt.Errorf("supervisor stop did not finalize the run journal before the cleanup deadline: %w", ctx.Err())
+		}
+		// QEMU may be confirmed exited just before the supervisor commits the
+		// durable FINISHED record. A vanished control socket can have the same
+		// short race while the supervisor completes its final journal write.
+		if err != nil && journalErr == nil && recovered.State != supervisor.StateStopping && recovered.State != supervisor.StateFinished {
+			return recovered, err
+		}
+		if err := waitForStopJournalTick(ctx); err != nil {
+			continue
+		}
 	}
-	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" {
-		return supervisor.RecoveredRun{}, errors.New("supervisor stop did not finalize the run journal")
+}
+
+func waitForStopJournalTick(ctx context.Context) error {
+	timer := time.NewTimer(25 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
-	return recovered, nil
 }
 
 func resolveSupervisorProgram(explicit string) (string, error) {

@@ -307,7 +307,7 @@ func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
 		return errors.New("supervisor config: EACS resume directory must be private and not a symlink")
 	}
-	previous, err := ReadDaemonConfig(filepath.Join(resumeDir, "daemon.json"))
+	previous, err := ReadRetainedEACSConfig(filepath.Join(resumeDir, "daemon.json"))
 	if err != nil {
 		return fmt.Errorf("supervisor config: read EACS source run: %w", err)
 	}
