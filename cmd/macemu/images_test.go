@@ -22,6 +22,7 @@ func TestParseImageAccessMapArgsSupportsMultipleProfiles(t *testing.T) {
 		"image", "pack-access-map", "--image-store", "/private/images", "--image-id", "image-1",
 		"--profile", "/private/profiles/boot.json", "--profile", "/private/profiles/native.json",
 		"--unmapped-ranges", "/private/runs/boot/range-map-unmapped.jsonl",
+		"--unmapped-read-ahead-bytes", "1048576",
 		"--output-dir", "/private/map", "--run-dir", "/private/run", "--qemu-img", "/tools/qemu-img", "--json",
 	})
 	if err != nil {
@@ -32,6 +33,9 @@ func TestParseImageAccessMapArgsSupportsMultipleProfiles(t *testing.T) {
 	}
 	if len(parsed.UnmappedRangeLogPaths) != 1 || parsed.UnmappedRangeLogPaths[0] != "/private/runs/boot/range-map-unmapped.jsonl" {
 		t.Fatalf("parsed unmapped range logs=%q", parsed.UnmappedRangeLogPaths)
+	}
+	if parsed.UnmappedRangeReadAheadBytes != 1<<20 {
+		t.Fatalf("parsed unmapped read-ahead=%d, want 1 MiB", parsed.UnmappedRangeReadAheadBytes)
 	}
 }
 

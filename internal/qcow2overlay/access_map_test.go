@@ -54,7 +54,7 @@ func TestMergeUnmappedRangeLogsAddsIntersectingGuestBlocks(t *testing.T) {
 		BlockSizeBytes: 4096, ReadRequests: 3, ReadBytes: 123,
 		ReadBlocks4K: make([]byte, 1),
 	}
-	digests, err := mergeUnmappedRangeLogs(&profile, []string{path})
+	digests, err := mergeUnmappedRangeLogs(&profile, []string{path}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,45 @@ func TestMergeUnmappedRangeLogsAddsIntersectingGuestBlocks(t *testing.T) {
 	}
 }
 
+func TestMergeUnmappedRangeLogsAddsBoundedReadAheadWithoutInflatingObservedCounters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "range-map-unmapped.jsonl")
+	if err := os.WriteFile(path, []byte("{\"offset_bytes\":4096,\"length_bytes\":4096}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := stripenbd.AccessProfileSnapshot{
+		SchemaVersion: 2, AddressSpace: "guest_disk_bytes", LogicalSizeBytes: 8192,
+		BlockSizeBytes: 4096, ReadBlocks4K: make([]byte, 1),
+	}
+	if _, err := mergeUnmappedRangeLogs(&profile, []string{path}, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if profile.ReadBlocks4K[0] != 0b00000011 {
+		t.Fatalf("read-ahead bitmap=%08b, want current and adjacent blocks", profile.ReadBlocks4K[0])
+	}
+	if profile.ReadRequests != 1 || profile.ReadBytes != 4096 {
+		t.Fatalf("read-ahead changed observed counters: requests=%d bytes=%d", profile.ReadRequests, profile.ReadBytes)
+	}
+}
+
+func TestMergeUnmappedRangeLogsCapsReadAhead(t *testing.T) {
+	profile := stripenbd.AccessProfileSnapshot{
+		SchemaVersion: 2, AddressSpace: "guest_disk_bytes", LogicalSizeBytes: 8192,
+		BlockSizeBytes: 4096, ReadBlocks4K: make([]byte, 1),
+	}
+	if _, err := mergeUnmappedRangeLogs(&profile, nil, maxUnmappedRangeReadAheadBytes+1); err == nil {
+		t.Fatal("read-ahead above the configured maximum was accepted")
+	}
+}
+
+func TestAccessProfileDigestIncludesReadAheadWithoutMissRecords(t *testing.T) {
+	baseDigest := "source-profile-digest"
+	withoutReadAhead := digestAccessProfileWithUnmappedRanges(baseDigest, nil, 0)
+	withReadAhead := digestAccessProfileWithUnmappedRanges(baseDigest, nil, 1<<20)
+	if withoutReadAhead == withReadAhead {
+		t.Fatal("read-ahead policy did not change the access-profile digest")
+	}
+}
+
 func TestMergeUnmappedRangeLogsRejectsOutOfBoundsRange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "range-map-unmapped.jsonl")
 	if err := os.WriteFile(path, []byte("{\"offset_bytes\":8190,\"length_bytes\":3}\n"), 0o600); err != nil {
@@ -78,7 +117,7 @@ func TestMergeUnmappedRangeLogsRejectsOutOfBoundsRange(t *testing.T) {
 		SchemaVersion: 2, AddressSpace: "guest_disk_bytes", LogicalSizeBytes: 8192,
 		BlockSizeBytes: 4096, ReadBlocks4K: make([]byte, 1),
 	}
-	if _, err := mergeUnmappedRangeLogs(&profile, []string{path}); err == nil {
+	if _, err := mergeUnmappedRangeLogs(&profile, []string{path}, 0); err == nil {
 		t.Fatal("out-of-bounds unmapped range was accepted")
 	}
 }

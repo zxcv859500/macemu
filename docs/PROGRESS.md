@@ -3,7 +3,7 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
-## MV-001/MV-005 · Boot through a profile-derived sparse root (D-321, in progress)
+## MV-001/MV-005 · Boot through a profile-derived sparse root (D-322, in progress)
 
 The `image pack-access-map` path verifies the imported QCOW2 tuple, decodes guest bytes through pinned QEMU NBD, and materializes only 4 KiB LBAs observed by guest access profiles. The resulting local map packs nonzero data, records source-verified zero ranges, and fails closed for unmapped LBAs. Multiple profiles can be supplied to build a deterministic union. Commit `7f7f516` adds the map builder and range-backed root; `fbf3817` adds multi-profile merging. Both were pushed to `main`.
 
@@ -34,6 +34,16 @@ The latest d329 union spans 178,795 unique 4 KiB blocks; its 34 GiB logical disk
 **Verification:** Go 1.26.5 passed `go test -p=1 ./internal/qcow2overlay ./internal/guestprobe ./internal/vmstart ./cmd/macemu -count=1`; the updated CLI built. The CLTools streamer's self-test confirms an HTTP 503 retries before bytes are emitted and a permanent 404 is not retried. Python bytecode compilation, strict JSON parsing of `sources.lock.json`, and `git diff --check` passed.
 
 **Next:** finish d329 and extend only with newly diagnosed misses; then complete account/RAM-volume bootstrap, pinned range streaming, native cache prewarm, actual native build/run, and guest-initiated shutdown in strict mode. Move the verified map onto durable storage and boot from that copy before reclaiming any source shards. Do not count tmpfs map bytes or guest RAM as storage reclaimed.
+
+### D-322 · Bound speculative reads around strict misses
+
+The map builder accepts `--unmapped-read-ahead-bytes N`, defaulting to zero and capped at 64 MiB. It expands only ranges recorded by strict-run miss logs; exact guest read request and byte counters remain unchanged, and the setting is part of access-profile lineage. This reduces repeated cold-boot runs when nearby blocks are also needed without serving unrecorded unmapped reads from the source.
+
+A 1 MiB radius around the six d331/d332 miss records added 6,361,088 bytes in the d333 delta (1,553 blocks / 29 extents). The d333 union covers 738,787,328 bytes on the 34 GiB logical root (738,676,736 materialized plus 110,592 verified zero bytes) across 4,831 extents. Strict run `run-20261218T144619Z-24c58eb37cff69f5` exposed another 32 KiB miss at byte offset 13,302,579,200, failed before OS_READY with APFS/dyld I/O errors, and was stopped with verified QMP/process/port cleanup.
+
+Read-through run `run-20261218T145021Z-da967256fb96bef1` is currently at authenticated OS_READY on macOS 14.6.1/23G93/ARM64 with guest file I/O. Source fallback handles unmapped ranges; seven miss records were present at the initial sample and eleven at 15:08 UTC. The guest access profile then recorded 30,269 reads / 573,305,856 bytes. Toolchain provisioning/native validation and guest shutdown have not completed, so this is diagnostic evidence, not strict-map qualification. Full package suites `go test -p=1 ./internal/qcow2overlay -count=1` and `go test -p=1 ./cmd/macemu -count=1` passed with `TMPDIR=/tmp` before the digest edge-case fix; the focused suites are being rerun.
+
+The selected immutable source shard occupies 7.20 GiB; the retained root overlay occupies 1.70 GiB; AUX occupies 32 MiB. The d333 sparse map is about 704 MiB in `/dev/shm`, which is temporary and does not recover persistent capacity. At the latest measurement, root had about 520 MiB free and `/dev/shm` about 449 MiB. No source image has been deleted and no persistent storage reduction is claimed. Continue the active native smoke run, merge its full access profile and misses into the map, repeat in strict mode through native execution and shutdown, and prove a durable replacement before considering source reclamation.
 
 ## MV-001/MV-005 · Isolate repeat runs with disposable EACS children (D-318)
 

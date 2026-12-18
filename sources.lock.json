@@ -16802,5 +16802,70 @@
       "git_diff_check": "pass"
     },
     "qualification_boundary": "d329 strict retry is active; no strict VALIDATION_READY, native compile/run, durable map, clean shutdown, or source-space reclamation is claimed. Original QCOW2 and M0 shards remain intact."
+  },
+  "mv001_bounded_unmapped_read_ahead_d322": {
+    "decision": "D-322",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "bounded_read_ahead_implemented_and_package_tests_pass; strict_map_convergence_and_native_qualification_in_progress",
+    "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+    "read_ahead": {
+      "cli_flag": "--unmapped-read-ahead-bytes",
+      "default_bytes": 0,
+      "hard_cap_bytes": 67108864,
+      "selected_bytes": 1048576,
+      "miss_logs_used": 6,
+      "profile_digest_includes_setting": true,
+      "observed_read_counters_remain_exact": true
+    },
+    "map": {
+      "manifest_sha256": "862cca9bc99e936659e4a94c683fae000dc8b97b1d40a8639c0676509aef9dfd",
+      "profile_sha256": "954f10e5b6fb8ef0ca7812cead8984eb8c7d9e92c00fa4fee160b881b06d52c4",
+      "logical_size_bytes": 34359738368,
+      "covered_blocks_4k": 180368,
+      "mapped_bytes": 738787328,
+      "materialized_bytes": 738676736,
+      "verified_zero_bytes": 110592,
+      "extent_count": 4831,
+      "d333_delta_bytes": 6361088,
+      "storage_location": "tmpfs /dev/shm; temporary, not durable and not counted as reclaimed capacity"
+    },
+    "strict_d333_run": {
+      "run_id": "run-20261218T144619Z-24c58eb37cff69f5",
+      "miss_offset_bytes": 13302579200,
+      "miss_length_bytes": 32768,
+      "outcome": "APFS/dyld I/O errors before OS_READY; stopped with QMP quit; process and port cleanup verified"
+    },
+    "read_through_run": {
+      "run_id": "run-20261218T145021Z-da967256fb96bef1",
+      "state_at_snapshot": "OS_READY; finalization in progress",
+      "guest": "macOS 14.6.1 23G93 arm64",
+      "authenticated_ssh": true,
+      "guest_file_io": true,
+      "source_fallback_enabled": true,
+      "unmapped_range_records_at_snapshot": 11,
+      "root_read_requests_at_snapshot": 30269,
+      "root_read_bytes_at_snapshot": 573305856,
+      "native_compile_run": "not yet verified",
+      "guest_shutdown": "not yet verified"
+    },
+    "storage_measurement": {
+      "immutable_base_allocated_bytes": 7728058368,
+      "retained_root_overlay_allocated_bytes": 1820491776,
+      "aux_allocated_bytes": 33558528,
+      "root_free_bytes_approx": 545259520,
+      "shm_free_bytes_approx": 470810624,
+      "reclaimable_bytes_proven": 0,
+      "source_image_removed": false
+    },
+    "verification": {
+      "go_tests": [
+        "TMPDIR=/tmp GOCACHE=/dev/shm/macemu-gocache-incremental go test -p=1 ./internal/qcow2overlay -count=1 passed",
+        "TMPDIR=/tmp GOCACHE=/dev/shm/macemu-gocache-incremental go test -p=1 ./cmd/macemu -count=1 passed"
+      ],
+      "gofmt": "pass",
+      "git_diff_check": "pass"
+    },
+    "qualification_boundary": "read-through OS_READY and guest file I/O are actual Cloud guest evidence; source fallback means this does not qualify strict sparse-map boot. Native run, clean shutdown, durable map, and persistent storage reclamation remain unproven. Original QCOW2 and M0 shards remain intact."
   }
 }

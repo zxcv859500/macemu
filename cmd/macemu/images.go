@@ -180,7 +180,7 @@ func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) 
 func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, error) {
 	var request qcow2overlay.AccessMapRequest
 	if len(args) < 4 || args[0] != "image" || args[1] != "pack-access-map" {
-		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] [--unmapped-ranges JSONL ...] [--base-map FILE --output-map-name NAME --output-blob-name NAME] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
+		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] [--unmapped-ranges JSONL ...] [--unmapped-read-ahead-bytes N] [--base-map FILE --output-map-name NAME --output-blob-name NAME] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
 	}
 	values := map[string]*string{
 		"--image-store":      &request.ImageStoreDir,
@@ -222,6 +222,22 @@ func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, erro
 				return request, errors.New("--unmapped-ranges requires a non-empty path")
 			}
 			request.UnmappedRangeLogPaths = append(request.UnmappedRangeLogPaths, args[i+1])
+			i++
+			continue
+		}
+		if flag == "--unmapped-read-ahead-bytes" {
+			if _, duplicate := seen[flag]; duplicate {
+				return request, fmt.Errorf("%s may be provided only once", flag)
+			}
+			if i+1 >= len(args) || args[i+1] == "" {
+				return request, fmt.Errorf("%s requires a non-negative byte count", flag)
+			}
+			readAhead, err := strconv.ParseUint(args[i+1], 10, 64)
+			if err != nil {
+				return request, fmt.Errorf("%s requires a non-negative byte count", flag)
+			}
+			request.UnmappedRangeReadAheadBytes = readAhead
+			seen[flag] = struct{}{}
 			i++
 			continue
 		}

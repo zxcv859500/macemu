@@ -24,28 +24,32 @@ import (
 // the matching immutable QCOW2 root. OutputDir must be a mode-0700 directory
 // on the filesystem that should hold the compact source map.
 type AccessMapRequest struct {
-	ImageStoreDir         string
-	ImageID               string
-	ProfilePath           string
-	ProfilePaths          []string
-	UnmappedRangeLogPaths []string
-	BaseManifestPath      string
-	OutputManifestName    string
-	OutputBlobName        string
-	OutputDir             string
-	RunDir                string
-	QEMUImg               string
-	LibraryPath           string
+	ImageStoreDir               string
+	ImageID                     string
+	ProfilePath                 string
+	ProfilePaths                []string
+	UnmappedRangeLogPaths       []string
+	UnmappedRangeReadAheadBytes uint64
+	BaseManifestPath            string
+	OutputManifestName          string
+	OutputBlobName              string
+	OutputDir                   string
+	RunDir                      string
+	QEMUImg                     string
+	LibraryPath                 string
 }
 
 // AccessMapResult identifies the private files and verified source lineage
 // produced from one access profile.
 type AccessMapResult struct {
-	ManifestPath        string                        `json:"manifest_path"`
-	SourceRootSHA256    string                        `json:"source_root_sha256"`
-	AccessProfileSHA256 string                        `json:"access_profile_sha256"`
-	Stats               rangebacked.ProfileBuildStats `json:"stats"`
+	ManifestPath                string                        `json:"manifest_path"`
+	SourceRootSHA256            string                        `json:"source_root_sha256"`
+	AccessProfileSHA256         string                        `json:"access_profile_sha256"`
+	UnmappedRangeReadAheadBytes uint64                        `json:"unmapped_range_read_ahead_bytes,omitempty"`
+	Stats                       rangebacked.ProfileBuildStats `json:"stats"`
 }
+
+const maxUnmappedRangeReadAheadBytes uint64 = 64 << 20
 
 // BuildAccessMap reads only observed guest LBAs from the immutable QCOW2
 // image, then writes a local range-backed map. The source QCOW2 remains intact;
@@ -71,15 +75,12 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	if err != nil {
 		return result, err
 	}
-	unmappedDigests, err := mergeUnmappedRangeLogs(&profile, request.UnmappedRangeLogPaths)
+	unmappedDigests, err := mergeUnmappedRangeLogs(&profile, request.UnmappedRangeLogPaths, request.UnmappedRangeReadAheadBytes)
 	if err != nil {
 		return result, err
 	}
-	if len(unmappedDigests) != 0 {
-		sort.Strings(unmappedDigests)
-		digestInput := "macemu-access-profile-unmapped-ranges-v1\n" + profileSHA256 + "\n" + strings.Join(unmappedDigests, "\n") + "\n"
-		digest := sha256.Sum256([]byte(digestInput))
-		profileSHA256 = hex.EncodeToString(digest[:])
+	if len(unmappedDigests) != 0 || request.UnmappedRangeReadAheadBytes != 0 {
+		profileSHA256 = digestAccessProfileWithUnmappedRanges(profileSHA256, unmappedDigests, request.UnmappedRangeReadAheadBytes)
 	}
 	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
 	if err != nil {
@@ -202,7 +203,7 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	}
 	return AccessMapResult{
 		ManifestPath: mapPath, SourceRootSHA256: sourceRootSHA256,
-		AccessProfileSHA256: profileSHA256, Stats: stats,
+		AccessProfileSHA256: profileSHA256, UnmappedRangeReadAheadBytes: request.UnmappedRangeReadAheadBytes, Stats: stats,
 	}, nil
 }
 
@@ -250,9 +251,12 @@ type unmappedRangeRecord struct {
 // ranges rejected by strict range-backed reads. Failed NBD requests are not
 // present in the ordinary access bitmap, so these diagnostics are required
 // to make the next strict map iteration converge.
-func mergeUnmappedRangeLogs(profile *stripenbd.AccessProfileSnapshot, paths []string) ([]string, error) {
+func mergeUnmappedRangeLogs(profile *stripenbd.AccessProfileSnapshot, paths []string, readAheadBytes uint64) ([]string, error) {
 	if profile == nil || profile.BlockSizeBytes != 4096 || profile.LogicalSizeBytes == 0 {
 		return nil, errors.New("QCOW2 access-map builder: unmapped ranges require a 4 KiB guest-LBA profile")
+	}
+	if readAheadBytes > maxUnmappedRangeReadAheadBytes {
+		return nil, fmt.Errorf("QCOW2 access-map builder: unmapped-range read-ahead exceeds %d bytes", maxUnmappedRangeReadAheadBytes)
 	}
 	blockCount := (profile.LogicalSizeBytes-1)/profile.BlockSizeBytes + 1
 	wantBitmapBytes := blockCount / 8
@@ -317,8 +321,20 @@ func mergeUnmappedRangeLogs(profile *stripenbd.AccessProfileSnapshot, paths []st
 			}
 			profile.ReadRequests++
 			profile.ReadBytes += record.LengthBytes
-			firstBlock := record.OffsetBytes / profile.BlockSizeBytes
-			lastBlock := (record.OffsetBytes + record.LengthBytes - 1) / profile.BlockSizeBytes
+			start := record.OffsetBytes
+			if readAheadBytes > start {
+				start = 0
+			} else {
+				start -= readAheadBytes
+			}
+			end := record.OffsetBytes + record.LengthBytes
+			if readAheadBytes > profile.LogicalSizeBytes-end {
+				end = profile.LogicalSizeBytes
+			} else {
+				end += readAheadBytes
+			}
+			firstBlock := start / profile.BlockSizeBytes
+			lastBlock := (end - 1) / profile.BlockSizeBytes
 			for block := firstBlock; block <= lastBlock; block++ {
 				profile.ReadBlocks4K[block/8] |= byte(1 << (block % 8))
 			}
@@ -328,6 +344,14 @@ func mergeUnmappedRangeLogs(profile *stripenbd.AccessProfileSnapshot, paths []st
 		}
 	}
 	return digests, nil
+}
+
+func digestAccessProfileWithUnmappedRanges(profileSHA256 string, rangeDigests []string, readAheadBytes uint64) string {
+	sortedDigests := append([]string(nil), rangeDigests...)
+	sort.Strings(sortedDigests)
+	digestInput := fmt.Sprintf("macemu-access-profile-unmapped-ranges-v1\n%s\nread-ahead-bytes=%d\n%s\n", profileSHA256, readAheadBytes, strings.Join(sortedDigests, "\n"))
+	digest := sha256.Sum256([]byte(digestInput))
+	return hex.EncodeToString(digest[:])
 }
 
 func readAndMergeAccessProfiles(primary string, additional []string) (stripenbd.AccessProfileSnapshot, string, error) {
