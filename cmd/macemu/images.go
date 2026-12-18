@@ -180,12 +180,11 @@ func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) 
 func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, error) {
 	var request qcow2overlay.AccessMapRequest
 	if len(args) < 4 || args[0] != "image" || args[1] != "pack-access-map" {
-		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
+		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
 	}
 	values := map[string]*string{
 		"--image-store":  &request.ImageStoreDir,
 		"--image-id":     &request.ImageID,
-		"--profile":      &request.ProfilePath,
 		"--output-dir":   &request.OutputDir,
 		"--run-dir":      &request.RunDir,
 		"--qemu-img":     &request.QEMUImg,
@@ -202,6 +201,19 @@ func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, erro
 			jsonRequested = true
 			continue
 		}
+		if flag == "--profile" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				return request, errors.New("--profile requires a non-empty path")
+			}
+			profilePath := args[i+1]
+			if request.ProfilePath == "" {
+				request.ProfilePath = profilePath
+			} else {
+				request.ProfilePaths = append(request.ProfilePaths, profilePath)
+			}
+			i++
+			continue
+		}
 		value, ok := values[flag]
 		if !ok || i+1 >= len(args) || args[i+1] == "" {
 			return request, fmt.Errorf("unknown flag or missing value %q", flag)
@@ -213,10 +225,13 @@ func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, erro
 		*value = args[i+1]
 		i++
 	}
-	for _, required := range []string{"--image-store", "--image-id", "--profile", "--output-dir", "--run-dir", "--qemu-img"} {
+	for _, required := range []string{"--image-store", "--image-id", "--output-dir", "--run-dir", "--qemu-img"} {
 		if _, ok := seen[required]; !ok {
 			return request, fmt.Errorf("%s is required", required)
 		}
+	}
+	if request.ProfilePath == "" {
+		return request, errors.New("--profile is required at least once")
 	}
 	if !jsonRequested {
 		return request, errors.New("--json is required")

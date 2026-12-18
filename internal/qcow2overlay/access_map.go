@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
@@ -24,6 +26,7 @@ type AccessMapRequest struct {
 	ImageStoreDir string
 	ImageID       string
 	ProfilePath   string
+	ProfilePaths  []string
 	OutputDir     string
 	RunDir        string
 	QEMUImg       string
@@ -43,9 +46,9 @@ type AccessMapResult struct {
 // image, then writes a local range-backed map. The source QCOW2 remains intact;
 // callers must qualify a later boot from the generated map before replacing it.
 func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result AccessMapResult, retErr error) {
-	if ctx == nil || !filepath.IsAbs(request.ImageStoreDir) || !filepath.IsAbs(request.ProfilePath) ||
+	if ctx == nil || !filepath.IsAbs(request.ImageStoreDir) ||
 		!filepath.IsAbs(request.OutputDir) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.QEMUImg) {
-		return result, errors.New("QCOW2 access-map builder: absolute image, profile, output, run, and qemu-img paths are required")
+		return result, errors.New("QCOW2 access-map builder: absolute image, output, run, and qemu-img paths are required")
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -59,12 +62,10 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	if err := requireExecutable(request.QEMUImg); err != nil {
 		return result, fmt.Errorf("QCOW2 access-map builder: %w", err)
 	}
-	profileBytes, profile, err := readAccessProfile(request.ProfilePath)
+	profile, profileSHA256, err := readAndMergeAccessProfiles(request.ProfilePath, request.ProfilePaths)
 	if err != nil {
 		return result, err
 	}
-	profileDigest := sha256.Sum256(profileBytes)
-	profileSHA256 := hex.EncodeToString(profileDigest[:])
 	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
 	if err != nil {
 		return result, fmt.Errorf("QCOW2 access-map builder: load source image manifest: %w", err)
@@ -130,6 +131,60 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 		ManifestPath: mapPath, SourceRootSHA256: verification.RootSHA256,
 		AccessProfileSHA256: profileSHA256, Stats: stats,
 	}, nil
+}
+
+func readAndMergeAccessProfiles(primary string, additional []string) (stripenbd.AccessProfileSnapshot, string, error) {
+	paths := make([]string, 0, len(additional)+1)
+	if primary != "" {
+		paths = append(paths, primary)
+	}
+	paths = append(paths, additional...)
+	if len(paths) == 0 {
+		return stripenbd.AccessProfileSnapshot{}, "", errors.New("QCOW2 access-map builder: at least one guest-LBA access profile is required")
+	}
+	type profileFile struct {
+		digest  string
+		profile stripenbd.AccessProfileSnapshot
+	}
+	files := make([]profileFile, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return stripenbd.AccessProfileSnapshot{}, "", errors.New("QCOW2 access-map builder: profile paths must be absolute and clean")
+		}
+		data, profile, err := readAccessProfile(path)
+		if err != nil {
+			return stripenbd.AccessProfileSnapshot{}, "", err
+		}
+		digest := sha256.Sum256(data)
+		digestHex := hex.EncodeToString(digest[:])
+		if _, exists := seen[digestHex]; exists {
+			return stripenbd.AccessProfileSnapshot{}, "", errors.New("QCOW2 access-map builder: duplicate access profiles are not allowed")
+		}
+		seen[digestHex] = struct{}{}
+		files = append(files, profileFile{digest: digestHex, profile: profile})
+	}
+	merged := files[0].profile
+	merged.ReadBlocks4K = append([]byte(nil), merged.ReadBlocks4K...)
+	digests := make([]string, 0, len(files))
+	for _, file := range files {
+		profile := file.profile
+		if profile.SchemaVersion != merged.SchemaVersion || profile.AddressSpace != "guest_disk_bytes" ||
+			profile.LogicalSizeBytes != merged.LogicalSizeBytes || profile.BlockSizeBytes != merged.BlockSizeBytes ||
+			len(profile.ReadBlocks4K) != len(merged.ReadBlocks4K) {
+			return stripenbd.AccessProfileSnapshot{}, "", errors.New("QCOW2 access-map builder: profiles describe incompatible guest disks")
+		}
+		digests = append(digests, file.digest)
+		if len(files) != 1 {
+			for index, value := range profile.ReadBlocks4K {
+				merged.ReadBlocks4K[index] |= value
+			}
+		}
+	}
+	sort.Strings(digests)
+	digestInput := "macemu-guest-lba-profile-union-v1\n" + strings.Join(digests, "\n") + "\n"
+	digest := sha256.Sum256([]byte(digestInput))
+	return merged, hex.EncodeToString(digest[:]), nil
 }
 
 func readAccessProfile(path string) ([]byte, stripenbd.AccessProfileSnapshot, error) {

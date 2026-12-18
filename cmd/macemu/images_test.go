@@ -17,6 +17,20 @@ import (
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
+func TestParseImageAccessMapArgsSupportsMultipleProfiles(t *testing.T) {
+	parsed, err := parseImageAccessMapArgs([]string{
+		"image", "pack-access-map", "--image-store", "/private/images", "--image-id", "image-1",
+		"--profile", "/private/profiles/boot.json", "--profile", "/private/profiles/native.json",
+		"--output-dir", "/private/map", "--run-dir", "/private/run", "--qemu-img", "/tools/qemu-img", "--json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ProfilePath != "/private/profiles/boot.json" || len(parsed.ProfilePaths) != 1 || parsed.ProfilePaths[0] != "/private/profiles/native.json" {
+		t.Fatalf("parsed profiles=%q %+v", parsed.ProfilePath, parsed.ProfilePaths)
+	}
+}
+
 func TestParseImageSnapshotArgs(t *testing.T) {
 	args := []string{
 		"image", "snapshot", "--run", "run-snapshot-001", "--backend-profile", "/private/backend.json",
