@@ -29,6 +29,36 @@ func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) 
 	}
 }
 
+func TestQualificationWriteBudgetDefaultsForStreamedNativeSmoke(t *testing.T) {
+	tests := []struct {
+		name     string
+		inputs   Inputs
+		streamed bool
+		want     uint64
+		wantErr  bool
+	}{
+		{name: "streamed native smoke reserves measured cold-root growth", inputs: Inputs{Qualification: true}, streamed: true, want: 2 << 30},
+		{name: "other qualification keeps generic budget", inputs: Inputs{Qualification: true}, want: 1 << 30},
+		{name: "explicit budget is preserved", inputs: Inputs{Qualification: true, QualificationWriteBudgetBytes: 3 << 30}, streamed: true, want: 3 << 30},
+		{name: "non-qualification has no implicit budget", want: 0},
+		{name: "explicit budget requires qualification", inputs: Inputs{QualificationWriteBudgetBytes: 1}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := qualificationWriteBudget(test.inputs, test.streamed)
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("qualificationWriteBudget error=nil, want error")
+				}
+				return
+			}
+			if err != nil || got != test.want {
+				t.Fatalf("qualificationWriteBudget=%d error=%v, want %d", got, err, test.want)
+			}
+		})
+	}
+}
+
 func TestStreamedReadinessWorkflowAddsPrewarmAndValidationBudgets(t *testing.T) {
 	runtime := runtimeconfig.Runtime{Timeouts: runtimeconfig.Timeouts{Boot: 900, Readiness: 600}}
 	streamed := &provisioning.Manifest{StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile}

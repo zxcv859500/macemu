@@ -38,6 +38,7 @@ const (
 	bootDeadlineGrace               = 60 * time.Second
 	artifactAllocationSlack         = uint64(1) << 20
 	defaultQualificationWriteBudget = uint64(1) << 30
+	defaultNativeSmokeWriteBudget   = uint64(2) << 30
 	nativeSmokeProvisioningTimeout  = 60 * time.Minute
 )
 
@@ -62,6 +63,22 @@ type Inputs struct {
 	SecretRoot                    string
 	SecretIndexPath               string
 	SupervisorProgram             string
+}
+
+func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, error) {
+	budget := inputs.QualificationWriteBudgetBytes
+	if !inputs.Qualification && budget != 0 {
+		return 0, errors.New("qualification writable-growth budget requires qualification mode")
+	}
+	if inputs.Qualification && budget == 0 {
+		budget = defaultQualificationWriteBudget
+		if streamedNativeSmoke {
+			// Cold native qualification has measured root growth beyond the generic
+			// 1 GiB allowance. Its Apple toolchain payload is streamed into guest RAM.
+			budget = defaultNativeSmokeWriteBudget
+		}
+	}
+	return budget, nil
 }
 
 // Result contains the state observed by vm start. A nil OSReady means the
@@ -273,12 +290,11 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			provisioningHosts = append([]string(nil), inputs.BootstrapHosts...)
 		}
 	}
-	qualificationBudget := inputs.QualificationWriteBudgetBytes
-	if !inputs.Qualification && qualificationBudget != 0 {
-		return Result{}, startError("INPUT_INVALID", 2, errors.New("qualification writable-growth budget requires qualification mode"))
-	}
-	if inputs.Qualification && qualificationBudget == 0 {
-		qualificationBudget = defaultQualificationWriteBudget
+	streamedNativeSmoke := qualificationProvisioning && provisioningManifest != nil &&
+		provisioningManifest.StreamedToolchainProfile == provisioning.CloudNativeSmokeStreamProfile
+	qualificationBudget, err := qualificationWriteBudget(inputs, streamedNativeSmoke)
+	if err != nil {
+		return Result{}, startError("INPUT_INVALID", 2, err)
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
