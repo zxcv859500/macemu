@@ -3438,11 +3438,11 @@ This file records consequential implementation choices. Each decision lists its 
 
 ## D-332 · Allow orderly guest shutdown to exceed 30 seconds
 
-- **Date/status:** 2026-12-19; implementation and focused runtime-config verification complete; real Cloud retest is in progress.
+- **Date/status:** 2026-12-19; implementation, focused runtime-config verification, and real Cloud shutdown retest complete.
 - **Decision:** raise the maximum configured guest shutdown timeout from 30 to 120 seconds. Keep each run's exact timeout bounded by runtime configuration validation.
 - **Reason:** run `run-20261218T222039Z-e9477667b54d5bc8` passed macOS `OS_READY`, native Swift compile/run, and all 15 readiness assertions, but the supervisor forced QEMU to stop after 30 seconds while the guest was beginning APFS teardown. The QMP result was `guest_shutdown=false`; the previous run is not orderly-shutdown evidence.
-- **Verification:** `go test -p=1 -count=1 ./internal/runtimeconfig` passed, including acceptance of 120 seconds and rejection above the configured maximum. Rebuilt Cloud CLI/supervisor use a private runtime copy with `shutdown: 120`; guest shutdown and QEMU exit are still pending for the active rerun.
-- **Boundary:** the earlier run reused UID 501 (`created=false`) and does not prove pristine account creation, restart durability, IPSW restore under the smaller source layout, or the 3–5 GiB base target. This timeout change addresses only the observed shutdown gate.
+- **Verification:** `go test -p=1 -count=1 ./internal/runtimeconfig` passed, including acceptance of 120 seconds and rejection above the configured maximum. Run `run-20261218T230129Z-3bb2814ab8fa3080` used `shutdown: 120`, reached OS_READY and VALIDATION_READY, and passed all 15 native assertions. QMP recorded `system_powerdown` at 23:17:14.688 UTC and `SHUTDOWN guest=true reason=guest-shutdown` at 23:17:52.519 UTC. QEMU exited 0 without force; supervisor reported `method=guest-powerdown`, `process_exited=true`, `guest_shutdown=true`, and verified process/port cleanup. The run outcome is CANCELLED only because no user job was submitted and it was stopped after native validation.
+- **Boundary:** the run reused UID 501 (`created=false`), recorded no post-run source-image hash, and does not prove pristine account creation, restart durability, IPSW restore under the smaller source layout, or the 3–5 GiB base target. This timeout change resolves the observed shutdown gate only.
 - **Affected contracts:** SPEC R-001/R-005; M2 orderly shutdown/restart; native Cloud run evidence.
 
 ## D-333 · Reclaim Cloud capacity from zero-heavy QEMU firmware
