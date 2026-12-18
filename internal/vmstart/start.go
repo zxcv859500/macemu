@@ -1152,6 +1152,9 @@ func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningSt
 		return errors.New("native toolchain stream evidence has an invalid plan digest")
 	}
 	privateDir := filepath.Join(runDir, "private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("create private evidence directory: %w", err)
+	}
 	if err := requirePrivateRunDirectory(privateDir); err != nil {
 		return err
 	}

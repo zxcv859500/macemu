@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/guestprotocol"
 	"github.com/zxcv859500/macemu/internal/provisioning"
 	"github.com/zxcv859500/macemu/internal/readiness"
@@ -548,6 +549,41 @@ func TestWriteProvisioningInstallRecordUsesPrivateDurableShape(t *testing.T) {
 	}
 	if err := writeProvisioningInstallRecord(root, record); err == nil {
 		t.Fatal("install record writer overwrote an existing record")
+	}
+}
+
+func TestWriteNativeToolchainStreamRecordCreatesPrivateDirectory(t *testing.T) {
+	root := t.TempDir()
+	stage := ProvisioningStage{
+		PlanID: "native-smoke-cloud-range-v1", PlanSHA256: strings.Repeat("b", 64),
+		NativeToolchainStream: &guestprobe.AppleToolchainStreamResult{
+			ProfileID: "apple-clt-16.4-swift-6.1.2-sdk-15.5", CompilerPackageSHA256: strings.Repeat("c", 64),
+			CompilerTreeSHA256: strings.Repeat("d", 64), SDKPackageSHA256: strings.Repeat("e", 64),
+			SDKTreeSHA256: strings.Repeat("f", 64), RAMVolume: "/Volumes/MacEmuBuild",
+		},
+	}
+	if err := writeNativeToolchainStreamRecord(root, "run-toolchain-stream-001", stage); err != nil {
+		t.Fatalf("write toolchain stream record without a preexisting private directory: %v", err)
+	}
+	privateDir := filepath.Join(root, "private")
+	if info, err := os.Stat(privateDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private directory info=%v err=%v; want mode 0700", info, err)
+	}
+	path := filepath.Join(privateDir, "native-toolchain-stream.json")
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("stream record info=%v err=%v; want mode 0600", info, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded nativeToolchainStreamRecord
+	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != "run-toolchain-stream-001" ||
+		decoded.Stream.SDKTreeSHA256 != stage.NativeToolchainStream.SDKTreeSHA256 {
+		t.Fatalf("decoded stream record=%+v err=%v", decoded, err)
+	}
+	if err := writeNativeToolchainStreamRecord(root, "run-toolchain-stream-001", stage); err == nil {
+		t.Fatal("stream record writer overwrote existing evidence")
 	}
 }
 
