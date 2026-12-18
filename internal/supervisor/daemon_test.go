@@ -31,6 +31,19 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
+func TestWaitForNativeValidationStartUnblocksOnReadinessCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	start := make(chan struct{})
+	cancel()
+	if err := waitForNativeValidationStart(ctx, start); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitForNativeValidationStart error=%v; want readiness cancellation", err)
+	}
+	close(start)
+	if err := waitForNativeValidationStart(context.Background(), start); err != nil {
+		t.Fatalf("waitForNativeValidationStart after explicit start signal=%v; want success", err)
+	}
+}
+
 type recordingRunOverlayCleanup struct {
 	removed  int
 	retained int

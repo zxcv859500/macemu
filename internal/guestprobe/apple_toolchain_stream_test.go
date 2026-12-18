@@ -1,10 +1,34 @@
 package guestprobe
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestStreamApplePackagePreservesGuestExtractionFailure(t *testing.T) {
+	probe := newProbeFixture(t, "")
+	sshScript := "#!/bin/sh\n/bin/cat >/dev/null\n/bin/printf '%s\\n' 'tar: No space left on device' >&2\nexit 2\n"
+	if err := os.WriteFile(probe.SSHProgram, []byte(sshScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	producerScript := filepath.Join(probe.RunDir, "package-producer.sh")
+	if err := os.WriteFile(producerScript, []byte("#!/bin/sh\nprintf 'package bytes'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := AppleToolchainStreamRequest{
+		SSHProgram: probe.SSHProgram, PythonProgram: "/bin/sh", ResourceRoot: probe.RunDir,
+		Port: probe.Port, Credentials: probe.Credentials, RunDir: probe.RunDir, Timeout: time.Second,
+	}
+	err := streamApplePackage(context.Background(), request, probe, "/bin/sh", producerScript, "unused-profile.json", "tar -xzf -", "EXPECTED_OK")
+	if err == nil || !strings.Contains(err.Error(), "guest tar extraction or marker verification failed") ||
+		!strings.Contains(err.Error(), "tar: No space left on device") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("streamApplePackage error=%v; want the original bounded guest extraction diagnostic", err)
+	}
+}
 
 func TestPinnedAppleToolchainStreamerResources(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))

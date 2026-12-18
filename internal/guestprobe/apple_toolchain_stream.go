@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -300,22 +301,51 @@ func streamApplePackage(ctx context.Context, request AppleToolchainStreamRequest
 		cancel()
 	}
 	producerErr := <-producerDone
-	if err := operation.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if errors.Is(operation.Err(), context.DeadlineExceeded) {
+		return context.DeadlineExceeded
 	}
 	if producerStderr.Overflow || consumerStdout.Overflow || consumerStderr.Overflow {
 		return errors.New("Apple package stream diagnostics exceeded the bounded output limit")
 	}
-	if producerErr != nil {
-		return errors.New("pinned Apple range streamer failed before completing package verification")
-	}
 	if consumerErr != nil {
-		return errors.New("authenticated guest tar extraction or marker verification failed")
+		return fmt.Errorf("authenticated guest tar extraction or marker verification failed: %w%s",
+			consumerErr, formatAppleStreamDiagnostic(consumerStderr.String()))
+	}
+	if producerErr != nil {
+		return fmt.Errorf("pinned Apple range streamer failed before completing package verification: %w%s",
+			producerErr, formatAppleStreamDiagnostic(producerStderr.String()))
+	}
+	if err := operation.Err(); err != nil {
+		return err
 	}
 	if consumerStdout.String() != successToken+"\n" {
 		return errors.New("guest did not return the expected streamed-package validation token")
 	}
 	return nil
+}
+
+func formatAppleStreamDiagnostic(output string) string {
+	output = strings.ToValidUTF8(output, "�")
+	output = strings.Map(func(value rune) rune {
+		if unicode.IsControl(value) && !unicode.IsSpace(value) {
+			return -1
+		}
+		if unicode.IsSpace(value) {
+			return ' '
+		}
+		return value
+	}, output)
+	output = strings.Join(strings.Fields(output), " ")
+	if len(output) > 1024 {
+		output = strings.ToValidUTF8(output[:1024], "�") + "…"
+	}
+	if output == "" {
+		return ""
+	}
+	return ": " + output
 }
 
 func runAppleToolchainSSH(ctx context.Context, request Request, remoteCommand string, stdin io.Reader) error {

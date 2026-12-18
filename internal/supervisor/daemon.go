@@ -892,11 +892,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			}
 			if probeErr == nil && config.ValidationReadiness != nil {
 				if config.Network.Mode == NetworkModeProvisioning {
-					select {
-					case <-nativeValidationStart:
-					case <-ctx.Done():
-						probeErr = ctx.Err()
-					}
+					probeErr = waitForNativeValidationStart(readinessCtx, nativeValidationStart)
 				}
 			}
 			if probeErr == nil && config.ValidationReadiness != nil {
@@ -1327,6 +1323,15 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		return errors.Join(fmt.Errorf("supervisor daemon: storage capacity monitor: %w", storageCapacityError), shutdownErr, stopResultError(result))
 	}
 	return nil
+}
+
+func waitForNativeValidationStart(ctx context.Context, start <-chan struct{}) error {
+	select {
+	case <-start:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func startQEMUWithReadinessDeadline(
