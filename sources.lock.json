@@ -17304,5 +17304,104 @@
       "d351_base_extents_restart_durable": false
     },
     "qualification_boundary": "Actual Cloud macOS boot, authenticated SSH/file I/O, streamed Swift/SDK provisioning, 15 passing native-smoke assertions, and orderly guest shutdown are proven. The map still relies on the intact QCOW2 source fallback and tmpfs extents; this is not strict map-only or restart-durable boot evidence. The existing UID 501 account was reused, not created in a pristine guest. No user job or post-run immutable-base hash was recorded, so image promotion and full SPEC completion are not claimed."
+  },
+  "mv001_direct_qcow2_native_d326": {
+    "decision": "D-326",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "direct_qcow2_nbd_boot_native_ready; optional_tmpfs_map_cache_pruned; source_preserved; cold_boot_latency_open",
+    "direct_source_run": {
+      "run_id": "run-20261218T194229Z-ea5e436206e5225a",
+      "runtime": "original striped QCOW2 source over read-only NBD; no range-map argument; writable QCOW2 child overlay",
+      "host_vcpus": 4,
+      "guest_memory_mib": 2432,
+      "qemu_start_utc": "2026-12-18T19:44:59.028Z",
+      "os_ready_utc": "2026-12-18T19:58:12.499Z",
+      "os_ready_elapsed_seconds": 793.471,
+      "guest": {
+        "os_version": "14.6.1",
+        "os_build": "23G93",
+        "architecture": "arm64",
+        "authenticated_ssh": true,
+        "guest_file_io_verified": true,
+        "account": {
+          "username": "macemu",
+          "uid": 501,
+          "created": false,
+          "remote_login": true
+        }
+      },
+      "qmp_block_io_errors": 0,
+      "root_source_access": {
+        "read_requests": 74955,
+        "read_bytes": 828360704,
+        "write_requests": 0,
+        "write_bytes": 0
+      },
+      "writable_overlay_access": {
+        "read_requests": 3757,
+        "read_bytes": 17039360,
+        "write_requests": 21899,
+        "write_bytes": 195960320
+      }
+    },
+    "native_validation": {
+      "ready_utc": "2026-12-18T20:21:07.434Z",
+      "state": "VALIDATION_READY",
+      "assertions_passed": 15,
+      "compiler": "Apple Swift 6.1.2",
+      "sdk": "15.5",
+      "toolchain_expanded_bytes": 819223266,
+      "sdk_expanded_bytes": 101074891,
+      "guest_ram_volume_bytes": 2147483648,
+      "compile_target": "arm64-apple-macosx14.0",
+      "compile_exit_code": 0,
+      "executable_architecture": "arm64",
+      "executable_size_bytes": 60368,
+      "executable_sha256": "d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a",
+      "execution_exit_code": 0,
+      "execution_stdout": "MACEMU_NATIVE_SMOKE_V1_OK",
+      "execution_stderr": ""
+    },
+    "shutdown": {
+      "method": "guest-shutdown",
+      "guest_shutdown": true,
+      "forced": false,
+      "qemu_exit_code": 0,
+      "process_cleanup_verified": true,
+      "port_cleanup_verified": true
+    },
+    "postrun_root_integrity": {
+      "verified_after_run_finalization": true,
+      "logical_bytes_hashed": 34359738368,
+      "expected_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+      "actual_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+      "matches_manifest_root": true,
+      "elapsed_seconds": 56.973,
+      "evidence": "../macemu-private/runs/run-20261218T194229Z-ea5e436206e5225a/private/post-run-base-integrity.json"
+    },
+    "storage_tradeoff": {
+      "map_plus_readthrough_comparator": {
+        "decision": "D-325",
+        "os_ready_elapsed_seconds": 233.342,
+        "comparison_note": "Observed different runs; not a controlled cold-cache benchmark"
+      },
+      "direct_os_ready_elapsed_seconds": 793.471,
+      "sampled_peak_cgroup_memory_bytes": 16406937600,
+      "cgroup_memory_limit_bytes": 17179869184,
+      "optional_tmpfs_map_allocated_bytes_before_cleanup": 1389764608,
+      "tmpfs_bytes_reclaimed": 1389760512,
+      "tmpfs_free_before_bytes": 249090048,
+      "tmpfs_free_after_bytes": 1638850560,
+      "cgroup_memory_after_cleanup_bytes": 10274119680,
+      "map_manifests_preserved": 17,
+      "blob_sha256_records_preserved": 17,
+      "source_shards_deleted": false,
+      "guest_access_profiles_deleted": false,
+      "active_map_readers_at_cleanup": 0,
+      "cleanup_evidence": "../macemu-private/evidence/mv001-map-cache-prune-2026-12-18-01/"
+    },
+    "qualification_boundary": "The run result is BLOCKED because no guest job was submitted. It reused an existing account; pristine first-account creation, GUI, restart survival, restore-from-IPSW through the new virtual disk, and full SPEC completion are not proven. The image manifest remains unpromoted/unverified; the supplemental full-root hash after shutdown matched its expected manifest root digest. Apple software-use applicability remains undetermined. Direct NBD removes the static range-map runtime dependency but does not reduce the retained source-image allocation.",
+    "next": "Profile direct QCOW2/NBD latency and implement bounded, reconstructable hotset/prefetch without growing tmpfs; continue restore-time HTTP Range, indexed Deflate, UDIF, and APFS extent generation."
   }
 }
