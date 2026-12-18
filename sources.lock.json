@@ -16818,7 +16818,7 @@
     "decision": "D-322",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "bounded_read_ahead_implemented; read_through_native_success; strict_d340_os_ready; native_validation_in_progress",
+    "status": "bounded_read_ahead_implemented; read_through_native_success; strict_d340_os_ready_toolchain_stream_pass_native_prewarmer_failed; d341_retry_pending",
     "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
     "read_ahead": {
       "cli_flag": "--unmapped-read-ahead-bytes",
@@ -16885,7 +16885,7 @@
       "gofmt": "pass",
       "git_diff_check": "pass"
     },
-    "qualification_boundary": "The read-through D-322 run proves Cloud macOS boot, authenticated SSH, native ARM64 Swift compile/run and guest shutdown; strict mode now reaches OS_READY but still fails on newly discovered account-stage misses. No strict VALIDATION_READY/native result, durable map, or source-image reclamation is claimed.",
+    "qualification_boundary": "d322 read-through native compile/run and graceful shutdown remain proven. d340 strict boot, account/Remote Login and toolchain transfer succeeded, but a 49,152-byte miss and guest command exit 137 prevented native validation; causality between I/O loss and memory pressure is unresolved. d341 map is prepared; a 2,432 MiB retry is pending.",
     "strict_map_iterations": {
       "d335": {
         "run_id": "run-20261218T152509Z-5ede06541ad7ed5d",
@@ -16958,8 +16958,62 @@
       "unmapped_range_records": 0,
       "root_read_requests_at_snapshot": 27276,
       "root_read_bytes_at_snapshot": 537678848,
-      "native_validation": "pending",
-      "guest_shutdown": "pending"
+      "native_validation": "not passed; no VALIDATION_READY",
+      "guest_shutdown": "not graceful; QMP quit forced",
+      "state": "FINISHED; CANCELLED; forced QMP quit; process and port cleanup verified",
+      "account_bootstrap": {
+        "username": "macemu",
+        "uid": 501,
+        "created": false,
+        "admin": true,
+        "remote_login": true,
+        "ram_volume": "/Volumes/MacEmuBuild",
+        "ram_volume_size_bytes": 2147483648
+      },
+      "toolchain_stream": {
+        "compiler_tree_bytes": 819223266,
+        "sdk_tree_bytes": 101074891,
+        "completed": true
+      },
+      "miss_offset_bytes": 5734875136,
+      "miss_length_bytes": 49152,
+      "root_read_requests": 29972,
+      "root_read_bytes": 567587840,
+      "native_smoke_prewarmer": "failed; guest command exit 137; /bin/cat compile-output aggregation received SIGKILL"
+    },
+    "d341_map": {
+      "manifest_sha256": "9c8e496ad4e815933c797993ee209d7f05d0066747f7493139776ca18bda8ff4",
+      "profile_lineage_sha256": "9f70d9441f2c02743599833557f4b28c071f1dc7f161af820776592e3310b046",
+      "new_profile_sha256": "404d6c1430ab770e7e327d5928bfec3d2a3f7d09a4499b976132152a8bed2dd9",
+      "logical_size_bytes": 34359738368,
+      "mapped_bytes": 1364512768,
+      "materialized_bytes": 1307893760,
+      "verified_zero_bytes": 56619008,
+      "extent_count": 5963,
+      "d341_delta_bytes": 132513792,
+      "read_ahead_bytes": 67108864,
+      "storage_location": "tmpfs /dev/shm; temporary and not durable"
+    },
+    "memory_preflight": {
+      "runtime_requirement": "guest_memory_mib plus 4 GiB host headroom",
+      "d340_guest_memory_mib": 2048,
+      "d341_3072_mib_attempts": [
+        {
+          "run_id": "run-20261218T163441Z-444abf4d5bff515e",
+          "status": "blocked before QEMU",
+          "host_available_bytes": 6973158672,
+          "required_bytes": 7516192768,
+          "shortfall_bytes": 543034096
+        },
+        {
+          "run_id": "run-20261218T163539Z-7be353fadaca7519",
+          "status": "blocked before QEMU",
+          "host_available_bytes": 6969889584,
+          "required_bytes": 7516192768,
+          "shortfall_bytes": 546303184
+        }
+      ],
+      "next_guest_memory_mib": 2432
     }
   },
   "mv001_gc_legacy_schema_and_evidence_protection_d323": {
