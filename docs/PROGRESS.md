@@ -3,6 +3,20 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
+## MV-001/MV-005 · Boot through a profile-derived sparse root (D-319, in progress)
+
+The `image pack-access-map` path verifies the imported QCOW2 tuple, decodes guest bytes through pinned QEMU NBD, and materializes only 4 KiB LBAs observed by guest access profiles. The resulting local map packs nonzero data, records source-verified zero ranges, and fails closed for unmapped LBAs. Multiple profiles can be supplied to build a deterministic union. Commit `7f7f516` adds the map builder and range-backed root; `fbf3817` adds multi-profile merging. Both were pushed to `main`.
+
+The first candidate came from Cloud run `run-20261218T100311Z-a429bb57d1a12e87`: a 34 GiB logical disk produced a 579,272,704-byte map from 141,424 4 KiB blocks (579,162,112 nonzero bytes, 110,592 verified zero bytes, 5,064 extents). This is 1.69% of logical size and about 4% of the original 14.5 GiB allocated QCOW2. The original remains intact; no capacity recovery is claimed yet.
+
+The map-only run `run-20261218T105752Z-92d58db24b3bca39` did not reach SSH and was stopped at the repeated APFS root wait. The next implementation serves unmapped LBAs from the original QCOW2 raw view, records missing ranges, and keeps recording the complete guest access profile. Run `run-20261218T111414Z-16b4a4eba4e9872b` reached `OS_READY` and `Early boot complete`; strict host-key-pinned SSH authenticated as root, and the 2 GiB guest APFS RAM volume received the 817 MiB CLT tree and 107 MiB SDK subset. Native readiness passed all 15 assertions: the guest compiled and executed an ARM64 binary with exact output `MACEMU_NATIVE_SMOKE_V1_OK`. At the final 11:32 UTC profile snapshot, it contained 122,821 unique LBAs; union with the prior successful run covered 144,632. The endpoint used source read-through; the diagnostic log is capped at 256 entries, while the profile continues to collect all reads.
+
+The supervisor requested QMP ACPI powerdown after the native result, but macOS did not shut down within 30 seconds. QEMU then exited through a forced QMP quit. Process and port cleanup passed; guest-originated shutdown did not. The run is not evidence of orderly shutdown. Source read-through and the original QCOW2 pflash are still required, so the 14.5 GiB base has not been reclaimed.
+
+**Verification:** focused Go tests for range building, access-map construction, profile union, supervisor, vmstart, and CLI passed; an existing supervisor process-namespace test failed once due to a child-exit race and passed on targeted rerun. The updated CLI built. Actual Cloud macOS boot, authenticated SSH, and native compile/run succeeded on the read-through map. The no-fallback path, orderly guest shutdown, and source-storage reclamation remain unverified.
+
+**Storage boundary and next:** the read-through path and pflash still depend on the original 14.5 GiB base. Rebuild from the union of profiles and repeat the Cloud workload while measuring remaining source fallback. Then package the candidate map as an immutable input, provide a QCOW2 pflash view backed by that map, and verify a complete boot without source fallback before considering source deletion. Send guest shutdown through pinned SSH before supervisor stop because QMP ACPI powerdown alone did not stop this macOS guest.
+
 ## MV-001/MV-005 · Isolate repeat runs with disposable EACS children (D-318)
 
 Cloud run `run-20261218T100311Z-a429bb57d1a12e87` created a writable QCOW2 child over the retained EACS root, copied AUX for the guest, and booted macOS 14.6.1/23G93/ARM64. Pinned SSH authenticated, the Cloud guest account/Remote Login path was verified, and the Swift 6.1.2 compiler and SDK 15.5 subsets were streamed into a 2 GiB APFS RAM volume. The guest compiled an ARM64 executable for `arm64-apple-macosx14.0`, ran it successfully, and passed all 15 fixed `VALIDATION_READY` assertions. Its exact success output was `MACEMU_NATIVE_SMOKE_V1_OK`.
