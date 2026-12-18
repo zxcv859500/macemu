@@ -16538,7 +16538,9 @@
     },
     "range_streamers": {
       "clt_script": "scripts/stream-apple-cltools-subset.py",
-      "clt_script_sha256": "497dc13e95fd827a5ef0ba6dabd2f45ac0c66c7926a76016995f25d074ea3df1",
+      "clt_script_sha256": "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2",
+      "clt_script_previous_sha256": "497dc13e95fd827a5ef0ba6dabd2f45ac0c66c7926a76016995f25d074ea3df1",
+      "clt_http_retry_policy": "retry HTTP 408/429/500/502/503/504 before streaming begins; at most four retries with bounded Retry-After or exponential delay",
       "clt_profile": "profiles/toolchains/apple-cltools-swift-6.1.2-macos15.5.json",
       "clt_profile_sha256": "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df",
       "clt_package_sha256": "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6",
@@ -16746,5 +16748,59 @@
     "m0_shards_modified": false,
     "verification_boundary": "Actual Cloud QEMU launch, host storage preflight, serial output, SSH forwarding attempt, and supervisor stop status are recorded. This is not OS_READY, SSH, root-key acceptance, native execution, or VALIDATION_READY.",
     "next_dependency": "Enable or seed the guest SSH service/account from a Cloud-local single-user/Recovery first-run path after OpenDirectory is available; then verify strict root SSH."
+  },
+  "mv001_incremental_sparse_map_d321": {
+    "decision": "D-321",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "incremental_map_delta_implemented; strict_OS_READY_once; repeated_boot_misses_added_through_d329; qualification_active",
+    "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+    "map": {
+      "logical_size_bytes": 34359738368,
+      "covered_blocks_4k": 178791,
+      "mapped_bytes": 732327936,
+      "materialized_bytes": 732217344,
+      "verified_zero_bytes": 110592,
+      "extent_count": 4798,
+      "storage_location": "tmpfs /dev/shm; not durable and not counted as reclaimed capacity",
+      "base_map_materialized_bytes": 730562560,
+      "d327_delta_bytes": 1638400,
+      "d328_delta_bytes": 16384,
+      "d329_delta_bytes": 16384,
+      "prior_miss": {
+        "run_id": "run-20261218T141459Z-9196dd1ca7278671",
+        "offset_bytes": 17116835840,
+        "length_bytes": 16384
+      },
+      "latest_miss": {
+        "run_id": "run-20261218T141704Z-f265d96b19ef0137",
+        "offset_bytes": 8512462848,
+        "length_bytes": 16384
+      }
+    },
+    "strict_os_ready_run": {
+      "run_id": "run-20261218T140615Z-fc869f271f4f57f3",
+      "mode": "no source fallback; map-backed raw NBD pflash and QCOW2 root backing",
+      "guest": "macOS 14.6.1 23G93 arm64",
+      "authenticated_ssh": true,
+      "guest_file_io": true,
+      "unmapped_ranges": 0,
+      "boundary": "stopped before native validation after host bootstrap resource-root argument pointed at profiles/toolchains rather than repository root; QMP quit was forced"
+    },
+    "active_run": "run-20261218T142223Z-821c0d0b16cf2f05",
+    "clt_retry": {
+      "script": "scripts/stream-apple-cltools-subset.py",
+      "sha256": "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2",
+      "transient_statuses": [408, 429, 500, 502, 503, 504],
+      "max_retries": 4,
+      "retry_boundary": "before package bytes are emitted"
+    },
+    "verification": {
+      "go_tests": "go test -p=1 ./internal/qcow2overlay ./internal/guestprobe ./internal/vmstart ./cmd/macemu -count=1 passed",
+      "clt_stream_self_test": "HTTP 503 retry then success; HTTP 404 not retried",
+      "strict_json": "pass",
+      "git_diff_check": "pass"
+    },
+    "qualification_boundary": "d329 strict retry is active; no strict VALIDATION_READY, native compile/run, durable map, clean shutdown, or source-space reclamation is claimed. Original QCOW2 and M0 shards remain intact."
   }
 }

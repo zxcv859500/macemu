@@ -178,7 +178,31 @@ func verifyRunBaseIntegrity(ctx context.Context, config DaemonConfig, overlay qc
 	}
 	imageDir := filepath.Join(disks.ImageStoreDir, disks.ImageID)
 	rootPath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
-	if filepath.Clean(rootPath) != filepath.Clean(overlay.BasePath) || manifest.Root.Format != overlay.BaseFormat {
+	if disks.RangeBackedBaseManifestPath != "" {
+		if manifest.Root.SHA256 == nil || overlay.BaseFormat != "raw" || overlay.BaseNBDURI == "" ||
+			overlay.BaseSHA256 != *manifest.Root.SHA256 {
+			return errors.New("range-backed root identity or pflash mapping differs from the prepared image tuple")
+		}
+		if err := qcow2overlay.VerifyRangeBackedBaseIdentity(disks.RangeBackedBaseManifestPath, overlay.BaseSHA256, overlay.VirtualBytes); err != nil {
+			return fmt.Errorf("verify range-backed root identity: %w", err)
+		}
+		if disks.RangeBackedBaseStrict {
+			if overlay.BasePath != "" {
+				return errors.New("strict range-backed run retained an unexpected source-root path")
+			}
+			verification, err := imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest)
+			if err != nil {
+				return err
+			}
+			if verification.AuxBytes != vmappleAuxDiskBytes {
+				return errors.New("verified AUX size differs from the prepared base tuple")
+			}
+			return nil
+		}
+		if filepath.Clean(rootPath) != filepath.Clean(overlay.BasePath) {
+			return errors.New("image root path no longer matches the read-through run")
+		}
+	} else if filepath.Clean(rootPath) != filepath.Clean(overlay.BasePath) || manifest.Root.Format != overlay.BaseFormat {
 		return errors.New("image root path or format no longer matches the prepared run disks")
 	}
 	root, err := os.OpenRoot(imageDir)
@@ -203,7 +227,7 @@ func verifyRunBaseIntegrity(ctx context.Context, config DaemonConfig, overlay qc
 	if err != nil {
 		return err
 	}
-	if verification.RootSHA256 != overlay.BaseSHA256 || verification.RootFormat != overlay.BaseFormat || verification.AuxBytes != vmappleAuxDiskBytes {
+	if verification.RootSHA256 != overlay.BaseSHA256 || verification.RootFormat != manifest.Root.Format || verification.AuxBytes != vmappleAuxDiskBytes {
 		return errors.New("verified root/AUX digest, format, or AUX size differs from the prepared base tuple")
 	}
 	return nil

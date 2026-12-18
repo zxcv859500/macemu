@@ -56,6 +56,41 @@ func TestRangeMapReadThroughFallsBackOnlyForUnmappedGuestLBAs(t *testing.T) {
 	}
 }
 
+func TestVerifyRangeBackedBaseIdentityBindsMapToImageRoot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootSHA256 := digest([]byte("source QCOW2 bytes"))
+	manifest := rangebacked.Manifest{
+		SchemaVersion:    1,
+		SizeBytes:        4096,
+		BlockBytes:       4096,
+		SourceRootSHA256: rootSHA256,
+		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: 4096, Zero: true}},
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "root.map.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := InspectRangeBackedBaseIdentity(path, rootSHA256); err != nil || got != 4096 {
+		t.Fatalf("mapped root size=%d err=%v, want 4096", got, err)
+	}
+	if err := VerifyRangeBackedBaseIdentity(path, rootSHA256, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyRangeBackedBaseIdentity(path, digest([]byte("other root")), 4096); err == nil {
+		t.Fatal("range map with a different root digest was accepted")
+	}
+	if err := VerifyRangeBackedBaseIdentity(path, rootSHA256, 8192); err == nil {
+		t.Fatal("range map with a different virtual size was accepted")
+	}
+}
+
 func TestWritableOverlayDescriptorFiltersShardAtRetainedFloor(t *testing.T) {
 	lowRoot := filepath.Join(t.TempDir(), "low-root")
 	if err := os.Mkdir(lowRoot, 0o700); err != nil {
@@ -696,6 +731,59 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("retain reopened EACS overlay: %v", err)
 	}
 	reopenedOverlay = nil
+	mapDir := filepath.Join(t.TempDir(), "strict-map")
+	if err := os.Mkdir(mapDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mapManifest := rangebacked.Manifest{
+		SchemaVersion:    1,
+		SizeBytes:        rootVirtualBytes,
+		BlockBytes:       4096,
+		SourceRootSHA256: rootHash,
+		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: rootVirtualBytes, Zero: true}},
+	}
+	mapData, err := json.Marshal(mapManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapPath := filepath.Join(mapDir, "root.map.json")
+	if err := os.WriteFile(mapPath, mapData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(rootMarkerPath); err != nil {
+		t.Fatal(err)
+	}
+	strictReopened, err := ReopenRetained(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+		RangeBackedBaseManifestPath: mapPath, RangeBackedBaseStrict: true,
+	})
+	if err != nil {
+		_ = os.WriteFile(rootMarkerPath, marker, 0o400)
+		t.Fatalf("reopen retained EACS overlay through source-independent strict map: %v", err)
+	}
+	if strictReopened.BasePath != "" || strictReopened.BaseNBDURI == "" || strictReopened.BaseFormat != "raw" {
+		_ = strictReopened.RetainAfterQEMUExit()
+		_ = os.WriteFile(rootMarkerPath, marker, 0o400)
+		t.Fatalf("strict range-backed source fields=%+v, want raw map with no source path", strictReopened)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x00 0 4096", strictReopened.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		_ = strictReopened.RetainAfterQEMUExit()
+		_ = os.WriteFile(rootMarkerPath, marker, 0o400)
+		t.Fatalf("read retained overlay through source-independent strict map: %v: %s", err, output)
+	}
+	if err := strictReopened.RetainAfterQEMUExit(); err != nil {
+		_ = os.WriteFile(rootMarkerPath, marker, 0o400)
+		t.Fatalf("retain source-independent strict map overlay: %v", err)
+	}
+	if err := os.WriteFile(rootMarkerPath, marker, 0o400); err != nil {
+		t.Fatalf("restore fixture root marker for remaining fork checks: %v", err)
+	}
 	parentAllocatedBefore, err := RetainedRootAllocatedBytes(runDir)
 	if err != nil {
 		t.Fatalf("measure retained parent before fork: %v", err)

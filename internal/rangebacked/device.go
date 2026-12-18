@@ -225,41 +225,69 @@ func New(manifest Manifest, options Options) (*Device, error) {
 // referenced local range before returning the block device. Local extents are
 // resolved relative to the manifest directory.
 func LoadManifest(path string, options Options) (*Device, error) {
+	manifest, err := readManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	if options.LocalDir == "" {
+		options.LocalDir = filepath.Dir(path)
+	}
+	return New(manifest, options)
+}
+
+// InspectManifest validates a private source map and its local extent paths,
+// then returns its pinned identity without opening a long-lived block device.
+func InspectManifest(path string, options Options) (Manifest, error) {
+	manifest, err := readManifest(path)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if options.LocalDir == "" {
+		options.LocalDir = filepath.Dir(path)
+	}
+	device, err := New(manifest, options)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := device.Close(); err != nil {
+		return Manifest{}, fmt.Errorf("range-backed disk: close inspected source map: %w", err)
+	}
+	return manifest, nil
+}
+
+func readManifest(path string) (Manifest, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, ErrInvalidManifest
+		return Manifest{}, ErrInvalidManifest
 	}
 	before, err := os.Lstat(path)
 	if err != nil || before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 || before.Size() <= 0 || before.Size() > maxManifestFileBytes {
-		return nil, ErrInvalidManifest
+		return Manifest{}, ErrInvalidManifest
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("range-backed disk: open source map: %w", err)
+		return Manifest{}, fmt.Errorf("range-backed disk: open source map: %w", err)
 	}
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(before, opened) || opened.Size() != before.Size() {
 		_ = file.Close()
-		return nil, ErrInvalidManifest
+		return Manifest{}, ErrInvalidManifest
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, maxManifestFileBytes+1))
 	decoder.DisallowUnknownFields()
 	var manifest Manifest
 	if err := decoder.Decode(&manifest); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("range-backed disk: decode source map: %w", err)
+		return Manifest{}, fmt.Errorf("range-backed disk: decode source map: %w", err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		_ = file.Close()
-		return nil, errors.New("range-backed disk: source map has trailing JSON data")
+		return Manifest{}, errors.New("range-backed disk: source map has trailing JSON data")
 	}
 	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("range-backed disk: close source map: %w", err)
+		return Manifest{}, fmt.Errorf("range-backed disk: close source map: %w", err)
 	}
-	if options.LocalDir == "" {
-		options.LocalDir = filepath.Dir(path)
-	}
-	return New(manifest, options)
+	return manifest, nil
 }
 
 func validateManifest(manifest Manifest, options Options) error {

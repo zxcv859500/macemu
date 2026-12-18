@@ -17,9 +17,11 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
@@ -309,6 +311,96 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 	environment := strings.Join(config.QEMU.Env, "\n")
 	if strings.Contains(environment, "VK_ICD_FILENAMES=") || strings.Contains(environment, "REIMS_VGPU_WINDOW=") {
 		t.Fatalf("qualification QEMU environment=%q; headless profile must not require Lavapipe", config.QEMU.Env)
+	}
+}
+
+func TestResolveStrictRangeMapDoesNotReadStripedRoot(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	imageDir := filepath.Join(fixture.request.ImageStoreDir, fixture.request.Runtime.ImageID)
+	manifestPath := filepath.Join(imageDir, "manifest.json")
+	manifest, err := imagemanifest.LoadPrivate(fixture.request.ImageStoreDir, fixture.request.Runtime.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.ReadFile(filepath.Join(imageDir, "root.raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.SchemaVersion = imagemanifest.StripedSchemaVersion
+	manifest.Root = imagemanifest.Root{Path: "disk.img", Format: "qcow2", SHA256: &fixture.rootHash}
+	descriptorName := "disk.stripes.json"
+	manifest.Root.StorageDescriptorPath = &descriptorName
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, append(manifestBytes, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(imageDir, "root.raw"), filepath.Join(imageDir, "disk.img")); err != nil {
+		t.Fatal(err)
+	}
+	shardDir := filepath.Join(filepath.Dir(imageDir), "source-shards")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardPath := filepath.Join(shardDir, "root-00.shard")
+	if err := os.WriteFile(shardPath, root, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := stripenbd.WriteDescriptor(filepath.Join(imageDir, descriptorName), stripenbd.Descriptor{
+		Version: 2, SizeBytes: uint64(len(root)), StripeSizeBytes: 64 << 10,
+		Shards: []stripenbd.DescriptorShard{{Path: shardPath, SizeBytes: uint64(len(root))}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mapDir := t.TempDir()
+	mapDataName := "root-access.data"
+	if err := os.WriteFile(filepath.Join(mapDir, mapDataName), root, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	mapManifest := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(root)), BlockBytes: 4096,
+		SourceRootSHA256: fixture.rootHash,
+		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: uint64(len(root)), LocalPath: mapDataName, SHA256: digest(root)}},
+	}
+	mapPath := filepath.Join(mapDir, "root-access.map.json")
+	mapBytes, err := json.Marshal(mapManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mapPath, mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(imageDir, "disk.img")); err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 1 << 20
+	fixture.request.SSHHostPort = 0
+	fixture.request.RangeBackedBaseManifestPath = mapPath
+	fixture.request.RangeBackedBaseStrict = true
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatalf("Resolve without the root container: %v", err)
+	}
+	if resolved.RootVirtualBytes != int64(len(root)) || resolved.ImageRootSHA256 != fixture.rootHash {
+		t.Fatalf("strict source identity: size=%d sha256=%q", resolved.RootVirtualBytes, resolved.ImageRootSHA256)
+	}
+	if _, err := os.Lstat(filepath.Join(imageDir, "disk.img")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("root container unexpectedly present after resolution: %v", err)
+	}
+
+	mapManifest.SourceRootSHA256 = digest([]byte("different root"))
+	mapBytes, err = json.Marshal(mapManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mapPath, mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyImageTuple(context.Background(), imageDir, manifest, mapPath, true); err == nil || !strings.Contains(err.Error(), "not bound to the pinned image root") {
+		t.Fatalf("strict map lineage error=%v, want root identity rejection", err)
 	}
 }
 

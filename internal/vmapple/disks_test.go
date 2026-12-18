@@ -43,6 +43,20 @@ func TestDiskArgsAcceptsQCOW2RootBaseOverUnixNBD(t *testing.T) {
 	}
 }
 
+func TestDiskArgsAcceptsRawRangeMappedPflashBaseOverUnixNBD(t *testing.T) {
+	uri := "nbd+unix:///?socket=%2Fprivate%2Frun%2Frange-map.sock"
+	args, err := DiskArgs(DiskConfig{
+		AuxPath: "/private/run/aux.img.trimmed", RootBaseNBDURI: uri,
+		RootBaseFormat: "raw", RootOverlayPath: "/private/run/root-overlay.qcow2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args[3] != "file="+uri+",if=pflash,format=raw,readonly=on" {
+		t.Fatalf("pflash root drive=%q, want the read-only raw NBD map", args[3])
+	}
+}
+
 func TestDiskArgsUsesNBDForWritableRootOverlay(t *testing.T) {
 	uri := "nbd+unix:///?socket=%2Fprivate%2Frun%2Froot-overlay.sock"
 	args, err := DiskArgs(DiskConfig{

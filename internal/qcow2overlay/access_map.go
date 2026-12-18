@@ -29,6 +29,9 @@ type AccessMapRequest struct {
 	ProfilePath           string
 	ProfilePaths          []string
 	UnmappedRangeLogPaths []string
+	BaseManifestPath      string
+	OutputManifestName    string
+	OutputBlobName        string
 	OutputDir             string
 	RunDir                string
 	QEMUImg               string
@@ -86,15 +89,66 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 		return result, errors.New("QCOW2 access-map builder: source must be a hashed striped QCOW2 root")
 	}
 	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
-	verification, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
-	if err != nil {
-		return result, fmt.Errorf("QCOW2 access-map builder: verify source image tuple: %w", err)
+	var rootVirtualBytes int64
+	var sourceRootSHA256 string
+	var baseMap *rangebacked.Manifest
+	if request.BaseManifestPath != "" {
+		if !filepath.IsAbs(request.BaseManifestPath) || filepath.Clean(request.BaseManifestPath) != request.BaseManifestPath || filepath.Dir(request.BaseManifestPath) != request.OutputDir {
+			return result, errors.New("QCOW2 access-map builder: incremental base map and output directory must share one private directory")
+		}
+		base, err := rangebacked.InspectManifest(request.BaseManifestPath, rangebacked.Options{CacheBytes: 64 << 20})
+		if err != nil {
+			return result, fmt.Errorf("QCOW2 access-map builder: inspect incremental base map: %w", err)
+		}
+		if !strings.EqualFold(base.SourceRootSHA256, *manifest.Root.SHA256) {
+			return result, errors.New("QCOW2 access-map builder: incremental base map belongs to a different source root")
+		}
+		if base.BlockBytes != profile.BlockSizeBytes || base.SizeBytes > uint64(^uint64(0)>>1) {
+			return result, errors.New("QCOW2 access-map builder: incremental base map has incompatible disk geometry")
+		}
+		if _, err := imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest); err != nil {
+			return result, fmt.Errorf("QCOW2 access-map builder: verify source tuple metadata: %w", err)
+		}
+		rootVirtualBytes = int64(base.SizeBytes)
+		sourceRootSHA256 = *manifest.Root.SHA256
+		baseMap = &base
+		if err := subtractMappedBlocks(&profile, base); err != nil {
+			return result, err
+		}
+	} else {
+		verification, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+		if err != nil {
+			return result, fmt.Errorf("QCOW2 access-map builder: verify source image tuple: %w", err)
+		}
+		rootVirtualBytes = verification.RootVirtualBytes
+		sourceRootSHA256 = verification.RootSHA256
 	}
-	if profile.LogicalSizeBytes != uint64(verification.RootVirtualBytes) {
-		return result, fmt.Errorf("QCOW2 access-map builder: profile describes %d bytes, source guest disk has %d", profile.LogicalSizeBytes, verification.RootVirtualBytes)
+	if profile.LogicalSizeBytes != uint64(rootVirtualBytes) {
+		return result, fmt.Errorf("QCOW2 access-map builder: profile describes %d bytes, source guest disk has %d", profile.LogicalSizeBytes, rootVirtualBytes)
 	}
-	mapPath := filepath.Join(request.OutputDir, "root-access.map.json")
-	blobPath := filepath.Join(request.OutputDir, "root-access.data")
+	mapName := request.OutputManifestName
+	if mapName == "" {
+		mapName = "root-access.map.json"
+	}
+	blobName := request.OutputBlobName
+	if blobName == "" {
+		blobName = "root-access.data"
+	}
+	if filepath.Base(mapName) != mapName || mapName == "." || mapName == ".." || filepath.Base(blobName) != blobName || blobName == "." || blobName == ".." {
+		return result, errors.New("QCOW2 access-map builder: output names must be simple filenames")
+	}
+	mapPath := filepath.Join(request.OutputDir, mapName)
+	blobPath := filepath.Join(request.OutputDir, blobName)
+	if request.BaseManifestPath != "" && (mapPath == request.BaseManifestPath || blobPath == request.BaseManifestPath || mapName == filepath.Base(request.BaseManifestPath)) {
+		return result, errors.New("QCOW2 access-map builder: incremental output must preserve its base map")
+	}
+	if baseMap != nil {
+		for _, extent := range baseMap.Extents {
+			if extent.LocalPath == blobName {
+				return result, errors.New("QCOW2 access-map builder: incremental data filename is already referenced by the base map")
+			}
+		}
+	}
 	for _, path := range []string{mapPath, blobPath} {
 		if _, err := os.Lstat(path); err == nil {
 			return result, fmt.Errorf("QCOW2 access-map builder: output already exists: %s", filepath.Base(path))
@@ -110,20 +164,27 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	defer func() { retErr = errors.Join(retErr, base.close()) }()
 	reader, err := startDecodedRawEndpoint(
 		request.QEMUImg, request.RunDir, request.LibraryPath,
-		filepath.Join(base.socketDir, "b.sock"), verification.RootVirtualBytes,
+		filepath.Join(base.socketDir, "b.sock"), rootVirtualBytes,
 	)
 	if err != nil {
 		return result, fmt.Errorf("QCOW2 access-map builder: open raw guest-disk source: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, reader.close()) }()
 	profileMap, stats, err := rangebacked.BuildFromAccessProfile(ctx, profile, reader.proxy, rangebacked.ProfileBuildOptions{
-		LocalDir: request.OutputDir, BlobName: "root-access.data",
+		LocalDir: request.OutputDir, BlobName: blobName,
 	})
 	if err != nil {
 		return result, fmt.Errorf("QCOW2 access-map builder: materialize observed ranges: %w", err)
 	}
-	profileMap.SourceRootSHA256 = verification.RootSHA256
+	profileMap.SourceRootSHA256 = sourceRootSHA256
 	profileMap.AccessProfileSHA256 = profileSHA256
+	if baseMap != nil {
+		profileMap, err = mergeAccessMapManifests(*baseMap, profileMap, sourceRootSHA256, profileSHA256)
+		if err != nil {
+			_ = os.Remove(blobPath)
+			return result, fmt.Errorf("QCOW2 access-map builder: extend base map: %w", err)
+		}
+	}
 	encoded, err := json.MarshalIndent(profileMap, "", "  ")
 	if err != nil {
 		_ = os.Remove(blobPath)
@@ -140,9 +201,44 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 		return result, fmt.Errorf("QCOW2 access-map builder: sync output directory: %w", err)
 	}
 	return AccessMapResult{
-		ManifestPath: mapPath, SourceRootSHA256: verification.RootSHA256,
+		ManifestPath: mapPath, SourceRootSHA256: sourceRootSHA256,
 		AccessProfileSHA256: profileSHA256, Stats: stats,
 	}, nil
+}
+
+func subtractMappedBlocks(profile *stripenbd.AccessProfileSnapshot, base rangebacked.Manifest) error {
+	if profile == nil || base.BlockBytes != profile.BlockSizeBytes || base.SizeBytes != profile.LogicalSizeBytes || profile.BlockSizeBytes != 4096 {
+		return errors.New("QCOW2 access-map builder: access profile and base map geometry differ")
+	}
+	for _, extent := range base.Extents {
+		first := extent.LogicalOffset / profile.BlockSizeBytes
+		count := extent.Length / profile.BlockSizeBytes
+		for block := first; block < first+count; block++ {
+			profile.ReadBlocks4K[block/8] &^= byte(1 << (block % 8))
+		}
+	}
+	return nil
+}
+
+func mergeAccessMapManifests(base, delta rangebacked.Manifest, sourceRootSHA256, deltaProfileSHA256 string) (rangebacked.Manifest, error) {
+	if base.SchemaVersion != delta.SchemaVersion || base.SizeBytes != delta.SizeBytes || base.BlockBytes != delta.BlockBytes ||
+		!strings.EqualFold(base.SourceRootSHA256, sourceRootSHA256) || !strings.EqualFold(delta.SourceRootSHA256, sourceRootSHA256) {
+		return rangebacked.Manifest{}, errors.New("base and delta map identities do not match")
+	}
+	merged := base
+	merged.Extents = append(append([]rangebacked.Extent(nil), base.Extents...), delta.Extents...)
+	sort.Slice(merged.Extents, func(i, j int) bool { return merged.Extents[i].LogicalOffset < merged.Extents[j].LogicalOffset })
+	var end uint64
+	for index, extent := range merged.Extents {
+		if index > 0 && extent.LogicalOffset < end {
+			return rangebacked.Manifest{}, errors.New("base and delta maps contain overlapping guest ranges")
+		}
+		end = extent.LogicalOffset + extent.Length
+	}
+	digestInput := "macemu-access-map-extension-v1\n" + base.AccessProfileSHA256 + "\n" + deltaProfileSHA256 + "\n"
+	digest := sha256.Sum256([]byte(digestInput))
+	merged.AccessProfileSHA256 = hex.EncodeToString(digest[:])
+	return merged, nil
 }
 
 type unmappedRangeRecord struct {

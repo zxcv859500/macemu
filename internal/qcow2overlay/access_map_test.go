@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
@@ -78,6 +80,50 @@ func TestMergeUnmappedRangeLogsRejectsOutOfBoundsRange(t *testing.T) {
 	}
 	if _, err := mergeUnmappedRangeLogs(&profile, []string{path}); err == nil {
 		t.Fatal("out-of-bounds unmapped range was accepted")
+	}
+}
+
+func TestSubtractMappedBlocksKeepsOnlyUnmappedProfileRanges(t *testing.T) {
+	profile := stripenbd.AccessProfileSnapshot{
+		SchemaVersion: 2, AddressSpace: "guest_disk_bytes", LogicalSizeBytes: 16384,
+		BlockSizeBytes: 4096, ReadBlocks4K: []byte{0b00001111},
+	}
+	base := rangebacked.Manifest{
+		SizeBytes: 16384, BlockBytes: 4096,
+		Extents: []rangebacked.Extent{{LogicalOffset: 0, Length: 4096}, {LogicalOffset: 8192, Length: 4096}},
+	}
+	if err := subtractMappedBlocks(&profile, base); err != nil {
+		t.Fatal(err)
+	}
+	if profile.ReadBlocks4K[0] != 0b00001010 {
+		t.Fatalf("remaining profile bitmap=%08b, want only blocks 1 and 3", profile.ReadBlocks4K[0])
+	}
+}
+
+func TestMergeAccessMapManifestsReferencesExistingAndDeltaData(t *testing.T) {
+	rootSHA := strings.Repeat("a", 64)
+	base := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: 16384, BlockBytes: 4096, SourceRootSHA256: rootSHA,
+		AccessProfileSHA256: strings.Repeat("b", 64),
+		Extents:             []rangebacked.Extent{{LogicalOffset: 0, Length: 4096, LocalPath: "root-access.data", SHA256: strings.Repeat("c", 64)}},
+	}
+	delta := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: 16384, BlockBytes: 4096, SourceRootSHA256: rootSHA,
+		Extents: []rangebacked.Extent{{LogicalOffset: 8192, Length: 4096, LocalPath: "root-access-delta.data", SHA256: strings.Repeat("d", 64)}},
+	}
+	merged, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(merged.Extents) != 2 || merged.Extents[0].LocalPath != "root-access.data" || merged.Extents[1].LocalPath != "root-access-delta.data" {
+		t.Fatalf("merged extents did not retain both data files: %+v", merged.Extents)
+	}
+	if merged.AccessProfileSHA256 == base.AccessProfileSHA256 || len(merged.AccessProfileSHA256) != 64 {
+		t.Fatalf("merged access profile identity=%q", merged.AccessProfileSHA256)
+	}
+	delta.Extents[0].LogicalOffset = 0
+	if _, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64)); err == nil {
+		t.Fatal("overlapping map extents were accepted")
 	}
 }
 

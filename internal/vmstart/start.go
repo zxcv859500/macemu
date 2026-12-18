@@ -320,6 +320,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
 		QualificationDisplay:          inputs.QualificationDisplay,
 		QualificationWriteBudgetBytes: qualificationBudget,
+		RangeBackedBaseManifestPath:   inputs.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:         inputs.RangeBackedBaseStrict,
 		RunID:                         runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,

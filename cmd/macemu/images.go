@@ -180,15 +180,18 @@ func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) 
 func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, error) {
 	var request qcow2overlay.AccessMapRequest
 	if len(args) < 4 || args[0] != "image" || args[1] != "pack-access-map" {
-		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] [--unmapped-ranges JSONL ...] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
+		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] [--unmapped-ranges JSONL ...] [--base-map FILE --output-map-name NAME --output-blob-name NAME] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
 	}
 	values := map[string]*string{
-		"--image-store":  &request.ImageStoreDir,
-		"--image-id":     &request.ImageID,
-		"--output-dir":   &request.OutputDir,
-		"--run-dir":      &request.RunDir,
-		"--qemu-img":     &request.QEMUImg,
-		"--library-path": &request.LibraryPath,
+		"--image-store":      &request.ImageStoreDir,
+		"--image-id":         &request.ImageID,
+		"--base-map":         &request.BaseManifestPath,
+		"--output-map-name":  &request.OutputManifestName,
+		"--output-blob-name": &request.OutputBlobName,
+		"--output-dir":       &request.OutputDir,
+		"--run-dir":          &request.RunDir,
+		"--qemu-img":         &request.QEMUImg,
+		"--library-path":     &request.LibraryPath,
 	}
 	seen := make(map[string]struct{}, len(values)+1)
 	jsonRequested := false
@@ -240,6 +243,9 @@ func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, erro
 	}
 	if request.ProfilePath == "" {
 		return request, errors.New("--profile is required at least once")
+	}
+	if request.BaseManifestPath != "" && (request.OutputManifestName == "" || request.OutputBlobName == "") {
+		return request, errors.New("--base-map requires --output-map-name and --output-blob-name to preserve the base map")
 	}
 	if !jsonRequested {
 		return request, errors.New("--json is required")

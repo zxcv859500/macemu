@@ -442,6 +442,48 @@ func TestVerifyFilesHashesRootAndAuxAndRejectsEscape(t *testing.T) {
 	}
 }
 
+func TestVerifyAuxAndRestoreConfigDoesNotReadRootContainer(t *testing.T) {
+	dir := t.TempDir()
+	auxData := []byte("normalized aux bytes")
+	configData := []byte("personalized restore config")
+	if err := os.WriteFile(filepath.Join(dir, "aux.img.trimmed"), auxData, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.cpio"), configData, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	manifest := example()
+	auxHash := sha256Hex(auxData)
+	configHash := sha256Hex(configData)
+	auxSourceHash := sha256Hex([]byte("source aux bytes"))
+	headerRemoved := uint64(0)
+	normalizer := "chrp-v1"
+	manifest.Aux.SHA256 = &auxHash
+	manifest.Aux.SourceSHA256 = &auxSourceHash
+	manifest.Aux.HeaderRemovedBytes = &headerRemoved
+	manifest.Aux.NormalizerVersion = &normalizer
+	manifest.RestoreConfig = &Artifact{Path: "config.cpio", Format: "cpio", SHA256: &configHash}
+	verified, err := VerifyAuxAndRestoreConfig(context.Background(), dir, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.AuxSHA256 != auxHash || verified.AuxBytes != int64(len(auxData)) || verified.RootSHA256 != "" {
+		t.Fatalf("non-root verification=%+v", verified)
+	}
+	if _, err := os.Stat(filepath.Join(dir, manifest.Root.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fixture root=%v, want absent", err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "config.cpio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.cpio"), []byte("tampered"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyAuxAndRestoreConfig(context.Background(), dir, manifest); err == nil || !strings.Contains(err.Error(), "restore config bundle SHA-256 mismatch") {
+		t.Fatalf("tampered restore config error=%v", err)
+	}
+}
+
 func TestVerifyFilesHonorsCancellation(t *testing.T) {
 	dir := t.TempDir()
 	rootData := bytes.Repeat([]byte("x"), 1<<20)

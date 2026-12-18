@@ -545,6 +545,58 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 	}, nil
 }
 
+// VerifyAuxAndRestoreConfig verifies the non-root files in an image tuple.
+// It is used when a separately authenticated range map supplies the root disk,
+// so a run can validate its active inputs without rereading the full source
+// QCOW2 container.
+func VerifyAuxAndRestoreConfig(ctx context.Context, imageDir string, manifest Manifest) (FileVerification, error) {
+	if ctx == nil {
+		return FileVerification{}, errors.New("image manifest: nil verification context")
+	}
+	if err := ctx.Err(); err != nil {
+		return FileVerification{}, err
+	}
+	if err := manifest.Validate(); err != nil {
+		return FileVerification{}, err
+	}
+	if manifest.Aux.SHA256 == nil {
+		return FileVerification{}, errors.New("image manifest: tuple verification requires an aux digest")
+	}
+	root, err := os.OpenRoot(imageDir)
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: open tuple directory: %w", err)
+	}
+	defer root.Close()
+
+	auxFile, auxInfo, err := openRegular(root, manifest.Aux.Path, "aux disk")
+	if err != nil {
+		return FileVerification{}, err
+	}
+	defer auxFile.Close()
+	auxHash, auxBytes, err := hashFile(ctx, auxFile)
+	if err != nil {
+		return FileVerification{}, fmt.Errorf("image manifest: hash aux disk: %w", err)
+	}
+	if auxBytes != auxInfo.Size() || !strings.EqualFold(auxHash, *manifest.Aux.SHA256) {
+		return FileVerification{}, errors.New("image manifest: aux disk SHA-256 mismatch")
+	}
+	if manifest.RestoreConfig != nil {
+		configFile, _, err := openRegular(root, manifest.RestoreConfig.Path, "restore config bundle")
+		if err != nil {
+			return FileVerification{}, err
+		}
+		configHash, _, hashErr := hashFile(ctx, configFile)
+		closeErr := configFile.Close()
+		if hashErr != nil || closeErr != nil {
+			return FileVerification{}, errors.Join(fmt.Errorf("image manifest: verify restore config bundle: %w", hashErr), closeErr)
+		}
+		if !strings.EqualFold(configHash, *manifest.RestoreConfig.SHA256) {
+			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
+		}
+	}
+	return FileVerification{AuxSHA256: auxHash, AuxBytes: auxBytes}, nil
+}
+
 func openRegular(root *os.Root, relativePath, label string) (*os.File, os.FileInfo, error) {
 	name := filepath.FromSlash(relativePath)
 	before, err := root.Lstat(name)

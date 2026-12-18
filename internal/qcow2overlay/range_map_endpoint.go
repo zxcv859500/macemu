@@ -29,7 +29,8 @@ type rangeMapEndpoint struct {
 func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||
 		!filepath.IsAbs(diagnosticDir) || filepath.Clean(diagnosticDir) != diagnosticDir ||
-		!filepath.IsAbs(qemuImg) || !filepath.IsAbs(sourceSocket) || filepath.Clean(sourceSocket) != sourceSocket {
+		!filepath.IsAbs(qemuImg) || (!strict && (!filepath.IsAbs(sourceSocket) || filepath.Clean(sourceSocket) != sourceSocket)) ||
+		(sourceSocket != "" && (!filepath.IsAbs(sourceSocket) || filepath.Clean(sourceSocket) != sourceSocket)) {
 		return nil, errors.New("QCOW2 overlay: invalid range-backed base identity")
 	}
 	device, err := rangebacked.LoadManifest(manifestPath, rangebacked.Options{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +79,53 @@ func TestReadAtUsesVerifiedRangeAndCachesExtent(t *testing.T) {
 	}
 	if _, err := device.WriteAt([]byte{1}, 0); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("write error=%v, want read-only", err)
+	}
+}
+
+func TestInspectManifestValidatesPrivateLocalMapAndReturnsLineage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := patternedBytes(4096, 91)
+	if err := os.WriteFile(filepath.Join(dir, "root.data"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{
+		SchemaVersion:    1,
+		SizeBytes:        4096,
+		BlockBytes:       4096,
+		SourceRootSHA256: digest([]byte("pinned QCOW2 root")),
+		Extents: []Extent{{
+			LogicalOffset: 0, Length: 4096, LocalPath: "root.data", SHA256: digest(data),
+		}},
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "root.map.json")
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := InspectManifest(path, Options{CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected.SizeBytes != 4096 || inspected.SourceRootSHA256 != manifest.SourceRootSHA256 || len(inspected.Extents) != 1 {
+		t.Fatalf("inspected map=%+v", inspected)
+	}
+
+	manifest.Extents[0].LocalPath = "../outside"
+	encoded, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectManifest(path, Options{CacheBytes: 4096}); err == nil {
+		t.Fatal("InspectManifest accepted a local extent escaping its private directory")
 	}
 }
 

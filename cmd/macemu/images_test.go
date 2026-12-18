@@ -35,6 +35,28 @@ func TestParseImageAccessMapArgsSupportsMultipleProfiles(t *testing.T) {
 	}
 }
 
+func TestParseImageAccessMapArgsSupportsIncrementalOutput(t *testing.T) {
+	parsed, err := parseImageAccessMapArgs([]string{
+		"image", "pack-access-map", "--image-store", "/private/images", "--image-id", "image-1",
+		"--profile", "/private/profiles/boot.json", "--base-map", "/private/map/base.json",
+		"--output-map-name", "extended.json", "--output-blob-name", "delta.data",
+		"--output-dir", "/private/map", "--run-dir", "/private/run", "--qemu-img", "/tools/qemu-img", "--json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.BaseManifestPath != "/private/map/base.json" || parsed.OutputManifestName != "extended.json" || parsed.OutputBlobName != "delta.data" {
+		t.Fatalf("incremental map arguments=%+v", parsed)
+	}
+	if _, err := parseImageAccessMapArgs([]string{
+		"image", "pack-access-map", "--image-store", "/private/images", "--image-id", "image-1",
+		"--profile", "/private/profiles/boot.json", "--base-map", "/private/map/base.json",
+		"--output-dir", "/private/map", "--run-dir", "/private/run", "--qemu-img", "/tools/qemu-img", "--json",
+	}); err == nil || !strings.Contains(err.Error(), "requires --output-map-name") {
+		t.Fatalf("incremental map without distinct output names was accepted: %v", err)
+	}
+}
+
 func TestParseImageSnapshotArgs(t *testing.T) {
 	args := []string{
 		"image", "snapshot", "--run", "run-snapshot-001", "--backend-profile", "/private/backend.json",

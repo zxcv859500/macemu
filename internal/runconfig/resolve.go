@@ -70,8 +70,13 @@ type Request struct {
 	QualificationProvisioning     bool
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
-	NetworkMode                   string
-	ProvisioningHosts             []string
+	// RangeBackedBaseManifestPath identifies a prevalidated guest-LBA map.
+	// Strict mode lets the resolver validate the map and tuple metadata without
+	// reading the full striped root container.
+	RangeBackedBaseManifestPath string
+	RangeBackedBaseStrict       bool
+	NetworkMode                 string
+	ProvisioningHosts           []string
 	// ProvisioningInputBytes is the download allocation reservation, including
 	// per-artifact filesystem allocation slack.
 	ProvisioningInputBytes uint64
@@ -391,8 +396,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			HostKeyEnrollment:               *manifest.Bootstrap.HostKeyEnrollment,
 		}
 	}
+	if request.RangeBackedBaseStrict && (!request.Qualification || request.RangeBackedBaseManifestPath == "" ||
+		!filepath.IsAbs(request.RangeBackedBaseManifestPath) || filepath.Clean(request.RangeBackedBaseManifestPath) != request.RangeBackedBaseManifestPath) {
+		return Resolution{}, errors.New("run config: strict range-backed base requires qualification and an absolute clean map path")
+	}
 	imageDir := filepath.Join(request.ImageStoreDir, request.Runtime.ImageID)
-	verified, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+	verified, err := verifyImageTuple(ctx, imageDir, manifest, request.RangeBackedBaseManifestPath, request.RangeBackedBaseStrict)
 	if err != nil {
 		return Resolution{}, fmt.Errorf("run config: verify image tuple: %w", err)
 	}

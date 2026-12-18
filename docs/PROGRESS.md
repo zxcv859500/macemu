@@ -3,7 +3,7 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
-## MV-001/MV-005 · Boot through a profile-derived sparse root (D-320, in progress)
+## MV-001/MV-005 · Boot through a profile-derived sparse root (D-321, in progress)
 
 The `image pack-access-map` path verifies the imported QCOW2 tuple, decodes guest bytes through pinned QEMU NBD, and materializes only 4 KiB LBAs observed by guest access profiles. The resulting local map packs nonzero data, records source-verified zero ranges, and fails closed for unmapped LBAs. Multiple profiles can be supplied to build a deterministic union. Commit `7f7f516` adds the map builder and range-backed root; `fbf3817` adds multi-profile merging. Both were pushed to `main`.
 
@@ -21,7 +21,19 @@ The rebuilt candidate combines the three earlier Cloud guest profiles, the three
 
 **D-320 verification:** `gofmt`, `git diff --check`, and `go test -p=1 ./internal/qcow2overlay ./cmd/macemu -count=1` passed. The updated CLI built and `image pack-access-map --unmapped-ranges ...` successfully rebuilt the map from private run artifacts. No strict run has yet reached OS_READY or native validation. Evidence is stored privately under `../macemu-private/evidence/mv001-strict-range-map-2026-12-18-01/`.
 
-**Storage boundary and next:** boot with the rebuilt strict map and iterate using any new ranges in its logs until OS_READY and native validation pass. Then rewrap the decoded map as a read-only QCOW2 pflash backing and qualify both paths before considering source deletion. The full 14.5 GiB base is not reclaimed; pflash still uses it. After successful validation, send guest shutdown through pinned SSH before supervisor stop because QMP ACPI powerdown alone did not stop this macOS guest.
+**D-320 checkpoint:** at that point the strict candidate had not reached OS_READY; its next step was a no-fallback boot and iteration from logged misses. The full source remained present.
+
+**D-321 incremental storage change:** the access-map builder now accepts `--base-map`, `--output-map-name`, and `--output-blob-name`. It checks that the base map is for the same manifest root and guest-disk geometry, removes already-covered LBAs from the new profile, hashes and stores only the newly observed blocks in a separate delta file, and emits a merged manifest that references both the old and new private files. It rejects overlapping extents and output names that would replace base data. This lets the observed 697 MiB base map grow by approximately 1.6 MiB and then 16 KiB without rewriting the existing blob. Incremental builds verify AUX/restore-config metadata and bind to the existing map's root digest; each new data extent is hashed before publication.
+
+The d327 strict run `run-20261218T140615Z-fc869f271f4f57f3` attached the map through raw NBD for pflash and used it as the QCOW2 root backing source with read-through disabled. It reached `OS_READY`, authenticated over pinned SSH as root, verified macOS 14.6.1/23G93/ARM64 and guest file I/O, and wrote no unmapped-range records. The invocation stopped before native validation because the host resource-root argument was pointed at `profiles/toolchains` instead of the repository root; supervisor cleanup confirmed process and port removal but required forced QMP quit.
+
+Repeat strict d327 run `run-20261218T141459Z-9196dd1ca7278671` exposed a 16 KiB missing range at byte offset 17,116,835,840 before OS_READY. It was included as four 4 KiB blocks in d328, using only a new 16 KiB data blob. Strict d328 run `run-20261218T141704Z-f265d96b19ef0137` exposed another 16 KiB missing range at byte offset 8,512,462,848 while loading the Preboot dyld shared cache. APFS/dyld reads failed and system services crashed; the run did not reach OS_READY. It was stopped with QMP quit and process/port cleanup verified. That range was included as a four-block d329 delta. Strict run `run-20261218T142223Z-821c0d0b16cf2f05` is active with the corrected resource root and transient CLTools retries enabled. The d327 OS_READY result does not show that the repeatable boot working set is complete.
+
+The latest d329 union spans 178,795 unique 4 KiB blocks; its 34 GiB logical disk has 732,233,728 bytes of materialized data plus 110,592 verified zero bytes, or about 2.13% of logical size. The maps currently live in `/dev/shm`, so this is neither durable nor reclaimed host capacity. The immutable source and M0 shards remain untouched.
+
+**Verification:** Go 1.26.5 passed `go test -p=1 ./internal/qcow2overlay ./internal/guestprobe ./internal/vmstart ./cmd/macemu -count=1`; the updated CLI built. The CLTools streamer's self-test confirms an HTTP 503 retries before bytes are emitted and a permanent 404 is not retried. Python bytecode compilation, strict JSON parsing of `sources.lock.json`, and `git diff --check` passed.
+
+**Next:** finish d329 and extend only with newly diagnosed misses; then complete account/RAM-volume bootstrap, pinned range streaming, native cache prewarm, actual native build/run, and guest-initiated shutdown in strict mode. Move the verified map onto durable storage and boot from that copy before reclaiming any source shards. Do not count tmpfs map bytes or guest RAM as storage reclaimed.
 
 ## MV-001/MV-005 · Isolate repeat runs with disposable EACS children (D-318)
 

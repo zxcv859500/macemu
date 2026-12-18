@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+from email.message import Message
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -54,6 +55,8 @@ FRAME_MAX = 16 * 1024 * 1024
 READ_BYTES = 1 << 20
 TARGET_CPU_ARM64 = 0x0100000C
 MAX_FAT_ARCHES = 16
+MAX_HTTP_RETRIES = 4
+MAX_RETRY_DELAY_SECONDS = 30
 DSIG = "http://www.w3.org/2000/09/xmldsig#"
 SELECTED_BINARIES = {"ar", "as", "clang", "clang++", "clang-17", "clang-cl", "clang-cpp", "ld", "libtool", "make", "nm", "otool", "xcodebuild"}
 
@@ -765,17 +768,14 @@ def stream_package(response, output, opener, openssl, *, linker_runtime_only=Fal
 
 def fetch_and_stream(output, *, linker_runtime_only=False, linker_dependencies_only=False):
     opener = urllib.request.build_opener(SameHostHTTPSRedirect())
-    request = urllib.request.Request(
-        URL,
-        headers={
-            "Accept-Encoding": "identity",
-            "Range": f"bytes=0-{OBJECT_SIZE - 1}",
-            "If-Match": ETAG,
-            "User-Agent": "macemu-selective-apple-cltools/1",
-        },
-    )
+    headers = {
+        "Accept-Encoding": "identity",
+        "Range": f"bytes=0-{OBJECT_SIZE - 1}",
+        "If-Match": ETAG,
+        "User-Agent": "macemu-selective-apple-cltools/1",
+    }
     started = time.monotonic()
-    with opener.open(request, timeout=60) as response:
+    with open_pinned_package_range(opener, headers) as response:
         final = urlsplit(response.geturl())
         expected_range = f"bytes 0-{OBJECT_SIZE - 1}/{OBJECT_SIZE}"
         if response.status != 206 or final.scheme != "https" or final.hostname != HOST:
@@ -799,6 +799,34 @@ def fetch_and_stream(output, *, linker_runtime_only=False, linker_dependencies_o
     return result
 
 
+def open_pinned_package_range(opener, headers, *, timeout=60, retries=MAX_HTTP_RETRIES):
+    """Retry transient CDN response failures before any package bytes are emitted."""
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(URL, headers=headers)
+        try:
+            return opener.open(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            if error.code not in (408, 429, 500, 502, 503, 504) or attempt == retries:
+                raise
+            delay = stream_retry_delay(error.headers.get("Retry-After"), attempt)
+            error.close()
+            print(
+                f"Apple CLTools CDN returned HTTP {error.code}; retry {attempt + 1}/{retries} in {delay}s",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(delay)
+    raise AssertionError("bounded Apple CLTools retry loop exited without a response")
+
+
+def stream_retry_delay(retry_after, attempt):
+    try:
+        requested = int(retry_after)
+    except (TypeError, ValueError):
+        requested = 1 << min(attempt, 4)
+    return max(0, min(requested, MAX_RETRY_DELAY_SECONDS))
+
+
 def make_odc_entry(name, mode=0o100644, contents=b""):
     raw_name = name.encode() + b"\x00"
     fields = ["000000", "000000", f"{mode:06o}", "000000", "000000", "000000", "000000", "00000000000", f"{len(raw_name):06o}", f"{len(contents):011o}"]
@@ -806,6 +834,35 @@ def make_odc_entry(name, mode=0o100644, contents=b""):
 
 
 def self_test():
+    assert stream_retry_delay("3", 0) == 3
+    assert stream_retry_delay("120", 0) == MAX_RETRY_DELAY_SECONDS
+    assert stream_retry_delay(None, 2) == 4
+
+    class RetryProbe:
+        def __init__(self, status):
+            self.status = status
+            self.attempts = 0
+            self.response = object()
+
+        def open(self, request, timeout):
+            self.attempts += 1
+            if self.attempts == 1:
+                headers = Message()
+                headers["Retry-After"] = "0"
+                raise urllib.error.HTTPError(URL, self.status, "probe", headers, io.BytesIO())
+            return self.response
+
+    retried = RetryProbe(503)
+    assert open_pinned_package_range(retried, {}, retries=1) is retried.response
+    assert retried.attempts == 2
+    permanent = RetryProbe(404)
+    try:
+        open_pinned_package_range(permanent, {}, retries=1)
+    except urllib.error.HTTPError as error:
+        assert error.code == 404 and permanent.attempts == 1
+    else:
+        raise AssertionError("permanent Apple CLTools HTTP failure was retried")
+
     if PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
         assert selected_swift_toolchain_path("usr/bin/swiftc")
         assert selected_swift_toolchain_path("usr/lib/swift/host/libSwiftParser.dylib")

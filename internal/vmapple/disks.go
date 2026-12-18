@@ -59,8 +59,8 @@ func DiskArgs(config DiskConfig) ([]string, error) {
 	if config.RootBaseFormat != "raw" && config.RootBaseFormat != "qcow2" {
 		return nil, fmt.Errorf("vmapple disks: unsupported root base format %q", config.RootBaseFormat)
 	}
-	if config.RootBaseNBDURI != "" && config.RootBaseFormat != "qcow2" {
-		return nil, errors.New("vmapple disks: NBD root base must use QCOW2 format")
+	if config.RootBaseNBDURI != "" && config.RootBaseFormat != "raw" && config.RootBaseFormat != "qcow2" {
+		return nil, errors.New("vmapple disks: NBD root base must use raw or QCOW2 format")
 	}
 	if (config.RootOverlayPath != "" && filepath.Clean(config.AuxPath) == filepath.Clean(config.RootOverlayPath)) ||
 		(config.RootBasePath != "" && filepath.Clean(config.AuxPath) == filepath.Clean(config.RootBasePath)) ||

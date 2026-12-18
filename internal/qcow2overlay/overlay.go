@@ -70,11 +70,11 @@ type Request struct {
 	// ForkRetainedRunDir keeps a finalized EACS root/AUX pair as the read-only
 	// parent of a disposable child overlay for one qualification run.
 	ForkRetainedRunDir string
-	// RangeBackedBaseManifestPath substitutes a verified sparse guest-LBA map
-	// for the original immutable QCOW2 backing source when reopening EACS.
+	// RangeBackedBaseManifestPath substitutes a source-root-bound sparse map for
+	// the immutable root during an EACS reopen. The map also backs pflash reads.
 	RangeBackedBaseManifestPath string
-	// RangeBackedBaseStrict fails reads outside the authenticated local map
-	// instead of consulting the original QCOW2 source.
+	// RangeBackedBaseStrict fails reads outside the local map. It also permits
+	// the strict reopen to avoid opening or hashing the original root container.
 	RangeBackedBaseStrict bool
 	// GuestAccessRunDir places guest-LBA profiler output beside the disposable
 	// run rather than modifying the retained source run's evidence directory.
@@ -82,8 +82,9 @@ type Request struct {
 }
 
 // Overlay describes the run-private writable disk and immutable base disk.
-// The pflash reader must use BasePath read-only; the guest virtio root disk
-// uses the ordinary QCOW2 driver so repeated partial writes remain supported.
+// The pflash reader uses BasePath or BaseNBDURI read-only; the guest virtio
+// root disk uses the ordinary QCOW2 driver so repeated partial writes remain
+// supported.
 type Overlay struct {
 	ImageID           string
 	ECIDDecimal       string
@@ -746,20 +747,43 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 	imageDir := filepath.Join(storeDir, request.ImageID)
-	verification, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
-	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable image tuple: %w", err)
+	sourceIndependentRange := request.RangeBackedBaseManifestPath != "" && request.RangeBackedBaseStrict
+	var verification imagemanifest.FileVerification
+	basePath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
+	if sourceIndependentRange {
+		if manifest.Root.SHA256 == nil || manifest.Root.StorageDescriptorPath == nil {
+			return Overlay{}, errors.New("qcow2 overlay: source-independent range-backed resume requires a pinned striped root identity")
+		}
+		nonRoot, err := imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable AUX and restore inputs: %w", err)
+		}
+		rootVirtualBytes, err := InspectRangeBackedBaseIdentity(request.RangeBackedBaseManifestPath, *manifest.Root.SHA256)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify source-independent range map: %w", err)
+		}
+		verification = nonRoot
+		verification.RootFormat = manifest.Root.Format
+		verification.RootSHA256 = *manifest.Root.SHA256
+		verification.RootVirtualBytes = rootVirtualBytes
+		basePath = ""
+	} else {
+		verification, err = imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable image tuple: %w", err)
+		}
 	}
 	if verification.AuxBytes != auxBytes {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: normalized AUX size is %d bytes, want %d", verification.AuxBytes, auxBytes)
 	}
-	basePath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
-	baseInfo, err := os.Lstat(basePath)
-	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect immutable root: %w", err)
-	}
-	if baseInfo.Mode()&os.ModeSymlink != 0 || !baseInfo.Mode().IsRegular() || baseInfo.Mode().Perm()&0o222 != 0 {
-		return Overlay{}, errors.New("qcow2 overlay: immutable root must be a non-writable regular file")
+	if !sourceIndependentRange {
+		baseInfo, err := os.Lstat(basePath)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect immutable root: %w", err)
+		}
+		if baseInfo.Mode()&os.ModeSymlink != 0 || !baseInfo.Mode().IsRegular() || baseInfo.Mode().Perm()&0o222 != 0 {
+			return Overlay{}, errors.New("qcow2 overlay: immutable root must be a non-writable regular file")
+		}
 	}
 	if err := VerifyRetainedRun(runDir); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: verify retained EACS root/AUX pair: %w", err)
@@ -776,7 +800,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		_ = baseEndpoint.close()
 	}
 	baseBacking := basePath
-	if manifest.Root.StorageDescriptorPath != nil {
+	if !sourceIndependentRange && manifest.Root.StorageDescriptorPath != nil {
 		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 		baseEndpoint, err = openStripedBaseEndpoint(descriptorPath)
 		if err != nil {
@@ -784,7 +808,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		}
 		baseBacking = baseEndpoint.uri
 	}
-	if manifest.Root.Format == "qcow2" {
+	if manifest.Root.Format == "qcow2" && !sourceIndependentRange {
 		infoArgs := []string{"info", "--output=json"}
 		if baseEndpoint != nil {
 			infoArgs = append(infoArgs, "-f", "qcow2")
@@ -802,8 +826,10 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 	}
 	overlayBacking := baseBacking
 	overlayBackingFormat := manifest.Root.Format
+	baseNBDURI := ""
+	baseFormat := manifest.Root.Format
 	if request.RangeBackedBaseManifestPath != "" {
-		if baseEndpoint == nil {
+		if baseEndpoint == nil && !request.RangeBackedBaseStrict {
 			cleanup()
 			return Overlay{}, errors.New("qcow2 overlay: range-backed root requires an original striped QCOW2 source")
 		}
@@ -819,9 +845,13 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 				return Overlay{}, err
 			}
 		}
+		sourceSocket := ""
+		if baseEndpoint != nil {
+			sourceSocket = filepath.Join(baseEndpoint.socketDir, "b.sock")
+		}
 		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
 			request.RangeBackedBaseManifestPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
-			request.QEMUImg, request.LibraryPath, filepath.Join(baseEndpoint.socketDir, "b.sock"), request.RangeBackedBaseStrict,
+			request.QEMUImg, request.LibraryPath, sourceSocket, request.RangeBackedBaseStrict,
 		)
 		if err != nil {
 			cleanup()
@@ -829,6 +859,12 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		}
 		overlayBacking = mappedBaseEndpoint.uri
 		overlayBackingFormat = "raw"
+		baseNBDURI = mappedBaseEndpoint.uri
+		baseFormat = "raw"
+		if sourceIndependentRange {
+			baseEndpoint = mappedBaseEndpoint
+			mappedBaseEndpoint = nil
+		}
 	} else if request.ProfileGuestDiskAccess {
 		if baseEndpoint == nil {
 			cleanup()
@@ -855,6 +891,9 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		baseEndpoint.guest = guest
 		overlayBacking = guest.uri
 		overlayBackingFormat = "raw"
+	}
+	if baseNBDURI == "" && baseEndpoint != nil {
+		baseNBDURI = baseEndpoint.uri
 	}
 
 	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
@@ -930,13 +969,8 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 			return ""
 		}(),
 		AuxPath: runDir + string(filepath.Separator) + "aux.img.trimmed", RestoreConfigPath: restoreConfigPath(imageDir, manifest), BasePath: basePath,
-		BaseNBDURI: func() string {
-			if baseEndpoint != nil {
-				return baseEndpoint.uri
-			}
-			return ""
-		}(),
-		BaseFormat: manifest.Root.Format, BaseSHA256: verification.RootSHA256,
+		BaseNBDURI: baseNBDURI,
+		BaseFormat: baseFormat, BaseSHA256: verification.RootSHA256,
 		VirtualBytes: verification.RootVirtualBytes, runDir: runDir,
 		stripedBase: baseEndpoint, stripedBackingBase: mappedBaseEndpoint, stripedOverlay: overlayEndpoint,
 	}, nil
