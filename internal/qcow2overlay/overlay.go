@@ -67,6 +67,12 @@ type Request struct {
 	// retained EACS run. It is used only after the supervisor verifies that the
 	// source belongs to the same imported image tuple.
 	RetainedAUXPath string
+	// ForkRetainedRunDir keeps a finalized EACS root/AUX pair as the read-only
+	// parent of a disposable child overlay for one qualification run.
+	ForkRetainedRunDir string
+	// GuestAccessRunDir places guest-LBA profiler output beside the disposable
+	// run rather than modifying the retained source run's evidence directory.
+	GuestAccessRunDir string
 }
 
 // Overlay describes the run-private writable disk and immutable base disk.
@@ -90,6 +96,7 @@ type Overlay struct {
 	runDir          string
 	stripedBase     *stripedBaseEndpoint
 	stripedOverlay  *stripedOverlayEndpoint
+	stripedParent   *stripedOverlayEndpoint
 }
 
 type stripedBaseEndpoint struct {
@@ -508,7 +515,11 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		if stripedBase == nil {
 			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
 		}
-		profilePath, err := guestAccessProfilePath(runDir)
+		profileDir := request.GuestAccessRunDir
+		if profileDir == "" {
+			profileDir = runDir
+		}
+		profilePath, err := guestAccessProfilePath(profileDir)
 		if err != nil {
 			return Overlay{}, err
 		}
@@ -770,13 +781,17 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 			cleanup()
 			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
 		}
-		profilePath, err := guestAccessProfilePath(runDir)
+		profileDir := request.GuestAccessRunDir
+		if profileDir == "" {
+			profileDir = runDir
+		}
+		profilePath, err := guestAccessProfilePath(profileDir)
 		if err != nil {
 			cleanup()
 			return Overlay{}, err
 		}
 		guest, err := startGuestAccessEndpoint(
-			request.QEMUImg, runDir, request.LibraryPath,
+			request.QEMUImg, profileDir, request.LibraryPath,
 			filepath.Join(baseEndpoint.socketDir, "b.sock"), verification.RootVirtualBytes,
 			profilePath,
 		)
@@ -941,6 +956,132 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	}
 	cleanupSource = false
 	return resumed, nil
+}
+
+// ForkRetained prepares an independent writable child of a retained EACS root.
+// The retained QCOW2 and AUX remain in their source run; only the child root
+// and a private AUX copy belong to the target run. Callers must remove the
+// child after QEMU exits because its backing URI is served by run-scoped NBD.
+func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error) {
+	if ctx == nil || request.ForkRetainedRunDir == "" || !filepath.IsAbs(request.RunDir) ||
+		!filepath.IsAbs(request.ForkRetainedRunDir) || filepath.Clean(request.RunDir) != request.RunDir ||
+		filepath.Clean(request.ForkRetainedRunDir) != request.ForkRetainedRunDir ||
+		request.RunDir == request.ForkRetainedRunDir || filepath.Dir(request.RunDir) != filepath.Dir(request.ForkRetainedRunDir) ||
+		request.RootGrowthLimitBytes == 0 {
+		return Overlay{}, errors.New("qcow2 overlay: forking EACS requires distinct sibling run directories and a positive root capacity")
+	}
+	if err := requirePrivateDirectory(request.RunDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
+	}
+	timeout := request.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	if timeout < 0 || timeout > MaxTimeout {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: timeout must be in (0,%s]", MaxTimeout)
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	parentRequest := request
+	parentRequest.RunDir = request.ForkRetainedRunDir
+	parentRequest.ForkRetainedRunDir = ""
+	parentRequest.GuestAccessRunDir = request.RunDir
+	parentRequest.RetainedAUXPath = filepath.Join(request.ForkRetainedRunDir, "aux.img.trimmed")
+	parent, err := ReopenRetained(commandCtx, parentRequest)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: reopen retained EACS parent: %w", err)
+	}
+	var child *stripedOverlayEndpoint
+	auxPath := filepath.Join(request.RunDir, "aux.img.trimmed")
+	cleanup := func() error {
+		var cleanupErr error
+		cleanupErr = errors.Join(cleanupErr, child.close(), child.removeFiles(), parent.stripedOverlay.close(), parent.stripedBase.close())
+		if err := removePartial(auxPath); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove partial forked AUX: %w", err))
+		}
+		cleanupErr = errors.Join(cleanupErr, syncDirectory(request.RunDir))
+		return cleanupErr
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, cleanup())
+		}
+	}()
+	if parent.stripedOverlay == nil || parent.stripedBase == nil || parent.NBDURI == "" || parent.BaseNBDURI == "" ||
+		parent.VirtualBytes <= 0 || parent.BaseFormat != "qcow2" {
+		return Overlay{}, errors.New("qcow2 overlay: retained EACS parent is not a QCOW2 disk backed by the verified striped base")
+	}
+	if request.RetainedAUXPath != "" && filepath.Clean(request.RetainedAUXPath) != filepath.Clean(parent.AuxPath) {
+		return Overlay{}, errors.New("qcow2 overlay: forked AUX source must be the selected retained EACS run")
+	}
+	for _, path := range []string{auxPath, filepath.Join(request.RunDir, "root-overlay.shards.json")} {
+		if _, err := os.Lstat(path); err == nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: fork disk path already exists: %s", filepath.Base(path))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect fork disk path %s: %w", filepath.Base(path), err)
+		}
+	}
+	if err := copyRetainedAux(commandCtx, parent.AuxPath, auxPath, request.Progress); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX for fork: %w", err)
+	}
+
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: load fork base manifest: %w", err)
+	}
+	if manifest.Root.StorageDescriptorPath == nil {
+		return Overlay{}, errors.New("qcow2 overlay: EACS fork requires a striped immutable QCOW2 base")
+	}
+	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
+	baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
+	baseDescriptor, err := stripenbd.ReadDescriptor(baseDescriptorPath)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: read fork base storage layout: %w", err)
+	}
+	baseDescriptor.Shards = append([]stripenbd.DescriptorShard(nil), baseDescriptor.Shards...)
+	layout, retainedFloor, err := writableOverlayLayout(baseDescriptor, request.RunDir, request.RootGrowthLimitBytes, request.RetainedFreeBytes)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: select fork child storage: %w", err)
+	}
+	child, err = createStripedOverlay(commandCtx, request.RunDir, filepath.Join(request.RunDir, "root-overlay.shards.json"), layout,
+		uint64(parent.VirtualBytes), retainedFloor)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: create fork child storage: %w", err)
+	}
+	if request.Qualification {
+		if err := child.store.EnableAccessProfile(filepath.Join(request.RunDir, "root-overlay.access.json")); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: enable fork child access profile: %w", err)
+		}
+	}
+	createArgs := []string{
+		"create", "-f", "qcow2", "-F", "qcow2", "-b", parent.NBDURI,
+		"-o", "cluster_size=4096,compression_type=zstd", child.uri, strconv.FormatInt(parent.VirtualBytes, 10),
+	}
+	if _, err := runQEMUImg(commandCtx, request.QEMUImg, request.RunDir, request.LibraryPath, createArgs...); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: create disposable EACS child: %w", err)
+	}
+	infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, request.RunDir, request.LibraryPath,
+		"info", "--output=json", "-f", "qcow2", child.uri)
+	if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect disposable EACS child: %w", err)
+	}
+	if err := validateOverlayInfo(infoOutput, child.uri, parent.NBDURI, "qcow2", parent.VirtualBytes); err != nil {
+		return Overlay{}, err
+	}
+	if err := syncDirectory(request.RunDir); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: sync EACS child run directory: %w", err)
+	}
+	result := Overlay{
+		ImageID: parent.ImageID, ECIDDecimal: parent.ECIDDecimal, NBDURI: child.uri, AuxPath: auxPath,
+		RestoreConfigPath: parent.RestoreConfigPath, BasePath: parent.BasePath, BaseNBDURI: parent.BaseNBDURI,
+		BaseFormat: parent.BaseFormat, BaseSHA256: parent.BaseSHA256, VirtualBytes: parent.VirtualBytes,
+		runDir: request.RunDir, stripedBase: parent.stripedBase, stripedOverlay: child, stripedParent: parent.stripedOverlay,
+	}
+	child = nil
+	parent.stripedBase = nil
+	parent.stripedOverlay = nil
+	return result, nil
 }
 
 func transferRetainedEACS(source Overlay, targetRunDir string, request Request, ctx context.Context) (_ Overlay, retErr error) {
@@ -1403,7 +1544,7 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 			retErr = errors.Join(retErr, fmt.Errorf("qcow2 overlay: remove run disk: %w", err))
 		}
 	}
-	retErr = errors.Join(retErr, o.stripedOverlay.close(), o.stripedOverlay.removeFiles(), syncDirectory(o.runDir), o.stripedBase.close())
+	retErr = errors.Join(retErr, o.stripedOverlay.close(), o.stripedOverlay.removeFiles(), o.stripedParent.close(), syncDirectory(o.runDir), o.stripedBase.close())
 	return retErr
 }
 
@@ -1414,6 +1555,9 @@ func (o Overlay) RemoveAfterQEMUExit() error {
 func (o Overlay) RetainAfterQEMUExit() error {
 	if o.runDir == "" || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
 		return errors.New("qcow2 overlay: invalid EACS retention handle")
+	}
+	if o.stripedParent != nil {
+		return errors.New("qcow2 overlay: a disposable EACS child cannot be retained without its live parent service")
 	}
 	if err := requirePrivateDirectory(o.runDir); err != nil {
 		return err

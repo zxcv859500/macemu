@@ -83,6 +83,7 @@ type VMappleDiskConfig struct {
 	QualificationProvisioning bool   `json:"qualification_provisioning,omitempty"`
 	RetainForEACS             bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir          string `json:"eacs_resume_run_dir,omitempty"`
+	EACSForkRunDir            string `json:"eacs_fork_run_dir,omitempty"`
 	EACSAuxSeedRunDir         string `json:"eacs_aux_seed_run_dir,omitempty"`
 	RetainForPromotion        bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
@@ -314,6 +315,14 @@ func validateDaemonConfig(config DaemonConfig) error {
 				return errors.New("supervisor config: EACS resume requires a sibling retained qualification run and continued EACS retention")
 			}
 		}
+		if config.VMappleDisks.EACSForkRunDir != "" {
+			forkDir := config.VMappleDisks.EACSForkRunDir
+			if !config.VMappleDisks.Qualification || config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
+				config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "" ||
+				!filepath.IsAbs(forkDir) || filepath.Clean(forkDir) != forkDir || filepath.Dir(forkDir) != filepath.Dir(runDir) || forkDir == runDir {
+				return errors.New("supervisor config: EACS fork requires a sibling retained qualification source and a disposable child run")
+			}
+		}
 		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
 			seedDir := config.VMappleDisks.EACSAuxSeedRunDir
 			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
@@ -322,7 +331,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 			}
 		}
 		retainedCandidateProvisioning := config.VMappleDisks.QualificationProvisioning &&
-			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") && config.GuestReadiness != nil &&
+			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSForkRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") && config.GuestReadiness != nil &&
 			config.ValidationReadiness != nil && config.Network.Mode == NetworkModeProvisioning
 		managedReadinessConfigured := config.GuestReadiness != nil || config.ValidationReadiness != nil
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||

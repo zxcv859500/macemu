@@ -44,6 +44,20 @@ func vmappleRetainedResumeBudget(input storage.Inputs, retainedRootAllocation ui
 	return input, storage.Validate(input)
 }
 
+// vmappleRetainedForkBudget treats the retained parent allocation as already
+// paid against the qualification chain limit while reserving a separate AUX
+// copy and only the child layer's remaining writable growth.
+func vmappleRetainedForkBudget(input storage.Inputs, retainedRootAllocation uint64) (storage.Inputs, error) {
+	if !input.RunWritableGrowthBytes.Known {
+		return storage.Inputs{}, fmt.Errorf("%w: forked writable-root bound is unknown", storage.ErrResourceEstimateRequired)
+	}
+	if retainedRootAllocation >= input.RunWritableGrowthBytes.Bytes {
+		return storage.Inputs{}, fmt.Errorf("%w: retained parent allocation %d leaves no writable capacity in the %d-byte qualification chain limit", storage.ErrResourceEstimateRequired, retainedRootAllocation, input.RunWritableGrowthBytes.Bytes)
+	}
+	input.RunWritableGrowthBytes.Bytes -= retainedRootAllocation
+	return input, storage.Validate(input)
+}
+
 // vmappleRootGrowthBudget checks remaining run growth after the aux copy and
 // overlay metadata are staged. Normal jobs reserve the full virtual disk;
 // qualification runs keep their explicit cap and stop when it is reached.
@@ -156,7 +170,7 @@ func reportVMappleWritableGrowth(monitor *storage.Monitor, overlay *qcow2overlay
 		}
 		allocated -= baseline
 	}
-	if _, err := monitor.ReportAllocated(storage.ComponentRunWritableGrowth, allocated); err != nil {
+	if _, err := monitor.ReportCurrentAllocated(storage.ComponentRunWritableGrowth, allocated); err != nil {
 		return fmt.Errorf("supervisor storage: report run-overlay allocation: %w", err)
 	}
 	return nil
@@ -227,6 +241,20 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 			return err
 		}
 	}
+	rootGrowthLimit := uint64(0)
+	if diskConfig.Qualification {
+		rootGrowthLimit = config.Storage.Budget.RunWritableGrowthBytes.Bytes
+		if diskConfig.EACSForkRunDir != "" {
+			parentAllocation, err := qcow2overlay.RetainedRootAllocatedBytes(diskConfig.EACSForkRunDir)
+			if err != nil {
+				return nil, nil, fmt.Errorf("supervisor storage: measure retained EACS fork parent: %w", err)
+			}
+			if parentAllocation >= rootGrowthLimit {
+				return nil, nil, fmt.Errorf("supervisor storage: retained EACS parent allocation %d leaves no child growth in the %d-byte qualification chain limit", parentAllocation, rootGrowthLimit)
+			}
+			rootGrowthLimit -= parentAllocation
+		}
+	}
 	request := qcow2overlay.Request{
 		ImageStoreDir:          diskConfig.ImageStoreDir,
 		ImageID:                diskConfig.ImageID,
@@ -236,14 +264,9 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		RunDir:                 filepath.Dir(config.QEMU.QMPPath),
 		QEMUImg:                diskConfig.QEMUImg,
 		LibraryPath:            qemuRuntimeLibraryPath(config.QEMU.Env),
-		RootGrowthLimitBytes: func() uint64 {
-			if diskConfig.Qualification {
-				return config.Storage.Budget.RunWritableGrowthBytes.Bytes
-			}
-			return 0
-		}(),
-		RetainedFreeBytes: config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
-		Progress:          reportAuxProgress,
+		RootGrowthLimitBytes:   rootGrowthLimit,
+		RetainedFreeBytes:      config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
+		Progress:               reportAuxProgress,
 	}
 	if diskConfig.EACSAuxSeedRunDir != "" {
 		if err := validateEACSAuxSeedSource(config, diskConfig.EACSAuxSeedRunDir); err != nil {
@@ -251,9 +274,18 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		}
 		request.RetainedAUXPath = filepath.Join(diskConfig.EACSAuxSeedRunDir, "aux.img.trimmed")
 	}
+	if diskConfig.EACSForkRunDir != "" {
+		if err := validateEACSResumeSource(config, diskConfig.EACSForkRunDir); err != nil {
+			return nil, nil, fmt.Errorf("supervisor config: validate EACS fork source: %w", err)
+		}
+		request.ForkRetainedRunDir = diskConfig.EACSForkRunDir
+		request.RetainedAUXPath = filepath.Join(diskConfig.EACSForkRunDir, "aux.img.trimmed")
+	}
 	var overlay qcow2overlay.Overlay
 	var err error
-	if diskConfig.EACSResumeRunDir != "" {
+	if diskConfig.EACSForkRunDir != "" {
+		overlay, err = qcow2overlay.ForkRetained(ctx, request)
+	} else if diskConfig.EACSResumeRunDir != "" {
 		if err := validateEACSResumeSource(config, diskConfig.EACSResumeRunDir); err != nil {
 			return nil, nil, err
 		}

@@ -59,8 +59,9 @@ type PhaseProgressUpdate struct {
 	Complete       bool
 }
 
-// Monitor reserves the remaining upper bounds and retained margin while storage grows. Active
-// reports are cumulative high-water allocated bytes for a component, not logical bytes written.
+// Monitor reserves the remaining upper bounds and retained margin while storage grows. Reported
+// bytes normally represent cumulative phase progress. Writable overlays may instead report their
+// current allocated footprint because guest TRIM can release previously allocated blocks.
 type Monitor struct {
 	mu          sync.Mutex
 	directory   string
@@ -189,13 +190,20 @@ func componentBounds(input Inputs) map[Component]uint64 {
 // rechecks the remaining budget against current free space. It rejects regressions and growth
 // above the bound.
 func (m *Monitor) ReportAllocated(component Component, allocatedBytes uint64) (Estimate, error) {
-	return m.update(component, allocatedBytes, false)
+	return m.update(component, allocatedBytes, false, false)
+}
+
+// ReportCurrentAllocated records the current physical allocation for a component whose storage
+// can shrink while it is active, such as a guest-writable disk after TRIM. The monitor still
+// enforces the configured upper bound and checks the remaining reservation against free space.
+func (m *Monitor) ReportCurrentAllocated(component Component, allocatedBytes uint64) (Estimate, error) {
+	return m.update(component, allocatedBytes, false, true)
 }
 
 // CompletePhase records final physical allocation and releases the unused portion of that
 // phase's reservation. A completed phase cannot be updated again.
 func (m *Monitor) CompletePhase(component Component, finalAllocatedBytes uint64) (Estimate, error) {
-	return m.update(component, finalAllocatedBytes, true)
+	return m.update(component, finalAllocatedBytes, true, true)
 }
 
 // SetUnstartedLimit adjusts a derived component bound before that phase reports
@@ -280,7 +288,7 @@ func (m *Monitor) ResetPhaseAfterCleanup(component Component, remainingAllocated
 	return m.currentEstimate()
 }
 
-func (m *Monitor) update(component Component, allocatedBytes uint64, complete bool) (Estimate, error) {
+func (m *Monitor) update(component Component, allocatedBytes uint64, complete bool, allowDecrease bool) (Estimate, error) {
 	if m == nil {
 		return Estimate{}, fmt.Errorf("%w: monitor is nil", ErrResourceEstimateRequired)
 	}
@@ -293,7 +301,7 @@ func (m *Monitor) update(component Component, allocatedBytes uint64, complete bo
 	if phase.complete {
 		return Estimate{}, fmt.Errorf("%w: component %q is already complete", ErrInvalidProgress, component)
 	}
-	if allocatedBytes < phase.allocated && !complete {
+	if allocatedBytes < phase.allocated && !complete && !allowDecrease {
 		return Estimate{}, fmt.Errorf("%w: component %q allocation regressed from %d to %d", ErrInvalidProgress, component, phase.allocated, allocatedBytes)
 	}
 	if allocatedBytes > phase.limit {

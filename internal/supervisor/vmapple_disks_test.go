@@ -209,6 +209,34 @@ func TestVMappleRetainedResumeBudgetReservesOnlyNewGrowth(t *testing.T) {
 	}
 }
 
+func TestVMappleRetainedForkBudgetPreservesAuxCopyAndSubtractsParentLayer(t *testing.T) {
+	input := emptyStorageBudget()
+	input.RunRootAuxCopyBytes = storage.Bound{Bytes: vmappleAuxReservationBytes, Known: true}
+	input.RunWritableGrowthBytes = storage.Bound{Bytes: 2624577536, Known: true}
+	input.RetainedFreeSpaceBytes = storage.Bound{Bytes: 128 << 20, Known: true}
+	parentAllocation := uint64(1820491776)
+	budget, err := vmappleRetainedForkBudget(input, parentAllocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := input.RunWritableGrowthBytes.Bytes - parentAllocation; budget.RunWritableGrowthBytes.Bytes != want {
+		t.Fatalf("fork child growth reservation=%d, want remaining chain capacity %d", budget.RunWritableGrowthBytes.Bytes, want)
+	}
+	if budget.RunRootAuxCopyBytes.Bytes != vmappleAuxReservationBytes || !budget.RunRootAuxCopyBytes.Known {
+		t.Fatalf("fork AUX copy reservation=%+v, want separately reserved %d-byte copy", budget.RunRootAuxCopyBytes, vmappleAuxReservationBytes)
+	}
+	if input.RunWritableGrowthBytes.Bytes != 2624577536 || input.RunRootAuxCopyBytes.Bytes != vmappleAuxReservationBytes {
+		t.Fatalf("fork budget helper mutated input: %+v", input)
+	}
+	if _, err := vmappleRetainedForkBudget(input, input.RunWritableGrowthBytes.Bytes); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("fork with no remaining child capacity error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+	input.RunWritableGrowthBytes.Known = false
+	if _, err := vmappleRetainedForkBudget(input, parentAllocation); !errors.Is(err, storage.ErrResourceEstimateRequired) {
+		t.Fatalf("unknown fork growth budget error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
+	}
+}
+
 func TestVMappleQualificationKeepsExplicitWritableGrowthCap(t *testing.T) {
 	input := storage.Inputs{
 		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
@@ -327,6 +355,12 @@ func TestVMappleStorageMonitorTracksAndBoundsWritableOverlay(t *testing.T) {
 	err = reportVMappleWritableGrowth(monitor, overlay)
 	if !errors.Is(err, storage.ErrComponentLimitExceeded) || storageReasonCode(err) != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" {
 		t.Fatalf("over-bound run-overlay report=%v, reason=%q", err, storageReasonCode(err))
+	}
+	if err := os.Truncate(overlayPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := reportVMappleWritableGrowth(monitor, overlay); err != nil {
+		t.Fatalf("report writable overlay after guest TRIM released allocation: %v", err)
 	}
 }
 

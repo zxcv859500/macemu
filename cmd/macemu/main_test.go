@@ -1076,6 +1076,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.resumeEACSRunID != "run-eacs-source-001" {
 		t.Fatalf("EACS resume start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--json"})
+	if err != nil || args.forkEACSRunID != "run-eacs-source-001" || args.retainForEACS {
+		t.Fatalf("disposable EACS fork start args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"})
 	if err != nil || args.seedEACSAuxRunID != "run-eacs-source-001" {
 		t.Fatalf("EACS AUX seed start args=%+v, err=%v", args, err)
@@ -1108,10 +1112,15 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-display", "vga", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--retain-for-eacs", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--resume-eacs-run", "run-eacs-source-001", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--fork-eacs-run", "run-eacs-source-001", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--fork-eacs-run", "run-eacs-source-001", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--seed-eacs-aux-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "run-eacs-source-001", "--seed-eacs-aux-run", "run-eacs-source-002", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--fork-eacs-run", "run-eacs-source-001", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--seed-eacs-aux-run", "run-eacs-source-002", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--bootstrap-host", "swscan.apple.com", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "unknown", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-write-budget-bytes", "7516192768", "--json"},

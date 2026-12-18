@@ -249,7 +249,13 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var resumedRootAllocation uint64
 	var storageBudgetErr error
 	if config.VMappleDisks != nil {
-		if config.VMappleDisks.EACSResumeRunDir != "" {
+		if config.VMappleDisks.EACSForkRunDir != "" {
+			parentAllocation, allocationErr := qcow2overlay.RetainedRootAllocatedBytes(config.VMappleDisks.EACSForkRunDir)
+			storageBudgetErr = allocationErr
+			if storageBudgetErr == nil {
+				storageBudget, storageBudgetErr = vmappleRetainedForkBudget(storageBudget, parentAllocation)
+			}
+		} else if config.VMappleDisks.EACSResumeRunDir != "" {
 			resumedRootAllocation, storageBudgetErr = qcow2overlay.RetainedRootAllocatedBytes(config.VMappleDisks.EACSResumeRunDir)
 			if storageBudgetErr == nil {
 				storageBudget, storageBudgetErr = vmappleRetainedResumeBudget(storageBudget, resumedRootAllocation)

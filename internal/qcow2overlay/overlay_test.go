@@ -661,6 +661,74 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("retain reopened EACS overlay: %v", err)
 	}
 	reopenedOverlay = nil
+	parentAllocatedBefore, err := RetainedRootAllocatedBytes(runDir)
+	if err != nil {
+		t.Fatalf("measure retained parent before fork: %v", err)
+	}
+	parentAuxDigest := fileDigest(t, filepath.Join(runDir, "aux.img.trimmed"))
+	forkRunDir := filepath.Join(filepath.Dir(runDir), "run-fork")
+	if err := os.Mkdir(forkRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	forked, err := ForkRetained(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		ProfileGuestDiskAccess: true, RunDir: forkRunDir, ForkRetainedRunDir: runDir,
+		QEMUImg: qemuImg, LibraryPath: libraryPath, RootGrowthLimitBytes: overlayCapacityBytes,
+	})
+	if err != nil {
+		t.Fatalf("fork retained EACS root: %v", err)
+	}
+	forkCleanup := true
+	defer func() {
+		if forkCleanup {
+			if err := forked.RemoveAfterQEMUExit(); err != nil {
+				t.Errorf("remove forked EACS root after failed test: %v", err)
+			}
+		}
+	}()
+	if forked.Path != "" || forked.NBDURI == "" || forked.stripedParent == nil || forked.stripedOverlay == nil || forked.TransferredEACS {
+		t.Fatalf("fork result=%+v; want an independent writable striped child and live retained parent", forked)
+	}
+	if err := forked.RetainAfterQEMUExit(); err == nil || !strings.Contains(err.Error(), "live parent service") {
+		t.Fatalf("fork child retention error=%v; want fail-closed ephemeral-parent rejection", err)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", "-c", "write -P 0x5a 4096 4096", "-c", "read -P 0x5a 4096 4096", forked.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + forkRunDir, "TMPDIR=" + forkRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("read parent and write disposable QCOW2 child: %v: %s", err, output)
+	}
+	parentRead := exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", forked.stripedParent.uri)
+	parentRead.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + forkRunDir, "TMPDIR=" + forkRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		parentRead.Env = append(parentRead.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := parentRead.CombinedOutput(); err != nil {
+		t.Fatalf("verify disposable write did not reach retained parent: %v: %s", err, output)
+	}
+	childAllocated, err := forked.WritableAllocatedBytes()
+	if err != nil || childAllocated == 0 || childAllocated > overlayCapacityBytes {
+		t.Fatalf("fork child allocation=%d err=%v, want (0,%d]", childAllocated, err, overlayCapacityBytes)
+	}
+	parentAllocatedAfter, err := RetainedRootAllocatedBytes(runDir)
+	if err != nil || parentAllocatedAfter != parentAllocatedBefore {
+		t.Fatalf("retained parent allocation before=%d after=%d err=%v; child writes must not grow it", parentAllocatedBefore, parentAllocatedAfter, err)
+	}
+	if digest := fileDigest(t, filepath.Join(runDir, "aux.img.trimmed")); digest != parentAuxDigest {
+		t.Fatalf("retained parent AUX digest changed: %s != %s", digest, parentAuxDigest)
+	}
+	if err := forked.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove disposable EACS child: %v", err)
+	}
+	forkCleanup = false
+	if err := VerifyRetainedRun(runDir); err != nil {
+		t.Fatalf("verify retained parent after child cleanup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(runDir, "root-overlay.shards.json")); err != nil {
+		t.Fatalf("retained parent descriptor was removed with child: %v", err)
+	}
 	// Older runs incorrectly made the writable NBD export only as large as the
 	// physical write budget. Recreate that retained descriptor so expansion
 	// proves it restores the full logical guest-disk capacity.

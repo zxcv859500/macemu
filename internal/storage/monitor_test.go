@@ -254,6 +254,36 @@ func TestMonitorRejectsRegressingUnknownOrOverBoundProgress(t *testing.T) {
 	}
 }
 
+func TestMonitorAllowsCurrentAllocationToShrinkWithinActivePhase(t *testing.T) {
+	available := uint64(120)
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available}, nil
+	}
+	input := monitorInputs()
+	input.BaseImageDataBytes = known(0)
+	input.BuildToolchainBytes = known(0)
+	input.RunWritableGrowthBytes = known(100)
+	monitor, _, err := newMonitor("run", input, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available = 90
+	if _, err := monitor.ReportAllocated(ComponentRunWritableGrowth, 30); err != nil {
+		t.Fatalf("report initial active allocation: %v", err)
+	}
+	available = 100 // A guest TRIM freed 10 bytes from the backing overlay.
+	updated, err := monitor.ReportCurrentAllocated(ComponentRunWritableGrowth, 20)
+	if err != nil {
+		t.Fatalf("report smaller current allocation: %v", err)
+	}
+	if updated.RequiredFreeBytes != 100 || updated.AvailableFreeBytes != 100 || updated.MissingFreeBytes != 0 {
+		t.Fatalf("estimate after guest TRIM = %+v, want 100 required and 100 available", updated)
+	}
+	if _, err := monitor.ReportCurrentAllocated(ComponentRunWritableGrowth, 101); !errors.Is(err, ErrComponentLimitExceeded) {
+		t.Fatalf("over-bound current allocation error=%v, want component limit exceeded", err)
+	}
+}
+
 func TestNewMonitorRejectsInsufficientInitialCapacity(t *testing.T) {
 	probe := func(string) (filesystemCapacity, error) {
 		return filesystemCapacity{availableBytes: 169}, nil

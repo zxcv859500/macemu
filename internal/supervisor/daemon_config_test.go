@@ -253,6 +253,20 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
 		t.Fatalf("ValidateDaemonConfig accepted candidate retention without a resumed source: %v", err)
 	}
+	candidate.VMappleDisks.RetainForEACS = false
+	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath)), "run-eacs-source-003")
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig disposable EACS fork: %v", err)
+	}
+	candidate.VMappleDisks.RetainForEACS = true
+	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS fork requires") {
+		t.Fatalf("ValidateDaemonConfig accepted retained disposable EACS child: %v", err)
+	}
+	candidate.VMappleDisks.RetainForEACS = false
+	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(filepath.Dir(candidate.QEMU.QMPPath), "nested-run")
+	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS fork requires") {
+		t.Fatalf("ValidateDaemonConfig accepted nested EACS fork directory: %v", err)
+	}
 }
 
 func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {
