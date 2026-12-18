@@ -926,6 +926,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	defer monitorTicker.Stop()
 	var storageCapacityError error
 	var readinessErr error
+	var guestShutdownAfterValidation bool
 	var idleTimer *time.Timer
 	var idleTimerC <-chan time.Time
 	var finalizationTimer *time.Timer
@@ -999,7 +1000,17 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				}
 				continue
 			}
-			if state != StateStopping && state != StateFinished {
+			if state == StateValidationReady {
+				stopResult := process.Stop(context.Background())
+				if isCleanGuestShutdownAfterValidation(state, stopResult) {
+					guestShutdownAfterValidation = true
+					if err := journal.Transition(StateStopping, "guest requested orderly shutdown after VALIDATION_READY"); err != nil {
+						readinessErr = fmt.Errorf("journal STOPPING after guest shutdown: %w", err)
+					}
+				} else {
+					readinessErr = &guestprobe.ProbeError{Code: "QEMU_EXITED_UNEXPECTEDLY", Err: errors.New("QEMU process exited before supervisor shutdown")}
+				}
+			} else if state != StateStopping && state != StateFinished {
 				code := "QEMU_EXITED_BEFORE_OS_READY"
 				if state == StateOSReady || state == StateValidatingCapabilities || state == StateValidationReady {
 					code = "QEMU_EXITED_UNEXPECTEDLY"
@@ -1097,6 +1108,10 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			}
 		}
 	}
+	if guestShutdownAfterValidation && readinessErr == nil && storageCapacityError == nil {
+		outcome = OutcomeBlocked
+		terminationReason = "guest completed an orderly shutdown after VALIDATION_READY; no guest job was submitted"
+	}
 	stopMu.Lock()
 	if ctx.Err() == nil {
 		expirePreJobIdleIfNeeded()
@@ -1167,6 +1182,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		evidence = phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
+		if guestShutdownAfterValidation && readinessErr == nil && storageCapacityError == nil {
+			evidence.PrimaryReasonCode = "GUEST_SHUTDOWN_AFTER_VALIDATION_READY"
+		}
 		evidence.JobResult = pending.jobResult
 		evidence.TransportError = cloneBool(pending.transportError)
 		evidence.UncertaintyReason = cloneStringPointer(pending.uncertaintyReason)

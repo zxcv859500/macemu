@@ -291,7 +291,8 @@ func validateFinalRunResult(result FinalRunResult) error {
 		if jobResult == nil || jobResult.Outcome != job.OutcomePassed || jobResult.GuestJobOutcome != job.GuestJobPassed ||
 			jobResult.GuestExitCode == nil || *jobResult.GuestExitCode != 0 || result.NativeReadiness == nil ||
 			result.NativeReadiness.ValidatePassed() != nil || result.Cleanup.BaseIntegrityVerified == nil || !*result.Cleanup.BaseIntegrityVerified ||
-			stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+			stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown ||
+			(stop.Method != "guest-powerdown" && stop.Method != "guest-shutdown") || stop.ExitCode != 0 {
 			return errors.New("journal: retained run disks require a passed native-smoke job, verified base, and clean guest-initiated QEMU exit")
 		}
 	}
@@ -433,7 +434,8 @@ func validatePassedRunEvidence(evidence RunResultEvidence) error {
 		return errors.New("journal: PASSED requires a passing job, guest identity, input digests, verified shutdown, and clean cleanup evidence")
 	}
 	stop := evidence.Cleanup.StopResult
-	if stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+	if stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown ||
+		(stop.Method != "guest-powerdown" && stop.Method != "guest-shutdown") || stop.ExitCode != 0 {
 		return errors.New("journal: PASSED requires unforced guest-initiated QEMU exit after observed guest shutdown")
 	}
 	if evidence.NativeReadiness == nil {

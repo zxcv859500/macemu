@@ -426,7 +426,8 @@ func validateSnapshotRun(journal supervisor.RecoveredRun) error {
 		return errors.New("image snapshot: requires a PASSED run with explicitly retained disks")
 	}
 	stop := result.Cleanup.StopResult
-	if stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 ||
+	if stop == nil || !stop.ProcessExited || stop.Forced || !stop.GuestShutdown ||
+		(stop.Method != "guest-powerdown" && stop.Method != "guest-shutdown") || stop.ExitCode != 0 ||
 		result.Cleanup.QEMUProcessExited == nil || !*result.Cleanup.QEMUProcessExited || result.Cleanup.QEMUExitCode == nil || *result.Cleanup.QEMUExitCode != 0 ||
 		result.Cleanup.GuestShutdown == nil || !*result.Cleanup.GuestShutdown || result.Cleanup.BaseIntegrityVerified == nil || !*result.Cleanup.BaseIntegrityVerified ||
 		len(result.Cleanup.Errors) != 0 {

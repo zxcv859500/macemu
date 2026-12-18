@@ -35,7 +35,7 @@ func ReadGuestShutdownEvidence(runDir string, stop StopResult) (QMPShutdownEvide
 	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
 		return QMPShutdownEvidence{}, "", errors.New("QMP shutdown evidence: run directory must be absolute and clean")
 	}
-	if stop.Method != "guest-powerdown" || stop.Forced || !stop.ProcessExited || !stop.GuestShutdown || stop.ExitCode != 0 ||
+	if (stop.Method != "guest-powerdown" && stop.Method != "guest-shutdown") || stop.Forced || !stop.ProcessExited || !stop.GuestShutdown || stop.ExitCode != 0 ||
 		stop.QMPLogTruncated || stop.QMPLogDiscardedBytes != 0 || stop.OutputLogError != "" || stop.SerialLogError != "" {
 		return QMPShutdownEvidence{}, "", errors.New("QMP shutdown evidence: final stop result is incomplete, forced, truncated, or unsuccessful")
 	}

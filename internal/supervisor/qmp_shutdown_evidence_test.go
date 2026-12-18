@@ -26,6 +26,15 @@ func TestReadGuestShutdownEvidenceBindsSingleQMPEvent(t *testing.T) {
 	}
 }
 
+func TestReadGuestShutdownEvidenceAcceptsGuestShutdownBeforeSupervisorStop(t *testing.T) {
+	log := "{\"observed_at\":\"2026-12-13T00:00:00Z\",\"kind\":\"event\",\"record\":{\"name\":\"SHUTDOWN\",\"data\":{\"guest\":true,\"reason\":\"guest-shutdown\"},\"timestamp\":{\"seconds\":1797120000,\"microseconds\":0}}}\n"
+	runDir := writeQMPShutdownFixture(t, log)
+	stop := StopResult{ProcessExited: true, GuestShutdown: true, Method: "guest-shutdown", ExitCode: 0}
+	if _, _, err := ReadGuestShutdownEvidence(runDir, stop); err != nil {
+		t.Fatalf("read guest-initiated shutdown evidence: %v", err)
+	}
+}
+
 func TestReadGuestShutdownEvidenceRejectsUntrustworthyLogsAndStopResults(t *testing.T) {
 	valid := "{\"observed_at\":\"2026-12-13T00:00:00Z\",\"kind\":\"event\",\"record\":{\"name\":\"SHUTDOWN\",\"data\":{\"guest\":true,\"reason\":\"guest-shutdown\"},\"timestamp\":{\"seconds\":1797120000,\"microseconds\":0}}}\n"
 	duplicate := valid + valid

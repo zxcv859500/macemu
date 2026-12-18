@@ -1,7 +1,15 @@
 # Implementation progress
 
-**Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue the seeded EACS boot, and qualify first-account SSH plus managed native validation.
+**Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
+
+## MV-001 · Classify orderly guest shutdown after VALIDATION_READY (D-315)
+
+The retained EACS overlay was restarted in Cloud run `run-20261218T082301Z-bda6a1d7f9cc67f8`. macOS 14.6.1/23G93/ARM64 reached authenticated `OS_READY`; the pinned Swift 6.1.2 toolchain and SDK 15.5 were streamed into the guest's 2 GiB APFS RAM volume; the ARM64 Mach-O compiled and executed with `MACEMU_NATIVE_SMOKE_V1_OK`; and `VALIDATION_READY` passed. A guest-side `/sbin/shutdown -h now` over the pinned SSH key generated QMP `SHUTDOWN guest=true reason=guest-shutdown`; QEMU exited 0 without a forced quit, and the EACS overlay stayed retained.
+
+The D-314 CLI/supervisor recorded the successful native assertions but classified QEMU's already-exited state as `QEMU_EXITED_UNEXPECTEDLY`, which became `NATIVE_SMOKE_FAILED`. D-315 makes a fully drained, non-truncated guest-shutdown event with process exit 0 after `VALIDATION_READY` an orderly completion, transitions the journal through `STOPPING`, and records `GUEST_SHUTDOWN_AFTER_VALIDATION_READY`. This run remains non-promotable because it contains no user job result. Strict promotion and snapshot gates now accept the separately identified `guest-shutdown` method only with the structured QMP event and successful exit.
+
+**Verification:** full `internal/supervisor` and `internal/imagesnapshot` Go test suites pass, including new tests for spontaneous guest shutdown, QMP evidence, and shutdown classification. This Cloud run predates the D-315 binary, so its final record retains the old `NATIVE_SMOKE_FAILED` reason despite passing native evidence. Rebuild and repeat once to verify the corrected result path.
 
 ## MV-001 · Recover EACS finalization after VALIDATION_READY (D-314)
 

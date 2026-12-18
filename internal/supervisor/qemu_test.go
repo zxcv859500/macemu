@@ -164,10 +164,14 @@ func TestQEMUHelperProcess(t *testing.T) {
 			if err := encoder.Encode(map[string]any{"return": map[string]any{}, "id": request.ID}); err != nil {
 				return
 			}
+			mode := os.Getenv("MACEMU_QEMU_HELPER_MODE")
 			if request.Execute == "cont" {
 				running = true
+				if mode == "guest-shutdown-before-stop" {
+					_ = encoder.Encode(map[string]any{"event": "SHUTDOWN", "data": map[string]any{"guest": true, "reason": "guest-shutdown"}})
+					return
+				}
 			}
-			mode := os.Getenv("MACEMU_QEMU_HELPER_MODE")
 			if request.Execute == "qmp_capabilities" && mode == "qmp-event-spam" {
 				for i := 0; i < 32; i++ {
 					if err := encoder.Encode(map[string]any{"event": "SPAM", "data": map[string]any{"index": i}}); err != nil {
@@ -377,6 +381,22 @@ func TestStopObservesGuestShutdownAndIsIdempotent(t *testing.T) {
 	}
 	if second := p.Stop(context.Background()); second != result {
 		t.Fatalf("second Stop=%+v, want cached result %+v", second, result)
+	}
+}
+
+func TestStopRecordsGuestShutdownThatPrecedesSupervisorStop(t *testing.T) {
+	p := newHelperProcess(t, "guest-shutdown-before-stop")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	_, _ = p.Resume(ctx)
+	cancel()
+	select {
+	case <-p.done:
+	case <-time.After(time.Second):
+		t.Fatal("QEMU helper did not exit after its guest shutdown event")
+	}
+	result := p.Stop(context.Background())
+	if result.Method != "guest-shutdown" || result.Forced || !result.ProcessExited || !result.GuestShutdown || result.ExitCode != 0 {
+		t.Fatalf("Stop result=%+v, want orderly guest shutdown before supervisor stop", result)
 	}
 }
 

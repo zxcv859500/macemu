@@ -37,7 +37,8 @@ func canRetainRunDisksForPromotion(config DaemonConfig, stop StopResult, documen
 		document.GuestExitCode == nil || *document.GuestExitCode != 0 {
 		return false
 	}
-	if !stop.ProcessExited || stop.Forced || !stop.GuestShutdown || stop.Method != "guest-powerdown" || stop.ExitCode != 0 {
+	if !stop.ProcessExited || stop.Forced || !stop.GuestShutdown ||
+		(stop.Method != "guest-powerdown" && stop.Method != "guest-shutdown") || stop.ExitCode != 0 {
 		return false
 	}
 	if ready == nil || ready.Validate() != nil || native == nil || native.ValidatePassed() != nil {
