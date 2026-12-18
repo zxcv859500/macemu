@@ -3435,3 +3435,23 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary:** the run outcome is BLOCKED because no user job was submitted. It reused the existing UID 501 account, did not test a pristine account, and used an unverified image manifest with no source digest. Apple software-use terms remain undetermined. GUI, restart survival, the direct restore-from-IPSW path, and full SPEC completion are not claimed.
 - **Next:** profile direct QCOW2/NBD cold reads and reduce OS_READY latency with bounded prefetch or a reconstructable hotset. Continue restore-time HTTP Range, Deflate, UDIF and APFS mapping; keep M0/M2/M3 and all remaining SPEC evidence separate.
 - **Affected contracts:** SPEC R-001/R-005; M0 source integrity; M2 boot; M3 native execution; MV-001/MV-005; storage P2–P9; private image lineage and restart recovery.
+
+## D-332 · Allow orderly guest shutdown to exceed 30 seconds
+
+- **Date/status:** 2026-12-19; implementation and focused runtime-config verification complete; real Cloud retest is in progress.
+- **Decision:** raise the maximum configured guest shutdown timeout from 30 to 120 seconds. Keep each run's exact timeout bounded by runtime configuration validation.
+- **Reason:** run `run-20261218T222039Z-e9477667b54d5bc8` passed macOS `OS_READY`, native Swift compile/run, and all 15 readiness assertions, but the supervisor forced QEMU to stop after 30 seconds while the guest was beginning APFS teardown. The QMP result was `guest_shutdown=false`; the previous run is not orderly-shutdown evidence.
+- **Verification:** `go test -p=1 -count=1 ./internal/runtimeconfig` passed, including acceptance of 120 seconds and rejection above the configured maximum. Rebuilt Cloud CLI/supervisor use a private runtime copy with `shutdown: 120`; guest shutdown and QEMU exit are still pending for the active rerun.
+- **Boundary:** the earlier run reused UID 501 (`created=false`) and does not prove pristine account creation, restart durability, IPSW restore under the smaller source layout, or the 3–5 GiB base target. This timeout change addresses only the observed shutdown gate.
+- **Affected contracts:** SPEC R-001/R-005; M2 orderly shutdown/restart; native Cloud run evidence.
+
+## D-333 · Reclaim Cloud capacity from zero-heavy QEMU firmware
+
+- **Date/status:** 2026-12-19; sparse conversion, private backend application, focused tests, and hash verification complete.
+- **Decision:** sparsify regular private QEMU `.fd` firmware files during backend assembly by writing only nonzero 4 KiB blocks into an atomic replacement. Refuse symlinked, hard-linked, or non-regular firmware; replace only when at least 1 MiB of allocated space is saved. Verify length, permissions, source identity, and SHA-256 before/after replacement.
+- **Reason:** the pinned QEMU firmware images contained large zero-filled regions that consumed physical Cloud capacity despite carrying no data. Recovering those blocks reduces actual filesystem allocation without changing the firmware byte stream or backend data-tree digest.
+- **Implementation:** `scripts/sparsify_qemu_firmware.py` runs after the pinned QEMU `pc-bios` copy. Three focused Python tests cover byte/hash/mode/length preservation, sparse allocation reduction, and symlink/hard-link rejection.
+- **Cloud evidence:** applied to the active private candidate backend and recovered 216,797,184 allocated bytes. Firmware file lengths and SHA-256 values were preserved; the QEMU data-directory hash still matches all four existing private profiles. `/` free capacity increased by that amount to 966 MiB. The read-only QCOW2 source remains about 14.5 GiB physically allocated across workspace and tmpfs; tmpfs placement is not counted as savings.
+- **Verification:** `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/test_sparsify_qemu_firmware.py -v` passed all three tests; `git diff --check` passed. The previous backend profile verifier still rejects the old profile's missing flush-contract fields, so tree-hash equality was independently recomputed using the same regular-file path/size/content digest semantics; this is not a claim that the profile schema was upgraded.
+- **Boundary and next:** this recovers P1 firmware capacity only. The 3–5 GiB base target remains blocked by local materialization of the deflated Cryptex1 System and the missing composed ZIP/Deflate/UDIF/APFS source map. Continue P3–P6 work; do not count moving those bytes into tmpfs as a reduction.
+- **Affected contracts:** SPEC R-001/R-005; P1 storage allocation; immutable backend input hashes; P3–P6 range-backed restore and source mapping.

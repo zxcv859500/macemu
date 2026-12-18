@@ -290,6 +290,7 @@ if find "${output_dir}/qemu-data" -type l -print -quit | grep -q .; then
   echo "Copied QEMU data unexpectedly contains symlinks." >&2
   exit 1
 fi
+"${python}" scripts/sparsify_qemu_firmware.py "${output_dir}/qemu-data"
 
 qemu_path="${output_dir}/bin/qemu-system-aarch64"
 qemu_img_path="${output_dir}/bin/qemu-img"
