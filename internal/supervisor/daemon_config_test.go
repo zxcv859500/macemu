@@ -175,6 +175,33 @@ func TestDaemonConfigAllowsRestrictedNetworkingForCandidateQualification(t *test
 	}
 }
 
+func TestDaemonConfigAllowsLongNativeQualificationProvisioningWindow(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.Network = NetworkConfig{
+		Mode: NetworkModeProvisioning, SSHHostPort: 10022,
+		ProvisioningHosts: []string{"packages.example"},
+	}
+	config.VMappleDisks.Qualification = true
+	config.VMappleDisks.QualificationProvisioning = true
+	config.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 1 << 20}
+	config.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	config.GuestReadiness.TimeoutSeconds = 8_760
+	config.ValidationReadiness = &ValidationReadinessConfig{
+		Profile: "native-smoke", Version: 1, TimeoutSeconds: 60 * 60,
+	}
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("ValidateDaemonConfig bounded Cloud native-provisioning deadlines: %v", err)
+	}
+	if got := nativeSmokeAttemptTimeoutForConfig(config); got != time.Hour {
+		t.Fatalf("native smoke qualification attempt timeout=%s, want one hour", got)
+	}
+
+	config.VMappleDisks.QualificationProvisioning = false
+	if err := ValidateDaemonConfig(config); err == nil {
+		t.Fatal("ValidateDaemonConfig accepted an extended native-provisioning timeout outside qualification provisioning")
+	}
+}
+
 func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQualification(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.GuestReadiness = nil

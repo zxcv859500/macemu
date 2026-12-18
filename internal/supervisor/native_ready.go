@@ -160,13 +160,14 @@ func waitForNativeReadiness(ctx context.Context, config DaemonConfig, osReady OS
 		},
 		RunDir: filepath.Dir(config.QEMU.QMPPath), ExpectedOSVersion: osReady.GuestOSVersion,
 		ExpectedOSBuild: osReady.GuestOSBuild, ExpectedArchitecture: osReady.GuestArchitecture,
-		Timeout: nativeSmokeAttemptTimeout,
+		Timeout: nativeSmokeAttemptTimeoutForConfig(config),
 	}
+	attemptTimeout := request.Timeout
 	for {
 		if err := ctx.Err(); err != nil {
 			return guestprobe.NativeSmokeResult{}, nativeReadinessContextError(err)
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, nativeSmokeAttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		result, probeErr := guestprobe.ProbeNativeSmoke(attemptCtx, request)
 		cancel()
 		if probeErr == nil {
@@ -186,6 +187,15 @@ func waitForNativeReadiness(ctx context.Context, config DaemonConfig, osReady OS
 		case <-timer.C:
 		}
 	}
+}
+
+func nativeSmokeAttemptTimeoutForConfig(config DaemonConfig) time.Duration {
+	if config.Network.Mode == NetworkModeProvisioning && config.VMappleDisks != nil &&
+		config.VMappleDisks.Qualification && config.VMappleDisks.QualificationProvisioning &&
+		config.ValidationReadiness != nil && config.ValidationReadiness.TimeoutSeconds > 0 {
+		return time.Duration(config.ValidationReadiness.TimeoutSeconds) * time.Second
+	}
+	return nativeSmokeAttemptTimeout
 }
 
 func nativeReadinessContextError(err error) error {

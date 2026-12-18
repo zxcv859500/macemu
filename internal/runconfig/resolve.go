@@ -34,6 +34,8 @@ const (
 	minimumAuxCopyBytes                        = uint64(32) << 20
 	maxProvisioningInputBytes                  = uint64(16) << 30
 	provisioningIdleTimeout                    = 4 * time.Hour
+	qualificationNativeProbeTimeout            = time.Hour
+	qualificationProvisioningGrace             = time.Minute
 )
 
 const (
@@ -504,6 +506,18 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if networkMode == supervisor.NetworkModeProvisioning {
 		idleTimeoutSeconds = int(provisioningIdleTimeout.Seconds())
 	}
+	guestReadinessTimeoutSeconds := request.Runtime.Timeouts.Boot
+	validationReadinessTimeoutSeconds := request.Runtime.Timeouts.Readiness
+	if request.Qualification && request.QualificationProvisioning &&
+		networkMode == supervisor.NetworkModeProvisioning && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
+		// Keep the detached supervisor alive while vm start streams the toolchain,
+		// performs the cold compile prewarm, then signals native validation. Its
+		// guest readiness context covers that whole bounded provisioning stage.
+		workflowTimeout := time.Duration(request.Runtime.Timeouts.Boot+request.Runtime.Timeouts.Readiness)*time.Second +
+			qualificationProvisioningGrace + 2*qualificationNativeProbeTimeout
+		guestReadinessTimeoutSeconds = int(workflowTimeout.Seconds())
+		validationReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
+	}
 	config := supervisor.DaemonConfig{
 		Version:            supervisor.DaemonConfigVersion,
 		RunID:              request.RunID,
@@ -547,7 +561,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		config.GuestReadiness = &supervisor.GuestReadinessConfig{
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
-			HostKeyAlias: request.GuestSSH.HostKeyAlias, TimeoutSeconds: request.Runtime.Timeouts.Boot,
+			HostKeyAlias: request.GuestSSH.HostKeyAlias, TimeoutSeconds: guestReadinessTimeoutSeconds,
 		}
 	}
 	if request.SecretRoot != "" && !request.Qualification {
@@ -558,7 +572,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if needsGuestReadiness && request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
 		config.ValidationReadiness = &supervisor.ValidationReadinessConfig{
 			Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version,
-			TimeoutSeconds: request.Runtime.Timeouts.Readiness,
+			TimeoutSeconds: validationReadinessTimeoutSeconds,
 		}
 	}
 	if request.Backend.QEMURuntimeLibDir != "" {

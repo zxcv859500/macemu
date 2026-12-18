@@ -511,7 +511,9 @@ func waitForOSReady(ctx context.Context, config supervisor.DaemonConfig) (superv
 func readinessWorkflowTimeout(runtime runtimeconfig.Runtime, manifest *provisioning.Manifest) time.Duration {
 	timeout := (time.Duration(runtime.Timeouts.Boot)+time.Duration(runtime.Timeouts.Readiness))*time.Second + bootDeadlineGrace
 	if manifest != nil && manifest.StreamedToolchainProfile == provisioning.CloudNativeSmokeStreamProfile {
-		timeout += nativeSmokeProvisioningTimeout
+		// The streamed Cloud qualification performs one cold prewarm before it
+		// asks the supervisor to run the final native-readiness probe.
+		timeout += 2 * nativeSmokeProvisioningTimeout
 	}
 	return timeout
 }

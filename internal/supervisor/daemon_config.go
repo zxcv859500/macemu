@@ -394,8 +394,12 @@ func validateDaemonConfig(config DaemonConfig) error {
 		if config.GuestReadiness.SSHProgram != guestprobe.DefaultSSHProgram {
 			return errors.New("supervisor config: guest readiness must use the system OpenSSH client")
 		}
-		if config.GuestReadiness.TimeoutSeconds < 1 || config.GuestReadiness.TimeoutSeconds > 15*60 {
-			return errors.New("supervisor config: guest readiness timeout must be between 1 and 900 seconds")
+		guestReadinessTimeoutLimit := 15 * 60
+		if config.VMappleDisks.Qualification && config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning {
+			guestReadinessTimeoutLimit = 3 * 60 * 60
+		}
+		if config.GuestReadiness.TimeoutSeconds < 1 || config.GuestReadiness.TimeoutSeconds > guestReadinessTimeoutLimit {
+			return fmt.Errorf("supervisor config: guest readiness timeout must be between 1 and %d seconds", guestReadinessTimeoutLimit)
 		}
 		credentials := guestprobe.Credentials{
 			Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
@@ -415,8 +419,12 @@ func validateDaemonConfig(config DaemonConfig) error {
 		if config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID || config.ValidationReadiness.Version != readiness.NativeSmokeV1Version {
 			return errors.New("supervisor config: unsupported native readiness profile")
 		}
-		if config.ValidationReadiness.TimeoutSeconds < 1 || config.ValidationReadiness.TimeoutSeconds > 600 {
-			return errors.New("supervisor config: native readiness timeout must be between 1 and 600 seconds")
+		validationReadinessTimeoutLimit := 600
+		if qualificationProvisioning {
+			validationReadinessTimeoutLimit = 60 * 60
+		}
+		if config.ValidationReadiness.TimeoutSeconds < 1 || config.ValidationReadiness.TimeoutSeconds > validationReadinessTimeoutLimit {
+			return fmt.Errorf("supervisor config: native readiness timeout must be between 1 and %d seconds", validationReadinessTimeoutLimit)
 		}
 	}
 	for name, timeout := range map[string]time.Duration{

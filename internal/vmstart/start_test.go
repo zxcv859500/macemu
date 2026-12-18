@@ -29,10 +29,10 @@ func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) 
 	}
 }
 
-func TestStreamedReadinessWorkflowAddsPrewarmBudgetOutsidePhaseLimits(t *testing.T) {
+func TestStreamedReadinessWorkflowAddsPrewarmAndValidationBudgets(t *testing.T) {
 	runtime := runtimeconfig.Runtime{Timeouts: runtimeconfig.Timeouts{Boot: 900, Readiness: 600}}
 	streamed := &provisioning.Manifest{StreamedToolchainProfile: provisioning.CloudNativeSmokeStreamProfile}
-	want := 1500*time.Second + bootDeadlineGrace + nativeSmokeProvisioningTimeout
+	want := 1500*time.Second + bootDeadlineGrace + 2*nativeSmokeProvisioningTimeout
 	if got := readinessWorkflowTimeout(runtime, streamed); got != want {
 		t.Fatalf("streamed readiness workflow timeout=%s, want %s", got, want)
 	}

@@ -187,11 +187,14 @@ func TestResolveBuildsPinnedManagedDaemonConfig(t *testing.T) {
 }
 
 func TestResolveBuildsRestrictedProvisioningNetworkWithDeferredNativeReadiness(t *testing.T) {
-	fixture := newResolveFixture(t, "qualified")
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationProvisioning = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	moveGuestSSHCredentialsIntoSecretRoot(t, &fixture)
 	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: "native-smoke", Version: readiness.NativeSmokeV1Version}
 	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
 	fixture.request.ProvisioningHosts = []string{"packages.example", "updates.example"}
-	fixture.request.ProvisioningInputBytes = 12 << 30
 	resolved, err := Resolve(context.Background(), fixture.request)
 	if err != nil {
 		t.Fatal(err)
@@ -201,13 +204,15 @@ func TestResolveBuildsRestrictedProvisioningNetworkWithDeferredNativeReadiness(t
 		len(config.Network.ProvisioningHosts) != 2 || config.Network.ProvisioningHosts[0] != "packages.example" || config.Network.ProvisioningHosts[1] != "updates.example" {
 		t.Fatalf("provisioning network config=%+v", config.Network)
 	}
-	if config.GuestReadiness == nil || config.ValidationReadiness == nil ||
+	wantWorkflowTimeout := fixture.request.Runtime.Timeouts.Boot + fixture.request.Runtime.Timeouts.Readiness +
+		int(qualificationProvisioningGrace.Seconds()) + 2*int(qualificationNativeProbeTimeout.Seconds())
+	if config.GuestReadiness == nil || config.GuestReadiness.TimeoutSeconds != wantWorkflowTimeout || config.ValidationReadiness == nil ||
 		config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
-		config.ValidationReadiness.TimeoutSeconds != fixture.request.Runtime.Timeouts.Readiness {
+		config.ValidationReadiness.TimeoutSeconds != int(qualificationNativeProbeTimeout.Seconds()) {
 		t.Fatalf("provisioning readiness config guest=%+v validation=%+v", config.GuestReadiness, config.ValidationReadiness)
 	}
 	if config.IdleTimeoutSeconds != int(provisioningIdleTimeout.Seconds()) ||
-		config.Storage.Budget.DownloadExtractionPeakBytes.Bytes != fixture.request.ProvisioningInputBytes {
+		config.Storage.Budget.DownloadExtractionPeakBytes.Bytes != 0 {
 		t.Fatalf("provisioning timeout or download budget idle=%d budget=%+v", config.IdleTimeoutSeconds, config.Storage.Budget.DownloadExtractionPeakBytes)
 	}
 }
@@ -391,6 +396,7 @@ func TestResolveQualificationAllowsHostRestrictedBootstrapNetworking(t *testing.
 
 func TestResolveQualificationProvisioningKeepsStrictSSHAndNativeReadiness(t *testing.T) {
 	fixture := newResolveFixture(t, "unverified")
+	moveGuestSSHCredentialsIntoSecretRoot(t, &fixture)
 	fixture.request.Qualification = true
 	fixture.request.QualificationProvisioning = true
 	fixture.request.QualificationWriteBudgetBytes = 2 << 20
@@ -686,6 +692,26 @@ type resolveFixture struct {
 	request  Request
 	rootHash string
 	auxHash  string
+}
+
+func moveGuestSSHCredentialsIntoSecretRoot(t *testing.T, fixture *resolveFixture) {
+	t.Helper()
+	identity, err := os.ReadFile(fixture.request.GuestSSH.IdentityFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKeys, err := os.ReadFile(fixture.request.GuestSSH.KnownHostsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.GuestSSH.IdentityFile = filepath.Join(fixture.request.SecretRoot, "qualification-bootstrap")
+	fixture.request.GuestSSH.KnownHostsFile = filepath.Join(fixture.request.SecretRoot, "qualification-hostkeys")
+	if err := os.WriteFile(fixture.request.GuestSSH.IdentityFile, identity, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.request.GuestSSH.KnownHostsFile, hostKeys, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newResolveFixture(t *testing.T, status string) resolveFixture {
