@@ -1,6 +1,9 @@
 package supervisor
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestIsCleanGuestShutdownAfterValidation(t *testing.T) {
 	base := StopResult{
@@ -26,6 +29,32 @@ func TestIsCleanGuestShutdownAfterValidation(t *testing.T) {
 			mutate(&result)
 			if isCleanGuestShutdownAfterValidation(state, result) {
 				t.Fatal("incomplete or premature shutdown evidence was accepted")
+			}
+		})
+	}
+}
+
+func TestGuestShutdownAfterValidationReasonIsRecordedWithoutJob(t *testing.T) {
+	evidence := RunResultEvidence{PrimaryReasonCode: "RUN_BLOCKED"}
+	recordGuestShutdownAfterValidation(&evidence, true, nil, nil)
+	if evidence.PrimaryReasonCode != "GUEST_SHUTDOWN_AFTER_VALIDATION_READY" {
+		t.Fatalf("reason code=%q; want guest shutdown after VALIDATION_READY", evidence.PrimaryReasonCode)
+	}
+
+	for name, values := range map[string]struct {
+		guestShutdownAfterValidation bool
+		readinessErr                 error
+		storageCapacityError         error
+	}{
+		"unverified shutdown": {guestShutdownAfterValidation: false},
+		"readiness failure":   {guestShutdownAfterValidation: true, readinessErr: errors.New("readiness failed")},
+		"storage failure":     {guestShutdownAfterValidation: true, storageCapacityError: errors.New("storage failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := RunResultEvidence{PrimaryReasonCode: "RUN_BLOCKED"}
+			recordGuestShutdownAfterValidation(&candidate, values.guestShutdownAfterValidation, values.readinessErr, values.storageCapacityError)
+			if candidate.PrimaryReasonCode != "RUN_BLOCKED" {
+				t.Fatalf("reason code=%q; expected existing classification to remain", candidate.PrimaryReasonCode)
 			}
 		})
 	}

@@ -1182,9 +1182,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		evidence = phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
-		if guestShutdownAfterValidation && readinessErr == nil && storageCapacityError == nil {
-			evidence.PrimaryReasonCode = "GUEST_SHUTDOWN_AFTER_VALIDATION_READY"
-		}
+		recordGuestShutdownAfterValidation(&evidence, guestShutdownAfterValidation, readinessErr, storageCapacityError)
 		evidence.JobResult = pending.jobResult
 		evidence.TransportError = cloneBool(pending.transportError)
 		evidence.UncertaintyReason = cloneStringPointer(pending.uncertaintyReason)
@@ -1267,6 +1265,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		evidence = phaseRecorder.evidence(cleanup)
 		applyOSReadyRunEvidence(&evidence, readyEvidence, guestIdentity)
 		applyNativeReadinessRunEvidence(&evidence, nativeReadiness)
+		recordGuestShutdownAfterValidation(&evidence, guestShutdownAfterValidation, readinessErr, storageCapacityError)
 		if readinessErr != nil {
 			code := guestReadinessReasonCode(readinessErr)
 			if config.ValidationReadiness != nil && readyEvidence != nil {

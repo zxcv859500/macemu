@@ -173,8 +173,12 @@ func buildFinalRunResult(runID string, startedAt, completedAt time.Time, elapsed
 	if evidence.JobResult == nil {
 		limitations = appendUniqueString(limitations, "No job command, assertion, or artifact result was recorded.")
 	}
-	if evidence.Cleanup.QEMUProcessExited == nil || evidence.Cleanup.GuestShutdown == nil || evidence.Cleanup.ProcessCleanupVerified == nil || evidence.Cleanup.PortCleanupVerified == nil || evidence.Cleanup.BaseIntegrityVerified == nil {
-		limitations = appendUniqueString(limitations, "Structured QEMU shutdown and cleanup evidence was not fully supplied to the run journal.")
+	if evidence.Cleanup.StopResult == nil || evidence.Cleanup.QEMUProcessExited == nil || evidence.Cleanup.QEMUExitCode == nil ||
+		evidence.Cleanup.GuestShutdown == nil || evidence.Cleanup.ProcessCleanupVerified == nil || evidence.Cleanup.PortCleanupVerified == nil {
+		limitations = appendUniqueString(limitations, "Structured QEMU shutdown and process/socket cleanup evidence was incomplete.")
+	}
+	if evidence.Cleanup.BaseIntegrityVerified == nil {
+		limitations = appendUniqueString(limitations, "Post-run immutable base-image hash verification was not recorded.")
 	}
 	if len(evidence.PhaseDeadlinesUTC) == 0 || len(evidence.PhaseTimeoutsMS) == 0 {
 		limitations = appendUniqueString(limitations, "One or more phase deadlines or timeout settings were not supplied to the run journal.")

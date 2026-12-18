@@ -692,3 +692,33 @@ func TestJournalRejectsTruncatedTail(t *testing.T) {
 		t.Fatalf("ReadJournal error=%v, want incomplete-tail error", err)
 	}
 }
+
+func TestEACSResultSeparatesCleanShutdownFromUnverifiedBaseHash(t *testing.T) {
+	started := time.Now().UTC()
+	trueValue := true
+	exitCode := 0
+	stop := StopResult{Method: "guest-shutdown", ProcessExited: true, GuestShutdown: true, ExitCode: exitCode}
+	evidence := RunResultEvidence{
+		PrimaryReasonCode: "GUEST_SHUTDOWN_AFTER_VALIDATION_READY",
+		Cleanup: RunCleanupEvidence{
+			StopResult: &stop, QEMUProcessExited: &trueValue, QEMUExitCode: &exitCode,
+			GuestShutdown: &trueValue, ProcessCleanupVerified: &trueValue,
+			PortCleanupVerified: &trueValue, EACSOverlayRetained: true, Errors: []string{},
+		},
+	}
+	result, err := buildFinalRunResult("run-eacs-clean-shutdown", started, started.Add(time.Second), time.Second,
+		OutcomeBlocked, "guest completed orderly shutdown after VALIDATION_READY", StateFinished, evidence)
+	if err != nil {
+		t.Fatalf("build EACS result: %v", err)
+	}
+	if result.PrimaryReasonCode != "GUEST_SHUTDOWN_AFTER_VALIDATION_READY" {
+		t.Fatalf("primary reason=%q", result.PrimaryReasonCode)
+	}
+	limitations := strings.Join(result.Limitations, "\n")
+	if strings.Contains(limitations, "Structured QEMU shutdown") {
+		t.Fatalf("complete shutdown evidence was described as missing: %s", limitations)
+	}
+	if !strings.Contains(limitations, "Post-run immutable base-image hash verification was not recorded.") {
+		t.Fatalf("missing base-image verification limitation: %s", limitations)
+	}
+}
