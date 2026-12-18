@@ -218,6 +218,48 @@ func TestDescriptorRejectsDuplicateKeysAndUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestGarbageCollectionDescriptorAllowsMissingShardParentOnly(t *testing.T) {
+	root := t.TempDir()
+	shardDir := filepath.Join(root, "shards")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardPath := filepath.Join(shardDir, "root.shard")
+	store, err := CreateShards([]Shard{{Path: shardPath, SizeBytes: 16 << 10}}, 4<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptorPath := filepath.Join(root, "root.layout.json")
+	if err := WriteDescriptor(descriptorPath, store.Descriptor()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(shardDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadDescriptor(descriptorPath); err == nil {
+		t.Fatal("runtime ReadDescriptor accepted a missing shard parent")
+	}
+	decoded, err := ReadDescriptorForGarbageCollection(descriptorPath)
+	if err != nil {
+		t.Fatalf("GC descriptor reader rejected a missing shard parent: %v", err)
+	}
+	if decoded.SizeBytes != 16<<10 || len(decoded.Shards) != 1 || decoded.Shards[0].Path != shardPath {
+		t.Fatalf("GC descriptor = %+v", decoded)
+	}
+	if err := os.Mkdir(shardDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shardDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadDescriptorForGarbageCollection(descriptorPath); err == nil {
+		t.Fatal("GC descriptor reader accepted an existing non-private shard parent")
+	}
+}
+
 func TestDescriptorRejectsInvalidLayout(t *testing.T) {
 	root := t.TempDir()
 	private := filepath.Join(root, "private")

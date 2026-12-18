@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -95,6 +96,53 @@ func TestGarbageCollectDeletesFinalizedRunOverlayShards(t *testing.T) {
 	}
 	if _, err := os.Lstat(overlayDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("selected run overlay directory still exists: %v", err)
+	}
+}
+
+func TestGarbageCollectHandlesPreviouslyRemovedOverlayDirectory(t *testing.T) {
+	root := privateRunRoot(t)
+	runDir := writeGarbageCollectionRun(t, root, "run-gc-stale-overlay", true, nil)
+	shardRoot := filepath.Join(t.TempDir(), "macemu-m0-http-shard-stale")
+	if err := os.Mkdir(shardRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	overlayDir := filepath.Join(shardRoot, ".macemu-overlay-stale1234")
+	if err := os.Mkdir(overlayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardPath := filepath.Join(overlayDir, "macemu-disk-00.shard")
+	shard, err := os.OpenFile(shardPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shard.Truncate(1 << 20); err != nil {
+		_ = shard.Close()
+		t.Fatal(err)
+	}
+	if err := shard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	descriptor := stripenbd.Descriptor{
+		Version: stripenbd.DescriptorVersion, SizeBytes: 1 << 20, StripeSizeBytes: 64 << 10,
+		Shards: []stripenbd.DescriptorShard{{Path: shardPath, SizeBytes: 1 << 20, StripeWeight: 1}},
+	}
+	if err := stripenbd.WriteDescriptor(filepath.Join(runDir, "root-overlay.shards.json"), descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(overlayDir); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := GarbageCollect(root, "")
+	if err != nil {
+		t.Fatalf("GC dry run rejected a stale shard parent: %v", err)
+	}
+	if len(result.Runs) != 1 || result.Runs[0].Status != "eligible" {
+		t.Fatalf("stale overlay GC status=%+v", result.Runs)
+	}
+	result, err = GarbageCollect(root, "run-gc-stale-overlay")
+	if err != nil || result.DryRun || len(result.Deleted) != 1 {
+		t.Fatalf("stale overlay delete result=%+v err=%v", result, err)
 	}
 }
 
@@ -215,6 +263,97 @@ func TestGarbageCollectPreservesReferencedRun(t *testing.T) {
 	}
 	if _, err := os.Stat(candidateDir); err != nil {
 		t.Fatalf("referenced run was removed: %v", err)
+	}
+}
+
+func TestGarbageCollectScansLegacyConfigReferences(t *testing.T) {
+	root := privateRunRoot(t)
+	targetDir := writeGarbageCollectionRun(t, root, "run-gc-legacy-target", true, nil)
+	referenceDir := writeGarbageCollectionRun(t, root, "run-gc-legacy-reference", true, nil)
+	legacyConfig, err := json.Marshal(map[string]any{
+		"version": 12, "run_id": "run-gc-legacy-reference", "previous_run_path": targetDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(referenceDir, "daemon.json"), legacyConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := GarbageCollect(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for _, run := range result.Runs {
+		statuses[run.RunID] = run.Status
+	}
+	if statuses["run-gc-legacy-target"] != "referenced" || statuses["run-gc-legacy-reference"] != "eligible" {
+		t.Fatalf("legacy config run statuses=%v", statuses)
+	}
+}
+
+func TestGarbageCollectProtectsVerifiedBootEvidence(t *testing.T) {
+	root := privateRunRoot(t)
+	runID := "run-gc-protected-evidence"
+	runDir := filepath.Join(root, runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := testDaemonConfig(t)
+	config.RunID = runID
+	config.ControlSocketPath = filepath.Join(runDir, "control.sock")
+	config.Storage.Directory = runDir
+	config.QEMU.QMPPath = filepath.Join(runDir, "qmp.sock")
+	config.QEMU.Stdout = filepath.Join(runDir, "stdout.log")
+	config.QEMU.Stderr = filepath.Join(runDir, "stderr.log")
+	config.QEMU.QMPLogPath = filepath.Join(runDir, "qmp.jsonl")
+	if err := WriteDaemonConfig(filepath.Join(runDir, "daemon.json"), config); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := NewJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+		if err := journal.Transition(state, "gc evidence fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.TransitionWithOSReady("verified guest boot", validTestOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(StateValidatingCapabilities, "begin native-readiness validation"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Transition(StateStopping, "stop after verified guest boot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Finish(OutcomeBlocked, "no user job submitted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := GarbageCollect(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	for _, run := range result.Runs {
+		if run.RunID == runID {
+			status = run.Status
+		}
+	}
+	if status != "protected_evidence" {
+		t.Fatalf("evidence run status=%q, want protected_evidence", status)
+	}
+	if _, err := GarbageCollect(root, runID); err == nil {
+		t.Fatal("GC deleted a run containing verified OS_READY evidence")
+	}
+	if _, err := os.Stat(runDir); err != nil {
+		t.Fatalf("protected evidence run was removed: %v", err)
 	}
 }
 

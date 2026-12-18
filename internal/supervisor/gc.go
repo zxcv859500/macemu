@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,6 +38,8 @@ type gcRunState struct {
 	status            string
 	reason            string
 }
+
+const maxGarbageCollectionConfigBytes = 1 << 20
 
 // GarbageCollect performs a reference-checked run-root scan. An empty
 // deleteRunID is always a dry run. Deletion is limited to one explicitly named,
@@ -98,16 +101,9 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		configName := filepath.Join(entry.Name(), "daemon.json")
 		var encoded []byte
 		if _, err := root.Lstat(configName); err == nil {
-			config, err := ReadDaemonConfig(filepath.Join(runRoot, configName))
+			encoded, err = readGarbageCollectionRunConfig(root, configName, entry.Name())
 			if err != nil {
 				return result, fmt.Errorf("gc: validate run config %q: %w", entry.Name(), err)
-			}
-			if config.RunID != entry.Name() {
-				return result, fmt.Errorf("gc: run directory %q contains config for %q", entry.Name(), config.RunID)
-			}
-			encoded, err = json.Marshal(config)
-			if err != nil {
-				return result, fmt.Errorf("gc: encode run config %q: %w", entry.Name(), err)
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return result, fmt.Errorf("gc: inspect run config %q: %w", entry.Name(), err)
@@ -122,8 +118,13 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		}
 		journal, err := ReadJournal(filepath.Join(runRoot, entry.Name(), "journal"), entry.Name())
 		if err == nil && journal.State == StateFinished && journal.Finalization == "complete" {
-			state.status = "eligible"
-			state.reason = "finalized run with no observed reference"
+			if journal.OSReady != nil || journal.ValidationReady != nil || journal.Outcome == OutcomePassed {
+				state.status = "protected_evidence"
+				state.reason = "retained verified OS_READY or VALIDATION_READY evidence"
+			} else {
+				state.status = "eligible"
+				state.reason = "finalized run with no observed reference"
+			}
 		}
 		runs = append(runs, state)
 	}
@@ -214,6 +215,52 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 	return result, nil
 }
 
+// readGarbageCollectionRunConfig validates the run identity and keeps the
+// original JSON for path-reference scanning. GC does not need to decode the
+// current daemon schema, because old finalized runs may have been written by
+// an earlier config version and still contain references that must be honored.
+func readGarbageCollectionRunConfig(root *os.Root, name, expectedRunID string) ([]byte, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("run config must be a private regular file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o077 != 0 || !os.SameFile(info, openedInfo) {
+		return nil, errors.New("run config changed while opening")
+	}
+	if openedInfo.Size() > maxGarbageCollectionConfigBytes {
+		return nil, errors.New("run config exceeds size limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxGarbageCollectionConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxGarbageCollectionConfigBytes || !json.Valid(data) {
+		return nil, errors.New("run config is oversized or invalid JSON")
+	}
+	var identity struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(data, &identity); err != nil {
+		return nil, err
+	}
+	if identity.RunID != expectedRunID {
+		return nil, fmt.Errorf("run directory contains config for %q", identity.RunID)
+	}
+	return data, nil
+}
+
 func readRunOverlayShardPaths(runDir string) ([]string, error) {
 	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
 	info, err := os.Lstat(descriptorPath)
@@ -226,7 +273,7 @@ func readRunOverlayShardPaths(runDir string) ([]string, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("striped root descriptor is not a private regular file")
 	}
-	descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
+	descriptor, err := stripenbd.ReadDescriptorForGarbageCollection(descriptorPath)
 	if err != nil {
 		return nil, fmt.Errorf("validate striped root descriptor: %w", err)
 	}

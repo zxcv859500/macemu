@@ -16602,7 +16602,11 @@
   "mv001_cloud_root_key_account_bootstrap_d299": {
     "decision": "D-299",
     "work_item": "MV-001/MV-005",
-    "gates": ["M0", "M2", "M3"],
+    "gates": [
+      "M0",
+      "M2",
+      "M3"
+    ],
     "provider": "codex_cloud_linux",
     "status": "root_key_account_bootstrap_wired_after_os_ready_live_managed_qualification_pending",
     "bootstrap": {
@@ -16791,7 +16795,14 @@
     "clt_retry": {
       "script": "scripts/stream-apple-cltools-subset.py",
       "sha256": "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2",
-      "transient_statuses": [408, 429, 500, 502, 503, 504],
+      "transient_statuses": [
+        408,
+        429,
+        500,
+        502,
+        503,
+        504
+      ],
       "max_retries": 4,
       "retry_boundary": "before package bytes are emitted"
     },
@@ -16807,7 +16818,7 @@
     "decision": "D-322",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "bounded_read_ahead_implemented_and_package_tests_pass; strict_map_convergence_and_native_qualification_in_progress",
+    "status": "bounded_read_ahead_implemented; source_readthrough_native_success; strict_account_boot_still_hits_unmapped_ranges",
     "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
     "read_ahead": {
       "cli_flag": "--unmapped-read-ahead-bytes",
@@ -16838,25 +16849,33 @@
     },
     "read_through_run": {
       "run_id": "run-20261218T145021Z-da967256fb96bef1",
-      "state_at_snapshot": "OS_READY; finalization in progress",
+      "state_at_snapshot": "FINISHED; finalization complete; outcome BLOCKED because no user workload was submitted",
       "guest": "macOS 14.6.1 23G93 arm64",
       "authenticated_ssh": true,
       "guest_file_io": true,
       "source_fallback_enabled": true,
-      "unmapped_range_records_at_snapshot": 11,
-      "root_read_requests_at_snapshot": 30269,
-      "root_read_bytes_at_snapshot": 573305856,
-      "native_compile_run": "not yet verified",
-      "guest_shutdown": "not yet verified"
+      "unmapped_range_records": 17,
+      "root_read_requests": 36739,
+      "root_read_bytes": 704041984,
+      "native_compile_run": {
+        "passed_assertions": 15,
+        "swift_version": "6.1.2",
+        "sdk": "15.5",
+        "compile_target": "arm64-apple-macosx14.0",
+        "execution_stdout": "MACEMU_NATIVE_SMOKE_V1_OK",
+        "executable_sha256": "d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a"
+      },
+      "guest_shutdown": "guest initiated; QMP guest=true reason=guest-shutdown; QEMU exit 0"
     },
     "storage_measurement": {
       "immutable_base_allocated_bytes": 7728058368,
       "retained_root_overlay_allocated_bytes": 1820491776,
       "aux_allocated_bytes": 33558528,
-      "root_free_bytes_approx": 545259520,
-      "shm_free_bytes_approx": 470810624,
-      "reclaimable_bytes_proven": 0,
-      "source_image_removed": false
+      "root_free_bytes_approx": 746586112,
+      "shm_free_bytes_approx": 306184192,
+      "map_storage": "about 1,012 MiB under tmpfs /dev/shm; not durable and not host storage reclaimed",
+      "gc_reclaimed_bytes_approx": 199229440,
+      "source_images_removed": false
     },
     "verification": {
       "go_tests": [
@@ -16866,6 +16885,111 @@
       "gofmt": "pass",
       "git_diff_check": "pass"
     },
-    "qualification_boundary": "read-through OS_READY and guest file I/O are actual Cloud guest evidence; source fallback means this does not qualify strict sparse-map boot. Native run, clean shutdown, durable map, and persistent storage reclamation remain unproven. Original QCOW2 and M0 shards remain intact."
+    "qualification_boundary": "The read-through D-322 run proves Cloud macOS boot, authenticated SSH, native ARM64 Swift compile/run and guest shutdown; strict mode now reaches OS_READY but still fails on newly discovered account-stage misses. No strict VALIDATION_READY/native result, durable map, or source-image reclamation is claimed.",
+    "strict_map_iterations": {
+      "d335": {
+        "run_id": "run-20261218T152509Z-5ede06541ad7ed5d",
+        "mapped_bytes": 759984128,
+        "materialized_bytes": 759873536,
+        "verified_zero_bytes": 110592,
+        "miss_offset_bytes": 14047936512,
+        "miss_length_bytes": 32768,
+        "outcome": "reached OS_READY; APFS/dyld errors after miss; native unavailable; forced QMP quit"
+      },
+      "d336": {
+        "run_id": "run-20261218T154506Z-e4a27a6b262b9c3b",
+        "mapped_bytes": 840609792,
+        "materialized_bytes": 840499200,
+        "verified_zero_bytes": 110592,
+        "miss_offset_bytes": 14588272640,
+        "miss_length_bytes": 16384,
+        "outcome": "authenticated OS_READY and guest file I/O; account bootstrap miss; forced QMP quit"
+      },
+      "d337": {
+        "run_id": "run-20261218T155335Z-2c807f7331958a2b",
+        "mapped_bytes": 917549056,
+        "materialized_bytes": 917438464,
+        "verified_zero_bytes": 110592,
+        "miss_offset_bytes": 13424803840,
+        "miss_length_bytes": 16384,
+        "outcome": "miss before OS_READY; APFS/dyld errors; forced QMP quit"
+      },
+      "d338": {
+        "run_id": "run-20261218T155716Z-6774156a707c2243",
+        "mapped_bytes": 977186816,
+        "miss_offset_bytes": 11130642432,
+        "miss_length_bytes": 4096,
+        "outcome": "authenticated OS_READY with zero boot misses; account/RAM-volume miss; forced QMP quit"
+      },
+      "d339": {
+        "run_id": "run-20261218T160317Z-e5615d47db5c6b2e",
+        "manifest_sha256": "aae9e38ad4bab2338f2c73dd4d67fb44482ff8857058d9d57717e92b3af57d10",
+        "profile_lineage_sha256": "945e8f411f38826b332d16d77121c564bd7ac422fadc9f2eb3e04a7688999f95",
+        "mapped_bytes": 1101516800,
+        "materialized_bytes": 1044897792,
+        "verified_zero_bytes": 56619008,
+        "extent_count": 5889,
+        "miss_offset_bytes": 10275864576,
+        "miss_length_bytes": 4096,
+        "outcome": "authenticated OS_READY and guest file I/O; APFS/QEMU errors during account bootstrap; CANCELLED after forced QMP quit; no native result; process and port cleanup verified"
+      }
+    }
+  },
+  "mv001_gc_legacy_schema_and_evidence_protection_d323": {
+    "decision": "D-323",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "legacy_config_gc_scan_and_boot_evidence_protection_implemented; full_package_suites_pass; safe_gc_cleanup_reclaimed_about_190_mib",
+    "gc": {
+      "legacy_config_example": "run-20261215T192157Z-7c10bd20bf3e563c",
+      "legacy_config_version": 12,
+      "previous_failure": "current ReadDaemonConfig rejects version 12 because it only accepts version 13; dry-run aborted before listing any candidates",
+      "new_scan": "validates private regular JSON file, size <= 1 MiB, valid JSON, exact run_id; preserves raw bytes for path-reference detection",
+      "protected_status": "protected_evidence for finalized runs with verified OS_READY/VALIDATION_READY evidence or PASSED outcome",
+      "deletion_boundary": "immutable source/image/backend stores are not candidates; unreferenced completed runs without verified guest evidence remain eligible for explicit GC"
+    },
+    "verification": {
+      "focused_gc_suite": "go test -p=1 ./internal/supervisor -run '^TestGarbageCollect' -count=1 passed",
+      "full_supervisor_suite": "TMPDIR=/tmp GOCACHE=/dev/shm/macemu-gocache-incremental go test -p=1 ./internal/supervisor -count=1 passed",
+      "git_diff_check": "pass",
+      "stripenbd_suite": "TMPDIR=/tmp GOCACHE=/dev/shm/macemu-gocache-incremental go test -p=1 ./internal/stripenbd -count=1 passed"
+    },
+    "reclamation": {
+      "dry_run_scanned_runs": 141,
+      "gc_deletions": 2,
+      "eligible_runs": "two finalized, unreferenced CANCELLED runs without OS_READY; diagnostics archived privately before deletion",
+      "protected_evidence": "OS_READY/VALIDATION_READY and PASSED runs protected; d336/d338 evidence retained",
+      "persistent_bytes_reclaimed_approx": 199229440,
+      "root_free_before_bytes_approx": 566231040,
+      "root_free_after_bytes_approx": 765460480,
+      "source_images_removed": false
+    },
+    "d335_map": {
+      "manifest_sha256": "470775fa21555897a208fcf6b649e2acd9723a2996b7e92a0c045b641101e25a",
+      "profile_lineage_sha256": "d951233d1a040da2206b66a19e2085cc54fc46575bf7963c3131b0dbf9d31682",
+      "logical_size_bytes": 34359738368,
+      "mapped_bytes": 759984128,
+      "materialized_bytes": 759873536,
+      "verified_zero_bytes": 110592,
+      "extent_count": 4991,
+      "d334_delta_bytes": 19509248,
+      "d335_delta_bytes": 1687552,
+      "storage_location": "tmpfs /dev/shm; temporary and not counted as reclaimed capacity"
+    },
+    "strict_d334_run": {
+      "run_id": "run-20261218T151854Z-eb46ec858c2b850b",
+      "state": "FINISHED; finalization complete",
+      "miss_offset_bytes": 14414487552,
+      "miss_length_bytes": 32768,
+      "outcome": "APFS/dyld I/O errors before OS_READY; forced QMP quit; process and port cleanup verified"
+    },
+    "active_strict_d335_run": {
+      "run_id": "run-20261218T152509Z-5ede06541ad7ed5d",
+      "state_at_snapshot": "BOOTING past Early boot complete",
+      "unmapped_range_records_at_snapshot": 0,
+      "os_ready": false,
+      "native_compile_run": "not yet verified"
+    },
+    "qualification_boundary": "GC compatibility and evidence protection are fully package-tested; dry-run and two safe deletions reclaimed about 190 MiB. No source shard, image, backend or verified successful-run evidence was deleted. This does not qualify strict native boot or reach the 3–5 GiB base-image target."
   }
 }

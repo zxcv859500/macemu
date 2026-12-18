@@ -207,6 +207,18 @@ func replaceDescriptor(path string, descriptor Descriptor) error {
 
 // ReadDescriptor reads and validates a private, bounded descriptor.
 func ReadDescriptor(path string) (Descriptor, error) {
+	return readDescriptor(path, false)
+}
+
+// ReadDescriptorForGarbageCollection validates a descriptor's encoding and
+// structure while allowing shard parent directories that have already been
+// removed. Runtime opens must continue to use ReadDescriptor, which requires
+// every shard parent to exist and be private.
+func ReadDescriptorForGarbageCollection(path string) (Descriptor, error) {
+	return readDescriptor(path, true)
+}
+
+func readDescriptor(path string, allowMissingShardParents bool) (Descriptor, error) {
 	if err := validateDescriptorPath(path); err != nil {
 		return Descriptor{}, err
 	}
@@ -245,7 +257,7 @@ func ReadDescriptor(path string) (Descriptor, error) {
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return Descriptor{}, errors.New("striped NBD: descriptor contains trailing data")
 	}
-	if err := validateDescriptor(descriptor); err != nil {
+	if err := validateDescriptorWithMissingShardParents(descriptor, allowMissingShardParents); err != nil {
 		return Descriptor{}, err
 	}
 	return descriptor, nil
@@ -283,6 +295,10 @@ func validateDescriptorPath(path string) error {
 }
 
 func validateDescriptor(descriptor Descriptor) error {
+	return validateDescriptorWithMissingShardParents(descriptor, false)
+}
+
+func validateDescriptorWithMissingShardParents(descriptor Descriptor, allowMissingShardParents bool) error {
 	if descriptor.Version != DescriptorVersion && descriptor.Version != legacyDescriptorVersion || len(descriptor.Shards) < 1 || len(descriptor.Shards) > 16 ||
 		descriptor.StripeSizeBytes < 4096 || descriptor.StripeSizeBytes > 64<<20 ||
 		descriptor.StripeSizeBytes&(descriptor.StripeSizeBytes-1) != 0 || descriptor.SizeBytes == 0 || descriptor.SizeBytes > math.MaxInt64 {
@@ -308,6 +324,10 @@ func validateDescriptor(descriptor Descriptor) error {
 		}
 		seen[shard.Path] = struct{}{}
 		parent, err := os.Lstat(filepath.Dir(shard.Path))
+		if allowMissingShardParents && errors.Is(err, os.ErrNotExist) {
+			total += shard.SizeBytes
+			continue
+		}
 		if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 || parent.Mode().Perm()&0o077 != 0 {
 			return fmt.Errorf("striped NBD: descriptor shard parent must be a private, non-symlink directory")
 		}
