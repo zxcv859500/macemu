@@ -262,6 +262,7 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		Qualification:               diskConfig.Qualification,
 		ProfileGuestDiskAccess:      diskConfig.Qualification,
 		RangeBackedBaseManifestPath: diskConfig.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:       diskConfig.RangeBackedBaseStrict,
 		RunDir:                      filepath.Dir(config.QEMU.QMPPath),
 		QEMUImg:                     diskConfig.QEMUImg,
 		LibraryPath:                 qemuRuntimeLibraryPath(config.QEMU.Env),

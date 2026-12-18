@@ -3,7 +3,7 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
-## MV-001/MV-005 · Boot through a profile-derived sparse root (D-319, in progress)
+## MV-001/MV-005 · Boot through a profile-derived sparse root (D-320, in progress)
 
 The `image pack-access-map` path verifies the imported QCOW2 tuple, decodes guest bytes through pinned QEMU NBD, and materializes only 4 KiB LBAs observed by guest access profiles. The resulting local map packs nonzero data, records source-verified zero ranges, and fails closed for unmapped LBAs. Multiple profiles can be supplied to build a deterministic union. Commit `7f7f516` adds the map builder and range-backed root; `fbf3817` adds multi-profile merging. Both were pushed to `main`.
 
@@ -15,7 +15,13 @@ The supervisor requested QMP ACPI powerdown after the native result, but macOS d
 
 **Verification:** focused Go tests for range building, access-map construction, profile union, supervisor, vmstart, and CLI passed; an existing supervisor process-namespace test failed once due to a child-exit race and passed on targeted rerun. The updated CLI built. Actual Cloud macOS boot, authenticated SSH, and native compile/run succeeded on the read-through map. The no-fallback path, orderly guest shutdown, and source-storage reclamation remain unverified.
 
-**Storage boundary and next:** the read-through path and pflash still depend on the original 14.5 GiB base. Rebuild from the union of profiles and repeat the Cloud workload while measuring remaining source fallback. Then package the candidate map as an immutable input, provide a QCOW2 pflash view backed by that map, and verify a complete boot without source fallback before considering source deletion. Send guest shutdown through pinned SSH before supervisor stop because QMP ACPI powerdown alone did not stop this macOS guest.
+Strict-root follow-up runs `run-20261218T120155Z-250fc0518729ce00`, `run-20261218T121232Z-00e04cf16f4a53a7`, and `run-20261218T121726Z-e47334a0ed8ebdb0` set `range_backed_base_strict=true`, bypassing the original QCOW2 raw read-through endpoint for root reads. They successively exposed missing reads of 16 KiB at byte 14,631,395,328; 16 KiB at 13,944,111,104; and 32 KiB at 14,634,049,536. The guest logged APFS/QEMU I/O errors; each run was stopped with forced QMP quit before OS_READY. These runs are failure diagnostics, not boot evidence. The ordinary guest access bitmap records completed NBD reads, so failed reads appear only in the bounded `range-map-unmapped.jsonl`. The map builder now accepts repeatable `--unmapped-ranges` inputs, strictly parses and bounds JSONL records, adds every intersecting 4 KiB block, and includes log digests in map lineage. Original profiles remain unchanged.
+
+The rebuilt candidate combines the three earlier Cloud guest profiles, the three strict-run guest profiles, and the three strict-range logs. It maps 145,046 4 KiB blocks / 594,108,416 logical bytes (593,997,824 materialized and 110,592 source-verified zero bytes), packed in 4,862 extents. The files occupy 595,111,936 allocated bytes together. The source-root hash remains `5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797`. This is about 3.82% of the measured 15,573,504,000-byte source allocation; the original remains intact and pflash still attaches it. No storage reclamation is claimed.
+
+**D-320 verification:** `gofmt`, `git diff --check`, and `go test -p=1 ./internal/qcow2overlay ./cmd/macemu -count=1` passed. The updated CLI built and `image pack-access-map --unmapped-ranges ...` successfully rebuilt the map from private run artifacts. No strict run has yet reached OS_READY or native validation. Evidence is stored privately under `../macemu-private/evidence/mv001-strict-range-map-2026-12-18-01/`.
+
+**Storage boundary and next:** boot with the rebuilt strict map and iterate using any new ranges in its logs until OS_READY and native validation pass. Then rewrap the decoded map as a read-only QCOW2 pflash backing and qualify both paths before considering source deletion. The full 14.5 GiB base is not reclaimed; pflash still uses it. After successful validation, send guest shutdown through pinned SSH before supervisor stop because QMP ACPI powerdown alone did not stop this macOS guest.
 
 ## MV-001/MV-005 · Isolate repeat runs with disposable EACS children (D-318)
 

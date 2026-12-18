@@ -180,7 +180,7 @@ func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) 
 func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, error) {
 	var request qcow2overlay.AccessMapRequest
 	if len(args) < 4 || args[0] != "image" || args[1] != "pack-access-map" {
-		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
+		return request, errors.New("usage: macemu image pack-access-map --image-store DIR --image-id ID --profile FILE [--profile FILE ...] [--unmapped-ranges JSONL ...] --output-dir DIR --run-dir DIR --qemu-img FILE [--library-path DIR] --json")
 	}
 	values := map[string]*string{
 		"--image-store":  &request.ImageStoreDir,
@@ -211,6 +211,14 @@ func parseImageAccessMapArgs(args []string) (qcow2overlay.AccessMapRequest, erro
 			} else {
 				request.ProfilePaths = append(request.ProfilePaths, profilePath)
 			}
+			i++
+			continue
+		}
+		if flag == "--unmapped-ranges" {
+			if i+1 >= len(args) || args[i+1] == "" {
+				return request, errors.New("--unmapped-ranges requires a non-empty path")
+			}
+			request.UnmappedRangeLogPaths = append(request.UnmappedRangeLogPaths, args[i+1])
 			i++
 			continue
 		}

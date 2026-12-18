@@ -1,6 +1,7 @@
 package qcow2overlay
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -23,14 +24,15 @@ import (
 // the matching immutable QCOW2 root. OutputDir must be a mode-0700 directory
 // on the filesystem that should hold the compact source map.
 type AccessMapRequest struct {
-	ImageStoreDir string
-	ImageID       string
-	ProfilePath   string
-	ProfilePaths  []string
-	OutputDir     string
-	RunDir        string
-	QEMUImg       string
-	LibraryPath   string
+	ImageStoreDir         string
+	ImageID               string
+	ProfilePath           string
+	ProfilePaths          []string
+	UnmappedRangeLogPaths []string
+	OutputDir             string
+	RunDir                string
+	QEMUImg               string
+	LibraryPath           string
 }
 
 // AccessMapResult identifies the private files and verified source lineage
@@ -65,6 +67,16 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	profile, profileSHA256, err := readAndMergeAccessProfiles(request.ProfilePath, request.ProfilePaths)
 	if err != nil {
 		return result, err
+	}
+	unmappedDigests, err := mergeUnmappedRangeLogs(&profile, request.UnmappedRangeLogPaths)
+	if err != nil {
+		return result, err
+	}
+	if len(unmappedDigests) != 0 {
+		sort.Strings(unmappedDigests)
+		digestInput := "macemu-access-profile-unmapped-ranges-v1\n" + profileSHA256 + "\n" + strings.Join(unmappedDigests, "\n") + "\n"
+		digest := sha256.Sum256([]byte(digestInput))
+		profileSHA256 = hex.EncodeToString(digest[:])
 	}
 	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
 	if err != nil {
@@ -131,6 +143,95 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 		ManifestPath: mapPath, SourceRootSHA256: verification.RootSHA256,
 		AccessProfileSHA256: profileSHA256, Stats: stats,
 	}, nil
+}
+
+type unmappedRangeRecord struct {
+	OffsetBytes uint64 `json:"offset_bytes"`
+	LengthBytes uint64 `json:"length_bytes"`
+}
+
+// mergeUnmappedRangeLogs supplements successful NBD reads with the exact
+// ranges rejected by strict range-backed reads. Failed NBD requests are not
+// present in the ordinary access bitmap, so these diagnostics are required
+// to make the next strict map iteration converge.
+func mergeUnmappedRangeLogs(profile *stripenbd.AccessProfileSnapshot, paths []string) ([]string, error) {
+	if profile == nil || profile.BlockSizeBytes != 4096 || profile.LogicalSizeBytes == 0 {
+		return nil, errors.New("QCOW2 access-map builder: unmapped ranges require a 4 KiB guest-LBA profile")
+	}
+	blockCount := (profile.LogicalSizeBytes-1)/profile.BlockSizeBytes + 1
+	wantBitmapBytes := blockCount / 8
+	if blockCount%8 != 0 {
+		wantBitmapBytes++
+	}
+	if uint64(len(profile.ReadBlocks4K)) != wantBitmapBytes {
+		return nil, errors.New("QCOW2 access-map builder: guest-LBA profile bitmap has an invalid size")
+	}
+	seenPaths := make(map[string]struct{}, len(paths))
+	digests := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return nil, errors.New("QCOW2 access-map builder: unmapped-range log paths must be absolute and clean")
+		}
+		if _, exists := seenPaths[path]; exists {
+			return nil, errors.New("QCOW2 access-map builder: duplicate unmapped-range logs are not allowed")
+		}
+		seenPaths[path] = struct{}{}
+		before, err := os.Lstat(path)
+		if err != nil || before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 || before.Size() < 0 || before.Size() > 1<<20 {
+			return nil, errors.New("QCOW2 access-map builder: unmapped-range log must be a private regular file no larger than 1 MiB")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("QCOW2 access-map builder: read unmapped-range log: %w", err)
+		}
+		opened, err := os.Stat(path)
+		if err != nil || !os.SameFile(before, opened) || opened.Size() != int64(len(data)) {
+			return nil, errors.New("QCOW2 access-map builder: unmapped-range log changed while reading")
+		}
+		digest := sha256.Sum256(data)
+		digests = append(digests, hex.EncodeToString(digest[:]))
+		if len(data) == 0 {
+			continue
+		}
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		scanner.Buffer(make([]byte, 0, 1024), 64<<10)
+		for records := 0; scanner.Scan(); records++ {
+			if records >= 256 {
+				return nil, errors.New("QCOW2 access-map builder: unmapped-range log exceeds 256 records")
+			}
+			line := scanner.Bytes()
+			if len(line) == 0 {
+				return nil, errors.New("QCOW2 access-map builder: unmapped-range log contains an empty record")
+			}
+			decoder := json.NewDecoder(bytes.NewReader(line))
+			decoder.DisallowUnknownFields()
+			var record unmappedRangeRecord
+			if err := decoder.Decode(&record); err != nil {
+				return nil, fmt.Errorf("QCOW2 access-map builder: decode unmapped-range record: %w", err)
+			}
+			var trailing any
+			if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+				return nil, errors.New("QCOW2 access-map builder: unmapped-range record has trailing JSON data")
+			}
+			if record.LengthBytes == 0 || record.OffsetBytes >= profile.LogicalSizeBytes || record.LengthBytes > profile.LogicalSizeBytes-record.OffsetBytes {
+				return nil, errors.New("QCOW2 access-map builder: unmapped range is empty or outside the guest disk")
+			}
+			if profile.ReadRequests == ^uint64(0) || record.LengthBytes > ^uint64(0)-profile.ReadBytes {
+				return nil, errors.New("QCOW2 access-map builder: unmapped-range counters overflow")
+			}
+			profile.ReadRequests++
+			profile.ReadBytes += record.LengthBytes
+			firstBlock := record.OffsetBytes / profile.BlockSizeBytes
+			lastBlock := (record.OffsetBytes + record.LengthBytes - 1) / profile.BlockSizeBytes
+			for block := firstBlock; block <= lastBlock; block++ {
+				profile.ReadBlocks4K[block/8] |= byte(1 << (block % 8))
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("QCOW2 access-map builder: scan unmapped-range log: %w", err)
+		}
+	}
+	return digests, nil
 }
 
 func readAndMergeAccessProfiles(primary string, additional []string) (stripenbd.AccessProfileSnapshot, string, error) {

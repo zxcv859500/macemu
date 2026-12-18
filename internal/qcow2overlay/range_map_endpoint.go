@@ -26,7 +26,7 @@ type rangeMapEndpoint struct {
 	err           error
 }
 
-func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, qemuImg, libraryPath, sourceSocket string) (*stripedBaseEndpoint, error) {
+func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||
 		!filepath.IsAbs(diagnosticDir) || filepath.Clean(diagnosticDir) != diagnosticDir ||
 		!filepath.IsAbs(qemuImg) || !filepath.IsAbs(sourceSocket) || filepath.Clean(sourceSocket) != sourceSocket {
@@ -60,14 +60,21 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 	cleanup := func(cause error) (*stripedBaseEndpoint, error) {
 		return nil, errors.Join(cause, endpoint.close())
 	}
-	fallback, err := startDecodedRawEndpoint(qemuImg, diagnosticDir, libraryPath, sourceSocket, expectedBytes)
-	if err != nil {
-		return cleanup(fmt.Errorf("QCOW2 overlay: start source read-through endpoint: %w", err))
+	var fallbackReader io.ReaderAt
+	if !strict {
+		fallback, err := startDecodedRawEndpoint(qemuImg, diagnosticDir, libraryPath, sourceSocket, expectedBytes)
+		if err != nil {
+			return cleanup(fmt.Errorf("QCOW2 overlay: start source read-through endpoint: %w", err))
+		}
+		endpoint.fallback = fallback
+		fallbackReader = fallback.proxy
 	}
-	endpoint.fallback = fallback
-	readThrough := &rangeMapReadThroughDevice{mapped: device, fallback: fallback.proxy}
+	backing, err := selectRangeMapBackingDevice(device, fallbackReader, strict)
+	if err != nil {
+		return cleanup(err)
+	}
 	rawSocket := filepath.Join(rawDir, "b.sock")
-	rawServer, err := stripenbd.Start(rawSocket, readThrough)
+	rawServer, err := stripenbd.Start(rawSocket, backing)
 	if err != nil {
 		return cleanup(fmt.Errorf("QCOW2 overlay: serve range-backed base map: %w", err))
 	}
@@ -102,6 +109,19 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 		}
 	}
 	return &stripedBaseEndpoint{socketDir: rawDir, uri: uri, rangeMap: endpoint}, nil
+}
+
+func selectRangeMapBackingDevice(mapped *rangebacked.Device, fallback io.ReaderAt, strict bool) (stripenbd.Device, error) {
+	if mapped == nil {
+		return nil, errors.New("QCOW2 overlay: missing range-backed base map")
+	}
+	if strict {
+		return mapped, nil
+	}
+	if fallback == nil {
+		return nil, errors.New("QCOW2 overlay: read-through mode requires its verified source")
+	}
+	return &rangeMapReadThroughDevice{mapped: mapped, fallback: fallback}, nil
 }
 
 func (endpoint *rangeMapEndpoint) close() error {

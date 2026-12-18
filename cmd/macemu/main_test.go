@@ -1084,6 +1084,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.rangeBackedBaseMap != "/private/map/root-access.map.json" {
 		t.Fatalf("range-backed EACS fork args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-base-strict", "--json"})
+	if err != nil || args.rangeBackedBaseMap != "/private/map/root-access.map.json" || !args.rangeBackedBaseStrict {
+		t.Fatalf("strict range-backed EACS fork args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"})
 	if err != nil || args.seedEACSAuxRunID != "run-eacs-source-001" {
 		t.Fatalf("EACS AUX seed start args=%+v, err=%v", args, err)
@@ -1120,6 +1124,8 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--fork-eacs-run", "run-eacs-source-001", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--range-backed-base-map", "/private/map/root-access.map.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-strict", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-base-strict", "--range-backed-base-strict", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-map", "relative/map.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"},

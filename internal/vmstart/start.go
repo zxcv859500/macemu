@@ -53,6 +53,7 @@ type Inputs struct {
 	ResumeEACSRunID               string
 	ForkEACSRunID                 string
 	RangeBackedBaseManifestPath   string
+	RangeBackedBaseStrict         bool
 	EACSAuxSeedRunID              string
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
@@ -163,6 +164,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if inputs.RangeBackedBaseManifestPath != "" && (inputs.ForkEACSRunID == "" || !filepath.IsAbs(inputs.RangeBackedBaseManifestPath) ||
 		filepath.Clean(inputs.RangeBackedBaseManifestPath) != inputs.RangeBackedBaseManifestPath) {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("range-backed base map requires an EACS fork and an absolute clean manifest path"))
+	}
+	if inputs.RangeBackedBaseStrict && inputs.RangeBackedBaseManifestPath == "" {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("strict range-backed mode requires a source map"))
 	}
 	if inputs.EACSAuxSeedRunID != "" && (!inputs.Qualification || !inputs.RetainForEACS || !validResumeRunID(inputs.EACSAuxSeedRunID) || inputs.ResumeEACSRunID != "") {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS AUX seeding requires qualification mode, retained EACS state, and a path-safe prior run ID; it cannot be combined with EACS resume"))
@@ -361,6 +365,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		resolution.DaemonConfig.VMappleDisks.EACSForkRunDir = parentDir
 		resolution.DaemonConfig.VMappleDisks.RangeBackedBaseManifestPath = inputs.RangeBackedBaseManifestPath
+		resolution.DaemonConfig.VMappleDisks.RangeBackedBaseStrict = inputs.RangeBackedBaseStrict
 	}
 	if inputs.EACSAuxSeedRunID != "" {
 		if resolution.DaemonConfig.VMappleDisks == nil {

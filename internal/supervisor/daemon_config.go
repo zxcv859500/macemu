@@ -86,6 +86,7 @@ type VMappleDiskConfig struct {
 	EACSForkRunDir              string `json:"eacs_fork_run_dir,omitempty"`
 	EACSAuxSeedRunDir           string `json:"eacs_aux_seed_run_dir,omitempty"`
 	RangeBackedBaseManifestPath string `json:"range_backed_base_manifest_path,omitempty"`
+	RangeBackedBaseStrict       bool   `json:"range_backed_base_strict,omitempty"`
 	RetainForPromotion          bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
 	// runs that included an auxiliary raw data device. An EACS resume validates
@@ -328,6 +329,9 @@ func validateDaemonConfig(config DaemonConfig) error {
 			(config.VMappleDisks.EACSForkRunDir == "" || !filepath.IsAbs(config.VMappleDisks.RangeBackedBaseManifestPath) ||
 				filepath.Clean(config.VMappleDisks.RangeBackedBaseManifestPath) != config.VMappleDisks.RangeBackedBaseManifestPath) {
 			return errors.New("supervisor config: range-backed source maps require an absolute manifest path on an EACS fork run")
+		}
+		if config.VMappleDisks.RangeBackedBaseStrict && config.VMappleDisks.RangeBackedBaseManifestPath == "" {
+			return errors.New("supervisor config: strict range-backed mode requires a source map")
 		}
 		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
 			seedDir := config.VMappleDisks.EACSAuxSeedRunDir
