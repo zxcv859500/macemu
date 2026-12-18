@@ -22,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 )
 
 const (
@@ -72,10 +74,28 @@ type LocalRoot struct {
 // Source pins the identity and size of one HTTP object. ETag is optional when
 // the byte ranges themselves carry trusted SHA-256 digests in the manifest.
 type Source struct {
-	ID        string `json:"id"`
-	URL       string `json:"url"`
-	SizeBytes uint64 `json:"size_bytes"`
-	ETag      string `json:"etag,omitempty"`
+	ID        string         `json:"id"`
+	URL       string         `json:"url"`
+	SizeBytes uint64         `json:"size_bytes"`
+	ETag      string         `json:"etag,omitempty"`
+	Deflate   *DeflateMember `json:"deflate,omitempty"`
+}
+
+// DeflateMember describes one raw-DEFLATE ZIP member within Source. Its local
+// index contains bounded block-boundary checkpoints and 32 KiB dictionaries.
+// Source extents then address the uncompressed member bytes.
+type DeflateMember struct {
+	Name              string `json:"name"`
+	DataOffset        uint64 `json:"data_offset"`
+	CompressedSize    uint64 `json:"compressed_size"`
+	UncompressedSize  uint64 `json:"uncompressed_size"`
+	CRC32             uint32 `json:"crc32"`
+	IndexRootID       string `json:"index_root_id,omitempty"`
+	IndexPath         string `json:"index_path"`
+	IndexSHA256       string `json:"index_sha256"`
+	RangePageBytes    uint64 `json:"range_page_bytes,omitempty"`
+	RangeCacheBytes   uint64 `json:"range_cache_bytes,omitempty"`
+	DecodedCacheBytes uint64 `json:"decoded_cache_bytes,omitempty"`
 }
 
 // Extent maps one guest interval. SourceID/SourceOffset selects an identity
@@ -110,15 +130,26 @@ type Options struct {
 
 // Stats is a point-in-time view of disk reads and range-cache activity.
 type Stats struct {
-	ReadRequests  uint64 `json:"read_requests"`
-	ReadBytes     uint64 `json:"read_bytes"`
-	CacheHits     uint64 `json:"cache_hits"`
-	CacheMisses   uint64 `json:"cache_misses"`
-	RangeRequests uint64 `json:"range_requests"`
-	RangeBytes    uint64 `json:"range_bytes"`
-	CacheBytes    uint64 `json:"cache_bytes"`
-	ActiveFetches int    `json:"active_fetches"`
-	ActiveReads   int    `json:"active_reads"`
+	ReadRequests             uint64 `json:"read_requests"`
+	ReadBytes                uint64 `json:"read_bytes"`
+	CacheHits                uint64 `json:"cache_hits"`
+	CacheMisses              uint64 `json:"cache_misses"`
+	RangeRequests            uint64 `json:"range_requests"`
+	RangeBytes               uint64 `json:"range_bytes"`
+	CacheBytes               uint64 `json:"cache_bytes"`
+	SourcePageCacheHits      uint64 `json:"source_page_cache_hits"`
+	SourcePageCacheMisses    uint64 `json:"source_page_cache_misses"`
+	SourcePageCoalescedReads uint64 `json:"source_page_coalesced_reads"`
+	SourcePageCacheBytes     uint64 `json:"source_page_cache_bytes"`
+	DeflateCacheHits         uint64 `json:"deflate_cache_hits"`
+	DeflateCacheMisses       uint64 `json:"deflate_cache_misses"`
+	DeflateCoalescedReads    uint64 `json:"deflate_coalesced_reads"`
+	DeflateDecodedRegions    uint64 `json:"deflate_decoded_regions"`
+	DeflateDecodedBytes      uint64 `json:"deflate_decoded_bytes"`
+	DeflateRegionLoadNanos   uint64 `json:"deflate_region_load_nanos"`
+	DeflateCacheBytes        uint64 `json:"deflate_cache_bytes"`
+	ActiveFetches            int    `json:"active_fetches"`
+	ActiveReads              int    `json:"active_reads"`
 }
 
 type cacheItem struct {
@@ -134,12 +165,14 @@ type flight struct {
 
 // Device implements stripenbd.Device and advertises itself as read-only.
 type Device struct {
-	manifest  Manifest
-	options   Options
-	localDirs map[string]string
-	sources   map[string]Source
-	allowed   map[string]struct{}
-	client    *http.Client
+	manifest      Manifest
+	options       Options
+	localDirs     map[string]string
+	sources       map[string]Source
+	deflated      map[string]*indexeddeflate.ReaderAt
+	sourceReaders []*HTTPSourceReaderAt
+	allowed       map[string]struct{}
+	client        *http.Client
 
 	mu            sync.Mutex
 	cache         map[int]*list.Element
@@ -222,7 +255,7 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	sort.Slice(manifest.Extents, func(i, j int) bool {
 		return manifest.Extents[i].LogicalOffset < manifest.Extents[j].LogicalOffset
 	})
-	return &Device{
+	device := &Device{
 		manifest:    manifest,
 		options:     options,
 		localDirs:   localDirs,
@@ -233,8 +266,23 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		inflight:    make(map[int]*flight),
 		fetchSlots:  make(chan struct{}, options.MaxConcurrentFetches),
 		readSlots:   make(chan struct{}, options.MaxConcurrentReads),
+		deflated:    make(map[string]*indexeddeflate.ReaderAt),
 		unmappedLog: unmappedLog,
-	}, nil
+	}
+	for _, source := range sources {
+		if source.Deflate == nil {
+			continue
+		}
+		reader, err := device.openDeflatedSource(source)
+		if err != nil {
+			if unmappedLog != nil {
+				_ = unmappedLog.Close()
+			}
+			return nil, err
+		}
+		device.deflated[source.ID] = reader
+	}
+	return device, nil
 }
 
 // LoadManifest opens a private, strict JSON source map and validates every
@@ -361,6 +409,41 @@ func validateManifest(manifest Manifest, options Options) error {
 		if source.ETag != "" && (strings.HasPrefix(source.ETag, "W/") || len(source.ETag) < 2 || source.ETag[0] != '"' || source.ETag[len(source.ETag)-1] != '"') {
 			return ErrInvalidManifest
 		}
+		if source.Deflate != nil {
+			member := source.Deflate
+			if source.ETag == "" || strings.TrimSpace(member.Name) != member.Name || member.Name == "" ||
+				member.CompressedSize == 0 || member.UncompressedSize == 0 || member.DataOffset > source.SizeBytes ||
+				member.CompressedSize > source.SizeBytes-member.DataOffset || member.CompressedSize > math.MaxInt64 ||
+				member.UncompressedSize > math.MaxInt64 || !validLocalName(member.IndexPath) {
+				return ErrInvalidManifest
+			}
+			if _, err := decodeDigest(member.IndexSHA256); err != nil {
+				return ErrInvalidManifest
+			}
+			if _, exists := localDirs[member.IndexRootID]; !exists {
+				return ErrInvalidManifest
+			}
+			indexInfo, err := inspectLocalExtent(localDirs[member.IndexRootID], member.IndexPath)
+			if err != nil || indexInfo.Size() <= 0 || indexInfo.Size() > indexeddeflate.MaxIndexBytes || indexInfo.Mode().Perm()&0o077 != 0 {
+				return ErrInvalidManifest
+			}
+			pageBytes := member.RangePageBytes
+			if pageBytes == 0 {
+				pageBytes = defaultSourcePageBytes
+			}
+			rangeCacheBytes := member.RangeCacheBytes
+			if rangeCacheBytes == 0 {
+				rangeCacheBytes = defaultSourceCacheBytes
+			}
+			decodedCacheBytes := member.DecodedCacheBytes
+			if decodedCacheBytes == 0 {
+				decodedCacheBytes = indexeddeflate.DefaultCacheBytes
+			}
+			if pageBytes > maxExtentBytes || pageBytes%manifest.BlockBytes != 0 || rangeCacheBytes < pageBytes ||
+				rangeCacheBytes > maxSourceCacheBytes || decodedCacheBytes > indexeddeflate.MaxCacheBytes {
+				return ErrInvalidManifest
+			}
+		}
 		sources[source.ID] = source
 	}
 	localNeeded := false
@@ -404,7 +487,11 @@ func validateManifest(manifest Manifest, options Options) error {
 		}
 		if extent.SourceID != "" {
 			source, exists := sources[extent.SourceID]
-			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 || extent.SourceOffset > source.SizeBytes || extent.Length > source.SizeBytes-extent.SourceOffset {
+			sourceSize := source.SizeBytes
+			if exists && source.Deflate != nil {
+				sourceSize = source.Deflate.UncompressedSize
+			}
+			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 || extent.SourceOffset > sourceSize || extent.Length > sourceSize-extent.SourceOffset {
 				return ErrInvalidManifest
 			}
 		} else {
@@ -735,8 +822,21 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 	}
 	data := make([]byte, int(extent.Length))
 	if extent.SourceID != "" {
-		if err := d.fetchRange(ctx, d.sources[extent.SourceID], extent, data); err != nil {
-			return nil, err
+		if reader := d.deflated[extent.SourceID]; reader != nil {
+			read, readErr := reader.ReadAtContext(ctx, data, int64(extent.SourceOffset))
+			if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data)) {
+				return nil, fmt.Errorf("range-backed disk: read indexed source: %w", readErr)
+			}
+			if read != len(data) {
+				return nil, io.ErrUnexpectedEOF
+			}
+		} else {
+			if d.sources[extent.SourceID].Deflate != nil {
+				return nil, ErrInvalidManifest
+			}
+			if err := d.fetchRange(ctx, d.sources[extent.SourceID], extent, data); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		localDir, exists := d.localDirs[extent.LocalRootID]
@@ -901,8 +1001,9 @@ func retryWait(ctx context.Context, attempt int) error {
 func (d *Device) SnapshotStats() Stats {
 	d.mu.Lock()
 	cacheBytes := d.used
+	sourceReaders := append([]*HTTPSourceReaderAt(nil), d.sourceReaders...)
 	d.mu.Unlock()
-	return Stats{
+	stats := Stats{
 		ReadRequests:  d.readRequests.Load(),
 		ReadBytes:     d.readBytes.Load(),
 		CacheHits:     d.cacheHits.Load(),
@@ -913,4 +1014,22 @@ func (d *Device) SnapshotStats() Stats {
 		ActiveFetches: len(d.fetchSlots),
 		ActiveReads:   len(d.readSlots),
 	}
+	for _, reader := range sourceReaders {
+		sourceStats := reader.SnapshotStats()
+		stats.SourcePageCacheHits += sourceStats.CacheHits
+		stats.SourcePageCacheMisses += sourceStats.CacheMisses
+		stats.SourcePageCoalescedReads += sourceStats.CoalescedReads
+		stats.SourcePageCacheBytes += sourceStats.CacheBytes
+	}
+	for _, reader := range d.deflated {
+		decodeStats := reader.SnapshotStats()
+		stats.DeflateCacheHits += decodeStats.CacheHits
+		stats.DeflateCacheMisses += decodeStats.CacheMisses
+		stats.DeflateCoalescedReads += decodeStats.CoalescedReads
+		stats.DeflateDecodedRegions += decodeStats.DecodedRegions
+		stats.DeflateDecodedBytes += decodeStats.DecodedBytes
+		stats.DeflateRegionLoadNanos += decodeStats.RegionLoadNanos
+		stats.DeflateCacheBytes += decodeStats.CacheBytes
+	}
+	return stats
 }
