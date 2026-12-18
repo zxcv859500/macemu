@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import lzma
@@ -46,6 +47,8 @@ EXPECTED_PAYLOAD_START = PACKAGE["payload_start"]
 EXPECTED_PAYLOAD_SIZE = PACKAGE["payload_size"]
 FRAME_MAX = 16 * 1024 * 1024
 READ_BYTES = 1 << 20
+MAX_RANGE_REOPEN_RETRIES = 5
+RANGE_RETRY_BACKOFF_SECONDS = 0.2
 MARKER = SDK.get("marker_name", ".macemu-sdk-package-validated.json")
 TARGET_MODULE_NAMES = ("arm64-apple-macos", "arm64e-apple-macos")
 HEADER_FRAMEWORKS = {
@@ -124,6 +127,82 @@ class HashingReader:
             if not data:
                 raise ValueError("truncated XAR package")
             size -= len(data)
+
+
+class ResumableRangeReader:
+    """Continue a pinned byte range after an HTTP body ends prematurely."""
+
+    def __init__(self, response, open_range, start, end):
+        self.response = response
+        self.open_range = open_range
+        self.offset = start
+        self.end = end
+        self.range_resumes = 0
+        self.empty_retries = 0
+
+    def read(self, size=-1):
+        if self.offset > self.end:
+            return b""
+        if size < 0:
+            size = READ_BYTES
+        target = min(size, self.end - self.offset + 1)
+        result = bytearray()
+        while len(result) < target:
+            requested = target - len(result)
+            truncated = False
+            try:
+                data = self.response.read(requested)
+            except http.client.IncompleteRead as exc:
+                data = exc.partial
+                truncated = True
+            except (OSError, EOFError) as exc:
+                self._resume(exc)
+                continue
+            if data:
+                if len(data) > self.end - self.offset + 1:
+                    raise ValueError("pinned Apple SDK range returned bytes beyond its requested end")
+                result.extend(data)
+                self.offset += len(data)
+                self.empty_retries = 0
+                if truncated and self.offset <= self.end:
+                    self._resume("incomplete HTTP response")
+                continue
+            if self.offset <= self.end:
+                self._resume("HTTP response ended before the pinned range")
+        return bytes(result)
+
+    def _resume(self, cause):
+        try:
+            self.response.close()
+        except Exception:
+            pass
+        self.empty_retries += 1
+        if self.empty_retries > MAX_RANGE_REOPEN_RETRIES:
+            raise OSError(
+                f"pinned Apple SDK range made no progress at byte {self.offset} after "
+                f"{MAX_RANGE_REOPEN_RETRIES} resume attempts"
+            ) from (cause if isinstance(cause, BaseException) else None)
+        last_error = None
+        for attempt in range(1, MAX_RANGE_REOPEN_RETRIES + 1):
+            if attempt > 1:
+                delay = min(RANGE_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 2)), 1.0)
+                time.sleep(delay)
+            try:
+                self.response = self.open_range(self.offset, self.end)
+            except OSError as exc:
+                last_error = exc
+                continue
+            self.range_resumes += 1
+            print(
+                f"Apple SDK short response; resumed pinned range at byte {self.offset}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
+        raise OSError(f"could not resume pinned Apple SDK range at byte {self.offset}") from last_error
+
+    def close(self):
+        self.response.close()
 
 
 class LimitedReader:
@@ -533,6 +612,7 @@ def stream_package(response, output):
             "schema_version": 1,
             "artifact_sha256": actual_digest,
             "artifact_size_bytes": package.bytes_read,
+            "range_resumes": getattr(package.reader, "range_resumes", 0),
             "etag": ETAG,
             "signer_certificate_sha256": SIGNER_CERT_SHA256,
             "sdk_version": SDK_VERSION,
@@ -547,29 +627,44 @@ def stream_package(response, output):
 
 
 def fetch_and_stream(output):
-    request = urllib.request.Request(
-        URL,
-        headers={
-            "Accept-Encoding": "identity",
-            "Range": f"bytes=0-{OBJECT_SIZE - 1}",
-            "If-Match": ETAG,
-            "User-Agent": "macemu-selective-apple-sdk/2",
-        },
-    )
-    started = time.monotonic()
-    with urllib.request.build_opener(SameHostHTTPSRedirect()).open(request, timeout=60) as response:
+    opener = urllib.request.build_opener(SameHostHTTPSRedirect())
+
+    def open_range(start, end):
+        request = urllib.request.Request(
+            URL,
+            headers={
+                "Accept-Encoding": "identity",
+                "Range": f"bytes={start}-{end}",
+                "If-Match": ETAG,
+                "User-Agent": "macemu-selective-apple-sdk/3",
+            },
+        )
+        response = opener.open(request, timeout=60)
         final = urlsplit(response.geturl())
-        expected_range = f"bytes 0-{OBJECT_SIZE - 1}/{OBJECT_SIZE}"
-        if response.status != 206 or final.scheme != "https" or final.hostname != HOST:
-            raise ValueError("pinned Apple SDK response status or HTTPS host is invalid")
-        if response.headers.get("ETag") != ETAG or response.headers.get("Content-Range") != expected_range:
-            raise ValueError("pinned Apple SDK ETag or Content-Range did not match")
-        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-            raise ValueError("pinned Apple SDK response used unexpected content encoding")
-        if int(response.headers.get("Content-Length", "-1")) != OBJECT_SIZE:
-            raise ValueError("pinned Apple SDK Content-Length did not match")
+        expected_range = f"bytes {start}-{end}/{OBJECT_SIZE}"
+        expected_length = end - start + 1
+        try:
+            if response.status != 206 or final.scheme != "https" or final.hostname != HOST:
+                raise ValueError("pinned Apple SDK response status or HTTPS host is invalid")
+            if response.headers.get("ETag") != ETAG or response.headers.get("Content-Range") != expected_range:
+                raise ValueError("pinned Apple SDK ETag or Content-Range did not match")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise ValueError("pinned Apple SDK response used unexpected content encoding")
+            if int(response.headers.get("Content-Length", "-1")) != expected_length:
+                raise ValueError("pinned Apple SDK Content-Length did not match")
+            return response
+        except Exception:
+            response.close()
+            raise
+
+    started = time.monotonic()
+    response = open_range(0, OBJECT_SIZE - 1)
+    range_reader = ResumableRangeReader(response, open_range, 0, OBJECT_SIZE - 1)
+    try:
         print(f"HTTP {response.status}; ETag {ETAG}; range bytes 0-{OBJECT_SIZE - 1}", file=sys.stderr, flush=True)
-        result = stream_package(response, output)
+        result = stream_package(range_reader, output)
+    finally:
+        range_reader.close()
     result["elapsed_seconds"] = round(time.monotonic() - started, 1)
     return result
 
@@ -581,6 +676,35 @@ def make_odc_entry(name, mode=0o100644, contents=b""):
 
 
 def self_test():
+    sample_range = b"pinned range stream resumes at the exact missing byte"
+    first_part = len(sample_range) // 2
+    reopened = []
+
+    def open_remaining_range(start, end):
+        reopened.append((start, end))
+        return io.BytesIO(sample_range[start : end + 1])
+
+    resumed = ResumableRangeReader(
+        io.BytesIO(sample_range[:first_part]), open_remaining_range, 0, len(sample_range) - 1
+    )
+    try:
+        assert read_exact(resumed, len(sample_range)) == sample_range
+    finally:
+        resumed.close()
+    assert reopened == [(first_part, len(sample_range) - 1)]
+    assert resumed.range_resumes == 1
+
+    stalled = ResumableRangeReader(io.BytesIO(b""), lambda start, end: io.BytesIO(b""), 0, 0)
+    try:
+        stalled.read(1)
+    except OSError as exc:
+        assert "5 resume attempts" in str(exc)
+    else:
+        raise AssertionError("range reader retried a no-progress response without a bound")
+    finally:
+        stalled.close()
+    assert stalled.range_resumes == MAX_RANGE_REOPEN_RETRIES
+
     sample = (
         make_odc_entry(SDK_CPIO_ROOT + "/SDKSettings.plist", contents=plistlib.dumps({"Version": SDK_VERSION}))
         + make_odc_entry(SDK_CPIO_ROOT + "/System", mode=0o040755)

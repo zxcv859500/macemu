@@ -16545,7 +16545,7 @@
       "clt_selected_tree_sha256": "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461",
       "clt_selected_bytes": 819223266,
       "sdk_script": "scripts/stream-macos-sdk-subset.py",
-      "sdk_script_sha256": "68aa7c7b9c1910128d903afe59810ad6c57cd4e656cc89a44834fc43e3bd6913",
+      "sdk_script_sha256": "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b",
       "sdk_profile": "profiles/toolchains/apple-macos15.5-sdk.json",
       "sdk_profile_sha256": "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745",
       "sdk_package_sha256": "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a",
