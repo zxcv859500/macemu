@@ -3,6 +3,16 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
+## MV-001/MV-005 · Repeat Cloud validation and correct orderly-shutdown evidence (D-317)
+
+Cloud run `run-20261218T090532Z-16ae4e0db04ca424` restarted the retained EACS root/AUX pair and booted macOS 14.6.1/23G93/ARM64. Authenticated SSH, streamed Swift 6.1.2 and SDK 15.5, ARM64 native compilation and execution, all 15 `VALIDATION_READY` assertions, and guest-initiated shutdown succeeded. QMP recorded `SHUTDOWN guest=true reason=guest-shutdown`; QEMU exited 0 without forced termination, and the root/AUX pair remained retained. The run has no user job, so it is `BLOCKED`, not a passed workload or promotion.
+
+The stored result contains stop, QEMU exit, guest-shutdown, process-cleanup, and port-cleanup fields, but its older binary wrote `RUN_BLOCKED` and incorrectly reported shutdown evidence incomplete; `BaseIntegrityVerified` is null. Commit `76ca02a` now records `GUEST_SHUTDOWN_AFTER_VALIDATION_READY` in the no-job finalization path and reports absent base-hash verification separately. Focused supervisor tests pass. A subsequent actual Cloud run is required to validate the corrected durable result.
+
+**Storage measurement:** the 34 GiB logical retained root allocated 1,820,491,776 bytes (3,555,648 512-byte blocks) after the run. Compared with the preceding 3,553,296-block sample, the final increase is 1,204,224 bytes (1.15 MiB); the earlier 0.83 MiB value was an intermediate sample. AUX is 33,558,528 bytes allocated for a 33,554,432-byte logical file, reflecting its nearly all-nonzero content. The immutable base remains about 14.5 GiB. The 7.2 GiB `/dev/shm` shard is active image data and a substantial RAM-capacity cost, not cache savings.
+
+**Next:** implement a disposable per-run QCOW2 child over a retained EACS root, then rebuild and repeat Cloud validation while measuring that the retained parent does not grow. Range-backed NBD is not yet wired into restore-generated APFS/UDIF/Deflate source maps.
+
 ## MV-001 · Add bounded range-backed NBD disk foundation (D-316)
 
 `internal/rangebacked` implements a read-only guest disk over identity-mapped HTTP ranges, private immutable local extents, and explicit zero extents. It checks source size and allowed host, requires HTTP 206 with the exact `Content-Range`, validates pinned ETag when present, exact response length, and a per-extent SHA-256 before exposing bytes. Unmapped ranges fail with `ErrUnmapped`; they are never replaced with zeroes. Local extents are confined below a private directory and reject symlink components.
@@ -17,7 +27,7 @@ The retained EACS overlay was restarted in Cloud run `run-20261218T082301Z-bda6a
 
 The D-314 CLI/supervisor recorded the successful native assertions but classified QEMU's already-exited state as `QEMU_EXITED_UNEXPECTEDLY`, which became `NATIVE_SMOKE_FAILED`. D-315 makes a fully drained, non-truncated guest-shutdown event with process exit 0 after `VALIDATION_READY` an orderly completion, transitions the journal through `STOPPING`, and records `GUEST_SHUTDOWN_AFTER_VALIDATION_READY`. This run remains non-promotable because it contains no user job result. Strict promotion and snapshot gates now accept the separately identified `guest-shutdown` method only with the structured QMP event and successful exit.
 
-**Verification:** full `internal/supervisor` and `internal/imagesnapshot` Go test suites pass, including new tests for spontaneous guest shutdown, QMP evidence, and shutdown classification. This Cloud run predates the D-315 binary, so its final record retains the old `NATIVE_SMOKE_FAILED` reason despite passing native evidence. Rebuild and repeat once to verify the corrected result path.
+**Verification:** the supervisor and image-snapshot suites pass, including tests for spontaneous guest shutdown, QMP evidence, and shutdown classification. The D-315 Cloud binary repeated native validation and guest shutdown in run `run-20261218T090532Z-16ae4e0db04ca424`; the durable result proves QEMU exit 0 and clean process/socket cleanup, but it used generic `RUN_BLOCKED` and emitted an inaccurate incomplete-shutdown limitation. Commit `76ca02a` corrects both issues; a fresh run must verify them. No user job was submitted, so the result remains non-promotable.
 
 ## MV-001 · Recover EACS finalization after VALIDATION_READY (D-314)
 
