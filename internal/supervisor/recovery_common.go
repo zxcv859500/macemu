@@ -83,6 +83,10 @@ func finalizeInterruptedRun(config DaemonConfig, snapshot RecoveredRun, stopped 
 			"An interrupted run must not be counted as successful validation or promoted as an image baseline.",
 		},
 	}
+	if snapshot.OSReady != nil {
+		applyOSReadyRunEvidence(&evidence, snapshot.OSReady, snapshot.OSReady.runGuestIdentity())
+	}
+	applyNativeReadinessRunEvidence(&evidence, snapshot.ValidationReady)
 	evidence.PhaseTimeoutsMS = cloneTimeouts(newDaemonPhaseRecorder(config.QEMU).timeoutsMS)
 	if snapshot.Finalization == "uncommitted_result" {
 		digest, err := preserveUncommittedResult(filepath.Join(journalRoot, config.RunID), config.RunID)

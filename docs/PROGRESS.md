@@ -3,6 +3,16 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue the seeded EACS boot, and qualify first-account SSH plus managed native validation.
 **Status:** `in_progress`
 
+## MV-001 · Recover EACS finalization after VALIDATION_READY (D-314)
+
+**Status:** A Cloud macOS 14.6.1/23G93 ARM64 run reached authenticated `OS_READY`, streamed the pinned Swift 6.1.2 compiler and SDK 15.5 into a 2 GiB APFS RAM volume, compiled and executed the fixed ARM64 Mach-O smoke, and reached `VALIDATION_READY`. The run is non-promotable; it had no user job result.
+
+The attempted QMP `system_powerdown` produced only a `POWERDOWN` event. After the configured 30-second grace period, QMP `quit` ended QEMU with `guest_shutdown=false`. Initial finalization then rejected EACS retention merely because `NativeReadiness` evidence existed. D-314 fixes that invariant: EACS may preserve a non-promoted qualification overlay with OS/native readiness evidence, while promotion still requires a passed job and clean guest-initiated shutdown. Interrupted-run recovery now carries the journaled OS and native readiness forward. The run recovered as `HOST_INTERRUPTED`; its 1.7 GiB allocated root overlay, 33 MiB AUX file, and native-smoke artifact remain retained. It is not clean-shutdown or promotion evidence.
+
+Three real decoded guest-LBA maps union to 152,143 unique 4 KiB blocks (623,177,728 bytes / 594.31 MiB); 11,904 64 KiB ranges and 1,553 1 MiB ranges were touched. The union contains 152,051 blocks in the main APFS store, 87 in Recovery, and 5 outside APFS partitions. The latest run read 714,660,352 bytes and touched 151,111 unique blocks. This establishes P2 guest access measurement, but not the minimum base image: QCOW2/APFS/IPSW source extent mapping is still outstanding. The 14.5 GiB allocated immutable base remains unchanged.
+
+**Verification:** focused supervisor journal and interrupted-EACS recovery tests pass. New CLI/supervisor binaries recovered the actual run to a durable `HOST_INTERRUPTED` result with `EACSOverlayRetained=true`, `NativeReadiness.passed=true`, and `guest_shutdown=false`. The next runtime step is an EACS restart followed by guest-initiated SSH shutdown and repeat validation.
+
 ## MV-001 · Reclaim discarded QCOW2 blocks in sparse shards (D-313)
 
 **Status:** Linux NBD trim now punches backing-file holes where supported; unsupported filesystems retain zero-write semantics.

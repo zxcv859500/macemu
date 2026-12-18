@@ -90,6 +90,16 @@ func TestRecoveryFinalizesInterruptedEACSRunAndVerifiesRetainedOverlay(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := open.TransitionWithOSReady("EACS guest identity verified", validTestOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	if err := open.Transition(StateValidatingCapabilities, "EACS native readiness checked"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestNativeReadinessArtifact(t, runDir)
+	if err := open.TransitionWithValidationReady("native smoke passed", validTestNativeReadinessEvidence()); err != nil {
+		t.Fatal(err)
+	}
 	if err := open.Transition(StateStopping, "EACS guest stop requested"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +135,10 @@ func TestRecoveryFinalizesInterruptedEACSRunAndVerifiesRetainedOverlay(t *testin
 	if !recovered.Result.Cleanup.EACSOverlayRetained || recovered.Result.Cleanup.RunDisksRetained ||
 		recovered.Result.Cleanup.QEMUProcessExited == nil || !*recovered.Result.Cleanup.QEMUProcessExited {
 		t.Fatalf("recovery omitted verified EACS-only retention: %+v", recovered.Result.Cleanup)
+	}
+	if recovered.Result.NativeReadiness == nil || recovered.Result.NativeReadiness.ValidatePassed() != nil ||
+		recovered.Result.Guest.OSVersion == nil || *recovered.Result.Guest.OSVersion != "14.6.1" {
+		t.Fatalf("recovery dropped authenticated guest or native readiness evidence: %+v", recovered.Result)
 	}
 }
 

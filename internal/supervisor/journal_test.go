@@ -309,19 +309,23 @@ func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T
 	trueValue := true
 	falseValue := false
 	stop := StopResult{ExitCode: 0, ProcessExited: true, Forced: true, GuestShutdown: false, Method: "qmp-quit"}
+	readiness := validTestNativeReadinessEvidence()
 	evidence := RunResultEvidence{Cleanup: RunCleanupEvidence{
 		StopResult: &stop, QEMUProcessExited: &trueValue, GuestShutdown: &falseValue,
 		ProcessCleanupVerified: &trueValue, PortCleanupVerified: &trueValue,
 		EACSOverlayRetained: true, Errors: []string{},
-	}}
+	}, NativeReadiness: &readiness}
 	completed := time.Now().UTC()
 	result, err := buildFinalRunResult("run-eacs-retained-001", completed.Add(-time.Second), completed, time.Second,
 		OutcomeCancelled, "first boot stopped for EACS inspection", StateStopping, evidence)
 	if err != nil {
 		t.Fatalf("build EACS-retained result: %v", err)
 	}
-	if !result.Cleanup.EACSOverlayRetained || result.Cleanup.RunDisksRetained || result.JobResult != nil || result.NativeReadiness != nil {
+	if !result.Cleanup.EACSOverlayRetained || result.Cleanup.RunDisksRetained || result.JobResult != nil || result.NativeReadiness == nil {
 		t.Fatalf("EACS retention was confused with a promotion candidate: %+v", result.Cleanup)
+	}
+	if err := result.NativeReadiness.ValidatePassed(); err != nil {
+		t.Fatalf("native readiness evidence was not retained for diagnostics: %v", err)
 	}
 	passed := result
 	passed.Outcome = OutcomePassed
