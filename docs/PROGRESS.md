@@ -3,7 +3,7 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue from the retained EACS overlay, and integrate on-demand source extents.
 **Status:** `in_progress`
 
-## MV-001/MV-005 · Range-backed storage and strict Cloud retry (D-322–D-324, active)
+## MV-001/MV-005 · Range-backed storage and Cloud native retry (D-322–D-325, active)
 
 `image pack-access-map` keeps exact guest-LBA coverage, verified zero extents, strict unmapped-read failures, incremental delta blobs, and bounded read-ahead around observed misses. D-324 adds private named local roots to range-backed manifests. A merged map can keep its existing immutable extents in one directory and place only new extents in a separate directory. Map preflight now inspects every named root so a cross-filesystem map is included in aggregate capacity accounting. The builder validates both the merged manifest and the published JSON map.
 
@@ -13,9 +13,15 @@ Strict d342, `run-20261218T165742Z-136db882192faeca`, used 2,432 MiB, reached au
 
 D-324 generated d343 from only the guest-LBA profile and its miss log (the overlay profile uses a different address space). The new persistent-root delta is 97,091,584 bytes in 132 extents. The union maps 1,523,159,040 bytes across 6,235 extents: 1,466,540,032 materialized bytes and 56,619,008 verified zero bytes. The d343 manifest SHA-256 is `f5f6ec772773f90b5d8f5a21bc747f7c2b45f90ea779da9f17b1ed01a7d0f59d`; delta SHA-256 is `4d505295d4fc45f1d8f9b9174e6c123c58a69c02577be02133252a53022c3334`. It binds to the unchanged source-root SHA-256 `5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797`. The merged map keeps the d342 base data in `/dev/shm` and the new delta on `/`; therefore the manifest is not yet restart-durable if tmpfs is discarded. The source QCOW2 and run profiles remain available to rebuild the derived map. After producing d343, `/` had 982,310,912 bytes free and `/dev/shm` had 288,210,944 bytes free.
 
+D-325 strict runs d349–d351 exposed new ranges despite successive 8 MiB read-ahead deltas. d349 reached OS_READY and missed 49,152 bytes at 14,137,917,440; d350 missed 32,768 bytes at 14,642,339,840 before OS_READY; d351 missed 16,384 bytes at 14,199,283,712 during early boot. All three produced QMP block I/O errors and were stopped. This demonstrates that static padding alone is not a complete cold-boot source.
+
+Run `run-20261218T190410Z-899856aa0f0dcf9f` used d351 with verified read-through enabled. It reached authenticated macOS 14.6.1/23G93/ARM64 OS_READY and guest file I/O, reused the existing UID 501 admin account with Remote Login enabled, streamed Swift 6.1.2 CLT and SDK 15.5 into the 2 GiB guest APFS RAM volume, and passed all 15 native-smoke assertions. The ARM64 Mach-O executed with `MACEMU_NATIVE_SMOKE_V1_OK`; one 4 KiB range at 5,401,604,096 fell back to the intact read-only QCOW2 source, with no QMP `BLOCK_IO_ERROR`. The guest completed `/sbin/shutdown -h now`, QMP recorded `SHUTDOWN guest=true`, and QEMU exited 0 without force. The finalized run is `BLOCKED` only because no guest job was submitted; its post-run immutable-base hash was not recorded, so it is not promotion evidence.
+
+To bound full-source verification cache use, `hashReaderAt` now reads 8 MiB chunks and discards the striped reader's OS cache every 64 MiB while retaining full SHA-256 validation. The focused manifest package test passed. Commit `fa68b11` is pushed. After VM exit, cgroup memory was 11,932,311,552 / 17,179,869,184 bytes; `/` had 861,130,752 bytes free and `/dev/shm` had 249,163,776 bytes free. Source shards and images were preserved, and the d351 base map still resides in tmpfs.
+
 **Verification:** full `internal/rangebacked` tests passed; focused multi-root read, local-map compatibility, manifest merge, and storage-root tests passed; the updated Cloud CLI built with Go 1.26.5; `gofmt` and `git diff --check` passed. The real `image pack-access-map` invocation created d343 with its base map in tmpfs and output in a different persistent directory. The 3–5 GiB physical base-image target is not yet demonstrated; the original source remains intact.
 
-**Next:** run strict d343 using the rebuilt CLI and mixed-root map, then keep extending only from observed guest-LBA misses. Complete account/bootstrap, streamed toolchain and SDK, native compile/run, VALIDATION_READY, graceful shutdown, restart, and repeat validation. Continue the restore-time on-demand path through indexed Deflate, UDIF and APFS; d343 still depends on a tmpfs base layer and is an accelerator, not the durable image architecture.
+**Next:** compare the optional map with direct QCOW2/NBD on-demand reads to reduce duplicate storage and memory, then repeat cold boot/native validation. Make the selected source path reproducible across Cloud restarts and continue restore-time HTTP Range, Deflate, UDIF and APFS extent generation. The 3–5 GiB physical base target, strict map-only boot, and full SPEC remain open.
 
 ## MV-001/MV-005 · Isolate repeat runs with disposable EACS children (D-318)
 
