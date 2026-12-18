@@ -59,7 +59,8 @@ func TestAccessProfileTracksLogicalReadWriteAndTrim(t *testing.T) {
 	if err := json.Unmarshal(data, &profile); err != nil {
 		t.Fatal(err)
 	}
-	if profile.SchemaVersion != accessProfileSchemaVersion || profile.LogicalSizeBytes != 1<<20 || profile.BlockSizeBytes != 4096 {
+	if profile.SchemaVersion != accessProfileSchemaVersion || profile.AddressSpace != "striped_file_export_bytes" ||
+		profile.LogicalSizeBytes != 1<<20 || profile.BlockSizeBytes != 4096 {
 		t.Fatalf("profile identity=%+v", profile)
 	}
 	if profile.ReadRequests != 1 || profile.ReadBytes != 4096 || profile.WriteRequests != 2 || profile.WriteBytes != 6144 ||

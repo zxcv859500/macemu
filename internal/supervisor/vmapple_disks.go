@@ -228,13 +228,14 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		}
 	}
 	request := qcow2overlay.Request{
-		ImageStoreDir: diskConfig.ImageStoreDir,
-		ImageID:       diskConfig.ImageID,
-		BackendID:     diskConfig.BackendID,
-		Qualification: diskConfig.Qualification,
-		RunDir:        filepath.Dir(config.QEMU.QMPPath),
-		QEMUImg:       diskConfig.QEMUImg,
-		LibraryPath:   qemuRuntimeLibraryPath(config.QEMU.Env),
+		ImageStoreDir:          diskConfig.ImageStoreDir,
+		ImageID:                diskConfig.ImageID,
+		BackendID:              diskConfig.BackendID,
+		Qualification:          diskConfig.Qualification,
+		ProfileGuestDiskAccess: diskConfig.Qualification,
+		RunDir:                 filepath.Dir(config.QEMU.QMPPath),
+		QEMUImg:                diskConfig.QEMUImg,
+		LibraryPath:            qemuRuntimeLibraryPath(config.QEMU.Env),
 		RootGrowthLimitBytes: func() uint64 {
 			if diskConfig.Qualification {
 				return config.Storage.Budget.RunWritableGrowthBytes.Bytes

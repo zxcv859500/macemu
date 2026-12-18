@@ -48,10 +48,13 @@ type Request struct {
 	ImageID       string
 	BackendID     string
 	Qualification bool
-	RunDir        string
-	QEMUImg       string
-	Timeout       time.Duration
-	LibraryPath   string
+	// ProfileGuestDiskAccess adds a decoded, read-only NBD layer for qualification
+	// runs so block maps use guest LBAs rather than QCOW2 container offsets.
+	ProfileGuestDiskAccess bool
+	RunDir                 string
+	QEMUImg                string
+	Timeout                time.Duration
+	LibraryPath            string
 	// RootGrowthLimitBytes is the maximum physical size allowed for the run's
 	// writable root. A zero value means the full logical root capacity.
 	RootGrowthLimitBytes uint64
@@ -94,6 +97,7 @@ type stripedBaseEndpoint struct {
 	server    *stripenbd.Server
 	socketDir string
 	uri       string
+	guest     *guestAccessEndpoint
 	once      sync.Once
 	err       error
 }
@@ -342,13 +346,24 @@ func (endpoint *stripedBaseEndpoint) close() error {
 		return nil
 	}
 	endpoint.once.Do(func() {
-		serverErr := endpoint.server.Close()
-		storeErr := endpoint.store.Close()
-		directoryErr := os.Remove(endpoint.socketDir)
+		var errorsToJoin []error
+		if endpoint.guest != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.guest.close())
+		}
+		if endpoint.server != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.server.Close())
+		}
+		if endpoint.store != nil {
+			errorsToJoin = append(errorsToJoin, endpoint.store.Close())
+		}
+		directoryErr := error(nil)
+		if endpoint.socketDir != "" {
+			directoryErr = os.Remove(endpoint.socketDir)
+		}
 		if errors.Is(directoryErr, os.ErrNotExist) {
 			directoryErr = nil
 		}
-		endpoint.err = errors.Join(serverErr, storeErr, directoryErr)
+		endpoint.err = errors.Join(append(errorsToJoin, directoryErr)...)
 	})
 	return endpoint.err
 }
@@ -487,6 +502,28 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			return Overlay{}, err
 		}
 	}
+	overlayBacking := baseBacking
+	overlayBackingFormat := manifest.Root.Format
+	if request.ProfileGuestDiskAccess {
+		if stripedBase == nil {
+			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
+		}
+		profilePath, err := guestAccessProfilePath(runDir)
+		if err != nil {
+			return Overlay{}, err
+		}
+		guest, err := startGuestAccessEndpoint(
+			request.QEMUImg, request.RunDir, request.LibraryPath,
+			filepath.Join(stripedBase.socketDir, "b.sock"), verification.RootVirtualBytes,
+			profilePath,
+		)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: start guest-LBA profiler: %w", err)
+		}
+		stripedBase.guest = guest
+		overlayBacking = guest.uri
+		overlayBackingFormat = "raw"
+	}
 
 	path := filepath.Join(runDir, "root-overlay.qcow2")
 	auxPath := filepath.Join(runDir, "aux.img.trimmed")
@@ -559,7 +596,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 
 	createArgs := []string{
-		"create", "-f", "qcow2", "-F", manifest.Root.Format, "-b", baseBacking,
+		"create", "-f", "qcow2", "-F", overlayBackingFormat, "-b", overlayBacking,
 		"-o", "cluster_size=4096,compression_type=zstd", outputTarget,
 		strconv.FormatInt(verification.RootVirtualBytes, 10),
 	}
@@ -580,7 +617,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect created overlay: %w", err)
 	}
-	if err := validateOverlayInfo(infoOutput, outputTarget, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
+	if err := validateOverlayInfo(infoOutput, outputTarget, overlayBacking, overlayBackingFormat, verification.RootVirtualBytes); err != nil {
 		return Overlay{}, err
 	}
 	if request.Qualification {
@@ -726,6 +763,31 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 			return Overlay{}, err
 		}
 	}
+	overlayBacking := baseBacking
+	overlayBackingFormat := manifest.Root.Format
+	if request.ProfileGuestDiskAccess {
+		if baseEndpoint == nil {
+			cleanup()
+			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
+		}
+		profilePath, err := guestAccessProfilePath(runDir)
+		if err != nil {
+			cleanup()
+			return Overlay{}, err
+		}
+		guest, err := startGuestAccessEndpoint(
+			request.QEMUImg, runDir, request.LibraryPath,
+			filepath.Join(baseEndpoint.socketDir, "b.sock"), verification.RootVirtualBytes,
+			profilePath,
+		)
+		if err != nil {
+			cleanup()
+			return Overlay{}, fmt.Errorf("qcow2 overlay: start guest-LBA profiler: %w", err)
+		}
+		baseEndpoint.guest = guest
+		overlayBacking = guest.uri
+		overlayBackingFormat = "raw"
+	}
 
 	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
 	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
@@ -759,7 +821,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		return Overlay{}, errors.New("qcow2 overlay: retained EACS overlay must be backed by a QCOW2 root")
 	}
 	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath,
-		"rebase", "-u", "-f", "qcow2", "-F", manifest.Root.Format, "-b", baseBacking, outputTarget); err != nil {
+		"rebase", "-u", "-f", "qcow2", "-F", overlayBackingFormat, "-b", overlayBacking, outputTarget); err != nil {
 		cleanup()
 		return Overlay{}, fmt.Errorf("qcow2 overlay: reconnect retained overlay to verified base: %w", err)
 	}
@@ -773,7 +835,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		cleanup()
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect reconnected overlay: %w", err)
 	}
-	if err := validateOverlayInfo(infoOutput, outputTarget, baseBacking, manifest.Root.Format, verification.RootVirtualBytes); err != nil {
+	if err := validateOverlayInfo(infoOutput, outputTarget, overlayBacking, overlayBackingFormat, verification.RootVirtualBytes); err != nil {
 		cleanup()
 		return Overlay{}, err
 	}
@@ -832,7 +894,11 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 
-	source, err := ReopenRetained(ctx, request)
+	resumeRequest := request
+	// Reopen the source with its original QCOW2 backing first. The new guest
+	// profile belongs to the target run and is attached after ownership moves.
+	resumeRequest.ProfileGuestDiskAccess = false
+	source, err := ReopenRetained(ctx, resumeRequest)
 	if err != nil {
 		return Overlay{}, err
 	}
@@ -869,7 +935,7 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen extended retained root: %w", err)
 		}
 	}
-	resumed, err := transferRetainedEACS(source, targetRunDir)
+	resumed, err := transferRetainedEACS(source, targetRunDir, request, ctx)
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root into resume run: %w", err)
 	}
@@ -877,7 +943,7 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	return resumed, nil
 }
 
-func transferRetainedEACS(source Overlay, targetRunDir string) (_ Overlay, retErr error) {
+func transferRetainedEACS(source Overlay, targetRunDir string, request Request, ctx context.Context) (_ Overlay, retErr error) {
 	if source.runDir == "" || source.stripedOverlay == nil || source.stripedOverlay.store == nil || source.AuxPath != filepath.Join(source.runDir, "aux.img.trimmed") {
 		return Overlay{}, errors.New("retained EACS root is incomplete")
 	}
@@ -927,6 +993,35 @@ func transferRetainedEACS(source Overlay, targetRunDir string) (_ Overlay, retEr
 	targetEndpoint, err := openStripedOverlayEndpoint(targetDescriptor)
 	if err != nil {
 		return Overlay{}, rollback(fmt.Errorf("reopen transferred root descriptor: %w", err))
+	}
+	if request.ProfileGuestDiskAccess {
+		if source.stripedBase == nil || source.stripedBase.socketDir == "" {
+			return Overlay{}, rollback(errors.New("guest-LBA profiling requires a live striped QCOW2 base"))
+		}
+		profilePath, err := guestAccessProfilePath(targetRunDir)
+		if err != nil {
+			return Overlay{}, rollback(err)
+		}
+		guest, err := startGuestAccessEndpoint(
+			request.QEMUImg, targetRunDir, request.LibraryPath,
+			filepath.Join(source.stripedBase.socketDir, "b.sock"), source.VirtualBytes, profilePath,
+		)
+		if err != nil {
+			return Overlay{}, rollback(fmt.Errorf("start resumed guest-LBA profiler: %w", err))
+		}
+		source.stripedBase.guest = guest
+		if _, err := runQEMUImg(ctx, request.QEMUImg, targetRunDir, request.LibraryPath,
+			"rebase", "-u", "-f", "qcow2", "-F", "raw", "-b", guest.uri, targetEndpoint.uri); err != nil {
+			return Overlay{}, rollback(fmt.Errorf("rebase expanded QCOW2 overlay to profiled guest export: %w", err))
+		}
+		info, err := runQEMUImg(ctx, request.QEMUImg, targetRunDir, request.LibraryPath,
+			"info", "--output=json", "-f", "qcow2", targetEndpoint.uri)
+		if err != nil {
+			return Overlay{}, rollback(fmt.Errorf("inspect expanded overlay with guest profiler: %w", err))
+		}
+		if err := validateOverlayInfo(info, targetEndpoint.uri, guest.uri, "raw", source.VirtualBytes); err != nil {
+			return Overlay{}, rollback(err)
+		}
 	}
 	if err := writeEACSResumeReceipt(receiptPath, filepath.Base(source.runDir), filepath.Base(targetRunDir)); err != nil {
 		return Overlay{}, rollback(fmt.Errorf("record retained root transfer: %w", err))

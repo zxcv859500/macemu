@@ -15,17 +15,19 @@ import (
 )
 
 const (
-	accessProfileSchemaVersion = 1
+	accessProfileSchemaVersion = 2
 	accessProfileBlockBytes    = uint64(4096)
 	accessProfileFlushInterval = 60 * time.Second
 	maxAccessProfileBitmap     = 32 << 20
 )
 
-// AccessProfileSnapshot describes the logical block working set observed by
-// one striped NBD store. The block maps are base64-encoded bitsets indexed by
-// 4 KiB logical block number; bit zero is the least significant bit.
+// AccessProfileSnapshot describes 4 KiB ranges observed by one NBD device.
+// AddressSpace identifies whether offsets refer to the backing-file export or
+// the decoded guest disk. The maps are base64-encoded bitsets; bit zero is the
+// least significant bit.
 type AccessProfileSnapshot struct {
 	SchemaVersion    int       `json:"schema_version"`
+	AddressSpace     string    `json:"address_space"`
 	StartedAtUTC     time.Time `json:"started_at_utc"`
 	UpdatedAtUTC     time.Time `json:"updated_at_utc"`
 	LogicalSizeBytes uint64    `json:"logical_size_bytes"`
@@ -42,6 +44,7 @@ type AccessProfileSnapshot struct {
 
 type accessProfile struct {
 	path       string
+	address    string
 	started    time.Time
 	size       uint64
 	readBytes  atomic.Uint64
@@ -74,31 +77,38 @@ func (s *Store) EnableAccessProfile(path string) error {
 	if s.access != nil {
 		return errors.New("striped NBD: access profile is already enabled")
 	}
-	if err := requirePrivateDirectory(filepath.Dir(path)); err != nil {
+	profile, err := newAccessProfile(path, s.size, "striped_file_export_bytes")
+	if err != nil {
 		return err
-	}
-	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("striped NBD: access profile path already exists")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("striped NBD: inspect access profile path: %w", err)
-	}
-	blocks := (s.size + accessProfileBlockBytes - 1) / accessProfileBlockBytes
-	wordCount := (blocks + 63) / 64
-	if wordCount > uint64(maxAccessProfileBitmap/8) || wordCount > uint64(math.MaxInt) {
-		return errors.New("striped NBD: logical disk is too large for bounded access profiling")
-	}
-	profile := &accessProfile{
-		path:     path,
-		started:  time.Now().UTC(),
-		size:     s.size,
-		readMap:  make([]atomic.Uint64, int(wordCount)),
-		writeMap: make([]atomic.Uint64, int(wordCount)),
-		stop:     make(chan struct{}),
-		done:     make(chan struct{}),
 	}
 	s.access = profile
 	go profile.run()
 	return nil
+}
+
+func newAccessProfile(path string, size uint64, addressSpace string) (*accessProfile, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(filepath.Base(path)) == "" ||
+		size == 0 || addressSpace == "" {
+		return nil, ErrInvalidStore
+	}
+	if err := requirePrivateDirectory(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fmt.Errorf("striped NBD: access profile path already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("striped NBD: inspect access profile path: %w", err)
+	}
+	blocks := (size + accessProfileBlockBytes - 1) / accessProfileBlockBytes
+	wordCount := (blocks + 63) / 64
+	if wordCount > uint64(maxAccessProfileBitmap/8) || wordCount > uint64(math.MaxInt) {
+		return nil, errors.New("striped NBD: logical disk is too large for bounded access profiling")
+	}
+	return &accessProfile{
+		path: path, address: addressSpace, started: time.Now().UTC(), size: size,
+		readMap: make([]atomic.Uint64, int(wordCount)), writeMap: make([]atomic.Uint64, int(wordCount)),
+		stop: make(chan struct{}), done: make(chan struct{}),
+	}, nil
 }
 
 func (profile *accessProfile) run() {
@@ -185,7 +195,8 @@ func (profile *accessProfile) snapshot() AccessProfileSnapshot {
 	readMap = readMap[:bitmapBytes]
 	writeMap = writeMap[:bitmapBytes]
 	return AccessProfileSnapshot{
-		SchemaVersion: accessProfileSchemaVersion, StartedAtUTC: profile.started, UpdatedAtUTC: time.Now().UTC(),
+		SchemaVersion: accessProfileSchemaVersion, AddressSpace: profile.address,
+		StartedAtUTC: profile.started, UpdatedAtUTC: time.Now().UTC(),
 		LogicalSizeBytes: profile.size, BlockSizeBytes: accessProfileBlockBytes,
 		ReadRequests: profile.readReqs.Load(), ReadBytes: profile.readBytes.Load(), ReadBlocks4K: readMap,
 		WriteRequests: profile.writeReqs.Load(), WriteBytes: profile.writeBytes.Load(), WriteBlocks4K: writeMap,

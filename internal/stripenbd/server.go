@@ -18,6 +18,7 @@ const (
 	nbdClientFixedNewstyle    = uint32(1 << 0)
 	nbdClientNoZeroes         = uint32(1 << 1)
 	nbdServerHasFlags         = uint16(1 << 0)
+	nbdServerReadOnly         = uint16(1 << 1)
 	nbdServerFlush            = uint16(1 << 2)
 	nbdServerTrim             = uint16(1 << 5)
 	nbdOptionExportName       = uint32(1)
@@ -43,10 +44,19 @@ const (
 	nbdMaxRequestBytes        = 32 << 20
 )
 
-// Server exposes one Store through QEMU's fixed-newstyle NBD protocol on a Unix socket.
+// Device is the block I/O surface exposed by the fixed-newstyle NBD server.
+type Device interface {
+	Size() uint64
+	ReadAt([]byte, int64) (int, error)
+	WriteAt([]byte, int64) (int, error)
+	TrimAt(uint64, uint64) error
+	Sync() error
+}
+
+// Server exposes one block device through QEMU's fixed-newstyle NBD protocol on a Unix socket.
 type Server struct {
 	listener   *net.UnixListener
-	store      *Store
+	store      Device
 	mu         sync.Mutex
 	conns      map[*net.UnixConn]struct{}
 	closing    bool
@@ -57,7 +67,7 @@ type Server struct {
 }
 
 // Start creates a private Unix socket and starts accepting NBD clients.
-func Start(socketPath string, store *Store) (*Server, error) {
+func Start(socketPath string, store Device) (*Server, error) {
 	if store == nil || !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath || len(socketPath) >= 100 {
 		return nil, ErrInvalidStore
 	}
@@ -301,7 +311,7 @@ transmission:
 func (s *Server) writeExportInfo(conn net.Conn, clientFlags uint32) error {
 	var export [10]byte
 	binary.BigEndian.PutUint64(export[:8], s.store.Size())
-	binary.BigEndian.PutUint16(export[8:10], nbdServerHasFlags|nbdServerFlush|nbdServerTrim)
+	binary.BigEndian.PutUint16(export[8:10], s.transmissionFlags())
 	if err := writeFull(conn, export[:]); err != nil {
 		return err
 	}
@@ -316,7 +326,7 @@ func (s *Server) writeNegotiatedInfo(conn net.Conn, option uint32, requested []u
 	export := make([]byte, 12)
 	binary.BigEndian.PutUint16(export[:2], nbdInfoExport)
 	binary.BigEndian.PutUint64(export[2:10], s.store.Size())
-	binary.BigEndian.PutUint16(export[10:12], nbdServerHasFlags|nbdServerFlush|nbdServerTrim)
+	binary.BigEndian.PutUint16(export[10:12], s.transmissionFlags())
 	if err := writeOptionReply(conn, option, nbdOptionReplyInfo, export); err != nil {
 		return err
 	}
@@ -349,6 +359,14 @@ func (s *Server) writeNegotiatedInfo(conn net.Conn, option uint32, requested []u
 		}
 	}
 	return writeOptionReply(conn, option, nbdOptionReplyAck, nil)
+}
+
+func (s *Server) transmissionFlags() uint16 {
+	flags := nbdServerHasFlags
+	if readOnly, ok := s.store.(interface{ ReadOnly() bool }); ok && readOnly.ReadOnly() {
+		return flags | nbdServerReadOnly
+	}
+	return flags | nbdServerFlush | nbdServerTrim
 }
 
 func parseInfoRequest(payload []byte) (string, []uint16, error) {
@@ -400,6 +418,9 @@ func (s *Server) execute(command, flags uint16, offset uint64, length uint32, pa
 		if flags&^nbdCommandFlagFUA != 0 || uint32(len(payload)) != length {
 			return uint32(syscall.EINVAL), nil
 		}
+		if readOnly, ok := s.store.(interface{ ReadOnly() bool }); ok && readOnly.ReadOnly() {
+			return uint32(syscall.EROFS), syscall.EROFS
+		}
 		if _, err := s.store.WriteAt(payload, int64(offset)); err != nil {
 			return errnoCode(err), err
 		}
@@ -418,6 +439,9 @@ func (s *Server) execute(command, flags uint16, offset uint64, length uint32, pa
 	case nbdCommandTrim:
 		if flags != 0 {
 			return uint32(syscall.EINVAL), nil
+		}
+		if readOnly, ok := s.store.(interface{ ReadOnly() bool }); ok && readOnly.ReadOnly() {
+			return uint32(syscall.EROFS), syscall.EROFS
 		}
 		err := s.store.TrimAt(offset, uint64(length))
 		return errnoCode(err), err

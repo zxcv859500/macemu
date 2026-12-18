@@ -567,7 +567,8 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}
 	request := Request{
 		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
-		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+		ProfileGuestDiskAccess: true,
+		RunDir:                 runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
 		RootGrowthLimitBytes: overlayCapacityBytes,
 	}
 	overlay, err := Prepare(ctx, request)
@@ -598,7 +599,7 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
 	}
 	lastBlock := int64(rootVirtualBytes - 4096)
-	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096",
+	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x00 0 512", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096",
 		"-c", fmt.Sprintf("write -P 0x5a %d 4096", lastBlock), "-c", fmt.Sprintf("read -P 0x5a %d 4096", lastBlock), overlay.NBDURI)
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
 	if libraryPath != "" {
@@ -613,6 +614,17 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}
 	if err := overlay.RetainAfterQEMUExit(); err != nil {
 		t.Fatalf("retain writable striped QCOW2 overlay: %v", err)
+	}
+	guestProfileData, err := os.ReadFile(filepath.Join(runDir, "root-guest.access.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guestProfile stripenbd.AccessProfileSnapshot
+	if err := json.Unmarshal(guestProfileData, &guestProfile); err != nil {
+		t.Fatal(err)
+	}
+	if guestProfile.AddressSpace != "guest_disk_bytes" || guestProfile.ReadBytes == 0 || !accessProfileHas(guestProfile.ReadBlocks4K, 0) {
+		t.Fatalf("decoded guest access profile=%+v", guestProfile)
 	}
 	if err := VerifyRetainedRun(runDir); err != nil {
 		t.Fatalf("verify retained striped EACS root/AUX pair: %v", err)
@@ -770,7 +782,7 @@ func TestTransferRetainedEACSReusesRootAndMovesState(t *testing.T) {
 		ImageID: "macos-test", ECIDDecimal: "1", NBDURI: endpoint.uri,
 		AuxPath: sourceAux, VirtualBytes: 32 << 30, runDir: sourceDir, stripedOverlay: endpoint,
 	}
-	resumed, err := transferRetainedEACS(source, targetDir)
+	resumed, err := transferRetainedEACS(source, targetDir, Request{}, context.Background())
 	if err != nil {
 		t.Fatalf("transfer retained EACS state without copying the root: %v", err)
 	}
