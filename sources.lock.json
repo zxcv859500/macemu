@@ -16818,7 +16818,7 @@
     "decision": "D-322",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "bounded_read_ahead_implemented; read_through_native_success; strict_d340_os_ready_toolchain_stream_pass_native_prewarmer_failed; d341_retry_pending",
+    "status": "bounded_read_ahead_implemented; read_through_native_success; strict_d340_native_prewarmer_failed; strict_d341_os_ready_account_bootstrap_block_io_error; d342_map_prepared",
     "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
     "read_ahead": {
       "cli_flag": "--unmapped-read-ahead-bytes",
@@ -16885,7 +16885,7 @@
       "gofmt": "pass",
       "git_diff_check": "pass"
     },
-    "qualification_boundary": "d322 read-through native compile/run and graceful shutdown remain proven. d340 strict boot, account/Remote Login and toolchain transfer succeeded, but a 49,152-byte miss and guest command exit 137 prevented native validation; causality between I/O loss and memory pressure is unresolved. d341 map is prepared; a 2,432 MiB retry is pending.",
+    "qualification_boundary": "d322 read-through native compile/run and graceful shutdown remain proven. Strict d340 reached OS_READY, completed account and toolchain streaming, then missed 49,152 bytes and the prewarm command exited 137; causality remains unresolved. Strict d341 reached authenticated OS_READY with zero boot misses but later missed 49,152 bytes during root account bootstrap, producing repeated APFS/QMP I/O errors. d342 adds the new profile and range; no strict native result is claimed.",
     "strict_map_iterations": {
       "d335": {
         "run_id": "run-20261218T152509Z-5ede06541ad7ed5d",
@@ -17014,6 +17014,51 @@
         }
       ],
       "next_guest_memory_mib": 2432
+    },
+    "d341_strict_run": {
+      "run_id": "run-20261218T164304Z-9bff9c4e1c6da8df",
+      "guest_memory_mib": 2432,
+      "preflight_available_memory_bytes": 6956219544,
+      "preflight_required_memory_bytes": 6845104128,
+      "preflight_margin_bytes": 111115416,
+      "guest": "macOS 14.6.1/23G93/arm64",
+      "authenticated_ssh": true,
+      "guest_file_io": true,
+      "strict_boot_misses": 0,
+      "post_os_ready_miss_offset_bytes": 13946798080,
+      "post_os_ready_miss_length_bytes": 49152,
+      "final_root_read_requests": 22762,
+      "final_root_read_bytes": 488625152,
+      "profile_sha256": "be41a64b44bf0a4eb2ef4c895714f9631f29716c90cf3e119626e90e71203719",
+      "account_bootstrap": "root SSH/tar stream stalled while repeated APFS/QMP root block I/O errors occurred; control stop cancelled provisioning before completion",
+      "toolchain_stream": "not completed",
+      "native_validation": "not reached",
+      "qemu_rss_kib_observed": 3278640,
+      "cgroup_memory_current_bytes_observed": 17096470528,
+      "cgroup_memory_max_bytes": 17179869184,
+      "guest_shutdown": false,
+      "stop": "forced QMP quit; process and port cleanup verified; finalization complete; no native result"
+    },
+    "d342_map": {
+      "manifest_sha256": "e101fa2ddf478537b3971187539491079f49e16f7de07e6eaa4c68d4a2c444ae",
+      "manifest_access_profile_sha256": "b7a26106e5bd4c873364c36410e97b55e2a64cce40ba8a0404879fa71b6e162f",
+      "new_profile_sha256": "40813ca0b33bada625b1726698199606c7bbc081aceea6a2f5d1745ef10330c5",
+      "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+      "logical_size_bytes": 34359738368,
+      "mapped_bytes": 1426067456,
+      "materialized_bytes": 1369448448,
+      "verified_zero_bytes": 56619008,
+      "extent_count": 6103,
+      "delta_bytes": 61554688,
+      "read_ahead_bytes": 67108864,
+      "storage_location": "temporary tmpfs /dev/shm; not durable"
+    },
+    "cache_reclamation": {
+      "kind": "regenerable Go build cache",
+      "bytes_removed": 324521984,
+      "active_build_check": "no active Go build process",
+      "images_sources_and_range_map_extents_removed": false,
+      "tmpfs_available_after_d342_bytes": 301076480
     }
   },
   "mv001_gc_legacy_schema_and_evidence_protection_d323": {
