@@ -307,40 +307,9 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 	var transferred uint64
 	for transferred < want {
 		position := start + transferred
-		var shardIndex int
-		var shardOffset, count uint64
-		if position < s.stripedSize {
-			cycleNumber := position / s.cycleBytes
-			cycleOffset := position % s.cycleBytes
-			for i, weight := range s.stripeWeight {
-				cycleStart := s.weightPrefix[i] * s.stripeSize
-				cycleEnd := cycleStart + uint64(weight)*s.stripeSize
-				if cycleOffset >= cycleStart && cycleOffset < cycleEnd {
-					shardIndex = i
-					withinShardCycle := cycleOffset - cycleStart
-					shardOffset = cycleNumber*uint64(weight)*s.stripeSize + withinShardCycle
-					withinStripe := withinShardCycle % s.stripeSize
-					count = min(want-transferred, s.stripeSize-withinStripe, s.stripedSize-position)
-					break
-				}
-			}
-			if count == 0 {
-				return int(transferred), ErrOutOfBounds
-			}
-		} else {
-			found := false
-			for _, segment := range s.tailSegments {
-				if position >= segment.logicalStart && position-segment.logicalStart < segment.length {
-					shardIndex = segment.shard
-					shardOffset = segment.shardOffset + position - segment.logicalStart
-					count = min(want-transferred, segment.length-(position-segment.logicalStart))
-					found = true
-					break
-				}
-			}
-			if !found {
-				return int(transferred), ErrOutOfBounds
-			}
+		shardIndex, shardOffset, count, err := s.mapSegment(position, want-transferred)
+		if err != nil {
+			return int(transferred), err
 		}
 		if write && s.minFree[shardIndex] != 0 {
 			free, err := availableBytes(filepath.Dir(s.paths[shardIndex]))
@@ -355,7 +324,6 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 			}
 		}
 		var n int
-		var err error
 		if write {
 			n, err = s.files[shardIndex].WriteAt(buffer[transferred:transferred+count], int64(shardOffset))
 		} else {
@@ -375,7 +343,38 @@ func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
 	return int(transferred), nil
 }
 
-// TrimAt zeroes a logical range. Zeroing is used instead of host-specific hole punching.
+func (s *Store) mapSegment(position, remaining uint64) (int, uint64, uint64, error) {
+	if position >= s.size || remaining == 0 {
+		return 0, 0, 0, ErrOutOfBounds
+	}
+	if position < s.stripedSize {
+		cycleNumber := position / s.cycleBytes
+		cycleOffset := position % s.cycleBytes
+		for i, weight := range s.stripeWeight {
+			cycleStart := s.weightPrefix[i] * s.stripeSize
+			cycleEnd := cycleStart + uint64(weight)*s.stripeSize
+			if cycleOffset >= cycleStart && cycleOffset < cycleEnd {
+				withinShardCycle := cycleOffset - cycleStart
+				shardOffset := cycleNumber*uint64(weight)*s.stripeSize + withinShardCycle
+				withinStripe := withinShardCycle % s.stripeSize
+				count := min(remaining, s.stripeSize-withinStripe, s.stripedSize-position)
+				return i, shardOffset, count, nil
+			}
+		}
+		return 0, 0, 0, ErrOutOfBounds
+	}
+	for _, segment := range s.tailSegments {
+		if position >= segment.logicalStart && position-segment.logicalStart < segment.length {
+			withinSegment := position - segment.logicalStart
+			return segment.shard, segment.shardOffset + withinSegment,
+				min(remaining, segment.length-withinSegment), nil
+		}
+	}
+	return 0, 0, 0, ErrOutOfBounds
+}
+
+// TrimAt returns whole backing-file blocks to the filesystem when hole punching
+// is supported. Unsupported filesystems retain the previous zero-write behavior.
 func (s *Store) TrimAt(offset, length uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -388,14 +387,33 @@ func (s *Store) TrimAt(offset, length uint64) error {
 	if offset > s.size || length > s.size-offset || length > math.MaxInt64 {
 		return ErrOutOfBounds
 	}
-	zero := make([]byte, min(length, 1<<20))
 	for length != 0 {
-		count := min(length, uint64(len(zero)))
-		if _, err := s.transfer(zero[:count], int64(offset), true); err != nil {
+		shardIndex, shardOffset, count, err := s.mapSegment(offset, length)
+		if err != nil {
 			return err
+		}
+		if _, err := trimShardRange(s.files[shardIndex], int64(shardOffset), int64(count)); err != nil {
+			return fmt.Errorf("striped NBD: trim shard %d: %w", shardIndex, err)
 		}
 		if s.access != nil {
 			s.access.record(offset, count, accessTrim)
+		}
+		offset += count
+		length -= count
+	}
+	return nil
+}
+
+func zeroShardRange(file *os.File, offset, length int64) error {
+	zero := make([]byte, min(length, 1<<20))
+	for length > 0 {
+		count := min(length, int64(len(zero)))
+		written, err := file.WriteAt(zero[:count], offset)
+		if err != nil {
+			return err
+		}
+		if int64(written) != count {
+			return io.ErrShortWrite
 		}
 		offset += count
 		length -= count

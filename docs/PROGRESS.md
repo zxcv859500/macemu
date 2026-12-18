@@ -3,6 +3,16 @@
 **Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue the seeded EACS boot, and qualify first-account SSH plus managed native validation.
 **Status:** `in_progress`
 
+## MV-001 · Reclaim discarded QCOW2 blocks in sparse shards (D-313)
+
+**Status:** Linux NBD trim now punches backing-file holes where supported; unsupported filesystems retain zero-write semantics.
+
+`stripenbd.Store.TrimAt` maps each logical trim segment to its striped file range and calls `fallocate(PUNCH_HOLE|KEEP_SIZE)`. `EINVAL`, `ENOSYS`, and `EOPNOTSUPP` fall back to writing zeroes; other errors are returned. Reads from punched extents remain zero and the logical shard length is unchanged. Other operating systems retain the zero-write path.
+
+The Linux storage test wrote a 1 MiB shard, trimmed an aligned 512 KiB span, and measured physical allocation falling from 1,048,576 to 524,288 bytes. The pinned-QEMU integration created a QCOW2 base and writable overlay over striped NBD, wrote and discarded a 64 KiB guest range, confirmed QEMU read zeroes afterward, and measured shard allocation falling from 90,112 to 24,576 bytes (65,536 bytes reclaimed). This Cloud filesystem supports hole punching.
+
+This reduces space growth when QEMU issues discard; it does not shrink the existing immutable 14.5 GiB base. Actual macOS discard behavior and the BootPolicy nonce panic are still unverified/open. Next continue source-backed immutable storage and BaseSystem dedup rather than infer the full guest working set from QCOW2 container counters.
+
 ## MV-001 · Measure decoded guest disk accesses (D-312)
 
 **Status:** D-311 measured raw QCOW2 backing-file traffic; D-312 adds decoded guest-LBA profiling. D-331 predates the new guest profile and does not establish the macOS guest working set.

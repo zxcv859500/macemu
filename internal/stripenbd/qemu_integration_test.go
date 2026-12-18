@@ -451,6 +451,49 @@ func TestQEMUCreatesWritableQCOW2OverlayOnNBDBackedByNBD(t *testing.T) {
 	if output, err := io.CombinedOutput(); err != nil {
 		t.Fatalf("write/read NBD-backed QCOW2 overlay: %v: %s", err, output)
 	}
+	discardOffset := uint64(1 << 20)
+	discardLength := uint64(64 << 10)
+	discardWrite := exec.Command(qemuIO, "-f", "qcow2", "-c",
+		fmt.Sprintf("write -P 0x5a %d %d", discardOffset, discardLength), overlayURI)
+	if output, err := discardWrite.CombinedOutput(); err != nil {
+		t.Fatalf("write discardable QCOW2 clusters: %v: %s", err, output)
+	}
+	allocated := func() uint64 {
+		t.Helper()
+		var total uint64
+		for _, path := range overlayStore.Paths() {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok {
+				t.Fatal("shard stat does not expose allocated blocks")
+			}
+			total += uint64(stat.Blocks) * 512
+		}
+		return total
+	}
+	beforeDiscard := allocated()
+	discard := exec.Command(qemuIO, "-f", "qcow2", "-c",
+		fmt.Sprintf("discard %d %d", discardOffset, discardLength), overlayURI)
+	if output, err := discard.CombinedOutput(); err != nil {
+		t.Fatalf("discard QCOW2 clusters through QEMU and striped NBD: %v: %s", err, output)
+	}
+	readDiscarded := exec.Command(qemuIO, "-f", "qcow2", "-c",
+		fmt.Sprintf("read -P 0x00 %d %d", discardOffset, discardLength), overlayURI)
+	if output, err := readDiscarded.CombinedOutput(); err != nil {
+		t.Fatalf("verify discarded QCOW2 clusters read as zeros: %v: %s", err, output)
+	}
+	afterDiscard := allocated()
+	var reclaimed uint64
+	if beforeDiscard > afterDiscard {
+		reclaimed = beforeDiscard - afterDiscard
+	}
+	t.Logf("QEMU discard reclaimed %d physical bytes from %d discarded bytes (%d -> %d)", reclaimed, discardLength, beforeDiscard, afterDiscard)
+	if afterDiscard >= beforeDiscard {
+		t.Fatalf("QEMU discard reclaimed no physical shard blocks: before=%d after=%d", beforeDiscard, afterDiscard)
+	}
 	baseRead := exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x00 4096 4096", baseURI)
 	if output, err := baseRead.CombinedOutput(); err != nil {
 		t.Fatalf("verify immutable QCOW2 base: %v: %s", err, output)
