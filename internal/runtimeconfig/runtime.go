@@ -17,12 +17,15 @@ const SchemaVersion = 1
 const maxConfigBytes = 1 << 20
 
 const (
-	maxVCPUs           = 4
-	maxGuestMemoryMiB  = 8192
-	maxBootTimeout     = 900
-	maxReadyTimeout    = 600
-	maxIdleTimeout     = 300
-	maxShutdownTimeout = 30
+	maxVCPUs          = 4
+	maxGuestMemoryMiB = 8192
+	maxBootTimeout    = 900
+	maxReadyTimeout   = 600
+	maxIdleTimeout    = 300
+	// APFS and NVRAM teardown can take longer than the previous 30-second
+	// cap on a busy Cloud guest. Keep shutdown bounded while allowing enough
+	// time for the guest to finish its own flush and unmount sequence.
+	maxShutdownTimeout = 120
 )
 
 // Runtime is the SPEC V1 runtime selection. Values are validated before use.

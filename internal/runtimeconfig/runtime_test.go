@@ -94,6 +94,14 @@ func TestValidateEnforcesV1HeadlessPolicyAndBounds(t *testing.T) {
 	}
 }
 
+func TestValidateAllowsExtendedGuestShutdownTimeout(t *testing.T) {
+	config := validRuntime()
+	config.Timeouts.Shutdown = maxShutdownTimeout
+	if err := config.Validate(); err != nil {
+		t.Fatalf("Validate rejected the %d-second guest shutdown bound: %v", maxShutdownTimeout, err)
+	}
+}
+
 func TestReadFileRejectsSymlinkAndOversize(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "runtime.json")
