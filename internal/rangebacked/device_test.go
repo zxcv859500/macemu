@@ -331,6 +331,58 @@ func TestLocalExtentVerifiesPrivateFileBeforeCaching(t *testing.T) {
 	}
 }
 
+func TestLocalExtentsCanUseMultiplePrivateRoots(t *testing.T) {
+	baseDir := t.TempDir()
+	deltaDir := t.TempDir()
+	for _, dir := range []string{baseDir, deltaDir} {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseBytes := patternedBytes(4096, 21)
+	deltaBytes := patternedBytes(4096, 22)
+	if err := os.WriteFile(filepath.Join(baseDir, "base.data"), baseBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deltaDir, "delta.data"), deltaBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     8192,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{"127.0.0.1"},
+		LocalRoots:    []LocalRoot{{ID: "base-map", Path: baseDir}},
+		Extents: []Extent{
+			{LogicalOffset: 0, Length: 4096, LocalRootID: "base-map", LocalPath: "base.data", SHA256: digest(baseBytes)},
+			{LogicalOffset: 4096, Length: 4096, LocalPath: "delta.data", SHA256: digest(deltaBytes)},
+		},
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(deltaDir, "merged.map.json")
+	if err := os.WriteFile(manifestPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectManifest(manifestPath, Options{CacheBytes: 4096}); err != nil {
+		t.Fatalf("inspect multi-root map: %v", err)
+	}
+	device, err := New(manifest, Options{LocalDir: deltaDir, CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	read := make([]byte, 8192)
+	if n, err := device.ReadAt(read, 0); err != nil || n != len(read) {
+		t.Fatalf("multi-root extent read=(%d,%v)", n, err)
+	}
+	if string(read[:4096]) != string(baseBytes) || string(read[4096:]) != string(deltaBytes) {
+		t.Fatal("multi-root map returned bytes from the wrong local directories")
+	}
+}
+
 func TestRejectsSymlinkedLocalExtentParent(t *testing.T) {
 	localDir := t.TempDir()
 	if err := os.Chmod(localDir, 0o700); err != nil {

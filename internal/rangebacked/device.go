@@ -50,14 +50,23 @@ var (
 // data, or explicitly declared zero ranges. Unmapped bytes are errors; they
 // are never silently synthesized as zeroes.
 type Manifest struct {
-	SchemaVersion       int      `json:"schema_version"`
-	SizeBytes           uint64   `json:"size_bytes"`
-	BlockBytes          uint64   `json:"block_bytes"`
-	AllowedHosts        []string `json:"allowed_hosts"`
-	Sources             []Source `json:"sources"`
-	Extents             []Extent `json:"extents"`
-	SourceRootSHA256    string   `json:"source_root_sha256,omitempty"`
-	AccessProfileSHA256 string   `json:"access_profile_sha256,omitempty"`
+	SchemaVersion       int         `json:"schema_version"`
+	SizeBytes           uint64      `json:"size_bytes"`
+	BlockBytes          uint64      `json:"block_bytes"`
+	AllowedHosts        []string    `json:"allowed_hosts"`
+	Sources             []Source    `json:"sources"`
+	LocalRoots          []LocalRoot `json:"local_roots,omitempty"`
+	Extents             []Extent    `json:"extents"`
+	SourceRootSHA256    string      `json:"source_root_sha256,omitempty"`
+	AccessProfileSHA256 string      `json:"access_profile_sha256,omitempty"`
+}
+
+// LocalRoot names one private directory containing local extents. An empty
+// Extent.LocalRootID continues to resolve against Options.LocalDir, which
+// keeps existing manifests compatible.
+type LocalRoot struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // Source pins the identity and size of one HTTP object. ETag is optional when
@@ -71,14 +80,15 @@ type Source struct {
 
 // Extent maps one guest interval. SourceID/SourceOffset selects an identity
 // encoded HTTP range. LocalPath/LocalOffset selects a private immutable file
-// under Options.LocalDir. Zero marks a logical zero range. Exactly one source
-// kind must be selected for every extent.
+// under Options.LocalDir or the directory named by LocalRootID. Zero marks a
+// logical zero range. Exactly one source kind must be selected per extent.
 type Extent struct {
 	LogicalOffset uint64 `json:"logical_offset"`
 	Length        uint64 `json:"length"`
 	SourceID      string `json:"source_id,omitempty"`
 	SourceOffset  uint64 `json:"source_offset,omitempty"`
 	LocalPath     string `json:"local_path,omitempty"`
+	LocalRootID   string `json:"local_root_id,omitempty"`
 	LocalOffset   uint64 `json:"local_offset,omitempty"`
 	Zero          bool   `json:"zero,omitempty"`
 	SHA256        string `json:"sha256,omitempty"`
@@ -124,11 +134,12 @@ type flight struct {
 
 // Device implements stripenbd.Device and advertises itself as read-only.
 type Device struct {
-	manifest Manifest
-	options  Options
-	sources  map[string]Source
-	allowed  map[string]struct{}
-	client   *http.Client
+	manifest  Manifest
+	options   Options
+	localDirs map[string]string
+	sources   map[string]Source
+	allowed   map[string]struct{}
+	client    *http.Client
 
 	mu            sync.Mutex
 	cache         map[int]*list.Element
@@ -176,6 +187,10 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if err := validateManifest(manifest, options); err != nil {
 		return nil, err
 	}
+	localDirs, err := resolveLocalRoots(manifest, options)
+	if err != nil {
+		return nil, err
+	}
 	var unmappedLog *os.File
 	if options.UnmappedLogPath != "" {
 		var err error
@@ -210,6 +225,7 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	return &Device{
 		manifest:    manifest,
 		options:     options,
+		localDirs:   localDirs,
 		sources:     sources,
 		allowed:     allowed,
 		client:      &clientCopy,
@@ -297,6 +313,10 @@ func validateManifest(manifest Manifest, options Options) error {
 		len(manifest.Extents) == 0 {
 		return ErrInvalidManifest
 	}
+	localDirs, err := resolveLocalRoots(manifest, options)
+	if err != nil {
+		return err
+	}
 	for _, digest := range []string{manifest.SourceRootSHA256, manifest.AccessProfileSHA256} {
 		if digest != "" {
 			if _, err := decodeDigest(digest); err != nil {
@@ -371,7 +391,7 @@ func validateManifest(manifest Manifest, options Options) error {
 			return ErrInvalidManifest
 		}
 		if extent.Zero {
-			if extent.SHA256 != "" || extent.SourceOffset != 0 || extent.LocalOffset != 0 {
+			if extent.SHA256 != "" || extent.SourceOffset != 0 || extent.LocalOffset != 0 || extent.LocalRootID != "" {
 				return ErrInvalidManifest
 			}
 			continue
@@ -384,12 +404,15 @@ func validateManifest(manifest Manifest, options Options) error {
 		}
 		if extent.SourceID != "" {
 			source, exists := sources[extent.SourceID]
-			if !exists || extent.LocalOffset != 0 || extent.SourceOffset > source.SizeBytes || extent.Length > source.SizeBytes-extent.SourceOffset {
+			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 || extent.SourceOffset > source.SizeBytes || extent.Length > source.SizeBytes-extent.SourceOffset {
 				return ErrInvalidManifest
 			}
 		} else {
 			localNeeded = true
 			if extent.SourceOffset != 0 || !validLocalName(extent.LocalPath) || extent.LocalOffset%manifest.BlockBytes != 0 {
+				return ErrInvalidManifest
+			}
+			if _, exists := localDirs[extent.LocalRootID]; !exists {
 				return ErrInvalidManifest
 			}
 		}
@@ -398,18 +421,12 @@ func validateManifest(manifest Manifest, options Options) error {
 		return ErrInvalidManifest
 	}
 	if localNeeded {
-		if !filepath.IsAbs(options.LocalDir) || filepath.Clean(options.LocalDir) != options.LocalDir {
-			return ErrInvalidManifest
-		}
-		info, err := os.Lstat(options.LocalDir)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-			return ErrInvalidManifest
-		}
 		for _, extent := range extents {
 			if extent.LocalPath == "" {
 				continue
 			}
-			info, err := inspectLocalExtent(options.LocalDir, extent.LocalPath)
+			localDir := localDirs[extent.LocalRootID]
+			info, err := inspectLocalExtent(localDir, extent.LocalPath)
 			if err != nil || info.Size() < 0 ||
 				extent.LocalOffset > uint64(info.Size()) || extent.Length > uint64(info.Size())-extent.LocalOffset {
 				return ErrInvalidManifest
@@ -417,6 +434,49 @@ func validateManifest(manifest Manifest, options Options) error {
 		}
 	}
 	return nil
+}
+
+func resolveLocalRoots(manifest Manifest, options Options) (map[string]string, error) {
+	if len(manifest.LocalRoots) > 64 {
+		return nil, ErrInvalidManifest
+	}
+	roots := make(map[string]string, len(manifest.LocalRoots)+1)
+	if options.LocalDir != "" {
+		if !filepath.IsAbs(options.LocalDir) || filepath.Clean(options.LocalDir) != options.LocalDir {
+			return nil, ErrInvalidManifest
+		}
+		info, err := os.Lstat(options.LocalDir)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return nil, ErrInvalidManifest
+		}
+		roots[""] = options.LocalDir
+	}
+	for _, root := range manifest.LocalRoots {
+		if !validLocalRootID(root.ID) || !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path {
+			return nil, ErrInvalidManifest
+		}
+		if _, exists := roots[root.ID]; exists {
+			return nil, ErrInvalidManifest
+		}
+		info, err := os.Lstat(root.Path)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return nil, ErrInvalidManifest
+		}
+		roots[root.ID] = root.Path
+	}
+	return roots, nil
+}
+
+func validLocalRootID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func inspectLocalExtent(localDir, name string) (os.FileInfo, error) {
@@ -679,13 +739,17 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 			return nil, err
 		}
 	} else {
-		path := filepath.Join(d.options.LocalDir, filepath.FromSlash(extent.LocalPath))
+		localDir, exists := d.localDirs[extent.LocalRootID]
+		if !exists {
+			return nil, ErrInvalidManifest
+		}
+		path := filepath.Join(localDir, filepath.FromSlash(extent.LocalPath))
 		file, err := os.Open(path)
 		if err != nil {
 			return nil, fmt.Errorf("range-backed disk: open local extent: %w", err)
 		}
 		opened, statErr := file.Stat()
-		pathInfo, pathErr := inspectLocalExtent(d.options.LocalDir, extent.LocalPath)
+		pathInfo, pathErr := inspectLocalExtent(localDir, extent.LocalPath)
 		if statErr != nil || pathErr != nil || !os.SameFile(opened, pathInfo) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0o077 != 0 {
 			_ = file.Close()
 			return nil, errors.New("range-backed disk: local extent changed after manifest validation")

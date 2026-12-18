@@ -141,6 +141,7 @@ func TestSubtractMappedBlocksKeepsOnlyUnmappedProfileRanges(t *testing.T) {
 
 func TestMergeAccessMapManifestsReferencesExistingAndDeltaData(t *testing.T) {
 	rootSHA := strings.Repeat("a", 64)
+	baseDir := t.TempDir()
 	base := rangebacked.Manifest{
 		SchemaVersion: 1, SizeBytes: 16384, BlockBytes: 4096, SourceRootSHA256: rootSHA,
 		AccessProfileSHA256: strings.Repeat("b", 64),
@@ -150,18 +151,22 @@ func TestMergeAccessMapManifestsReferencesExistingAndDeltaData(t *testing.T) {
 		SchemaVersion: 1, SizeBytes: 16384, BlockBytes: 4096, SourceRootSHA256: rootSHA,
 		Extents: []rangebacked.Extent{{LogicalOffset: 8192, Length: 4096, LocalPath: "root-access-delta.data", SHA256: strings.Repeat("d", 64)}},
 	}
-	merged, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64))
+	merged, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64), baseDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(merged.Extents) != 2 || merged.Extents[0].LocalPath != "root-access.data" || merged.Extents[1].LocalPath != "root-access-delta.data" {
 		t.Fatalf("merged extents did not retain both data files: %+v", merged.Extents)
 	}
+	if merged.Extents[0].LocalRootID != "base-map" || merged.Extents[1].LocalRootID != "" ||
+		len(merged.LocalRoots) != 1 || merged.LocalRoots[0] != (rangebacked.LocalRoot{ID: "base-map", Path: baseDir}) {
+		t.Fatalf("merged local roots do not preserve the base-map directory: roots=%+v extents=%+v", merged.LocalRoots, merged.Extents)
+	}
 	if merged.AccessProfileSHA256 == base.AccessProfileSHA256 || len(merged.AccessProfileSHA256) != 64 {
 		t.Fatalf("merged access profile identity=%q", merged.AccessProfileSHA256)
 	}
 	delta.Extents[0].LogicalOffset = 0
-	if _, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64)); err == nil {
+	if _, err := mergeAccessMapManifests(base, delta, rootSHA, strings.Repeat("e", 64), baseDir); err == nil {
 		t.Fatal("overlapping map extents were accepted")
 	}
 }

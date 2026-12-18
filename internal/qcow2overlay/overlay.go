@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -141,7 +142,11 @@ func StorageDirectoriesWithRangeMap(imageStoreDir, imageID, runDir, rangeMapMani
 	}
 	directories := []string{runDir}
 	if rangeMapManifestPath != "" {
-		directories = append(directories, filepath.Dir(rangeMapManifestPath))
+		mapDirectories, err := rangeMapStorageRoots(rangeMapManifestPath)
+		if err != nil {
+			return nil, fmt.Errorf("qcow2 overlay: inspect range-map storage roots: %w", err)
+		}
+		directories = append(directories, mapDirectories...)
 	}
 	if manifest.Root.StorageDescriptorPath != nil {
 		imageDir := filepath.Join(imageStoreDir, imageID)
@@ -155,6 +160,18 @@ func StorageDirectoriesWithRangeMap(imageStoreDir, imageID, runDir, rangeMapMani
 		}
 	}
 	return stripenbd.UniqueFilesystemPaths(directories)
+}
+
+func rangeMapStorageRoots(manifestPath string) ([]string, error) {
+	manifest, err := rangebacked.InspectManifest(manifestPath, rangebacked.Options{CacheBytes: 64 << 20})
+	if err != nil {
+		return nil, err
+	}
+	directories := []string{filepath.Dir(manifestPath)}
+	for _, root := range manifest.LocalRoots {
+		directories = append(directories, root.Path)
+	}
+	return directories, nil
 }
 
 // RetainedRootAllocatedBytes measures the physical allocation of a retained

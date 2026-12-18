@@ -94,8 +94,8 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	var sourceRootSHA256 string
 	var baseMap *rangebacked.Manifest
 	if request.BaseManifestPath != "" {
-		if !filepath.IsAbs(request.BaseManifestPath) || filepath.Clean(request.BaseManifestPath) != request.BaseManifestPath || filepath.Dir(request.BaseManifestPath) != request.OutputDir {
-			return result, errors.New("QCOW2 access-map builder: incremental base map and output directory must share one private directory")
+		if !filepath.IsAbs(request.BaseManifestPath) || filepath.Clean(request.BaseManifestPath) != request.BaseManifestPath {
+			return result, errors.New("QCOW2 access-map builder: incremental base map path must be absolute and clean")
 		}
 		base, err := rangebacked.InspectManifest(request.BaseManifestPath, rangebacked.Options{CacheBytes: 64 << 20})
 		if err != nil {
@@ -180,11 +180,24 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 	profileMap.SourceRootSHA256 = sourceRootSHA256
 	profileMap.AccessProfileSHA256 = profileSHA256
 	if baseMap != nil {
-		profileMap, err = mergeAccessMapManifests(*baseMap, profileMap, sourceRootSHA256, profileSHA256)
+		profileMap, err = mergeAccessMapManifests(
+			*baseMap, profileMap, sourceRootSHA256, profileSHA256, filepath.Dir(request.BaseManifestPath),
+		)
 		if err != nil {
 			_ = os.Remove(blobPath)
 			return result, fmt.Errorf("QCOW2 access-map builder: extend base map: %w", err)
 		}
+	}
+	validated, err := rangebacked.New(profileMap, rangebacked.Options{
+		LocalDir: request.OutputDir, CacheBytes: 64 << 20,
+	})
+	if err != nil {
+		_ = os.Remove(blobPath)
+		return result, fmt.Errorf("QCOW2 access-map builder: validate merged map: %w", err)
+	}
+	if err := validated.Close(); err != nil {
+		_ = os.Remove(blobPath)
+		return result, fmt.Errorf("QCOW2 access-map builder: close validated merged map: %w", err)
 	}
 	encoded, err := json.MarshalIndent(profileMap, "", "  ")
 	if err != nil {
@@ -200,6 +213,11 @@ func BuildAccessMap(ctx context.Context, request AccessMapRequest) (result Acces
 		_ = os.Remove(mapPath)
 		_ = os.Remove(blobPath)
 		return result, fmt.Errorf("QCOW2 access-map builder: sync output directory: %w", err)
+	}
+	if _, err := rangebacked.InspectManifest(mapPath, rangebacked.Options{CacheBytes: 64 << 20}); err != nil {
+		_ = os.Remove(mapPath)
+		_ = os.Remove(blobPath)
+		return result, fmt.Errorf("QCOW2 access-map builder: validate published map: %w", err)
 	}
 	return AccessMapResult{
 		ManifestPath: mapPath, SourceRootSHA256: sourceRootSHA256,
@@ -221,13 +239,50 @@ func subtractMappedBlocks(profile *stripenbd.AccessProfileSnapshot, base rangeba
 	return nil
 }
 
-func mergeAccessMapManifests(base, delta rangebacked.Manifest, sourceRootSHA256, deltaProfileSHA256 string) (rangebacked.Manifest, error) {
+func mergeAccessMapManifests(base, delta rangebacked.Manifest, sourceRootSHA256, deltaProfileSHA256, baseManifestDir string) (rangebacked.Manifest, error) {
 	if base.SchemaVersion != delta.SchemaVersion || base.SizeBytes != delta.SizeBytes || base.BlockBytes != delta.BlockBytes ||
-		!strings.EqualFold(base.SourceRootSHA256, sourceRootSHA256) || !strings.EqualFold(delta.SourceRootSHA256, sourceRootSHA256) {
+		!strings.EqualFold(base.SourceRootSHA256, sourceRootSHA256) || !strings.EqualFold(delta.SourceRootSHA256, sourceRootSHA256) ||
+		!filepath.IsAbs(baseManifestDir) || filepath.Clean(baseManifestDir) != baseManifestDir {
 		return rangebacked.Manifest{}, errors.New("base and delta map identities do not match")
 	}
 	merged := base
-	merged.Extents = append(append([]rangebacked.Extent(nil), base.Extents...), delta.Extents...)
+	baseExtents := append([]rangebacked.Extent(nil), base.Extents...)
+	deltaExtents := append([]rangebacked.Extent(nil), delta.Extents...)
+	localRoots := append([]rangebacked.LocalRoot(nil), base.LocalRoots...)
+	rootPaths := make(map[string]string, len(base.LocalRoots)+len(delta.LocalRoots)+1)
+	for _, root := range append(append([]rangebacked.LocalRoot(nil), base.LocalRoots...), delta.LocalRoots...) {
+		if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path {
+			return rangebacked.Manifest{}, errors.New("base or delta map has an invalid local root")
+		}
+		if existing, ok := rootPaths[root.ID]; ok {
+			if existing != root.Path {
+				return rangebacked.Manifest{}, errors.New("base and delta maps reuse a local-root ID for different directories")
+			}
+			continue
+		}
+		rootPaths[root.ID] = root.Path
+		if !containsLocalRoot(localRoots, root.ID) {
+			localRoots = append(localRoots, root)
+		}
+	}
+	if len(localRoots) > 64 {
+		return rangebacked.Manifest{}, errors.New("base and delta maps exceed the supported local-root count")
+	}
+	baseDefaultID := ""
+	for index := range baseExtents {
+		extent := &baseExtents[index]
+		if extent.LocalPath == "" || extent.LocalRootID != "" {
+			continue
+		}
+		if baseDefaultID == "" {
+			baseDefaultID = uniqueLocalRootID("base-map", rootPaths)
+			rootPaths[baseDefaultID] = baseManifestDir
+			localRoots = append(localRoots, rangebacked.LocalRoot{ID: baseDefaultID, Path: baseManifestDir})
+		}
+		extent.LocalRootID = baseDefaultID
+	}
+	merged.LocalRoots = localRoots
+	merged.Extents = append(baseExtents, deltaExtents...)
 	sort.Slice(merged.Extents, func(i, j int) bool { return merged.Extents[i].LogicalOffset < merged.Extents[j].LogicalOffset })
 	var end uint64
 	for index, extent := range merged.Extents {
@@ -240,6 +295,27 @@ func mergeAccessMapManifests(base, delta rangebacked.Manifest, sourceRootSHA256,
 	digest := sha256.Sum256([]byte(digestInput))
 	merged.AccessProfileSHA256 = hex.EncodeToString(digest[:])
 	return merged, nil
+}
+
+func containsLocalRoot(roots []rangebacked.LocalRoot, id string) bool {
+	for _, root := range roots {
+		if root.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqueLocalRootID(base string, existing map[string]string) string {
+	if _, ok := existing[base]; !ok {
+		return base
+	}
+	for suffix := 1; ; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", base, suffix)
+		if _, ok := existing[candidate]; !ok {
+			return candidate
+		}
+	}
 }
 
 type unmappedRangeRecord struct {

@@ -17124,5 +17124,104 @@
       "native_compile_run": "not yet verified"
     },
     "qualification_boundary": "GC compatibility and evidence protection are fully package-tested. Two batches archived diagnostics and reclaimed about 550 MiB by deleting 59 unreferenced finalized runs without OS_READY. No source shard, image, backend or verified successful-run evidence was deleted. d340 strict OS_READY is real Cloud boot evidence; native validation remains in progress."
+  },
+  "mv001_multi_root_range_map_d324": {
+    "decision": "D-324",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "multi_root_incremental_maps_implemented_and_verified; d342_strict_failed_on_mapped_data_gap; d343_delta_created; strict_retry_pending",
+    "implementation": {
+      "manifest_fields": [
+        "local_roots",
+        "extent.local_root_id"
+      ],
+      "default_root_compatibility": "empty local_root_id resolves under Options.LocalDir",
+      "named_root_security": "absolute clean private non-symlink directories; safe relative file names and SHA-256 extent pins remain required",
+      "incremental_output": "base manifest and output directory may differ; base extents use a named root at the base map directory; new extents stay relative to the output map directory",
+      "capacity_preflight": "inspect map manifest and account for each named-root filesystem",
+      "manifest_validation": "validate merged manifest before writing and inspect published serialized map"
+    },
+    "d342_strict_run": {
+      "run_id": "run-20261218T165742Z-136db882192faeca",
+      "started_at_utc": "2026-12-18T16:57:43Z",
+      "completed_at_utc": "2026-12-18T17:10:07Z",
+      "state": "FINISHED; finalization complete",
+      "guest": {
+        "os_version": "14.6.1",
+        "os_build": "23G93",
+        "architecture": "arm64",
+        "os_ready_authenticated": true,
+        "guest_file_io_verified": true
+      },
+      "provisioning": {
+        "uid501_macemu_present": true,
+        "account_created_by_run": false,
+        "remote_login_enabled": true,
+        "native_compile_run": false
+      },
+      "failure": "APPLE_SDK_STREAM_FAILED: guest SDK extraction marker check exited 138 with Bus error 10 after strict root read miss; no native result",
+      "unmapped_root_range": {
+        "offset_bytes": 13538033664,
+        "length_bytes": 49152,
+        "log_sha256": "8bb5b2f549eb077452126cf1aedb4dd0040aca8a388c73404ce05d77648dbdb1"
+      },
+      "qmp_io_error": {
+        "device": "root",
+        "operation": "read",
+        "reason": "Input/output error",
+        "nospace": false
+      },
+      "termination": {
+        "method": "qmp-quit",
+        "forced": true,
+        "guest_shutdown": false,
+        "process_cleanup_verified": true,
+        "port_cleanup_verified": true
+      },
+      "guest_root_profile": {
+        "read_requests": 25506,
+        "read_bytes": 535483392,
+        "sha256": "3404bd45c47f61e13397278152f641ba05b266bf7c7dfdc290f4fb3fc920faad"
+      },
+      "preflight": {
+        "available_memory_bytes": 7236304680,
+        "required_memory_bytes": 6845104128,
+        "available_storage_bytes": 1461686272,
+        "planned_storage_bytes": 495824896
+      },
+      "observed_runtime_resources": {
+        "sampled_cgroup_memory_bytes": 16498196480,
+        "memory_limit_bytes": 17179869184,
+        "qemu_rss_kib": 3304112
+      }
+    },
+    "d343_map": {
+      "base_map_sha256": "e101fa2ddf478537b3971187539491079f49e16f7de07e6eaa4c68d4a2c444ae",
+      "manifest_sha256": "f5f6ec772773f90b5d8f5a21bc747f7c2b45f90ea779da9f17b1ed01a7d0f59d",
+      "delta_sha256": "4d505295d4fc45f1d8f9b9174e6c123c58a69c02577be02133252a53022c3334",
+      "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+      "delta_bytes": 97091584,
+      "delta_extent_count": 132,
+      "union_mapped_bytes": 1523159040,
+      "union_materialized_bytes": 1466540032,
+      "union_verified_zero_bytes": 56619008,
+      "union_extent_count": 6235,
+      "data_location": {
+        "base_extents": "tmpfs /dev/shm, ephemeral across Cloud restart",
+        "new_delta": "private persistent workspace root",
+        "full_map_restart_durable": false
+      },
+      "workspace_free_bytes_after_build": 982310912,
+      "tmpfs_free_bytes_after_build": 288210944
+    },
+    "verification": {
+      "full_rangebacked_suite": "go test -p=1 ./internal/rangebacked passed",
+      "focused_multi_root_and_merge_tests": "passed",
+      "cloud_cli_build": "Go 1.26.5 build -p=1 ./cmd/macemu passed",
+      "gofmt": "passed",
+      "git_diff_check": "passed",
+      "builder": "real incremental map build with separate base and output directories succeeded"
+    },
+    "qualification_boundary": "d342 proves authenticated OS_READY and guest I/O but not successful SDK/toolchain completion or native execution; d343 is mixed-root and not restart-durable while its base extents remain in tmpfs; strict native validation remains open."
   }
 }
