@@ -16818,7 +16818,7 @@
     "decision": "D-322",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "bounded_read_ahead_implemented; source_readthrough_native_success; strict_account_boot_still_hits_unmapped_ranges",
+    "status": "bounded_read_ahead_implemented; read_through_native_success; strict_d340_os_ready; native_validation_in_progress",
     "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
     "read_ahead": {
       "cli_flag": "--unmapped-read-ahead-bytes",
@@ -16933,13 +16933,40 @@
         "miss_length_bytes": 4096,
         "outcome": "authenticated OS_READY and guest file I/O; APFS/QEMU errors during account bootstrap; CANCELLED after forced QMP quit; no native result; process and port cleanup verified"
       }
+    },
+    "d340_map": {
+      "manifest_sha256": "2d73706e9e78412daad4c146879ad15bc1d229f0bcdc8ca0886c6c50c6884a76",
+      "profile_lineage_sha256": "4ed16c4c6b32006e51f9afb8b57dc948a216484a9f89f450aaeb5a5b25100fe7",
+      "new_profile_sha256": "03f07d16245cc9bc259d25ff05d03eb59b984dfa0904a204c23b391bf2b67074",
+      "source_root_sha256": "5885acc8ad89e48673aa45964074d178dde0afa31349f695b2653ce0a8753797",
+      "logical_size_bytes": 34359738368,
+      "mapped_bytes": 1231998976,
+      "materialized_bytes": 1175379968,
+      "verified_zero_bytes": 56619008,
+      "extent_count": 5942,
+      "d340_delta_bytes": 130482176,
+      "read_ahead_bytes": 67108864,
+      "storage_location": "tmpfs /dev/shm; temporary and not durable or reclaimed source capacity"
+    },
+    "d340_strict_run": {
+      "run_id": "run-20261218T161631Z-1c0a1ddf8b92c577",
+      "state_at_snapshot": "OS_READY; qualification still running",
+      "guest": "macOS 14.6.1 23G93 arm64",
+      "authenticated_ssh": true,
+      "guest_file_io": true,
+      "macemu_build_volume_mounted": true,
+      "unmapped_range_records": 0,
+      "root_read_requests_at_snapshot": 27276,
+      "root_read_bytes_at_snapshot": 537678848,
+      "native_validation": "pending",
+      "guest_shutdown": "pending"
     }
   },
   "mv001_gc_legacy_schema_and_evidence_protection_d323": {
     "decision": "D-323",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "legacy_config_gc_scan_and_boot_evidence_protection_implemented; full_package_suites_pass; safe_gc_cleanup_reclaimed_about_190_mib",
+    "status": "legacy_config_gc_scan_and_boot_evidence_protection_implemented; full_package_suites_pass; two_gc_batches_reclaimed_about_550_mib",
     "gc": {
       "legacy_config_example": "run-20261215T192157Z-7c10bd20bf3e563c",
       "legacy_config_version": 12,
@@ -16955,13 +16982,20 @@
       "stripenbd_suite": "TMPDIR=/tmp GOCACHE=/dev/shm/macemu-gocache-incremental go test -p=1 ./internal/stripenbd -count=1 passed"
     },
     "reclamation": {
-      "dry_run_scanned_runs": 141,
-      "gc_deletions": 2,
-      "eligible_runs": "two finalized, unreferenced CANCELLED runs without OS_READY; diagnostics archived privately before deletion",
-      "protected_evidence": "OS_READY/VALIDATION_READY and PASSED runs protected; d336/d338 evidence retained",
-      "persistent_bytes_reclaimed_approx": 199229440,
-      "root_free_before_bytes_approx": 566231040,
-      "root_free_after_bytes_approx": 765460480,
+      "initial_dry_run_scanned_runs": 141,
+      "initial_gc_deletions": 2,
+      "initial_persistent_bytes_reclaimed_approx": 199229440,
+      "second_gc_candidates_archived_and_rechecked": 57,
+      "second_gc_deletions": 57,
+      "second_batch_root_free_before_bytes": 744542208,
+      "second_batch_root_free_after_bytes": 1122279424,
+      "second_batch_persistent_bytes_reclaimed": 377737216,
+      "combined_persistent_bytes_reclaimed_approx": 576966656,
+      "archive_file_count_second_batch": 504,
+      "archive_bytes_second_batch": 1155420,
+      "archive_sha256_second_batch": "cc9910a7bbfad780ac03ca3c7993ed64397c1f85f0647cebdf27b9fea199c7e2",
+      "archive_policy": "private allowlisted diagnostic logs/access profiles/preflight metadata only; no disks, AUX, daemon configs, keys or credentials",
+      "protected_evidence": "OS_READY/VALIDATION_READY and PASSED runs protected; d336/d338/d340 evidence retained",
       "source_images_removed": false
     },
     "d335_map": {
@@ -16990,6 +17024,6 @@
       "os_ready": false,
       "native_compile_run": "not yet verified"
     },
-    "qualification_boundary": "GC compatibility and evidence protection are fully package-tested; dry-run and two safe deletions reclaimed about 190 MiB. No source shard, image, backend or verified successful-run evidence was deleted. This does not qualify strict native boot or reach the 3–5 GiB base-image target."
+    "qualification_boundary": "GC compatibility and evidence protection are fully package-tested. Two batches archived diagnostics and reclaimed about 550 MiB by deleting 59 unreferenced finalized runs without OS_READY. No source shard, image, backend or verified successful-run evidence was deleted. d340 strict OS_READY is real Cloud boot evidence; native validation remains in progress."
   }
 }
