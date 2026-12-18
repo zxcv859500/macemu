@@ -207,7 +207,7 @@ func (endpoint *stripedOverlayEndpoint) removeFiles() error {
 	return result
 }
 
-func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, base stripenbd.Descriptor, capacity, retained uint64) (*stripedOverlayEndpoint, error) {
+func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, base stripenbd.Descriptor, logicalCapacity, retained uint64) (*stripedOverlayEndpoint, error) {
 	if len(base.Shards) == 0 {
 		return nil, errors.New("invalid striped writable-root capacity")
 	}
@@ -218,11 +218,11 @@ func createStripedOverlay(ctx context.Context, runDir, descriptorPath string, ba
 	// Use only selected base-shard filesystems as overlay storage. A separate
 	// run filesystem has no persisted per-shard floor, so adding it can create a
 	// logically valid shard with only one stripe of physical headroom.
-	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, capacity, retained, nil)
+	return createStripedOverlayOnRoots(ctx, runDir, descriptorPath, roots, logicalCapacity, retained, nil)
 }
 
-func createStripedOverlayOnRoots(ctx context.Context, runDir, descriptorPath string, roots []string, capacity, retained uint64, shardReserves []stripenbd.ShardReserve) (*stripedOverlayEndpoint, error) {
-	if capacity == 0 || capacity%512 != 0 || len(roots) == 0 {
+func createStripedOverlayOnRoots(ctx context.Context, runDir, descriptorPath string, roots []string, logicalCapacity, retained uint64, shardReserves []stripenbd.ShardReserve) (*stripedOverlayEndpoint, error) {
+	if logicalCapacity == 0 || logicalCapacity%512 != 0 || len(roots) == 0 {
 		return nil, errors.New("invalid striped writable-root capacity")
 	}
 	roots, err := stripenbd.UniqueFilesystemPaths(roots)
@@ -255,9 +255,9 @@ func createStripedOverlayOnRoots(ctx context.Context, runDir, descriptorPath str
 				}
 			}
 		}
-		plan, err = stripenbd.PlanSparseCapacityWithShardReserves(endpoint.shardDirs, 64<<10, capacity, retained, plannedReserves)
+		plan, err = stripenbd.PlanSparseCapacityWithShardReserves(endpoint.shardDirs, 64<<10, logicalCapacity, retained, plannedReserves)
 	} else {
-		plan, err = stripenbd.PlanSparseCapacity(endpoint.shardDirs, 64<<10, capacity, retained)
+		plan, err = stripenbd.PlanSparseCapacity(endpoint.shardDirs, 64<<10, logicalCapacity, retained)
 	}
 	if err != nil {
 		return cleanup(err)
@@ -486,16 +486,6 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}()
 	outputTarget := path
 	if stripedBase != nil {
-		growthLimit := request.RootGrowthLimitBytes
-		if growthLimit == 0 {
-			growthLimit = uint64(verification.RootVirtualBytes)
-		}
-		if request.Qualification {
-			if growthLimit > ^uint64(0)-EACSSnapshotReserveBytes {
-				return Overlay{}, errors.New("qcow2 overlay: EACS snapshot growth reserve overflow")
-			}
-			growthLimit += EACSSnapshotReserveBytes
-		}
 		var baseDescriptor stripenbd.Descriptor
 		baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 		baseDescriptor, err = stripenbd.ReadDescriptor(baseDescriptorPath)
@@ -514,7 +504,11 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: account for unselected storage filesystems: %w", err)
 		}
-		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, growthLimit, overlayRetainedFloor)
+		// The NBD export must match the full logical guest disk. RootGrowthLimitBytes
+		// bounds physical allocation in the supervisor; using it as the export size
+		// makes ordinary guest writes beyond that small budget fail with EIO before
+		// the allocation monitor can enforce the budget.
+		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, uint64(verification.RootVirtualBytes), overlayRetainedFloor)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: plan writable striped overlay: %w", err)
 		}
@@ -815,12 +809,16 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect expanded root descriptor: %w", err)
 	}
-	if source.stripedOverlay.store.Size() < request.RootGrowthLimitBytes {
+	logicalRootBytes := uint64(source.VirtualBytes)
+	if logicalRootBytes == 0 {
+		return Overlay{}, errors.New("qcow2 overlay: retained image has no logical root capacity")
+	}
+	if source.stripedOverlay.store.Size() < logicalRootBytes {
 		descriptorPath := filepath.Join(request.RunDir, "root-overlay.shards.json")
 		if err := source.stripedOverlay.close(); err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: close retained root before extension: %w", err)
 		}
-		if err := stripenbd.ExtendLastShard(descriptorPath, request.RootGrowthLimitBytes); err != nil {
+		if err := stripenbd.ExtendLastShard(descriptorPath, logicalRootBytes); err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: extend retained root capacity in place: %w", err)
 		}
 		source.stripedOverlay, err = openStripedOverlayEndpoint(descriptorPath)

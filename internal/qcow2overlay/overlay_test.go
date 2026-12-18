@@ -342,11 +342,17 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if overlay.Path != "" || !strings.HasPrefix(overlay.NBDURI, "nbd+unix://") {
 		t.Fatalf("striped overlay transport path=%q URI=%q", overlay.Path, overlay.NBDURI)
 	}
+	overlayDescriptor, err := stripenbd.ReadDescriptor(filepath.Join(runDir, "root-overlay.shards.json"))
+	if err != nil || overlayDescriptor.SizeBytes != rootVirtualBytes {
+		t.Fatalf("writable root export size=%d err=%v, want the full %d-byte guest disk", overlayDescriptor.SizeBytes, err, rootVirtualBytes)
+	}
 	snapshotList, err := runQEMUImg(ctx, qemuImg, runDir, libraryPath, "snapshot", "-l", "-f", "qcow2", overlay.NBDURI)
 	if err != nil || !strings.Contains(string(snapshotList), eacsSnapshotName) {
 		t.Fatalf("pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
 	}
-	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096", overlay.NBDURI)
+	lastBlock := int64(rootVirtualBytes - 4096)
+	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096",
+		"-c", fmt.Sprintf("write -P 0x5a %d 4096", lastBlock), "-c", fmt.Sprintf("read -P 0x5a %d 4096", lastBlock), overlay.NBDURI)
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
 	if libraryPath != "" {
 		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
@@ -396,6 +402,27 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("retain reopened EACS overlay: %v", err)
 	}
 	reopenedOverlay = nil
+	// Older runs incorrectly made the writable NBD export only as large as the
+	// physical write budget. Recreate that retained descriptor so expansion
+	// proves it restores the full logical guest-disk capacity.
+	legacyDescriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	legacyDescriptor, err := stripenbd.ReadDescriptor(legacyDescriptorPath)
+	if err != nil || len(legacyDescriptor.Shards) != 1 || legacyDescriptor.SizeBytes != rootVirtualBytes {
+		t.Fatalf("legacy descriptor fixture size=%d shards=%d err=%v", legacyDescriptor.SizeBytes, len(legacyDescriptor.Shards), err)
+	}
+	const legacyExportBytes = uint64(16 << 20)
+	if err := os.Truncate(legacyDescriptor.Shards[0].Path, int64(legacyExportBytes)); err != nil {
+		t.Fatalf("shrink retained descriptor fixture: %v", err)
+	}
+	legacyDescriptor.SizeBytes = legacyExportBytes
+	legacyDescriptor.Shards[0].SizeBytes = legacyExportBytes
+	legacyData, err := json.MarshalIndent(legacyDescriptor, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyDescriptorPath, append(legacyData, '\n'), 0o600); err != nil {
+		t.Fatalf("write legacy descriptor fixture: %v", err)
+	}
 	expandedRunDir := filepath.Join(filepath.Dir(runDir), "run-expanded")
 	if err := os.Mkdir(expandedRunDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -416,10 +443,10 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 		t.Fatalf("expanded pre-EACS snapshot list=%q err=%v, want %q", snapshotList, err, eacsSnapshotName)
 	}
 	expandedDescriptor, err := stripenbd.ReadDescriptor(filepath.Join(expandedRunDir, "root-overlay.shards.json"))
-	if err != nil || expandedDescriptor.SizeBytes != 32<<20 {
-		t.Fatalf("expanded root descriptor size=%d err=%v, want %d", expandedDescriptor.SizeBytes, err, 32<<20)
+	if err != nil || expandedDescriptor.SizeBytes != rootVirtualBytes {
+		t.Fatalf("expanded root descriptor size=%d err=%v, want full guest disk size %d", expandedDescriptor.SizeBytes, err, rootVirtualBytes)
 	}
-	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 0 20M", "-c", "read -P 0xa5 0 20M", expanded.NBDURI)
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 40M 20M", "-c", "read -P 0xa5 40M 20M", expanded.NBDURI)
 	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + expandedRunDir, "TMPDIR=" + expandedRunDir, "LC_ALL=C"}
 	if libraryPath != "" {
 		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
