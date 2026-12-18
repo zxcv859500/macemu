@@ -319,6 +319,10 @@ func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
 	if err != nil || auxInfo.Size() != auxBytes || auxInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("writable AUX info=%v error=%v, want mode 600 and %d bytes", auxInfo, err, auxBytes)
 	}
+	auxAllocated, err := storage.AllocatedBytes(overlay.AuxPath)
+	if err != nil || auxAllocated >= 1<<20 {
+		t.Fatalf("zero-filled writable AUX allocation=%d error=%v, want under 1 MiB", auxAllocated, err)
+	}
 	if after := fileDigest(t, rootPath); after != before {
 		t.Fatalf("immutable base digest changed: before=%s after=%s", before, after)
 	}
@@ -333,6 +337,56 @@ func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
 	}
 	if _, err := os.Stat(overlay.AuxPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("writable AUX remains after cleanup: %v", err)
+	}
+}
+
+func TestPrepareSeedsRetainedAUXIntoFreshSparseRunCopy(t *testing.T) {
+	request, _, _ := overlayFixture(t, "raw", true)
+	seedDir := filepath.Join(filepath.Dir(request.RunDir), "retained-eacs")
+	if err := os.Mkdir(seedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedPath := filepath.Join(seedDir, "aux.img.trimmed")
+	seed, err := os.OpenFile(seedPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Truncate(auxBytes); err != nil {
+		_ = seed.Close()
+		t.Fatal(err)
+	}
+	for _, marker := range []struct {
+		offset int64
+		data   []byte
+	}{{offset: 0x60000, data: []byte("retained-boot-policy")}, {offset: 11 << 20, data: []byte("retained-nonce")}} {
+		if _, err := seed.WriteAt(marker.data, marker.offset); err != nil {
+			_ = seed.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := seed.Sync(); err != nil {
+		_ = seed.Close()
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seedDigest := fileDigest(t, seedPath)
+	request.RetainedAUXPath = seedPath
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer overlay.RemoveAfterQEMUExit()
+	if got := fileDigest(t, overlay.AuxPath); got != seedDigest {
+		t.Fatalf("seeded AUX digest=%s, want retained source digest %s", got, seedDigest)
+	}
+	allocated, err := storage.AllocatedBytes(overlay.AuxPath)
+	if err != nil || allocated >= 4<<20 {
+		t.Fatalf("retained AUX physical allocation=%d error=%v, want sparse allocation under 4 MiB", allocated, err)
+	}
+	if got := fileDigest(t, seedPath); got != seedDigest {
+		t.Fatalf("retained EACS source changed: digest=%s, want %s", got, seedDigest)
 	}
 }
 

@@ -51,6 +51,7 @@ type Inputs struct {
 	Qualification                 bool
 	RetainForEACS                 bool
 	ResumeEACSRunID               string
+	EACSAuxSeedRunID              string
 	QualificationDisplay          string
 	QualificationWriteBudgetBytes uint64
 	BootstrapHosts                []string
@@ -150,6 +151,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	if inputs.ResumeEACSRunID != "" && (!inputs.Qualification || !inputs.RetainForEACS || !validResumeRunID(inputs.ResumeEACSRunID)) {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS resume requires qualification mode, retained EACS state, and a path-safe prior run ID"))
+	}
+	if inputs.EACSAuxSeedRunID != "" && (!inputs.Qualification || !inputs.RetainForEACS || !validResumeRunID(inputs.EACSAuxSeedRunID) || inputs.ResumeEACSRunID != "") {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS AUX seeding requires qualification mode, retained EACS state, and a path-safe prior run ID; it cannot be combined with EACS resume"))
 	}
 	runtime, err := runtimeconfig.ReadFile(inputs.RuntimePath)
 	if err != nil {
@@ -335,6 +339,16 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		resolution.DaemonConfig.VMappleDisks.EACSResumeRunDir = resumeDir
 	}
+	if inputs.EACSAuxSeedRunID != "" {
+		if resolution.DaemonConfig.VMappleDisks == nil {
+			return Result{RunID: runID}, startError("INPUT_INVALID", 2, errors.New("EACS AUX seeding requires a VMapple disk tuple"))
+		}
+		seedDir, err := retainedEACSAuxRunDir(inputs.RunRoot, inputs.EACSAuxSeedRunID, *resolution.DaemonConfig.VMappleDisks)
+		if err != nil {
+			return Result{RunID: runID}, startError("EACS_AUX_SEED_UNAVAILABLE", 3, err)
+		}
+		resolution.DaemonConfig.VMappleDisks.EACSAuxSeedRunDir = seedDir
+	}
 	configPath := filepath.Join(filepath.Dir(resolution.DaemonConfig.QEMU.QMPPath), "daemon.json")
 	if err := supervisor.WriteDaemonConfig(configPath, resolution.DaemonConfig); err != nil {
 		if portListener != nil {
@@ -442,8 +456,8 @@ func validateQualificationProvisioningInputs(inputs Inputs, manifest provisionin
 	if inputs.QualificationCredentialRef == "" || inputs.QualificationHostKeyRef == "" {
 		return errors.New("candidate provisioning requires explicit private SSH credential and host-key references")
 	}
-	if inputs.RetainForEACS && inputs.ResumeEACSRunID == "" {
-		return errors.New("candidate EACS retention requires resuming an existing retained EACS run")
+	if inputs.RetainForEACS && inputs.ResumeEACSRunID == "" && inputs.EACSAuxSeedRunID == "" {
+		return errors.New("candidate EACS retention requires resuming an existing retained EACS run or seeding its AUX state")
 	}
 	return nil
 }
@@ -485,6 +499,48 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 		return "", errors.New("prior run has no finalized retained EACS overlay evidence")
 	}
 	return retainedEACSStorageDir(runRoot, previousDir, previous.VMappleDisks.EACSResumeRunDir)
+}
+
+func retainedEACSAuxRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig) (string, error) {
+	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot || !validResumeRunID(runID) {
+		return "", errors.New("EACS AUX seed requires an absolute private run root and path-safe run ID")
+	}
+	seedDir := filepath.Join(runRoot, runID)
+	info, err := os.Lstat(seedDir)
+	if err != nil {
+		return "", fmt.Errorf("inspect EACS AUX seed run: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("EACS AUX seed run directory must be private and not a symlink")
+	}
+	previous, err := supervisor.ReadRetainedEACSConfig(filepath.Join(seedDir, "daemon.json"))
+	if err != nil {
+		return "", fmt.Errorf("read EACS AUX seed run config: %w", err)
+	}
+	if previous.RunID != runID || previous.VMappleDisks == nil || !previous.VMappleDisks.Qualification ||
+		!previous.VMappleDisks.RetainForEACS || previous.VMappleDisks.ImageStoreDir != current.ImageStoreDir ||
+		previous.VMappleDisks.BackendID != current.BackendID {
+		return "", errors.New("EACS AUX seed run did not retain the same qualified image tuple")
+	}
+	if previous.VMappleDisks.ImageID != current.ImageID {
+		previousManifest, previousErr := imagemanifest.LoadPrivate(current.ImageStoreDir, previous.VMappleDisks.ImageID)
+		currentManifest, currentErr := imagemanifest.LoadPrivate(current.ImageStoreDir, current.ImageID)
+		if previousErr != nil || currentErr != nil || !imagemanifest.SameRestoredDiskIdentity(previousManifest, currentManifest) {
+			return "", errors.New("EACS AUX seed run does not identify the same imported root, AUX, ECID, and guest build")
+		}
+	}
+	recovered, err := supervisor.ReadJournal(filepath.Join(seedDir, "journal"), runID)
+	if err != nil {
+		return "", fmt.Errorf("verify EACS AUX seed result: %w", err)
+	}
+	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
+		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == supervisor.OutcomePassed {
+		return "", errors.New("EACS AUX seed run has no finalized retained overlay evidence")
+	}
+	if err := qcow2overlay.VerifyRetainedRun(seedDir); err != nil {
+		return "", fmt.Errorf("verify EACS AUX seed root/AUX pair: %w", err)
+	}
+	return seedDir, nil
 }
 
 func retainedEACSStorageDir(runRoot, previousDir, resumeDir string) (string, error) {

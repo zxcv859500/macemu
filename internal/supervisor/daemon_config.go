@@ -83,6 +83,7 @@ type VMappleDiskConfig struct {
 	QualificationProvisioning bool   `json:"qualification_provisioning,omitempty"`
 	RetainForEACS             bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir          string `json:"eacs_resume_run_dir,omitempty"`
+	EACSAuxSeedRunDir         string `json:"eacs_aux_seed_run_dir,omitempty"`
 	RetainForPromotion        bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
 	// runs that included an auxiliary raw data device. An EACS resume validates
@@ -309,17 +310,24 @@ func validateDaemonConfig(config DaemonConfig) error {
 		if config.VMappleDisks.EACSResumeRunDir != "" {
 			resumeDir := config.VMappleDisks.EACSResumeRunDir
 			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
-				!filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != filepath.Dir(runDir) {
+				config.VMappleDisks.EACSAuxSeedRunDir != "" || !filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != filepath.Dir(runDir) {
 				return errors.New("supervisor config: EACS resume requires a sibling retained qualification run and continued EACS retention")
 			}
 		}
+		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
+			seedDir := config.VMappleDisks.EACSAuxSeedRunDir
+			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
+				!filepath.IsAbs(seedDir) || filepath.Clean(seedDir) != seedDir || filepath.Dir(seedDir) != filepath.Dir(runDir) || seedDir == runDir {
+				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and continued EACS retention")
+			}
+		}
 		retainedCandidateProvisioning := config.VMappleDisks.QualificationProvisioning &&
-			config.VMappleDisks.EACSResumeRunDir != "" && config.GuestReadiness != nil &&
+			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") && config.GuestReadiness != nil &&
 			config.ValidationReadiness != nil && config.Network.Mode == NetworkModeProvisioning
 		managedReadinessConfigured := config.GuestReadiness != nil || config.ValidationReadiness != nil
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
 			(managedReadinessConfigured && !retainedCandidateProvisioning) || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
-			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or a resumed non-promotable candidate run")
+			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or a resumed/seeded non-promotable candidate run")
 		}
 		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
 			return errors.New("supervisor config: qualification provisioning requires an unverified candidate run")

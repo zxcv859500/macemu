@@ -1,7 +1,17 @@
 # Implementation progress
 
-**Active work item:** MV-001/MV-005 — make first-boot SSH activation survive normal Cloud boot, then qualify the managed stream/native-smoke path.
+**Active work item:** MV-001/MV-005 — reduce the Cloud guest's physical storage footprint, continue the seeded EACS boot, and qualify first-account SSH plus managed native validation.
 **Status:** `in_progress`
+
+## MV-001 · Sparse AUX and seeded EACS Cloud boot (D-310)
+
+**Status:** source tests and Cloud binaries pass; D-330 is a live actual macOS boot in `BOOTING`, not yet `OS_READY`.
+
+The new AUX writer sets the complete 32 MiB logical length, hashes the entire byte stream, and leaves 4 KiB zero pages as holes. A retained EACS AUX source can be validated and copied into a new run while the root overlay is created fresh, so the boot path avoids cloning a retained 32 GiB root. The source remains unchanged. Focused tests passed for sparse qualification overlays, AUX seeding, supervisor seed validation, and CLI arguments. `go build -p=1 ./cmd/macemu ./cmd/macemu-supervisor` passed with the pinned Go toolchain.
+
+D-330 (`../macemu-private/runs/run-20261218T062544Z-558c0acef08d029b/`) seeded the finalized D-326 EACS AUX into a fresh root overlay. Its exact preflight planned 2,783,408,128 bytes against 3,425,292,288 available with the 134,217,728-byte retained margin. The logical AUX file is 33,554,432 bytes and currently occupies 1,069,056 physical bytes. The writable root is striped across `/workspace` and `/dev/shm`. Serial evidence shows two `Early boot complete` records, BootPolicy nonce digest lookup, Data-volume creation and successful unlock, and `Template Migration`; no `BootPolicy: no policy nonces` or kernel panic appears. The supervisor still reports `BOOTING`, and this run has no proof of first account creation, normal OS_READY, SSH, or guest-native compilation. Keep its live overlay and logs intact while determining the next transition.
+
+This reduces duplicated AUX allocation and enables a fresh root without a second materialized immutable base. It does not yet shrink the approximately 14.5 GiB physically allocated M0 base. Next priority: instrument actual block working sets, use them to evaluate BaseSystem/source range backing and indexed Deflate reads, and continue D-330 to a concrete boot/SSH outcome. See [D-310](DECISIONS.md#d-310--sparsify-aux-and-seed-retained-eacs-state-into-a-fresh-root).
 
 ## MV-001/MV-005 · Verify Cloud single-user SSH and size normal-boot storage (D-303)
 

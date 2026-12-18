@@ -244,6 +244,12 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		RetainedFreeBytes: config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
 		Progress:          reportAuxProgress,
 	}
+	if diskConfig.EACSAuxSeedRunDir != "" {
+		if err := validateEACSAuxSeedSource(config, diskConfig.EACSAuxSeedRunDir); err != nil {
+			return nil, nil, err
+		}
+		request.RetainedAUXPath = filepath.Join(diskConfig.EACSAuxSeedRunDir, "aux.img.trimmed")
+	}
 	var overlay qcow2overlay.Overlay
 	var err error
 	if diskConfig.EACSResumeRunDir != "" {
@@ -332,6 +338,49 @@ func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
 	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
 		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == OutcomePassed {
 		return errors.New("supervisor config: EACS source run has no finalized retained overlay evidence")
+	}
+	return nil
+}
+
+func validateEACSAuxSeedSource(config DaemonConfig, seedDir string) error {
+	runDir := filepath.Dir(config.QEMU.QMPPath)
+	if !filepath.IsAbs(seedDir) || filepath.Clean(seedDir) != seedDir || filepath.Dir(seedDir) != filepath.Dir(runDir) || seedDir == runDir {
+		return errors.New("supervisor config: EACS AUX seed directory must be a sibling of the current run")
+	}
+	info, err := os.Lstat(seedDir)
+	if err != nil {
+		return fmt.Errorf("supervisor config: inspect EACS AUX seed directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("supervisor config: EACS AUX seed directory must be private and not a symlink")
+	}
+	previous, err := ReadRetainedEACSConfig(filepath.Join(seedDir, "daemon.json"))
+	if err != nil {
+		return fmt.Errorf("supervisor config: read EACS AUX seed run: %w", err)
+	}
+	currentDisks, previousDisks := config.VMappleDisks, previous.VMappleDisks
+	if currentDisks == nil || previousDisks == nil || filepath.Base(seedDir) != previous.RunID ||
+		!previousDisks.Qualification || !previousDisks.RetainForEACS ||
+		previousDisks.ImageStoreDir != currentDisks.ImageStoreDir || previousDisks.BackendID != currentDisks.BackendID {
+		return errors.New("supervisor config: EACS AUX seed run does not use the same retained image tuple")
+	}
+	if previousDisks.ImageID != currentDisks.ImageID {
+		previousManifest, previousErr := imagemanifest.LoadPrivate(currentDisks.ImageStoreDir, previousDisks.ImageID)
+		currentManifest, currentErr := imagemanifest.LoadPrivate(currentDisks.ImageStoreDir, currentDisks.ImageID)
+		if previousErr != nil || currentErr != nil || !imagemanifest.SameRestoredDiskIdentity(previousManifest, currentManifest) {
+			return errors.New("supervisor config: EACS AUX seed run does not identify the same imported root, AUX, ECID, and guest build")
+		}
+	}
+	recovered, err := ReadJournal(filepath.Join(seedDir, "journal"), previous.RunID)
+	if err != nil {
+		return fmt.Errorf("supervisor config: verify EACS AUX seed result: %w", err)
+	}
+	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
+		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == OutcomePassed {
+		return errors.New("supervisor config: EACS AUX seed run has no finalized retained overlay evidence")
+	}
+	if err := qcow2overlay.VerifyRetainedRun(seedDir); err != nil {
+		return fmt.Errorf("supervisor config: verify retained EACS AUX seed pair: %w", err)
 	}
 	return nil
 }

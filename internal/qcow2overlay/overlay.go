@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/url"
 	"os"
@@ -59,6 +60,10 @@ type Request struct {
 	RetainedFreeBytes uint64
 	// Progress reports the private AUX copy's conservative allocated-byte high-water.
 	Progress func(allocatedBytes uint64) error
+	// RetainedAUXPath seeds a fresh root overlay with AUX state from a finalized
+	// retained EACS run. It is used only after the supervisor verifies that the
+	// source belongs to the same imported image tuple.
+	RetainedAUXPath string
 }
 
 // Overlay describes the run-private writable disk and immutable base disk.
@@ -361,6 +366,9 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	if !filepath.IsAbs(request.ImageStoreDir) || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(request.QEMUImg) {
 		return Overlay{}, errors.New("qcow2 overlay: image store, run directory, and qemu-img paths must be absolute")
 	}
+	if request.RetainedAUXPath != "" && (!filepath.IsAbs(request.RetainedAUXPath) || filepath.Clean(request.RetainedAUXPath) != request.RetainedAUXPath) {
+		return Overlay{}, errors.New("qcow2 overlay: retained AUX path must be absolute and clean")
+	}
 	if err := validateLibraryPath(request.LibraryPath); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
@@ -491,7 +499,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect run disk path: %w", err)
 		}
 	}
-	if err := copyMutableAux(commandCtx, imageDir, manifest.Aux.Path, auxPath, *manifest.Aux.SHA256, verification.AuxBytes, request.Progress); err != nil {
+	if request.RetainedAUXPath != "" {
+		err = copyRetainedAux(commandCtx, request.RetainedAUXPath, auxPath, request.Progress)
+	} else {
+		err = copyMutableAux(commandCtx, imageDir, manifest.Aux.Path, auxPath, *manifest.Aux.SHA256, verification.AuxBytes, request.Progress)
+	}
+	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: stage writable AUX disk: %w", err)
 	}
 	cleanupOnError := true
@@ -1153,14 +1166,21 @@ func copyRetainedAux(ctx context.Context, sourcePath, destination string, progre
 			retErr = errors.Join(retErr, removePartial(destination))
 		}
 	}()
+	if err := destinationFile.Truncate(auxBytes); err != nil {
+		return err
+	}
 	sourceHash, targetHash := sha256.New(), sha256.New()
 	reader := &contextReader{ctx: ctx, reader: io.TeeReader(io.LimitReader(source, auxBytes+1), sourceHash)}
-	var writer io.Writer = io.MultiWriter(destinationFile, targetHash)
+	sparseWriter := &sparseAUXWriter{file: destinationFile, hasher: targetHash}
+	var writer io.Writer = sparseWriter
 	if progress != nil {
 		writer = &auxAllocationProgressWriter{writer: writer, path: destination, progress: progress}
 	}
 	written, err := io.CopyBuffer(writer, reader, make([]byte, auxProgressBytes))
 	if err != nil {
+		return err
+	}
+	if err := sparseWriter.Flush(); err != nil {
 		return err
 	}
 	if written != auxBytes || !bytes.Equal(sourceHash.Sum(nil), targetHash.Sum(nil)) {
@@ -1476,9 +1496,13 @@ func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expe
 			retErr = errors.Join(retErr, removePartial(destination))
 		}
 	}()
+	if err := destinationFile.Truncate(expectedBytes); err != nil {
+		return err
+	}
 	hasher := sha256.New()
 	reader := &contextReader{ctx: ctx, reader: io.LimitReader(source, expectedBytes+1)}
-	var destinationWriter io.Writer = io.MultiWriter(destinationFile, hasher)
+	sparseWriter := &sparseAUXWriter{file: destinationFile, hasher: hasher}
+	var destinationWriter io.Writer = sparseWriter
 	if progress != nil {
 		destinationWriter = &auxAllocationProgressWriter{
 			writer: destinationWriter, path: destination, progress: progress,
@@ -1486,6 +1510,9 @@ func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expe
 	}
 	written, err := io.CopyBuffer(destinationWriter, reader, make([]byte, auxProgressBytes))
 	if err != nil {
+		return err
+	}
+	if err := sparseWriter.Flush(); err != nil {
 		return err
 	}
 	if written != expectedBytes {
@@ -1502,6 +1529,67 @@ func copyMutableAux(ctx context.Context, imageDir, sourceName, destination, expe
 		return err
 	}
 	closed = true
+	return nil
+}
+
+// sparseAUXWriter hashes every logical byte while leaving long zero runs as
+// holes in the destination. The caller sets the full logical file length first.
+type sparseAUXWriter struct {
+	file         *os.File
+	hasher       hash.Hash
+	offset       int64
+	pending      [4096]byte
+	pendingBytes int
+}
+
+func (writer *sparseAUXWriter) Write(data []byte) (int, error) {
+	_, _ = writer.hasher.Write(data)
+	consumed := 0
+	for consumed < len(data) {
+		count := len(writer.pending) - writer.pendingBytes
+		if count > len(data)-consumed {
+			count = len(data) - consumed
+		}
+		copy(writer.pending[writer.pendingBytes:writer.pendingBytes+count], data[consumed:consumed+count])
+		writer.pendingBytes += count
+		consumed += count
+		if writer.pendingBytes == len(writer.pending) {
+			if err := writer.flushPending(); err != nil {
+				return consumed, err
+			}
+		}
+	}
+	return len(data), nil
+}
+
+func (writer *sparseAUXWriter) Flush() error {
+	if writer.pendingBytes == 0 {
+		return nil
+	}
+	return writer.flushPending()
+}
+
+func (writer *sparseAUXWriter) flushPending() error {
+	page := writer.pending[:writer.pendingBytes]
+	nonzero := false
+	for _, value := range page {
+		if value != 0 {
+			nonzero = true
+			break
+		}
+	}
+	if nonzero {
+		written, err := writer.file.WriteAt(page, writer.offset)
+		if err != nil {
+			return err
+		}
+		if written != len(page) {
+			return io.ErrShortWrite
+		}
+	}
+	writer.offset += int64(len(page))
+	clear(page)
+	writer.pendingBytes = 0
 	return nil
 }
 

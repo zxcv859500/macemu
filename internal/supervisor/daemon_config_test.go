@@ -245,6 +245,11 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 		t.Fatalf("ValidateDaemonConfig retained candidate provisioning resume: %v", err)
 	}
 	candidate.VMappleDisks.EACSResumeRunDir = ""
+	candidate.VMappleDisks.EACSAuxSeedRunDir = filepath.Join(filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath)), "run-eacs-seed-002")
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained candidate provisioning with a fresh root and seeded AUX: %v", err)
+	}
+	candidate.VMappleDisks.EACSAuxSeedRunDir = ""
 	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
 		t.Fatalf("ValidateDaemonConfig accepted candidate retention without a resumed source: %v", err)
 	}
