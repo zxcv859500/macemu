@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -505,6 +506,60 @@ func TestVerifyFilesHonorsCancellation(t *testing.T) {
 	cancel()
 	if _, err := VerifyFiles(ctx, dir, manifest); !errors.Is(err, context.Canceled) {
 		t.Fatalf("VerifyFiles error=%v, want context.Canceled", err)
+	}
+}
+
+type cacheDiscardTrackingReader struct {
+	size         int64
+	discardCalls int
+}
+
+func (reader *cacheDiscardTrackingReader) ReadAt(buffer []byte, offset int64) (int, error) {
+	if offset < 0 || offset >= reader.size {
+		return 0, io.EOF
+	}
+	count := len(buffer)
+	if remaining := reader.size - offset; int64(count) > remaining {
+		count = int(remaining)
+	}
+	clear(buffer[:count])
+	if count < len(buffer) {
+		return count, io.EOF
+	}
+	return count, nil
+}
+
+func (reader *cacheDiscardTrackingReader) DiscardReadCache() error {
+	reader.discardCalls++
+	return nil
+}
+
+func TestHashReaderAtDiscardsReadCacheWithoutChangingDigest(t *testing.T) {
+	size := int64(2*rootHashReadCacheDiscardBytes + 1)
+	reader := &cacheDiscardTrackingReader{size: size}
+	gotDigest, gotBytes, err := hashReaderAt(context.Background(), reader, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotBytes != size {
+		t.Fatalf("hashed %d bytes, want %d", gotBytes, size)
+	}
+	if reader.discardCalls != 2 {
+		t.Fatalf("read-cache discard calls=%d, want 2", reader.discardCalls)
+	}
+
+	wantHash := sha256.New()
+	zeroes := make([]byte, 8<<20)
+	for remaining := size; remaining > 0; {
+		chunk := int64(len(zeroes))
+		if remaining < chunk {
+			chunk = remaining
+		}
+		_, _ = wantHash.Write(zeroes[:int(chunk)])
+		remaining -= chunk
+	}
+	if want := hex.EncodeToString(wantHash.Sum(nil)); gotDigest != want {
+		t.Fatalf("digest=%s, want %s", gotDigest, want)
 	}
 }
 

@@ -1095,15 +1095,59 @@ func hashFile(ctx context.Context, file *os.File) (string, int64, error) {
 	return hex.EncodeToString(hash.Sum(nil)), total, nil
 }
 
+const rootHashReadCacheDiscardBytes = 64 << 20
+
+type readCacheDiscarder interface {
+	DiscardReadCache() error
+}
+
 func hashReaderAt(ctx context.Context, reader io.ReaderAt, size int64) (string, int64, error) {
 	if ctx == nil || reader == nil || size <= 0 {
 		return "", 0, errors.New("image manifest: invalid bounded reader for hashing")
 	}
 	hash := sha256.New()
-	section := io.NewSectionReader(reader, 0, size)
-	count, err := io.CopyBuffer(hash, contextReader{ctx: ctx, r: section}, make([]byte, 8<<20))
-	if err != nil {
-		return "", count, err
+	buffer := make([]byte, 8<<20)
+	discarder, canDiscardReadCache := reader.(readCacheDiscarder)
+	var count int64
+	nextDiscard := int64(rootHashReadCacheDiscardBytes)
+	for count < size {
+		if err := ctx.Err(); err != nil {
+			return "", count, err
+		}
+		chunkBytes := int64(len(buffer))
+		if remaining := size - count; remaining < chunkBytes {
+			chunkBytes = remaining
+		}
+		n, readErr := reader.ReadAt(buffer[:int(chunkBytes)], count)
+		if n > 0 {
+			written, writeErr := hash.Write(buffer[:n])
+			if writeErr != nil {
+				return "", count, writeErr
+			}
+			if written != n {
+				return "", count, io.ErrShortWrite
+			}
+			count += int64(n)
+		}
+		if n != int(chunkBytes) {
+			if readErr == nil {
+				readErr = io.ErrUnexpectedEOF
+			}
+			return "", count, readErr
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return "", count, readErr
+		}
+		if canDiscardReadCache && count < size && count >= nextDiscard {
+			if err := discarder.DiscardReadCache(); err != nil {
+				return "", count, fmt.Errorf("image manifest: discard root read cache: %w", err)
+			}
+			if size-count > int64(rootHashReadCacheDiscardBytes) {
+				nextDiscard = count + int64(rootHashReadCacheDiscardBytes)
+			} else {
+				nextDiscard = size
+			}
+		}
 	}
 	if count != size {
 		return "", count, fmt.Errorf("image manifest: read %d root bytes, expected %d", count, size)
