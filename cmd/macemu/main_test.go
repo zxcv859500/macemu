@@ -972,7 +972,7 @@ func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
 			request.ExpectedOSVersion != "14.6.1" || request.ExpectedOSBuild != "23G93" || request.ExpectedArchitecture != "arm64" {
 			return errors.New("stop did not use the recovered guest identity and pinned SSH credentials")
 		}
-		return os.WriteFile(shutdownMarker, []byte("exec /sbin/shutdown -h now\n"), 0o600)
+		return os.WriteFile(shutdownMarker, []byte("nohup /sbin/shutdown -h now >/dev/null 2>&1 </dev/null &\n"), 0o600)
 	}
 	t.Cleanup(func() { requestGuestShutdown = previousShutdownRequest })
 	t.Setenv("MACEMU_RUN_ROOT", configRoot)
@@ -1002,7 +1002,7 @@ func TestRunControlStopFinalizesAfterControlSocketClose(t *testing.T) {
 			}
 			if wantOperation == "stop" {
 				args, err := os.ReadFile(shutdownMarker)
-				if err != nil || !strings.Contains(string(args), "exec /sbin/shutdown -h now") {
+				if err != nil || !strings.Contains(string(args), "nohup /sbin/shutdown -h now") {
 					_ = conn.Close()
 					serverDone <- fmt.Errorf("guest shutdown was not requested before control stop: %w", err)
 					return

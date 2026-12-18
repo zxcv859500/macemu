@@ -7,6 +7,8 @@ import (
 	"os/exec"
 )
 
+const guestShutdownRemoteCommand = "nohup /sbin/shutdown -h now >/dev/null 2>&1 </dev/null &"
+
 // RequestShutdown asks an authenticated, pinned SSH guest to halt. The caller
 // must still verify the QMP SHUTDOWN guest=true event before treating the VM as
 // cleanly stopped; an SSH exit alone is not shutdown evidence.
@@ -21,7 +23,7 @@ func RequestShutdown(ctx context.Context, request Request) error {
 	defer cancel()
 	stdout := &boundedBuffer{limit: maximumOutputSize}
 	stderr := &boundedBuffer{limit: maximumOutputSize}
-	command := exec.CommandContext(shutdownCtx, request.SSHProgram, sshCommandArgs(request, "exec /sbin/shutdown -h now")...)
+	command := exec.CommandContext(shutdownCtx, request.SSHProgram, sshCommandArgs(request, guestShutdownRemoteCommand)...)
 	command.Dir = request.RunDir
 	command.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
 	command.Stdout = stdout
