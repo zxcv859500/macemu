@@ -59,11 +59,24 @@ func TestProbeNativeSmokeRunsFixedProfileAndReturnsGuestExecutable(t *testing.T)
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
 		"Print :Version", "pinned macOS SDK version mismatch",
 		"xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\"", readiness.NativeSmokeV1Target,
-		"lipo -archs", "MACEMU_NATIVE_SMOKE_V1_RESULT",
+		"/usr/bin/file -b", "TMPDIR=", "MACEMU_NATIVE_SMOKE_V1_RESULT",
 	} {
 		if !strings.Contains(joined, required) {
 			t.Errorf("SSH request lacks %q: %q", required, args)
 		}
+	}
+}
+
+func TestProbeNativeSmokeIncludesBoundedGuestStderrOnExitFailure(t *testing.T) {
+	request := newProbeFixture(t, "")
+	shim := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' 'linker could not find the pinned SDK runtime' >&2\nexit 1\n"
+	if err := os.WriteFile(request.SSHProgram, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ProbeNativeSmoke(context.Background(), request)
+	if err == nil || !strings.Contains(err.Error(), "linker could not find the pinned SDK runtime") {
+		t.Fatalf("ProbeNativeSmoke error=%v, want bounded guest stderr", err)
 	}
 }
 

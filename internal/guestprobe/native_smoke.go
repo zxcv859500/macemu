@@ -20,6 +20,7 @@ import (
 const (
 	maximumNativeSmokeSSHOutput   = 3 << 20
 	maximumNativeSmokeText        = 128 << 10
+	maximumNativeSmokeSSHFailure  = 4 << 10
 	MaxNativeSmokeExecutableBytes = 2 << 20
 	maximumNativeSmokeSSHTimeout  = 60 * time.Minute
 )
@@ -103,15 +104,18 @@ func nativeSmokeScript(nonce string) string {
 	// interpolated into this fixed shell program.
 	dir := "/private/tmp/macemu-native-smoke-v1-" + nonce
 	source := dir + "/native-smoke-v1.swift"
-	executable := dir + "/native-smoke-v1"
 	return "set -eu\n" +
 		"export LC_ALL=C\n" +
 		"umask 077\n" +
 		"run_dir='" + dir + "'\n" +
 		"source='" + source + "'\n" +
-		"executable='" + executable + "'\n" +
 		"/bin/mkdir \"$run_dir\"\n" +
-		"trap '/bin/rm -rf \"$run_dir\"' 0\n" +
+		"trap '/bin/rm -rf \"$run_dir\"; if [ -n \"${compiler_tmp_dir:-}\" ]; then /bin/rm -rf \"$compiler_tmp_dir\"; fi' 0\n" +
+		"compiler_tmp_root='/private/tmp'\n" +
+		"if [ -d '/Volumes/MacEmuBuild' ] && [ -w '/Volumes/MacEmuBuild' ]; then compiler_tmp_root='/Volumes/MacEmuBuild'; fi\n" +
+		"compiler_tmp_dir=$(/usr/bin/mktemp -d \"$compiler_tmp_root/.macemu-native-smoke-tmp.XXXXXX\")\n" +
+		"executable=\"$compiler_tmp_dir/native-smoke-v1\"\n" +
+		"export TMPDIR=\"$compiler_tmp_dir\"\n" +
 		"/bin/cat > \"$source\"\n" +
 		"source_sha256=$(/usr/bin/shasum -a 256 \"$source\" | /usr/bin/awk '{print $1}')\n" +
 		"clt_swiftc='" + readiness.NativeSmokeV1AppleCLTSwiftcPath + "'\n" +
@@ -151,7 +155,11 @@ func nativeSmokeScript(nonce string) string {
 		"executable_base64=''\n" +
 		"execution_status=-1\n" +
 		"if [ \"$compile_status\" -eq 0 ]; then\n" +
-		"  executable_architecture=$(/usr/bin/lipo -archs \"$executable\")\n" +
+		"  executable_description=$(/usr/bin/file -b \"$executable\")\n" +
+		"  case \"$executable_description\" in\n" +
+		"    'Mach-O 64-bit executable arm64') executable_architecture='arm64' ;;\n" +
+		"    *) printf 'unexpected native-smoke executable format: %s\\n' \"$executable_description\" >&2; exit 1 ;;\n" +
+		"  esac\n" +
 		"  executable_sha256=$(/usr/bin/shasum -a 256 \"$executable\" | /usr/bin/awk '{print $1}')\n" +
 		"  if \"$executable\" \"$run_dir\" > \"$run_dir/execution.stdout\" 2> \"$run_dir/execution.stderr\"; then execution_status=0; else execution_status=$?; fi\n" +
 		"  for temporary_file in \"$run_dir\"/.macemu-native-smoke-v1-*; do\n" +
@@ -344,6 +352,13 @@ func classifyNativeSmokeSSHFailure(parent, probe context.Context, err error, std
 	default:
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
+			detail := strings.TrimSpace(stderr)
+			if len(detail) > maximumNativeSmokeSSHFailure {
+				detail = detail[:maximumNativeSmokeSSHFailure] + "…"
+			}
+			if detail != "" {
+				return probeError("NATIVE_SMOKE_FAILED", fmt.Errorf("guest native-smoke command exited with status %d: %s", exitErr.ExitCode(), detail))
+			}
 			return probeError("NATIVE_SMOKE_FAILED", fmt.Errorf("guest native-smoke command exited with status %d", exitErr.ExitCode()))
 		}
 		return probeError("SSH_CLIENT_UNAVAILABLE", errors.New("could not execute the OpenSSH client"))
