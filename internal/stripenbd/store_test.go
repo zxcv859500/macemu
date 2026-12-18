@@ -2,6 +2,7 @@ package stripenbd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,77 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/storage"
 )
+
+func TestAccessProfileTracksLogicalReadWriteAndTrim(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private-run")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardDir := filepath.Join(root, "shards")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Create([]string{filepath.Join(shardDir, "disk.shard")}, 1<<20, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(root, "access.json")
+	if err := store.EnableAccessProfile(profilePath); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.WriteAt(bytes.Repeat([]byte{0xa5}, 2048), 4095); err != nil || n != 2048 {
+		t.Fatalf("WriteAt = %d, %v", n, err)
+	}
+	if n, err := store.WriteAt(bytes.Repeat([]byte{0x5a}, 4096), 63*4096+2048); err != nil || n != 4096 {
+		t.Fatalf("WriteAt across bitmap word boundary = %d, %v", n, err)
+	}
+	if n, err := store.ReadAt(make([]byte, 4096), 8192); err != nil || n != 4096 {
+		t.Fatalf("ReadAt = %d, %v", n, err)
+	}
+	if err := store.TrimAt(16<<10, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("profile mode=%#o, want 0600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profile AccessProfileSnapshot
+	if err := json.Unmarshal(data, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile.SchemaVersion != accessProfileSchemaVersion || profile.LogicalSizeBytes != 1<<20 || profile.BlockSizeBytes != 4096 {
+		t.Fatalf("profile identity=%+v", profile)
+	}
+	if profile.ReadRequests != 1 || profile.ReadBytes != 4096 || profile.WriteRequests != 2 || profile.WriteBytes != 6144 ||
+		profile.TrimRequests != 1 || profile.TrimBytes != 4096 {
+		t.Fatalf("profile counters=%+v", profile)
+	}
+	for _, block := range []uint64{0, 1} {
+		if !accessProfileHasBlock(profile.WriteBlocks4K, block) {
+			t.Errorf("write map is missing block %d", block)
+		}
+	}
+	if !accessProfileHasBlock(profile.WriteBlocks4K, 4) || !accessProfileHasBlock(profile.WriteBlocks4K, 63) ||
+		!accessProfileHasBlock(profile.WriteBlocks4K, 64) || !accessProfileHasBlock(profile.ReadBlocks4K, 2) ||
+		accessProfileHasBlock(profile.ReadBlocks4K, 1) {
+		t.Fatalf("profile read/write maps are incorrect: reads=%x writes=%x", profile.ReadBlocks4K, profile.WriteBlocks4K)
+	}
+}
+
+func accessProfileHasBlock(bitmap []byte, block uint64) bool {
+	byteIndex := block / 8
+	return byteIndex < uint64(len(bitmap)) && bitmap[byteIndex]&(1<<uint(block%8)) != 0
+}
 
 func TestDiscardReadCachePreservesShardData(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "shards")

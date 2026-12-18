@@ -59,6 +59,7 @@ type Store struct {
 	stripeSize   uint64
 	tailSegments []tailSegment
 	closed       bool
+	access       *accessProfile
 }
 
 // Create makes private, sparse, equally sized shard files.
@@ -270,7 +271,11 @@ func (s *Store) ReadAt(p []byte, offset int64) (int, error) {
 	if s.closed {
 		return 0, ErrClosed
 	}
-	return s.transfer(p, offset, false)
+	n, err := s.transfer(p, offset, false)
+	if s.access != nil && offset >= 0 && n > 0 {
+		s.access.record(uint64(offset), uint64(n), accessRead)
+	}
+	return n, err
 }
 
 // WriteAt writes the logical stream without growing a shard or consuming its reserve.
@@ -280,7 +285,11 @@ func (s *Store) WriteAt(p []byte, offset int64) (int, error) {
 	if s.closed {
 		return 0, ErrClosed
 	}
-	return s.transfer(p, offset, true)
+	n, err := s.transfer(p, offset, true)
+	if s.access != nil && offset >= 0 && n > 0 {
+		s.access.record(uint64(offset), uint64(n), accessWrite)
+	}
+	return n, err
 }
 
 func (s *Store) transfer(buffer []byte, offset int64, write bool) (int, error) {
@@ -385,6 +394,9 @@ func (s *Store) TrimAt(offset, length uint64) error {
 		if _, err := s.transfer(zero[:count], int64(offset), true); err != nil {
 			return err
 		}
+		if s.access != nil {
+			s.access.record(offset, count, accessTrim)
+		}
 		offset += count
 		length -= count
 	}
@@ -428,11 +440,13 @@ func (s *Store) DiscardReadCache() error {
 // Close flushes and closes all shard files, preserving them for later reopen.
 func (s *Store) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
+	profile := s.access
+	s.access = nil
 	var errs []error
 	for _, file := range s.files {
 		if err := file.Sync(); err != nil {
@@ -443,5 +457,9 @@ func (s *Store) Close() error {
 		}
 	}
 	s.files = nil
+	s.mu.Unlock()
+	if profile != nil {
+		errs = append(errs, profile.close())
+	}
 	return errors.Join(errs...)
 }

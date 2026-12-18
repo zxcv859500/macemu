@@ -448,6 +448,12 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: reopen striped root descriptor: %w", err)
 		}
+		if request.Qualification {
+			if err := store.EnableAccessProfile(filepath.Join(request.RunDir, "root-base.access.json")); err != nil {
+				_ = store.Close()
+				return Overlay{}, fmt.Errorf("qcow2 overlay: enable immutable-root access profile: %w", err)
+			}
+		}
 		socketDir, err := stripenbd.CreatePrivateSocketDir()
 		if err != nil {
 			_ = store.Close()
@@ -543,6 +549,11 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		stripedOverlay, err = createStripedOverlay(commandCtx, runDir, descriptorPath, baseDescriptor, uint64(verification.RootVirtualBytes), overlayRetainedFloor)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: plan writable striped overlay: %w", err)
+		}
+		if request.Qualification {
+			if err := stripedOverlay.store.EnableAccessProfile(filepath.Join(runDir, "root-overlay.access.json")); err != nil {
+				return Overlay{}, fmt.Errorf("qcow2 overlay: enable writable-root access profile: %w", err)
+			}
 		}
 		outputTarget = stripedOverlay.uri
 	}
