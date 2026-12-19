@@ -17517,5 +17517,61 @@
       "docs/PROGRESS.md": "e2a153c86224884c99a14303f9fc92fd0f3d1a93d4a1dc74cec920c04684673b",
       "docs/DECISIONS.md": "28bbdc152f2edb3f5cdc0f6909456a866c2fb26ed82479bcbc4da8362f9f2df1"
     }
+  },
+  "mv001_restore_source_map_import_p6_d337": {
+    "decision": "D-337",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "partial_p6_go_manifest_importer_synthetic_verified; full_raw_disk_required; no_image_bytes_saved; raw_restore_omission_and_mapped_boot_open",
+    "based_on_commit": "c717db296ef8494fcb683b1b8f93582c6d9073f6",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "implementation": {
+      "cli": "macemu restore-source-map --source-map PRIVATE_PATH --raw-disk RAW_PATH --output-manifest PRIVATE_PATH --json",
+      "input": "Strict Rust macemu.restore-source-provenance v1 sidecar plus private flat raw disk of exact logical size",
+      "output": "Go rangebacked.Manifest with source-backed, explicit-zero and hashed local-gap extents spanning the full logical disk",
+      "source_transform": "stored ZIP member; optional Apple_APFS UDIF; pinned HTTPS URL, exact source size and strong ETag",
+      "verification": "verify source-tagged retained bytes against SHA-256; verify declared zero bytes; hash gaps using 1 MiB reads",
+      "bounds": {
+        "input_sidecar_bytes": 67108864,
+        "sidecar_extent_count": 100000,
+        "converted_manifest_bytes": 67108864,
+        "local_extent_bytes": 8388608,
+        "source_extent_bytes": 67108864,
+        "local_hash_buffer_bytes": 1048576
+      },
+      "permissions": "private directory roots; output create-new mode 0600",
+      "disk_mutation": "none",
+      "unsupported": "QCOW2 source container; restore-time source-data omission; Cryptex1 Deflate→UDIF→APFS mapping"
+    },
+    "verification": {
+      "focused_tests": "go test ./internal/rangebacked ./cmd/macemu -run TestImportRestoreSourceMap|TestRestoreSourceMapCLI|TestParseRestoreSourceMap -count=1 passed",
+      "package_tests": "go test -p=1 ./internal/rangebacked ./cmd/macemu passed with TMPDIR=/dev/shm",
+      "race_tests": "go test -race -p=1 ./internal/rangebacked passed",
+      "vet": "go vet ./internal/rangebacked ./cmd/macemu passed",
+      "test_coverage": "TLS conditional source range, retained local extent, explicit zeros, full map coverage, local SHA match, manifest permissions, disk immutability, Apple_APFS metadata conversion, malformed fields, hash mismatch, complete-map/QCOW2 rejection and CLI JSON behavior",
+      "path_limit_note": "initial broad test used an overlong tmpfs TMPDIR and existing Unix-socket tests failed; rerun with TMPDIR=/dev/shm passed without changing code or test limits"
+    },
+    "storage_result": {
+      "image_bytes_saved": 0,
+      "real_restore_sidecar_imported": false,
+      "qemu_nbd_boot": false,
+      "full_raw_disk_remains_required": true,
+      "3_to_5_gib_goal": "unproven"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-restore-source-map-import-p6-2026-12-19-01.md",
+    "private_evidence_sha256": "231bc6dc9715bd837ca7500cc3d6f1a9342936da9e2f6c597786d1b4facf34de",
+    "artifact_sha256": {
+      "cmd/macemu/main.go": "9a14ac1c863d139474905ada5c0a81ae87f5afb72ef1aab1500dccb454978504",
+      "cmd/macemu/restore_source_map.go": "c4fa9242c78dc0b13151b2eeb3ccd2779baa96503e2ef9817c8dfb69d8ac1408",
+      "cmd/macemu/restore_source_map_test.go": "4cb3059edc2fb5b2eb8fceec575dc33998631befa4e7ac5634f65197b583cc4c",
+      "internal/rangebacked/restore_source_map.go": "e52392402b6a9315a4ab3cc4124cfad30710feb80118b03733ee0f44e8fd7536",
+      "internal/rangebacked/restore_source_map_test.go": "7bd4aa17400923321ed945281a9b910a97d278cfdcb71fa33de4c4102dc15109",
+      "TODO.md": "31c58cfecfee7977f5177750bcb4bfcbd069d9a3da50da0a5f80549ebd334357",
+      "docs/PROGRESS.md": "852617a49d9f7432c33ab85bf2d4aaefba2e7feb6dbebc23f04208236dbc0649",
+      "docs/DECISIONS.md": "9f5ccdf9e5c7f5c7b19efeaf50113cfa56286986eafbcd8aca5e976bb42fef79"
+    }
   }
 }

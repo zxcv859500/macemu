@@ -1,0 +1,611 @@
+package rangebacked
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	restoreSourceMapVersion     = 1
+	restoreSourceMapType        = "macemu.restore-source-provenance"
+	restoreSourceMapMaxBytes    = int64(64 << 20)
+	restoreSourceMapMaxExtents  = 100_000
+	restoreManifestMaxBytes     = uint64(64 << 20)
+	restoreManifestMaxExtents   = 110_000
+	restoreLocalExtentBytes     = uint64(8 << 20)
+	restoreSourceMapBlockBytes  = uint64(4096)
+	restoreSourceMapLocalRootID = "restore-source"
+)
+
+type restoreSourceProvenance struct {
+	SchemaVersion            int                       `json:"schema_version"`
+	MapType                  string                    `json:"map_type"`
+	Complete                 bool                      `json:"complete"`
+	UnmappedDataRemainsLocal bool                      `json:"unmapped_data_remains_local"`
+	DiskSizeBytes            uint64                    `json:"disk_size_bytes"`
+	BlockBytes               uint64                    `json:"block_bytes"`
+	Archive                  restoreArchiveProvenance  `json:"archive"`
+	Sources                  []restoreImageProvenance  `json:"sources"`
+	Extents                  []restoreExtentProvenance `json:"extents"`
+}
+
+type restoreArchiveProvenance struct {
+	URL       string `json:"url"`
+	SizeBytes uint64 `json:"size_bytes"`
+	ETag      string `json:"etag"`
+}
+
+type restoreImageProvenance struct {
+	ID        string                  `json:"id"`
+	URL       string                  `json:"url"`
+	SizeBytes uint64                  `json:"size_bytes"`
+	ETag      string                  `json:"etag"`
+	Stored    restoreStoredProvenance `json:"stored"`
+	ViewSize  uint64                  `json:"view_size_bytes"`
+	UDIF      *restoreUDIFProvenance  `json:"udif,omitempty"`
+}
+
+type restoreStoredProvenance struct {
+	Name       string `json:"name"`
+	DataOffset uint64 `json:"data_offset"`
+	SizeBytes  uint64 `json:"size_bytes"`
+	CRC32      uint32 `json:"crc32"`
+}
+
+type restoreUDIFProvenance struct {
+	Partition string `json:"partition"`
+	SizeBytes uint64 `json:"size_bytes"`
+}
+
+type restoreExtentProvenance struct {
+	LogicalOffset           uint64          `json:"logical_offset"`
+	LogicalLength           uint64          `json:"logical_length"`
+	SourceID                *string         `json:"source_id"`
+	SourceMember            *string         `json:"source_member"`
+	SourceOffset            *uint64         `json:"source_offset"`
+	CompressionFormat       string          `json:"compression_format"`
+	DecompressionCheckpoint json.RawMessage `json:"decompression_checkpoint"`
+	SHA256                  *string         `json:"sha256"`
+	LocallyGenerated        bool            `json:"locally_generated"`
+	ZeroExtent              bool            `json:"zero_extent"`
+	Integrity               *string         `json:"integrity"`
+}
+
+func (provenance *restoreSourceProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreSourceProvenance
+	if err := requireJSONFields(data, "schema_version", "map_type", "complete", "unmapped_data_remains_local", "disk_size_bytes", "block_bytes", "archive", "sources", "extents"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*provenance = restoreSourceProvenance(decoded)
+	return nil
+}
+
+func (archive *restoreArchiveProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreArchiveProvenance
+	if err := requireJSONFields(data, "url", "size_bytes", "etag"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*archive = restoreArchiveProvenance(decoded)
+	return nil
+}
+
+func (source *restoreImageProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreImageProvenance
+	if err := requireJSONFields(data, "id", "url", "size_bytes", "etag", "stored", "view_size_bytes"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*source = restoreImageProvenance(decoded)
+	return nil
+}
+
+func (stored *restoreStoredProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreStoredProvenance
+	if err := requireJSONFields(data, "name", "data_offset", "size_bytes", "crc32"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*stored = restoreStoredProvenance(decoded)
+	return nil
+}
+
+func (udif *restoreUDIFProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreUDIFProvenance
+	if err := requireJSONFields(data, "partition", "size_bytes"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*udif = restoreUDIFProvenance(decoded)
+	return nil
+}
+
+func (extent *restoreExtentProvenance) UnmarshalJSON(data []byte) error {
+	type wire restoreExtentProvenance
+	if err := requireJSONFields(data, "logical_offset", "logical_length", "source_id", "source_member", "source_offset", "compression_format", "decompression_checkpoint", "sha256", "locally_generated", "zero_extent"); err != nil {
+		return err
+	}
+	var decoded wire
+	if err := decodeStrictJSON(data, &decoded); err != nil {
+		return err
+	}
+	*extent = restoreExtentProvenance(decoded)
+	return nil
+}
+
+func requireJSONFields(data []byte, fields ...string) error {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if _, exists := object[field]; !exists {
+			return fmt.Errorf("required field %q is missing", field)
+		}
+	}
+	return nil
+}
+
+func decodeStrictJSON(data []byte, destination any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(destination); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("JSON object has trailing data")
+	}
+	return nil
+}
+
+// RestoreSourceMapImportStats describes the manifest built from a partial
+// Rust restore provenance map and its retained raw disk image.
+type RestoreSourceMapImportStats struct {
+	DiskBytes     uint64 `json:"disk_bytes"`
+	SourceBytes   uint64 `json:"source_bytes"`
+	LocalBytes    uint64 `json:"local_bytes"`
+	ZeroBytes     uint64 `json:"zero_bytes"`
+	SourceExtents int    `json:"source_extents"`
+	LocalExtents  int    `json:"local_extents"`
+	ZeroExtents   int    `json:"zero_extents"`
+	ManifestBytes uint64 `json:"manifest_bytes"`
+}
+
+// ImportRestoreSourceMap converts a Rust partial-provenance sidecar and a
+// still-materialized raw disk into the rangebacked runtime manifest. It
+// verifies mapped bytes against the retained image, hashes every local gap,
+// and never modifies or removes the raw disk.
+func ImportRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath string) (RestoreSourceMapImportStats, error) {
+	var stats RestoreSourceMapImportStats
+	if ctx == nil {
+		return stats, errors.New("range-backed disk: nil restore source-map import context")
+	}
+	for name, path := range map[string]string{
+		"source map": sourceMapPath,
+		"raw disk":   rawDiskPath,
+		"manifest":   manifestPath,
+	} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\n\r") {
+			return stats, fmt.Errorf("range-backed disk: %s path must be absolute and clean", name)
+		}
+	}
+	if err := requirePrivateDirectory(filepath.Dir(sourceMapPath)); err != nil {
+		return stats, fmt.Errorf("range-backed disk: source-map directory: %w", err)
+	}
+	if err := requirePrivateDirectory(filepath.Dir(rawDiskPath)); err != nil {
+		return stats, fmt.Errorf("range-backed disk: raw-disk directory: %w", err)
+	}
+	if err := requirePrivateDirectory(filepath.Dir(manifestPath)); err != nil {
+		return stats, fmt.Errorf("range-backed disk: manifest directory: %w", err)
+	}
+	provenance, err := readRestoreSourceProvenance(sourceMapPath)
+	if err != nil {
+		return stats, err
+	}
+	diskInfo, err := inspectPrivateRegularFile(rawDiskPath, 0)
+	if err != nil {
+		return stats, fmt.Errorf("range-backed disk: inspect retained raw disk: %w", err)
+	}
+	if provenance.DiskSizeBytes == 0 || provenance.DiskSizeBytes > uint64(^uint64(0)>>1) ||
+		provenance.BlockBytes != restoreSourceMapBlockBytes || provenance.DiskSizeBytes%provenance.BlockBytes != 0 ||
+		uint64(diskInfo.Size()) != provenance.DiskSizeBytes {
+		return stats, ErrInvalidManifest
+	}
+	disk, err := os.Open(rawDiskPath)
+	if err != nil {
+		return stats, fmt.Errorf("range-backed disk: open retained raw disk: %w", err)
+	}
+	defer disk.Close()
+	openedDisk, err := disk.Stat()
+	if err != nil || !os.SameFile(diskInfo, openedDisk) || uint64(openedDisk.Size()) != provenance.DiskSizeBytes {
+		return stats, ErrInvalidManifest
+	}
+	var magic [4]byte
+	if _, err := disk.ReadAt(magic[:], 0); err != nil {
+		return stats, fmt.Errorf("range-backed disk: read retained raw disk header: %w", err)
+	}
+	if bytes.Equal(magic[:], []byte{'Q', 'F', 'I', 0xfb}) {
+		return stats, errors.New("range-backed disk: restore-source-map import requires a flat raw disk, not QCOW2")
+	}
+
+	manifest, err := buildRestoreSourceManifest(ctx, provenance, disk, rawDiskPath)
+	if err != nil {
+		return stats, err
+	}
+	finalDiskInfo, err := disk.Stat()
+	if err != nil || !os.SameFile(openedDisk, finalDiskInfo) || finalDiskInfo.Size() != openedDisk.Size() || !finalDiskInfo.ModTime().Equal(openedDisk.ModTime()) {
+		return stats, errors.New("range-backed disk: retained raw disk changed during source-map import")
+	}
+	stats.DiskBytes = manifest.SizeBytes
+	for _, extent := range manifest.Extents {
+		switch {
+		case extent.Zero:
+			stats.ZeroBytes += extent.Length
+			stats.ZeroExtents++
+		case extent.SourceID != "":
+			stats.SourceBytes += extent.Length
+			stats.SourceExtents++
+		default:
+			stats.LocalBytes += extent.Length
+			stats.LocalExtents++
+		}
+	}
+	if err := validateManifest(manifest, Options{CacheBytes: maxExtentBytes}); err != nil {
+		return RestoreSourceMapImportStats{}, fmt.Errorf("range-backed disk: converted restore source map is invalid: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return RestoreSourceMapImportStats{}, err
+	}
+	if err := writeRestoreManifest(manifestPath, manifest, restoreManifestMaxBytes); err != nil {
+		return RestoreSourceMapImportStats{}, err
+	}
+	info, err := os.Stat(manifestPath)
+	if err != nil {
+		return RestoreSourceMapImportStats{}, fmt.Errorf("range-backed disk: stat converted manifest: %w", err)
+	}
+	stats.ManifestBytes = uint64(info.Size())
+	return stats, nil
+}
+
+func readRestoreSourceProvenance(path string) (restoreSourceProvenance, error) {
+	var provenance restoreSourceProvenance
+	info, err := inspectPrivateRegularFile(path, restoreSourceMapMaxBytes)
+	if err != nil || info.Size() == 0 {
+		return provenance, ErrInvalidManifest
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return provenance, fmt.Errorf("range-backed disk: open restore source map: %w", err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != info.Size() {
+		return provenance, ErrInvalidManifest
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, restoreSourceMapMaxBytes+1))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&provenance); err != nil {
+		return provenance, fmt.Errorf("range-backed disk: decode restore source map: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return provenance, errors.New("range-backed disk: restore source map has trailing JSON data")
+	}
+	if provenance.SchemaVersion != restoreSourceMapVersion || provenance.MapType != restoreSourceMapType ||
+		provenance.Complete || !provenance.UnmappedDataRemainsLocal || len(provenance.Extents) > restoreSourceMapMaxExtents {
+		return provenance, ErrInvalidManifest
+	}
+	return provenance, nil
+}
+
+func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourceProvenance, disk *os.File, rawDiskPath string) (Manifest, error) {
+	var manifest Manifest
+	if provenance.DiskSizeBytes == 0 || provenance.BlockBytes != restoreSourceMapBlockBytes ||
+		provenance.DiskSizeBytes > uint64(^uint64(0)>>1) || provenance.DiskSizeBytes%provenance.BlockBytes != 0 {
+		return manifest, ErrInvalidManifest
+	}
+	archiveURL, err := url.Parse(provenance.Archive.URL)
+	if err != nil || archiveURL.Scheme != "https" || archiveURL.Host == "" || archiveURL.User != nil || archiveURL.Fragment != "" ||
+		provenance.Archive.SizeBytes == 0 || provenance.Archive.SizeBytes > uint64(^uint64(0)>>1) || !validStrongETag(provenance.Archive.ETag) {
+		return manifest, ErrInvalidManifest
+	}
+	manifest = Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     provenance.DiskSizeBytes,
+		BlockBytes:    provenance.BlockBytes,
+		AllowedHosts:  []string{strings.ToLower(archiveURL.Host)},
+		LocalRoots:    []LocalRoot{{ID: restoreSourceMapLocalRootID, Path: filepath.Dir(rawDiskPath)}},
+	}
+	sourceByID := make(map[string]*restoreImageProvenance, len(provenance.Sources))
+	for index := range provenance.Sources {
+		source := &provenance.Sources[index]
+		parsed, parseErr := url.Parse(source.URL)
+		if source.ID == "" || len(source.ID) > 128 || source.URL != provenance.Archive.URL ||
+			source.SizeBytes != provenance.Archive.SizeBytes || source.ETag != provenance.Archive.ETag ||
+			parseErr != nil || parsed.Scheme != "https" || parsed.Host != archiveURL.Host || parsed.User != nil || parsed.Fragment != "" ||
+			source.Stored.Name == "" || len(source.Stored.Name) > 512 || source.Stored.SizeBytes == 0 ||
+			source.Stored.DataOffset > source.SizeBytes || source.Stored.SizeBytes > source.SizeBytes-source.Stored.DataOffset ||
+			source.ViewSize == 0 || (source.UDIF == nil && source.ViewSize != source.Stored.SizeBytes) ||
+			(source.UDIF != nil && (source.UDIF.Partition != "Apple_APFS" || source.UDIF.SizeBytes != source.ViewSize)) {
+			return Manifest{}, ErrInvalidManifest
+		}
+		if _, exists := sourceByID[source.ID]; exists {
+			return Manifest{}, ErrInvalidManifest
+		}
+		sourceByID[source.ID] = source
+		converted := Source{
+			ID: source.ID, URL: source.URL, SizeBytes: source.SizeBytes, ETag: source.ETag,
+			Stored: &StoredMember{Name: source.Stored.Name, DataOffset: source.Stored.DataOffset, SizeBytes: source.Stored.SizeBytes, CRC32: source.Stored.CRC32},
+		}
+		if source.UDIF != nil {
+			converted.UDIF = &UDIFView{Partition: source.UDIF.Partition, SizeBytes: source.UDIF.SizeBytes}
+		}
+		manifest.Sources = append(manifest.Sources, converted)
+	}
+	if len(provenance.Extents) == 0 {
+		return Manifest{}, ErrInvalidManifest
+	}
+	sort.Slice(manifest.Sources, func(i, j int) bool { return manifest.Sources[i].ID < manifest.Sources[j].ID })
+	manifest.AllowedHosts = uniqueStrings(manifest.AllowedHosts)
+	localName := filepath.Base(rawDiskPath)
+	if !validLocalName(localName) {
+		return Manifest{}, ErrInvalidManifest
+	}
+	var cursor uint64
+	appendLocal := func(offset, length uint64) error {
+		for length > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			part := length
+			if part > restoreLocalExtentBytes {
+				part = restoreLocalExtentBytes
+			}
+			digest, err := digestLocalRange(ctx, disk, offset, part, false)
+			if err != nil {
+				return err
+			}
+			manifest.Extents = append(manifest.Extents, Extent{
+				LogicalOffset: offset, Length: part, LocalPath: localName,
+				LocalRootID: restoreSourceMapLocalRootID, LocalOffset: offset, SHA256: digest,
+			})
+			offset += part
+			length -= part
+			if len(manifest.Extents) > restoreManifestMaxExtents {
+				return ErrInvalidManifest
+			}
+		}
+		return nil
+	}
+	for _, extent := range provenance.Extents {
+		if err := ctx.Err(); err != nil {
+			return Manifest{}, err
+		}
+		end, err := validateRestoreExtent(provenance, extent, sourceByID)
+		if err != nil || extent.LogicalOffset < cursor {
+			return Manifest{}, ErrInvalidManifest
+		}
+		if extent.LogicalOffset > cursor {
+			if err := appendLocal(cursor, extent.LogicalOffset-cursor); err != nil {
+				return Manifest{}, err
+			}
+		}
+		if extent.ZeroExtent {
+			if _, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, true); err != nil {
+				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes in declared zero extent do not match: %w", err)
+			}
+			manifest.Extents = append(manifest.Extents, Extent{LogicalOffset: extent.LogicalOffset, Length: extent.LogicalLength, Zero: true})
+		} else {
+			source := sourceByID[*extent.SourceID]
+			localDigest, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, false)
+			if err != nil || !strings.EqualFold(localDigest, *extent.SHA256) {
+				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its SHA-256", extent.LogicalOffset)
+			}
+			manifest.Extents = append(manifest.Extents, Extent{
+				LogicalOffset: extent.LogicalOffset, Length: extent.LogicalLength,
+				SourceID: source.ID, SourceOffset: *extent.SourceOffset, SHA256: strings.ToLower(*extent.SHA256),
+			})
+		}
+		cursor = end
+		if len(manifest.Extents) > restoreManifestMaxExtents {
+			return Manifest{}, ErrInvalidManifest
+		}
+	}
+	if cursor < provenance.DiskSizeBytes {
+		if err := appendLocal(cursor, provenance.DiskSizeBytes-cursor); err != nil {
+			return Manifest{}, err
+		}
+	}
+	return manifest, nil
+}
+
+func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExtentProvenance, sources map[string]*restoreImageProvenance) (uint64, error) {
+	if extent.LogicalLength == 0 || extent.LogicalLength > maxExtentBytes || extent.LogicalLength%provenance.BlockBytes != 0 ||
+		extent.LogicalOffset%provenance.BlockBytes != 0 || extent.LogicalOffset > provenance.DiskSizeBytes ||
+		extent.LogicalLength > provenance.DiskSizeBytes-extent.LogicalOffset || extent.LocallyGenerated ||
+		!bytes.Equal(bytes.TrimSpace(extent.DecompressionCheckpoint), []byte("null")) {
+		return 0, ErrInvalidManifest
+	}
+	end := extent.LogicalOffset + extent.LogicalLength
+	if extent.ZeroExtent {
+		if extent.SourceID != nil || extent.SourceMember != nil || extent.SourceOffset != nil || extent.SHA256 != nil ||
+			extent.CompressionFormat != "none" || extent.Integrity == nil || *extent.Integrity != "implicit-zero" {
+			return 0, ErrInvalidManifest
+		}
+		return end, nil
+	}
+	if extent.SourceID == nil || extent.SourceMember == nil || extent.SourceOffset == nil || extent.SHA256 == nil || extent.Integrity != nil ||
+		len(*extent.SHA256) != sha256.Size*2 {
+		return 0, ErrInvalidManifest
+	}
+	if _, err := hex.DecodeString(*extent.SHA256); err != nil {
+		return 0, ErrInvalidManifest
+	}
+	source := sources[*extent.SourceID]
+	if source == nil || *extent.SourceMember != source.Stored.Name {
+		return 0, ErrInvalidManifest
+	}
+	expectedFormat := "zip-stored"
+	viewSize := source.Stored.SizeBytes
+	if source.UDIF != nil {
+		expectedFormat = "zip-stored+udif"
+		viewSize = source.UDIF.SizeBytes
+	}
+	if extent.CompressionFormat != expectedFormat || *extent.SourceOffset > viewSize ||
+		extent.LogicalLength > viewSize-*extent.SourceOffset {
+		return 0, ErrInvalidManifest
+	}
+	return end, nil
+}
+
+func digestLocalRange(ctx context.Context, file *os.File, offset, length uint64, requireZero bool) (string, error) {
+	if length == 0 || offset > uint64(^uint64(0)>>1) || length > uint64(^uint64(0)>>1)-offset {
+		return "", ErrInvalidManifest
+	}
+	hash := sha256.New()
+	buffer := make([]byte, 1<<20)
+	remaining := length
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		count := uint64(len(buffer))
+		if count > remaining {
+			count = remaining
+		}
+		read, err := file.ReadAt(buffer[:int(count)], int64(offset))
+		if read != int(count) || err != nil {
+			return "", fmt.Errorf("read retained raw-disk range at %d: got %d of %d bytes: %w", offset, read, count, errors.Join(err, io.ErrUnexpectedEOF))
+		}
+		if requireZero {
+			for _, value := range buffer[:read] {
+				if value != 0 {
+					return "", errors.New("declared APFS hole contains nonzero bytes")
+				}
+			}
+		}
+		_, _ = hash.Write(buffer[:read])
+		offset += uint64(read)
+		remaining -= uint64(read)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func inspectPrivateRegularFile(path string, maxBytes int64) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+		(maxBytes > 0 && info.Size() > maxBytes) {
+		return nil, ErrInvalidManifest
+	}
+	return info, nil
+}
+
+func requirePrivateDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return ErrInvalidManifest
+	}
+	return nil
+}
+
+type restoreMapLimitedWriter struct {
+	writer  io.Writer
+	written uint64
+	limit   uint64
+}
+
+func (writer *restoreMapLimitedWriter) Write(data []byte) (int, error) {
+	remaining := writer.limit - writer.written
+	if remaining == 0 {
+		return 0, errors.New("converted range-backed manifest exceeds the 64 MiB size limit")
+	}
+	oversized := uint64(len(data)) > remaining
+	if oversized {
+		data = data[:int(remaining)]
+	}
+	n, err := writer.writer.Write(data)
+	writer.written += uint64(n)
+	if err == nil && n != len(data) {
+		return n, io.ErrShortWrite
+	}
+	if err == nil && oversized {
+		return n, errors.New("converted range-backed manifest exceeds the 64 MiB size limit")
+	}
+	return n, err
+}
+
+func writeRestoreManifest(path string, manifest Manifest, byteLimit uint64) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("range-backed disk: create converted manifest: %w", err)
+	}
+	result := func() error {
+		writer := &restoreMapLimitedWriter{writer: file, limit: byteLimit}
+		if err := json.NewEncoder(writer).Encode(manifest); err != nil {
+			return fmt.Errorf("range-backed disk: write converted manifest: %w", err)
+		}
+		if err := file.Sync(); err != nil {
+			return fmt.Errorf("range-backed disk: flush converted manifest: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("range-backed disk: close converted manifest: %w", err)
+		}
+		if parent, err := os.Open(filepath.Dir(path)); err == nil {
+			_ = parent.Sync()
+			_ = parent.Close()
+		}
+		return nil
+	}()
+	if result != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return result
+	}
+	return nil
+}
+
+func uniqueStrings(values []string) []string {
+	if len(values) < 2 {
+		return values
+	}
+	sort.Strings(values)
+	unique := values[:1]
+	for _, value := range values[1:] {
+		if value != unique[len(unique)-1] {
+			unique = append(unique, value)
+		}
+	}
+	return unique
+}
+
+func validStrongETag(value string) bool {
+	return len(value) >= 2 && len(value) <= 1024 && !strings.HasPrefix(value, "W/") && value[0] == '"' && value[len(value)-1] == '"'
+}
