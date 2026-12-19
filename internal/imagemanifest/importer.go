@@ -299,6 +299,11 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 				return ImportResult{}, openErr
 			}
 			_ = indexSource.Close()
+			indexSourcePath := filepath.Join(sourceDir, name)
+			indexAllocated, allocatedErr := storage.AllocatedBytes(indexSourcePath)
+			if allocatedErr != nil {
+				return ImportResult{}, fmt.Errorf("image importer: measure restore Deflate index %q: %w", name, allocatedErr)
+			}
 			indexTarget := filepath.Join(imageDir, name)
 			moved, moveErr := moveRestoreOutput(sourceDir, name, indexTarget, indexInfo, true, &movedOutputs)
 			if moveErr != nil {
@@ -310,13 +315,18 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			if err := os.Chmod(indexTarget, 0o400); err != nil {
 				return ImportResult{}, fmt.Errorf("image importer: make restore Deflate index read-only: %w", err)
 			}
-			allocationProgress.add(indexTarget)
+			allocationProgress.addGrowthOnly(indexTarget, indexAllocated)
 		}
 		rangeMapPath = "range-map.json"
 		rangeMapTarget = filepath.Join(imageDir, rangeMapPath)
 		mapSourceInfo, statErr := os.Lstat(filepath.Join(sourceDir, request.RangeBackedManifestPath))
 		if statErr != nil {
 			return ImportResult{}, fmt.Errorf("image importer: inspect restore source map before move: %w", statErr)
+		}
+		mapSourcePath := filepath.Join(sourceDir, request.RangeBackedManifestPath)
+		mapAllocated, allocatedErr := storage.AllocatedBytes(mapSourcePath)
+		if allocatedErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: measure restore source map: %w", allocatedErr)
 		}
 		moved, moveErr := moveRestoreOutput(sourceDir, request.RangeBackedManifestPath, rangeMapTarget, mapSourceInfo, true, &movedOutputs)
 		if moveErr != nil {
@@ -348,7 +358,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if _, err := rangebacked.InspectManifest(rangeMapTarget, rangebacked.Options{CacheBytes: 64 << 20}); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: verify tuple range map after move: %w", err)
 		}
-		allocationProgress.add(rangeMapTarget)
+		allocationProgress.addGrowthOnly(rangeMapTarget, mapAllocated)
 	}
 	if stripedRoot {
 		if err := copyStripedRootDescriptor(sourceDir, imageDir, stripedDescriptorName); err != nil {
@@ -538,9 +548,10 @@ type movedRestoreOutput struct {
 }
 
 type importAllocationProgress struct {
-	monitor  *storage.Monitor
-	files    []string
-	excluded map[string]struct{}
+	monitor        *storage.Monitor
+	files          []string
+	excluded       map[string]struct{}
+	growthBaseline map[string]uint64
 }
 
 func (p *importAllocationProgress) add(path string) {
@@ -548,6 +559,20 @@ func (p *importAllocationProgress) add(path string) {
 		return
 	}
 	p.files = append(p.files, path)
+}
+
+// addGrowthOnly tracks allocations added after a same-filesystem move. The moved
+// file already consumed its storage before the import started; only growth while
+// rebinding or rewriting it contributes to this phase's new allocation.
+func (p *importAllocationProgress) addGrowthOnly(path string, baseline uint64) {
+	if p == nil || p.monitor == nil {
+		return
+	}
+	p.add(path)
+	if p.growthBaseline == nil {
+		p.growthBaseline = make(map[string]uint64)
+	}
+	p.growthBaseline[filepath.Base(path)] = baseline
 }
 
 func newImportAllocationProgress(monitor *storage.Monitor, imageDir string) *importAllocationProgress {
@@ -621,6 +646,7 @@ func (p *importAllocationProgress) completeAfterCleanup() error {
 	// A failed rollback can leave a moved file in the partial tuple. Count every
 	// remaining target file after cleanup so its allocation is not released.
 	clear(p.excluded)
+	clear(p.growthBaseline)
 	allocated, err := p.measure()
 	if err != nil {
 		return err
@@ -643,6 +669,13 @@ func (p *importAllocationProgress) measure() (uint64, error) {
 		allocated, err := storage.AllocatedBytes(path)
 		if err != nil {
 			return 0, err
+		}
+		if baseline, ok := p.growthBaseline[filepath.Base(path)]; ok {
+			if allocated > baseline {
+				allocated -= baseline
+			} else {
+				allocated = 0
+			}
 		}
 		if ^uint64(0)-total < allocated {
 			return 0, fmt.Errorf("image allocation total overflowed")

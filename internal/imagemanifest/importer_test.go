@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
+	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
@@ -146,6 +147,9 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if err := os.Mkdir(restoreDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	rootBytes := bytes.Repeat([]byte("m"), 4096)
 	rootPath := filepath.Join(restoreDir, "disk.img")
 	if err := os.WriteFile(rootPath, rootBytes, 0o600); err != nil {
@@ -154,12 +158,49 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// This valid private index is larger than the import's storage bound. Since
+	// consuming it only renames an existing file on the same filesystem, the
+	// importer must account only for allocation growth after the move.
+	const checkpointCount = 1300
+	index := indexeddeflate.Index{
+		CRC32: 0x12345678, CompressedSize: checkpointCount*100 + 1,
+		UncompressedSize: checkpointCount * indexeddeflate.DefaultStride,
+		Stride:           indexeddeflate.DefaultStride,
+		Checkpoints:      make([]indexeddeflate.Checkpoint, checkpointCount),
+	}
+	dictionary := bytes.Repeat([]byte{'d'}, 32<<10)
+	for i := 1; i < checkpointCount; i++ {
+		index.Checkpoints[i] = indexeddeflate.Checkpoint{
+			UncompressedOffset: uint64(i) * indexeddeflate.DefaultStride,
+			CompressedOffset:   uint64(i) * 100,
+			Dictionary:         dictionary,
+		}
+	}
+	var encodedIndex bytes.Buffer
+	if _, err := index.WriteTo(&encodedIndex); err != nil {
+		t.Fatal(err)
+	}
+	indexName := "restore-deflate-storage-bound.idx"
+	if err := os.WriteFile(filepath.Join(restoreDir, indexName), encodedIndex.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	indexDigest := sha256Hex(encodedIndex.Bytes())
 	identifier := machineIdentifierPlist(0xfedcba9876543210, 16)
 	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), identifier, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	provenance := rangebacked.Manifest{
 		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		AllowedHosts: []string{"example.invalid"},
+		Sources: []rangebacked.Source{{
+			ID: "unused-deflate-source", URL: "https://example.invalid/restore.ipsw", SizeBytes: index.CompressedSize,
+			ETag: `"fixture-etag"`,
+			Deflate: &rangebacked.DeflateMember{
+				Name: "unused-member", CompressedSize: index.CompressedSize,
+				UncompressedSize: index.UncompressedSize, CRC32: index.CRC32,
+				IndexRootID: "restore-source", IndexPath: indexName, IndexSHA256: indexDigest,
+			},
+		}},
 		LocalRoots: []rangebacked.LocalRoot{{ID: "restore-source", Path: restoreDir}},
 		Extents: []rangebacked.Extent{{
 			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
@@ -174,10 +215,11 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := "23G93"
+	monitor := newImporterStorageMonitor(t, storeDir, 40<<20)
 	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
 		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "range-backed-candidate",
 		GuestVersion: "14.6.1", GuestBuild: &build,
-		ConsumeRestoreOutput: true, RangeBackedManifestPath: "restore-source-map.json",
+		ConsumeRestoreOutput: true, RangeBackedManifestPath: "restore-source-map.json", StorageMonitor: monitor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +241,9 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	}
 	if _, err := VerifyFiles(context.Background(), result.Directory, manifest); err != nil {
 		t.Fatalf("verify imported range-backed tuple: %v", err)
+	}
+	if _, err := monitor.ReportAllocated(storage.ComponentBaseImageData, 0); !errors.Is(err, storage.ErrInvalidProgress) {
+		t.Fatalf("monitor accepted writes after successful range-backed import completion: %v", err)
 	}
 }
 
