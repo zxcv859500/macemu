@@ -32,6 +32,7 @@ declare -a patch_names=(
   reims-restore-source-map.patch
   reims-restore-sparse-source-data.patch
   reims-restore-streamed-seal-hashes.patch
+  reims-restore-rate-limited-storage-events.patch
 )
 declare -a patch_hashes=(
   13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb
@@ -47,6 +48,7 @@ declare -a patch_hashes=(
   6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c
   c5ae8efe5c07f8c2cd46f36033d43ce4faa4c72d8c26949792a6f89d261faaea
   19ced8b5c75363f73efb24cb1de4328ad1faea10c3c9d72f599d6e8210360df5
+  d3b4c6092d4373da6a7f463b7c4e1e2521266edc6eab64afed65d63d555d6b6f
 )
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then

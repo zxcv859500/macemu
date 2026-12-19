@@ -17818,5 +17818,130 @@
       "docs/PROGRESS.md": "af8826d9f23b6bc0aa5368903c2c66840c44c91cbebd3d4b6a72bd0eca19de8d",
       "docs/DECISIONS.md": "e381e5f2aeb281ca129fc09804eff30c4f2836315003d19ac7662f4fb2ebd541"
     }
+  },
+  "mv001_rate_limited_storage_events_d340": {
+    "decision": "D-340",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "near_floor_progress_rate_limiter_verified; retry_attempt_07_pending",
+    "based_on_commit": "6feeb61",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "pinned_reims_source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_url": "https://codeload.github.com/steelbrain/reims-vgpu/tar.gz/a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "ordered_restore_patch_stack": [
+        {
+          "name": "reims-restore-conditional-range.patch",
+          "sha256": "13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb"
+        },
+        {
+          "name": "reims-restore-extra-tss-ca.patch",
+          "sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87"
+        },
+        {
+          "name": "reims-restore-qcow2-nbd.patch",
+          "sha256": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b"
+        },
+        {
+          "name": "reims-restore-qcow2-output.patch",
+          "sha256": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa"
+        },
+        {
+          "name": "reims-restore-preflight-overflow.patch",
+          "sha256": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1"
+        },
+        {
+          "name": "reims-restore-storage-progress.patch",
+          "sha256": "a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74"
+        },
+        {
+          "name": "reims-restore-output-floor.patch",
+          "sha256": "2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe"
+        },
+        {
+          "name": "reims-restore-qcow2-adaptive-space-preflight.patch",
+          "sha256": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
+        },
+        {
+          "name": "reims-restore-striped-nbd-output.patch",
+          "sha256": "a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee"
+        },
+        {
+          "name": "reims-restore-tss-http-endpoint.patch",
+          "sha256": "ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8"
+        },
+        {
+          "name": "reims-restore-source-map.patch",
+          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+        },
+        {
+          "name": "reims-restore-sparse-source-data.patch",
+          "sha256": "c5ae8efe5c07f8c2cd46f36033d43ce4faa4c72d8c26949792a6f89d261faaea"
+        },
+        {
+          "name": "reims-restore-streamed-seal-hashes.patch",
+          "sha256": "19ced8b5c75363f73efb24cb1de4328ad1faea10c3c9d72f599d6e8210360df5"
+        },
+        {
+          "name": "reims-restore-rate-limited-storage-events.patch",
+          "sha256": "d3b4c6092d4373da6a7f463b7c4e1e2521266edc6eab64afed65d63d555d6b6f"
+        }
+      ]
+    },
+    "implementation": {
+      "change": "rate-limit StorageProgress near-floor telemetry to one event per 1 MiB free-space decline after the initial 64 MiB threshold event",
+      "retained_floor": "below-floor writes remain immediate hard errors; default retained floor remains 1 GiB",
+      "patch": "patches/reims-restore-rate-limited-storage-events.patch",
+      "threshold_bytes": 67108864,
+      "interval_bytes": 1048576
+    },
+    "verification": {
+      "rust_tests": "cargo test --locked --lib storage_monitor --: 2 passed, 0 failed; pinned nightly 2026-11-03",
+      "format": "rustfmt --check --edition 2024 passed",
+      "patch": "D-340 patch dry-run and application passed against D-339 patched source; applied source matched the built source",
+      "binary": "reims-restore rebuilt and --help passed; SHA-256 c6dfdfe31b3a604100739b0e5c702e1ec72549b4594ec9492eecd0d0390b6f2a",
+      "script": "bash -n, diff check, JSON parse, and all 14 pinned patch hashes passed after whitespace-clean patch regeneration"
+    },
+    "attempt_06": {
+      "evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-06/",
+      "started_utc": "2026-12-19T02:46:26Z",
+      "finished_utc": "2026-12-19T03:34:21Z",
+      "duration_seconds": 2875,
+      "ipsw": "official macOS 14.6.1 (23G93), length 14790601661, strong ETag pinned; body not stored",
+      "tss": "official Apple TSS HTTP endpoint returned boot tickets and LocalPolicy signatures",
+      "oom_kill_increment": 0,
+      "logical_output_bytes": 68719476736,
+      "allocated_output_before_cleanup_bytes": 265326592,
+      "free_bytes_start": 1340334080,
+      "retained_floor_bytes": 1073741824,
+      "free_bytes_at_failure": 1073737728,
+      "failure": "final write stopped 4096 bytes below retained floor after restore.log grew to 1269437 bytes from near-floor events emitted every 4096-byte allocation decrease",
+      "sidecar_finalized": false,
+      "partial_raw_output_cleaned": true,
+      "restore_log_sha256": "823924fb85e2c55306c6b60ebbc8d9738fcd37985b48dd1401d89066457854d1",
+      "compressed_log_bytes": 118298,
+      "compressed_log_sha256": "d661f06aea7034a63bfd448f44e434f024f084076a5a2acc2c122f94bcf78716",
+      "log_compression": "gzip -t and decompressed byte comparison passed; raw size 1269437 bytes; raw log retained losslessly as restore.log.gz"
+    },
+    "storage_result": {
+      "full_sparse_restore_completed": false,
+      "real_sidecar_imported": false,
+      "final_allocated_delta_measured": false,
+      "qemu_boot_from_sparse_map": false,
+      "physical_3_to_5_gib_target": "unproven",
+      "next": "retry restore with D-340, then import sidecar, measure physical allocation/network/RAM, and boot through mapped disk"
+    },
+    "artifact_sha256": {
+      "patches/reims-restore-rate-limited-storage-events.patch": "d3b4c6092d4373da6a7f463b7c4e1e2521266edc6eab64afed65d63d555d6b6f",
+      "scripts/run-restore-validation-linux.sh": "3467da6fcbf2faf8d32456fe1b73d94118cb3d4fdd4e1c1ff235a688b1e41c0d",
+      "TODO.md": "2661d13fb5167a8a843819c5c7424b6cd467abed3fa39acb21a98a1c1a4cc7e7",
+      "docs/PROGRESS.md": "3cd2fe5a105bfa675f49630404f5b3807b672ff3693696b2a7eb361d311c763c",
+      "docs/DECISIONS.md": "9b85a2f66ef9333dd5809dcb978c7cded340b393156f30bdafbed8ef33e540ac"
+    }
   }
 }
