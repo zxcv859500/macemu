@@ -1,0 +1,963 @@
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -79,0 +80 @@
++            source_map: None,
+--- a/crates/reims-restore/src/aea.rs
++++ b/crates/reims-restore/src/aea.rs
+@@ -410,2 +410,4 @@
+-        let container =
+-            crate::image::open_container(&ipsw, os_name, &AppleKeyService::default()).unwrap();
++        let (source, container, layers) =
++            crate::image::open_container_source(&ipsw, os_name, &AppleKeyService::default())
++                .unwrap();
++        assert!(source.len() > 0, "restore OS source view is empty");
+@@ -415 +417 @@
+-            "{} {}: opened restore OS {os_name}; APFS system allocation {system_bytes} bytes",
++            "{} {}: opened restore OS {os_name}; source view {} bytes, layers {layers:?}; APFS system allocation {system_bytes} bytes",
+@@ -417 +419,2 @@
+-            manifest.build_version().unwrap()
++            manifest.build_version().unwrap(),
++            source.len(),
+--- a/crates/reims-restore/src/containers.rs
++++ b/crates/reims-restore/src/containers.rs
+@@ -10,0 +11 @@
++use sha2::{Digest, Sha256};
+@@ -18,0 +20 @@
++use crate::source_map::{MAX_EXTENT_BYTES, RestoreSourceMap};
+@@ -32,0 +35,2 @@
++    /// Optional verified source provenance for immutable system-volume blocks.
++    pub source_map: Option<&'a mut RestoreSourceMap>,
+@@ -38 +42,14 @@
+-    Stream { len: u64, r: Box<dyn Read + Send> },
++    Stream {
++        len: u64,
++        r: Box<dyn Read + Send>,
++        source_id: Option<String>,
++        source_runs: Option<Vec<SourceRunMapping>>,
++        source_member: Option<String>,
++        source_udif: bool,
++    },
++}
++
++#[derive(Clone)]
++struct SourceRunMapping {
++    len: u64,
++    source_offset: Option<u64>,
+@@ -87 +104,8 @@
+-    let (source, c) = image::open_container_source(src.ipsw, image_name, src.keys)?;
++    let (source, c, layers) = image::open_container_source(src.ipsw, image_name, src.keys)?;
++    let member = src.ipsw.member(image_name)?.clone();
++    let source_id = if let Some(map) = src.source_map.as_deref_mut() {
++        map.register_system_member("system-image", &member, layers, source.len())?;
++        Some("system-image".to_owned())
++    } else {
++        None
++    };
+@@ -137,0 +162,21 @@
++            let mut source_runs = if source_id.is_some() {
++                Some(
++                    runs.iter()
++                        .map(|run| {
++                            Ok(SourceRunMapping {
++                                len: run.len,
++                                source_offset: run
++                                    .phys
++                                    .map(|physical| {
++                                        physical
++                                            .checked_mul(block)
++                                            .context("source APFS block offset overflows")
++                                    })
++                                    .transpose()?,
++                            })
++                        })
++                        .collect::<Result<Vec<_>>>()?,
++                )
++            } else {
++                None
++            };
+@@ -142,0 +188,6 @@
++                if let Some(source_runs) = source_runs.as_mut() {
++                    source_runs.push(SourceRunMapping {
++                        len: len - s.size,
++                        source_offset: None,
++                    });
++                }
+@@ -152,0 +204,4 @@
++                source_id: source_id.clone(),
++                source_runs,
++                source_member: source_id.as_ref().map(|_| member.name.clone()),
++                source_udif: layers.udif,
+@@ -171,0 +227,4 @@
++                    source_id: None,
++                    source_runs: None,
++                    source_member: None,
++                    source_udif: false,
+@@ -177 +236,11 @@
+-            (len, Bytes::Stream { len, r })
++            (
++                len,
++                Bytes::Stream {
++                    len,
++                    r,
++                    source_id: None,
++                    source_runs: None,
++                    source_member: None,
++                    source_udif: false,
++                },
++            )
+@@ -263,0 +333,124 @@
++    let mut probe = [0u8; 1];
++    ensure!(
++        matches!(r.read(&mut probe), Ok(0)),
++        "a stream runs past the {len} bytes it gave"
++    );
++    Ok(())
++}
++
++fn sha256_hex(bytes: &[u8]) -> String {
++    const HEX: &[u8; 16] = b"0123456789abcdef";
++    let mut encoded = String::with_capacity(bytes.len() * 2);
++    for byte in bytes {
++        encoded.push(HEX[(byte >> 4) as usize] as char);
++        encoded.push(HEX[(byte & 0x0f) as usize] as char);
++    }
++    encoded
++}
++
++fn copy_exact_with_source_map<W: Write + Seek>(
++    r: &mut dyn Read,
++    w: &mut W,
++    len: u64,
++    guest_offset: u64,
++    source_id: &str,
++    source_member: &str,
++    source_udif: bool,
++    runs: &[SourceRunMapping],
++    map: &mut RestoreSourceMap,
++    progress: &mut dyn FnMut() -> Result<()>,
++) -> Result<()> {
++    const IO_BYTES: usize = 1 << 20;
++    let mapped_length = runs.iter().try_fold(0u64, |total, run| {
++        total
++            .checked_add(run.len)
++            .context("source APFS run length overflows")
++    })?;
++    ensure!(
++        mapped_length == len,
++        "source runs do not cover the sealed stream"
++    );
++    let mut buf = vec![0u8; IO_BYTES];
++    let mut stream_offset = 0u64;
++    for run in runs {
++        let aligned_len = run.len - run.len % crate::source_map::BLOCK_BYTES;
++        let mut in_run = 0u64;
++        while in_run < aligned_len {
++            let extent_len = (aligned_len - in_run).min(MAX_EXTENT_BYTES);
++            let logical_offset = guest_offset
++                .checked_add(stream_offset)
++                .context("guest source-map offset overflows")?;
++            if let Some(source_start) = run.source_offset {
++                let source_offset = source_start
++                    .checked_add(in_run)
++                    .context("source APFS run offset overflows")?;
++                let mut hash = Sha256::new();
++                let mut extent_left = extent_len;
++                while extent_left > 0 {
++                    let n = buf.len().min(extent_left as usize);
++                    r.read_exact(&mut buf[..n])?;
++                    hash.update(&buf[..n]);
++                    w.write_all(&buf[..n])?;
++                    progress()?;
++                    extent_left -= n as u64;
++                }
++                let digest = sha256_hex(&hash.finalize());
++                map.data_extent(
++                    source_id,
++                    source_member,
++                    logical_offset,
++                    source_offset,
++                    extent_len,
++                    &digest,
++                    source_udif,
++                )?;
++            } else {
++                let mut extent_left = extent_len;
++                while extent_left > 0 {
++                    let n = buf.len().min(extent_left as usize);
++                    r.read_exact(&mut buf[..n])?;
++                    ensure!(
++                        buf[..n].iter().all(|byte| *byte == 0),
++                        "APFS source hole returned nonzero data"
++                    );
++                    w.seek(SeekFrom::Current(n as i64))?;
++                    progress()?;
++                    extent_left -= n as u64;
++                }
++                map.zero_extent(logical_offset, extent_len)?;
++            }
++            in_run += extent_len;
++            stream_offset += extent_len;
++        }
++        let tail = run.len - aligned_len;
++        if tail > 0 {
++            if run.source_offset.is_some() {
++                let mut left = tail;
++                while left > 0 {
++                    let n = buf.len().min(left as usize);
++                    r.read_exact(&mut buf[..n])?;
++                    w.write_all(&buf[..n])?;
++                    progress()?;
++                    left -= n as u64;
++                }
++            } else {
++                let mut left = tail;
++                while left > 0 {
++                    let n = buf.len().min(left as usize);
++                    r.read_exact(&mut buf[..n])?;
++                    ensure!(
++                        buf[..n].iter().all(|byte| *byte == 0),
++                        "APFS source hole returned nonzero tail data"
++                    );
++                    w.seek(SeekFrom::Current(n as i64))?;
++                    progress()?;
++                    left -= n as u64;
++                }
++            }
++            stream_offset += tail;
++        }
++    }
++    ensure!(
++        stream_offset == len,
++        "source-map stream length changed while copying"
++    );
+@@ -351,2 +544,31 @@
+-                Bytes::Stream { len, mut r } => copy_exact(&mut r, disk, len, progress)
+-                    .with_context(|| format!("write {}'s files", v.name))?,
++                Bytes::Stream {
++                    len,
++                    mut r,
++                    source_id,
++                    source_runs,
++                    source_member,
++                    source_udif,
++                } => match (source_id, source_runs, source_member) {
++                    (Some(source_id), Some(source_runs), Some(source_member)) => {
++                        let map = src
++                            .source_map
++                            .as_deref_mut()
++                            .context("source-mapped stream has no restore map")?;
++                        copy_exact_with_source_map(
++                            &mut r,
++                            disk,
++                            len,
++                            base + first * block,
++                            &source_id,
++                            &source_member,
++                            source_udif,
++                            &source_runs,
++                            map,
++                            progress,
++                        )
++                        .with_context(|| format!("write and map {}'s files", v.name))?;
++                    }
++                    (None, None, None) => copy_exact(&mut r, disk, len, progress)
++                        .with_context(|| format!("write {}'s files", v.name))?,
++                    _ => anyhow::bail!("incomplete source-map metadata for {}", v.name),
++                },
+@@ -358,0 +581,138 @@
++}
++
++#[cfg(test)]
++mod source_map_copy_tests {
++    use super::*;
++    use crate::image::Layers;
++    use crate::ipsw::{Member, Method};
++    use crate::source_map::ArchivePin;
++    use std::io::Cursor;
++
++    fn source_map() -> RestoreSourceMap {
++        let mut map = RestoreSourceMap::new(
++            ArchivePin {
++                url: "https://updates.example.test/restore.ipsw".into(),
++                size_bytes: 1 << 30,
++                etag: "\"fixture-v1\"".into(),
++            },
++            8 << 20,
++        )
++        .unwrap();
++        map.register_system_member(
++            "system-image",
++            &Member {
++                name: "OS.dmg".into(),
++                data_start: 4096,
++                compressed_size: 1 << 20,
++                size: 1 << 20,
++                method: Method::Stored,
++                crc32: 0,
++                mode: None,
++                mtime: 0,
++                dir: false,
++            },
++            Layers {
++                encrypted: false,
++                udif: true,
++            },
++            4 << 20,
++        )
++        .unwrap();
++        map
++    }
++
++    #[test]
++    fn mapped_and_hole_runs_preserve_stream_alignment_and_hashes() {
++        let mut input = vec![0x7a; 4096];
++        input.extend(vec![0; 4096]);
++        input.extend(vec![0x4b; 4096]);
++        input.extend(vec![0x2e; 23]);
++        let expected = input.clone();
++        let mut source = Cursor::new(input);
++        let mut output = Cursor::new(vec![0; expected.len()]);
++        let runs = [
++            SourceRunMapping {
++                len: 4096,
++                source_offset: Some(8192),
++            },
++            SourceRunMapping {
++                len: 4096,
++                source_offset: None,
++            },
++            SourceRunMapping {
++                len: 4096,
++                source_offset: Some(16384),
++            },
++            SourceRunMapping {
++                len: 23,
++                source_offset: Some(20480),
++            },
++        ];
++        let mut map = source_map();
++        let mut progress_count = 0;
++        copy_exact_with_source_map(
++            &mut source,
++            &mut output,
++            expected.len() as u64,
++            4096,
++            "system-image",
++            "OS.dmg",
++            true,
++            &runs,
++            &mut map,
++            &mut || {
++                progress_count += 1;
++                Ok(())
++            },
++        )
++        .unwrap();
++
++        assert_eq!(output.into_inner(), expected);
++        assert!(progress_count >= 4);
++        let path = std::env::temp_dir().join(format!(
++            "macemu-source-map-copy-{}.json",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_file(&path);
++        map.write_new(&path).unwrap();
++        let value: serde_json::Value =
++            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
++        let _ = std::fs::remove_file(&path);
++        let extents = &value["extents"];
++        assert_eq!(extents.as_array().unwrap().len(), 3);
++        assert_eq!(extents[0]["logical_offset"], 4096);
++        assert_eq!(extents[0]["source_offset"], 8192);
++        assert_eq!(
++            extents[0]["sha256"],
++            sha256_hex(&Sha256::digest(vec![0x7a; 4096]))
++        );
++        assert_eq!(extents[1]["zero_extent"], true);
++        assert_eq!(extents[1]["logical_offset"], 8192);
++        assert_eq!(extents[2]["logical_offset"], 12288);
++        assert_eq!(extents[2]["source_offset"], 16384);
++    }
++
++    #[test]
++    fn refuses_nonzero_bytes_in_an_apfs_source_hole() {
++        let mut source = Cursor::new(vec![0x7a; 4096]);
++        let mut output = Cursor::new(vec![0; 4096]);
++        let runs = [SourceRunMapping {
++            len: 4096,
++            source_offset: None,
++        }];
++        let mut map = source_map();
++        let error = copy_exact_with_source_map(
++            &mut source,
++            &mut output,
++            4096,
++            0,
++            "system-image",
++            "OS.dmg",
++            true,
++            &runs,
++            &mut map,
++            &mut || Ok(()),
++        )
++        .unwrap_err();
++        assert!(error.to_string().contains("source hole returned nonzero"));
++    }
+--- a/crates/reims-restore/src/image.rs
++++ b/crates/reims-restore/src/image.rs
+@@ -142,2 +142,2 @@
+-) -> Result<(Source, reims_apfs::Container)> {
+-    let (src, _) = open_apfs(ipsw, name, keys)?;
++) -> Result<(Source, reims_apfs::Container, Layers)> {
++    let (src, layers) = open_apfs(ipsw, name, keys)?;
+@@ -146 +146 @@
+-    Ok((src, c))
++    Ok((src, c, layers))
+--- a/crates/reims-restore/src/lib.rs
++++ b/crates/reims-restore/src/lib.rs
+@@ -30,0 +31 @@
++pub mod source_map;
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -8 +8 @@
+-use anyhow::{Context, Result, bail};
++use anyhow::{Context, Result, bail, ensure};
+@@ -71,0 +72,3 @@
++        /// Write a partial, hash-verified source map for pinned-range restores; the full disk remains.
++        #[arg(long, value_name = "PATH")]
++        source_map: Option<PathBuf>,
+@@ -129,0 +133 @@
++            source_map,
+@@ -138,0 +143 @@
++            source_map,
+@@ -178,0 +184 @@
++    source_map: Option<PathBuf>,
+@@ -183,0 +190,4 @@
++    ensure!(
++        source_map.is_none() || range_pin.is_some(),
++        "--source-map requires --ipsw-length and --ipsw-etag pinned to a ranged Apple IPSW"
++    );
+@@ -193,0 +204 @@
++        source_map,
+@@ -229,0 +241,3 @@
++    if let Some(path) = &job.source_map {
++        println!("Restore source map: {}", path.display());
++    }
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -24,0 +25 @@
++use crate::source_map::{ArchivePin, RestoreSourceMap};
+@@ -41,0 +43,2 @@
++    /// Optional partial provenance sidecar for system-volume blocks read from pinned Apple ranges.
++    pub source_map: Option<PathBuf>,
+@@ -299 +302 @@
+-    run_with_source(r, src, &r.ipsw, events, cancel)
++    run_with_source(r, src, &r.ipsw, None, events, cancel)
+@@ -316 +319,12 @@
+-    run_with_source(r, src, Path::new(url), events, cancel)
++    run_with_source(
++        r,
++        src,
++        Path::new(url),
++        Some(ArchivePin {
++            url: url.to_owned(),
++            size_bytes: expected_len,
++            etag: etag.to_owned(),
++        }),
++        events,
++        cancel,
++    )
+@@ -322,0 +337 @@
++    archive_pin: Option<ArchivePin>,
+@@ -349,0 +365,11 @@
++    if let Some(path) = &r.source_map {
++        ensure!(
++            archive_pin.is_some(),
++            "restore source maps require a pinned Apple IPSW range source"
++        );
++        ensure!(
++            !path.exists(),
++            "restore source map output already exists: {}",
++            path.display()
++        );
++    }
+@@ -498,0 +525,5 @@
++    let mut source_map = match (&r.source_map, archive_pin) {
++        (Some(_), Some(pin)) => Some(RestoreSourceMap::new(pin, r.disk_size)?),
++        (Some(_), None) => bail!("restore source maps require a pinned Apple IPSW range source"),
++        (None, _) => None,
++    };
+@@ -516,0 +548 @@
++        source_map: source_map.as_mut(),
+@@ -530,3 +562,9 @@
+-    match written
+-        .and_then(|_| files.finish_with_progress(secrets.ecid, &bundle, &mut || storage.report()))
+-    {
++    let mut source_map_written = false;
++    let finished = written.and_then(|_| {
++        if let (Some(path), Some(map)) = (&r.source_map, source_map.as_mut()) {
++            map.write_new(path)?;
++            source_map_written = true;
++        }
++        files.finish_with_progress(secrets.ecid, &bundle, &mut || storage.report())
++    });
++    match finished {
+@@ -538,0 +577,5 @@
++            if source_map_written {
++                if let Some(path) = &r.source_map {
++                    let _ = fs::remove_file(path);
++                }
++            }
+--- /dev/null
++++ b/crates/reims-restore/src/source_map.rs
+@@ -0,0 +1,450 @@
++//! Partial provenance maps emitted alongside a restore while the full disk stays available.
++
++use std::fs::{self, OpenOptions};
++use std::io::{self, Write};
++use std::path::Path;
++
++use anyhow::{Context, Result, ensure};
++use serde_json::{Value, json};
++
++use crate::image::Layers;
++use crate::ipsw::{Member, Method};
++
++pub const BLOCK_BYTES: u64 = 4096;
++pub const MAX_EXTENT_BYTES: u64 = 64 << 20;
++pub const MAX_EXTENTS: usize = 100_000;
++pub const MAX_SOURCE_MAP_BYTES: u64 = 64 << 20;
++
++struct BoundedWriter<W> {
++    inner: W,
++    written: u64,
++    limit: u64,
++}
++
++impl<W> BoundedWriter<W> {
++    fn new(inner: W, limit: u64) -> Self {
++        Self {
++            inner,
++            written: 0,
++            limit,
++        }
++    }
++}
++
++impl<W: Write> Write for BoundedWriter<W> {
++    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
++        let remaining = self.limit.saturating_sub(self.written);
++        if remaining == 0 {
++            return Err(io::Error::new(
++                io::ErrorKind::Other,
++                "restore source map exceeds its 64 MiB size limit",
++            ));
++        }
++        let bounded_len = bytes
++            .len()
++            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
++        let count = self.inner.write(&bytes[..bounded_len])?;
++        self.written += count as u64;
++        Ok(count)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        self.inner.flush()
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct ArchivePin {
++    pub url: String,
++    pub size_bytes: u64,
++    pub etag: String,
++}
++
++pub struct RestoreSourceMap {
++    archive: ArchivePin,
++    disk_size_bytes: u64,
++    sources: Vec<Value>,
++    extents: Vec<Value>,
++}
++
++impl RestoreSourceMap {
++    pub fn new(archive: ArchivePin, disk_size_bytes: u64) -> Result<Self> {
++        ensure!(
++            archive.url.starts_with("https://"),
++            "source map requires an HTTPS IPSW URL"
++        );
++        ensure!(
++            archive.url.len() <= 4096,
++            "source map URL exceeds 4096 bytes"
++        );
++        ensure!(archive.size_bytes > 0, "source map archive size is zero");
++        ensure!(
++            archive.etag.len() >= 2
++                && archive.etag.starts_with('"')
++                && archive.etag.ends_with('"')
++                && !archive.etag.starts_with("W/"),
++            "source map requires a strong quoted ETag"
++        );
++        ensure!(
++            archive.etag.len() <= 1024,
++            "source map ETag exceeds 1024 bytes"
++        );
++        ensure!(disk_size_bytes > 0, "source map disk size is zero");
++        Ok(Self {
++            archive,
++            disk_size_bytes,
++            sources: Vec::new(),
++            extents: Vec::new(),
++        })
++    }
++
++    pub fn register_system_member(
++        &mut self,
++        source_id: &str,
++        member: &Member,
++        layers: Layers,
++        view_size_bytes: u64,
++    ) -> Result<()> {
++        ensure!(
++            !source_id.is_empty() && source_id.len() <= 128,
++            "source map id must be 1–128 bytes"
++        );
++        ensure!(
++            !member.name.is_empty() && member.name.len() <= 512,
++            "source member name must be 1–512 bytes"
++        );
++        ensure!(
++            member.method == Method::Stored && member.compressed_size == member.size,
++            "restore source maps currently require stored ZIP image members"
++        );
++        ensure!(
++            !layers.encrypted,
++            "restore source maps cannot address encrypted Apple Encrypted Archive images"
++        );
++        ensure!(
++            member.data_start <= self.archive.size_bytes
++                && member.size <= self.archive.size_bytes - member.data_start,
++            "system image member exceeds the pinned IPSW"
++        );
++        ensure!(view_size_bytes > 0, "system image source view is empty");
++        ensure!(
++            layers.udif || view_size_bytes == member.size,
++            "a non-UDIF source view must cover its whole stored ZIP member"
++        );
++        ensure!(
++            !self
++                .sources
++                .iter()
++                .any(|source| source["id"].as_str() == Some(source_id)),
++            "duplicate source map id {source_id}"
++        );
++        let mut source = json!({
++            "id": source_id,
++            "url": self.archive.url,
++            "size_bytes": self.archive.size_bytes,
++            "etag": self.archive.etag,
++            "stored": {
++                "name": member.name,
++                "data_offset": member.data_start,
++                "size_bytes": member.size,
++                "crc32": member.crc32
++            },
++            "view_size_bytes": view_size_bytes
++        });
++        if layers.udif {
++            source["udif"] = json!({
++                "partition": "Apple_APFS",
++                "size_bytes": view_size_bytes
++            });
++        }
++        self.sources.push(source);
++        Ok(())
++    }
++
++    pub fn data_extent(
++        &mut self,
++        source_id: &str,
++        source_member: &str,
++        logical_offset: u64,
++        source_offset: u64,
++        length: u64,
++        sha256: &str,
++        udif: bool,
++    ) -> Result<()> {
++        self.check_extent(logical_offset, length)?;
++        self.check_extent_capacity(MAX_EXTENTS)?;
++        let source = self
++            .sources
++            .iter()
++            .find(|source| source["id"].as_str() == Some(source_id))
++            .with_context(|| format!("extent refers to unknown source {source_id}"))?;
++        ensure!(
++            source["stored"]["name"].as_str() == Some(source_member),
++            "extent source member does not match its registered source"
++        );
++        ensure!(
++            source["udif"].is_object() == udif,
++            "extent transform does not match its registered source"
++        );
++        let view_size = source["view_size_bytes"]
++            .as_u64()
++            .context("source map has no source view length")?;
++        ensure!(
++            source_offset <= view_size && length <= view_size - source_offset,
++            "source extent lies outside its source view"
++        );
++        ensure!(
++            sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
++            "source extent SHA-256 is malformed"
++        );
++        self.extents.push(json!({
++            "logical_offset": logical_offset,
++            "logical_length": length,
++            "source_id": source_id,
++            "source_member": source_member,
++            "source_offset": source_offset,
++            "compression_format": if udif { "zip-stored+udif" } else { "zip-stored" },
++            "decompression_checkpoint": Value::Null,
++            "sha256": sha256,
++            "locally_generated": false,
++            "zero_extent": false
++        }));
++        Ok(())
++    }
++
++    pub fn zero_extent(&mut self, logical_offset: u64, length: u64) -> Result<()> {
++        self.check_extent(logical_offset, length)?;
++        self.check_extent_capacity(MAX_EXTENTS)?;
++        self.extents.push(json!({
++            "logical_offset": logical_offset,
++            "logical_length": length,
++            "source_id": Value::Null,
++            "source_member": Value::Null,
++            "source_offset": Value::Null,
++            "compression_format": "none",
++            "decompression_checkpoint": Value::Null,
++            "sha256": Value::Null,
++            "locally_generated": false,
++            "zero_extent": true,
++            "integrity": "implicit-zero"
++        }));
++        Ok(())
++    }
++
++    pub fn write_new(&mut self, path: &Path) -> Result<()> {
++        self.write_new_with_limit(path, MAX_SOURCE_MAP_BYTES)
++    }
++
++    fn write_new_with_limit(&mut self, path: &Path, byte_limit: u64) -> Result<()> {
++        ensure!(byte_limit > 0, "source map byte limit must be positive");
++        self.check_extent_capacity(MAX_EXTENTS)?;
++        self.extents
++            .sort_by_key(|extent| extent["logical_offset"].as_u64().unwrap_or(u64::MAX));
++        let mut previous_end = 0u64;
++        for extent in &self.extents {
++            let offset = extent["logical_offset"]
++                .as_u64()
++                .context("source map extent has no offset")?;
++            let length = extent["logical_length"]
++                .as_u64()
++                .context("source map extent has no length")?;
++            ensure!(offset >= previous_end, "source map extents overlap");
++            previous_end = offset
++                .checked_add(length)
++                .context("source map extent end overflows")?;
++        }
++        let mut options = OpenOptions::new();
++        options.write(true).create_new(true);
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::OpenOptionsExt;
++            options.mode(0o600);
++        }
++        let mut file = options
++            .open(path)
++            .with_context(|| format!("create source map {}", path.display()))?;
++        let result = (|| -> Result<()> {
++            {
++                let mut output = BoundedWriter::new(&mut file, byte_limit);
++                output.write_all(b"{\"schema_version\":1,\"map_type\":\"macemu.restore-source-provenance\",\"complete\":false,\"unmapped_data_remains_local\":true,\"disk_size_bytes\":")?;
++                serde_json::to_writer(&mut output, &self.disk_size_bytes)
++                    .context("write restore source map disk size")?;
++                output.write_all(b",\"block_bytes\":4096,\"archive\":")?;
++                serde_json::to_writer(
++                    &mut output,
++                    &json!({
++                        "url": self.archive.url,
++                        "size_bytes": self.archive.size_bytes,
++                        "etag": self.archive.etag
++                    }),
++                )
++                .context("write restore source map archive pin")?;
++                output.write_all(b",\"sources\":")?;
++                serde_json::to_writer(&mut output, &self.sources)
++                    .context("write restore source map sources")?;
++                output.write_all(b",\"extents\":[")?;
++                for (index, extent) in self.extents.iter().enumerate() {
++                    if index > 0 {
++                        output.write_all(b",")?;
++                    }
++                    serde_json::to_writer(&mut output, extent)
++                        .context("write restore source map extent")?;
++                }
++                output
++                    .write_all(b"]}\n")
++                    .context("finish restore source map")?;
++                output.flush().context("flush restore source map")?;
++            }
++            file.sync_all().context("flush restore source map")?;
++            if let Some(parent) = path.parent() {
++                if let Ok(directory) = OpenOptions::new().read(true).open(parent) {
++                    let _ = directory.sync_all();
++                }
++            }
++            Ok(())
++        })();
++        drop(file);
++        if result.is_err() {
++            let _ = fs::remove_file(path);
++        }
++        result
++    }
++
++    fn check_extent_capacity(&self, limit: usize) -> Result<()> {
++        ensure!(
++            self.extents.len() < limit,
++            "restore source map exceeds its {limit}-extent limit"
++        );
++        Ok(())
++    }
++
++    fn check_extent(&self, offset: u64, length: u64) -> Result<()> {
++        ensure!(
++            length > 0 && length <= MAX_EXTENT_BYTES && length % BLOCK_BYTES == 0,
++            "source map extent length must be block-aligned and at most 64 MiB"
++        );
++        ensure!(
++            offset % BLOCK_BYTES == 0
++                && offset <= self.disk_size_bytes
++                && length <= self.disk_size_bytes - offset,
++            "source map extent lies outside the aligned restore disk"
++        );
++        Ok(())
++    }
++
++    #[cfg(test)]
++    fn value(&self) -> Value {
++        json!({
++            "schema_version": 1,
++            "map_type": "macemu.restore-source-provenance",
++            "complete": false,
++            "unmapped_data_remains_local": true,
++            "disk_size_bytes": self.disk_size_bytes,
++            "block_bytes": BLOCK_BYTES,
++            "archive": {
++                "url": self.archive.url,
++                "size_bytes": self.archive.size_bytes,
++                "etag": self.archive.etag
++            },
++            "sources": self.sources,
++            "extents": self.extents
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++
++    fn fixture() -> RestoreSourceMap {
++        let mut map = RestoreSourceMap::new(
++            ArchivePin {
++                url: "https://updates.example.test/restore.ipsw".into(),
++                size_bytes: 1 << 30,
++                etag: "\"fixture-v1\"".into(),
++            },
++            8 << 20,
++        )
++        .unwrap();
++        map.register_system_member(
++            "system-image",
++            &Member {
++                name: "OS.dmg".into(),
++                data_start: 4096,
++                compressed_size: 1 << 20,
++                size: 1 << 20,
++                method: Method::Stored,
++                crc32: 0x12345678,
++                mode: None,
++                mtime: 0,
++                dir: false,
++            },
++            Layers {
++                encrypted: false,
++                udif: true,
++            },
++            4 << 20,
++        )
++        .unwrap();
++        map
++    }
++
++    #[test]
++    fn records_pinned_udif_member_and_verified_extents() {
++        let mut map = fixture();
++        map.data_extent(
++            "system-image",
++            "OS.dmg",
++            4096,
++            8192,
++            4096,
++            &"a".repeat(64),
++            true,
++        )
++        .unwrap();
++        map.zero_extent(8192, 4096).unwrap();
++        let value = map.value();
++        assert_eq!(value["complete"], false);
++        assert_eq!(value["sources"][0]["udif"]["partition"], "Apple_APFS");
++        assert_eq!(value["extents"][0]["source_offset"], 8192);
++        assert_eq!(value["extents"][0]["compression_format"], "zip-stored+udif");
++        assert_eq!(value["extents"][1]["zero_extent"], true);
++    }
++
++    #[test]
++    fn rejects_overlaps_and_preserves_new_file_exclusivity() {
++        let mut map = fixture();
++        map.zero_extent(4096, 8192).unwrap();
++        map.zero_extent(8192, 4096).unwrap();
++        let path = std::env::temp_dir().join(format!("macemu-map-{}.json", std::process::id()));
++        let _ = fs::remove_file(&path);
++        assert!(map.write_new(&path).is_err());
++        map.extents.pop();
++        map.write_new(&path).unwrap();
++        assert!(map.write_new(&path).is_err());
++        let metadata = fs::metadata(&path).unwrap();
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::PermissionsExt;
++            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
++        }
++        let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
++        assert_eq!(written["unmapped_data_remains_local"], true);
++        let _ = fs::remove_file(path);
++    }
++
++    #[test]
++    fn bounds_extent_count_and_serialized_file_size() {
++        let mut map = fixture();
++        map.zero_extent(4096, 4096).unwrap();
++        assert!(map.check_extent_capacity(1).is_err());
++
++        let path =
++            std::env::temp_dir().join(format!("macemu-map-limited-{}.json", std::process::id()));
++        let _ = fs::remove_file(&path);
++        let error = map.write_new_with_limit(&path, 1).unwrap_err();
++        assert!(error.to_string().contains("size limit"));
++        assert!(!path.exists(), "failed sidecar writes must be removed");
++    }
++}
