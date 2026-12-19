@@ -60,16 +60,17 @@ type imageSealResponse struct {
 }
 
 type imageImportArgs struct {
-	restoreOutputDir  string
-	imageStore        string
-	imageID           string
-	sourceURI         *string
-	usageReviewRef    *string
-	guestVersion      string
-	guestBuild        *string
-	maxImageDataBytes uint64
-	retainedFreeBytes uint64
-	consume           bool
+	restoreOutputDir        string
+	imageStore              string
+	imageID                 string
+	rangeBackedManifestPath string
+	sourceURI               *string
+	usageReviewRef          *string
+	guestVersion            string
+	guestBuild              *string
+	maxImageDataBytes       uint64
+	retainedFreeBytes       uint64
+	consume                 bool
 }
 
 type imageImportSummary struct {
@@ -523,7 +524,8 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 	result, err := imagemanifest.ImportRestoreOutput(ctx, imagemanifest.ImportRequest{
 		RestoreOutputDir: parsed.restoreOutputDir, ImageStoreDir: parsed.imageStore,
 		StorageMonitor: monitor, ConsumeRestoreOutput: parsed.consume, ImageID: parsed.imageID,
-		SourceURI: parsed.sourceURI, UsageReviewRef: parsed.usageReviewRef,
+		RangeBackedManifestPath: parsed.rangeBackedManifestPath,
+		SourceURI:               parsed.sourceURI, UsageReviewRef: parsed.usageReviewRef,
 		GuestVersion: parsed.guestVersion, GuestBuild: parsed.guestBuild,
 	})
 	if err != nil {
@@ -542,7 +544,7 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 func parseImageImportArgs(args []string) (imageImportArgs, error) {
 	var parsed imageImportArgs
 	if len(args) < 4 || args[0] != "image" || args[1] != "import-restore" {
-		return parsed, errors.New("usage: macemu image import-restore --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --max-image-data-bytes N --retained-free-bytes N [--guest-build BUILD] [--source-uri URI] [--usage-review-ref REF] [--consume] --json")
+		return parsed, errors.New("usage: macemu image import-restore --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --max-image-data-bytes N --retained-free-bytes N [--guest-build BUILD] [--source-uri URI] [--usage-review-ref REF] [--range-backed-manifest MAP] [--consume] --json")
 	}
 	values := map[string]*string{
 		"--restore-output": &parsed.restoreOutputDir,
@@ -584,6 +586,8 @@ func parseImageImportArgs(args []string) (imageImportArgs, error) {
 		case "--guest-build":
 			target = new(string)
 			parsed.guestBuild = target
+		case "--range-backed-manifest":
+			target = &parsed.rangeBackedManifestPath
 		default:
 			target = values[flag]
 		}
@@ -636,6 +640,15 @@ func parseImageImportArgs(args []string) (imageImportArgs, error) {
 		parsed.sourceURI != nil && strings.TrimSpace(*parsed.sourceURI) == "" ||
 		parsed.usageReviewRef != nil && strings.TrimSpace(*parsed.usageReviewRef) == "" {
 		return parsed, errors.New("optional metadata values must not be empty")
+	}
+	if parsed.rangeBackedManifestPath != "" {
+		if !parsed.consume {
+			return parsed, errors.New("--range-backed-manifest requires --consume")
+		}
+		if filepath.IsAbs(parsed.rangeBackedManifestPath) || filepath.Clean(parsed.rangeBackedManifestPath) != parsed.rangeBackedManifestPath ||
+			filepath.Base(parsed.rangeBackedManifestPath) != parsed.rangeBackedManifestPath || strings.ContainsAny(parsed.rangeBackedManifestPath, "\\/\r\n") {
+			return parsed, errors.New("--range-backed-manifest must be a clean filename in the restore output directory")
+		}
 	}
 	return parsed, nil
 }

@@ -178,13 +178,14 @@ func TestRunImageSealCLIEmitsOneVersionedJSONError(t *testing.T) {
 func TestParseImageImportArgs(t *testing.T) {
 	args := imageImportTestArgs("/private/restore", "/private/images")
 	args = append(args[:len(args)-1], "--guest-build", "23G93", "--source-uri", "file:///restore/14.6.1",
-		"--usage-review-ref", "review-2026-12", "--consume", "--json")
+		"--usage-review-ref", "review-2026-12", "--range-backed-manifest", "range-map.json", "--consume", "--json")
 	parsed, err := parseImageImportArgs(args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if parsed.imageID != "restore-candidate" || parsed.guestVersion != "14.6.1" || parsed.guestBuild == nil || *parsed.guestBuild != "23G93" ||
 		parsed.sourceURI == nil || *parsed.sourceURI != "file:///restore/14.6.1" || parsed.usageReviewRef == nil || *parsed.usageReviewRef != "review-2026-12" || !parsed.consume ||
+		parsed.rangeBackedManifestPath != "range-map.json" ||
 		parsed.maxImageDataBytes != 134217728 || parsed.retainedFreeBytes != 16777216 {
 		t.Fatalf("parsed args=%+v", parsed)
 	}
@@ -205,6 +206,8 @@ func TestParseImageImportArgsRejectsMalformedInput(t *testing.T) {
 		{name: "missing retained margin", args: withoutArg(valid, "--retained-free-bytes"), want: "--retained-free-bytes is required"},
 		{name: "blank review reference", args: append(append([]string(nil), valid[:len(valid)-1]...), "--usage-review-ref", " ", "--json"), want: "optional metadata values"},
 		{name: "duplicate consume", args: append(append([]string(nil), valid[:len(valid)-1]...), "--consume", "--consume", "--json"), want: "only once"},
+		{name: "range map requires consume", args: append(append([]string(nil), valid[:len(valid)-1]...), "--range-backed-manifest", "range-map.json", "--json"), want: "requires --consume"},
+		{name: "nested range map", args: append(append([]string(nil), valid[:len(valid)-1]...), "--range-backed-manifest", "nested/range-map.json", "--consume", "--json"), want: "clean filename"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
