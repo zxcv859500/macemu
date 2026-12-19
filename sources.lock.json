@@ -18117,7 +18117,7 @@
     "decision": "D-347",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "compact_LZFSE_V2_fix_verified; full_1MiB_source_map_rehash_running",
+    "status": "compact_LZFSE_V2_fix_and_full_1MiB_source_map_rehash_verified; strict_Cloud_boot_pending",
     "based_on_commit": "ba1553f",
     "related_spec": [
       "R-001",
@@ -18126,7 +18126,29 @@
     "storage_change": "split authenticated source extents into 1 MiB children; persist exact private HTTP/range-backed byte statistics; preserve source offsets and original tuple",
     "root_cause": "a valid 202-byte compact LZFSE V2 frequency header in UDIF chunk 367 was rejected because the prior Go decoder read a fixed 748-byte header",
     "verification": "Go focused tests passed for internal/lzfse, internal/udif, internal/rangebacked, internal/qcow2overlay, and cmd/macemu; Linux CGO-disabled and Darwin ARM64 CGO-disabled builds passed; direct extent SHA matched and one-extent rechunk emitted four verified children",
-    "full_map_rechunk": "running; source map declares 18708951040 remote logical bytes; output is a new private map; original root and map are preserved",
+    "full_map_rechunk": {
+      "status": "succeeded",
+      "input_extents": 138962,
+      "output_extents": 153562,
+      "source_extents": 110987,
+      "local_extents": 42575,
+      "max_source_extent_bytes": 1048576,
+      "split_source_extents": 1439,
+      "rechunked_source_bytes": 16057896960,
+      "verified_extent_bytes": 16057896960,
+      "http_range_requests": 12384,
+      "http_range_response_bytes": 12985565184,
+      "deflate_regions_decoded": 8894,
+      "deflate_bytes_decoded": 9516560202,
+      "deflate_region_load_nanos": 575888214106,
+      "udif_chunks_decoded": 6008,
+      "output_map_logical_bytes": 36344214,
+      "output_map_allocated_bytes": 36352000,
+      "output_map_sha256": "80cbbfe27c9732013fcccd1349219e97fe0152937bf0793caad87309bf88e283",
+      "source_root_sha256": "ee3e6562fe7ebcfe1ff8ba4d150f6fd9523a915113c48b4e10a0fc36e8de9bec",
+      "tuple_manifest_sha256": "740a300028b1ea9d6e127ea502b3216ff125712c971669346f2fe80fba798f73",
+      "ipsw_body_saved": false
+    },
     "artifact_sha256": {
       "go.mod": "70726d2ce642a956d3c0f8836ddba2d70fdcf66b09cd74f250e46c1866deb310",
       "internal/lzfse/lzfse.go": "e130dfbcf53fed82fba1235acca6b5ed4578ac14fca5a161c5115268cab345aa",
@@ -18136,6 +18158,20 @@
       "patches/reims-restore-source-map.patch": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
     },
     "private_evidence": "../macemu-private/evidence/mv001-range-map-rechunk-d347-2026-12-19-01/",
-    "private_evidence_sha256": "aa7e4e76ddafd7c25df006a1855f64248d611c814954fb95c5ec99aa448f4349"
+    "private_evidence_sha256": "29c806f93967f73865dbc799e735d164bc3b26ecd2a2f4431df0d8123b2bfcc6",
+    "implementation_commit": "9eb180f",
+    "physical_footprint": {
+      "active_tuple_allocated_bytes": 1451601920,
+      "image_directory_all_files_allocated_bytes": 1543495680,
+      "retained_unpinned_rollback_artifacts_bytes": 91893760,
+      "root_logical_bytes": 68719476736,
+      "root_allocated_bytes": 1156599808
+    },
+    "temporary_cache_gc": {
+      "reclaimable_go_cache_cleared_approx_bytes": 364000000,
+      "tmpfs_free_approx_before_bytes": 97000000,
+      "tmpfs_free_approx_after_bytes": 460000000,
+      "preserved_existing_image_shards": true
+    }
   }
 }
