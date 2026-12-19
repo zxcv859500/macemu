@@ -21,15 +21,16 @@ import (
 )
 
 const (
-	restoreSourceMapVersion     = 1
-	restoreSourceMapType        = "macemu.restore-source-provenance"
-	restoreSourceMapMaxBytes    = int64(64 << 20)
-	restoreSourceMapMaxExtents  = 100_000
-	restoreManifestMaxBytes     = uint64(64 << 20)
-	restoreManifestMaxExtents   = 110_000
-	restoreLocalExtentBytes     = uint64(8 << 20)
-	restoreSourceMapBlockBytes  = uint64(4096)
-	restoreSourceMapLocalRootID = "restore-source"
+	restoreSourceMapVersion      = 1
+	restoreSourceMapType         = "macemu.restore-source-provenance"
+	restoreSourceMapMaxBytes     = int64(64 << 20)
+	restoreSourceMapMaxExtents   = 100_000
+	restoreManifestMaxBytes      = uint64(64 << 20)
+	restoreManifestMaxExtents    = 240_000
+	restoreLocalExtentBytes      = uint64(8 << 20)
+	restoreSourceMapBlockBytes   = uint64(4096)
+	restoreSourceMapMaxDiskBytes = uint64(256 << 30)
+	restoreSourceMapLocalRootID  = "restore-source"
 )
 
 type restoreSourceProvenance struct {
@@ -348,6 +349,9 @@ func readRestoreSourceProvenance(path string) (restoreSourceProvenance, error) {
 		provenance.Complete || !provenance.UnmappedDataRemainsLocal || len(provenance.Extents) > restoreSourceMapMaxExtents {
 		return provenance, ErrInvalidManifest
 	}
+	if provenance.DiskSizeBytes == 0 || provenance.DiskSizeBytes > restoreSourceMapMaxDiskBytes {
+		return provenance, ErrInvalidManifest
+	}
 	return provenance, nil
 }
 
@@ -438,7 +442,7 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 			offset += part
 			length -= part
 			if len(manifest.Extents) > restoreManifestMaxExtents {
-				return ErrInvalidManifest
+				return fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
 			}
 		}
 		return nil
@@ -448,8 +452,11 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 			return Manifest{}, err
 		}
 		end, err := validateRestoreExtent(provenance, extent, sourceByID)
-		if err != nil || extent.LogicalOffset < cursor {
-			return Manifest{}, ErrInvalidManifest
+		if err != nil {
+			return Manifest{}, fmt.Errorf("range-backed disk: invalid restore source extent at logical offset %d: %w", extent.LogicalOffset, err)
+		}
+		if extent.LogicalOffset < cursor {
+			return Manifest{}, fmt.Errorf("range-backed disk: restore source extent at logical offset %d overlaps an earlier extent", extent.LogicalOffset)
 		}
 		if extent.LogicalOffset > cursor {
 			if err := appendLocal(cursor, extent.LogicalOffset-cursor); err != nil {
@@ -477,7 +484,7 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 		}
 		cursor = end
 		if len(manifest.Extents) > restoreManifestMaxExtents {
-			return Manifest{}, ErrInvalidManifest
+			return Manifest{}, fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
 		}
 	}
 	if cursor < provenance.DiskSizeBytes {

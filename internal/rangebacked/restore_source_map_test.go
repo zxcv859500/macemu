@@ -15,6 +15,18 @@ import (
 	"testing"
 )
 
+func TestRestoreManifestExtentBudgetCoversUnmappedGaps(t *testing.T) {
+	// A provenance map can contribute 100k source extents and up to one local
+	// gap between each pair. Splitting 256 GiB of gaps into 8 MiB extents stays
+	// within this bounded converted-manifest allowance.
+	maxGapCount := uint64(restoreSourceMapMaxExtents + 1)
+	maxGapChunks := (restoreSourceMapMaxDiskBytes+restoreLocalExtentBytes-1)/restoreLocalExtentBytes + maxGapCount
+	worstCase := uint64(restoreSourceMapMaxExtents) + maxGapChunks
+	if uint64(restoreManifestMaxExtents) < worstCase {
+		t.Fatalf("converted extent limit=%d, need at least %d for bounded local gaps", restoreManifestMaxExtents, worstCase)
+	}
+}
+
 func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	localDir := t.TempDir()
 	if err := os.Chmod(localDir, 0o700); err != nil {
