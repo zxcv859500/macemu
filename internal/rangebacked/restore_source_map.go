@@ -9,11 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 )
 
 const (
@@ -29,15 +33,16 @@ const (
 )
 
 type restoreSourceProvenance struct {
-	SchemaVersion            int                       `json:"schema_version"`
-	MapType                  string                    `json:"map_type"`
-	Complete                 bool                      `json:"complete"`
-	UnmappedDataRemainsLocal bool                      `json:"unmapped_data_remains_local"`
-	DiskSizeBytes            uint64                    `json:"disk_size_bytes"`
-	BlockBytes               uint64                    `json:"block_bytes"`
-	Archive                  restoreArchiveProvenance  `json:"archive"`
-	Sources                  []restoreImageProvenance  `json:"sources"`
-	Extents                  []restoreExtentProvenance `json:"extents"`
+	SchemaVersion                 int                       `json:"schema_version"`
+	MapType                       string                    `json:"map_type"`
+	Complete                      bool                      `json:"complete"`
+	UnmappedDataRemainsLocal      bool                      `json:"unmapped_data_remains_local"`
+	SourceDataMaterializedLocally bool                      `json:"source_data_materialized_locally"`
+	DiskSizeBytes                 uint64                    `json:"disk_size_bytes"`
+	BlockBytes                    uint64                    `json:"block_bytes"`
+	Archive                       restoreArchiveProvenance  `json:"archive"`
+	Sources                       []restoreImageProvenance  `json:"sources"`
+	Extents                       []restoreExtentProvenance `json:"extents"`
 }
 
 type restoreArchiveProvenance struct {
@@ -48,6 +53,7 @@ type restoreArchiveProvenance struct {
 
 type restoreImageProvenance struct {
 	ID        string                  `json:"id"`
+	ZIPMethod string                  `json:"zip_method"`
 	URL       string                  `json:"url"`
 	SizeBytes uint64                  `json:"size_bytes"`
 	ETag      string                  `json:"etag"`
@@ -57,10 +63,11 @@ type restoreImageProvenance struct {
 }
 
 type restoreStoredProvenance struct {
-	Name       string `json:"name"`
-	DataOffset uint64 `json:"data_offset"`
-	SizeBytes  uint64 `json:"size_bytes"`
-	CRC32      uint32 `json:"crc32"`
+	Name                string `json:"name"`
+	DataOffset          uint64 `json:"data_offset"`
+	CompressedSizeBytes uint64 `json:"compressed_size_bytes"`
+	SizeBytes           uint64 `json:"size_bytes"`
+	CRC32               uint32 `json:"crc32"`
 }
 
 type restoreUDIFProvenance struct {
@@ -84,7 +91,7 @@ type restoreExtentProvenance struct {
 
 func (provenance *restoreSourceProvenance) UnmarshalJSON(data []byte) error {
 	type wire restoreSourceProvenance
-	if err := requireJSONFields(data, "schema_version", "map_type", "complete", "unmapped_data_remains_local", "disk_size_bytes", "block_bytes", "archive", "sources", "extents"); err != nil {
+	if err := requireJSONFields(data, "schema_version", "map_type", "complete", "unmapped_data_remains_local", "source_data_materialized_locally", "disk_size_bytes", "block_bytes", "archive", "sources", "extents"); err != nil {
 		return err
 	}
 	var decoded wire
@@ -110,7 +117,7 @@ func (archive *restoreArchiveProvenance) UnmarshalJSON(data []byte) error {
 
 func (source *restoreImageProvenance) UnmarshalJSON(data []byte) error {
 	type wire restoreImageProvenance
-	if err := requireJSONFields(data, "id", "url", "size_bytes", "etag", "stored", "view_size_bytes"); err != nil {
+	if err := requireJSONFields(data, "id", "url", "size_bytes", "etag", "zip_method", "stored", "view_size_bytes"); err != nil {
 		return err
 	}
 	var decoded wire
@@ -123,7 +130,7 @@ func (source *restoreImageProvenance) UnmarshalJSON(data []byte) error {
 
 func (stored *restoreStoredProvenance) UnmarshalJSON(data []byte) error {
 	type wire restoreStoredProvenance
-	if err := requireJSONFields(data, "name", "data_offset", "size_bytes", "crc32"); err != nil {
+	if err := requireJSONFields(data, "name", "data_offset", "compressed_size_bytes", "size_bytes", "crc32"); err != nil {
 		return err
 	}
 	var decoded wire
@@ -189,14 +196,18 @@ func decodeStrictJSON(data []byte, destination any) error {
 // RestoreSourceMapImportStats describes the manifest built from a partial
 // Rust restore provenance map and its retained raw disk image.
 type RestoreSourceMapImportStats struct {
-	DiskBytes     uint64 `json:"disk_bytes"`
-	SourceBytes   uint64 `json:"source_bytes"`
-	LocalBytes    uint64 `json:"local_bytes"`
-	ZeroBytes     uint64 `json:"zero_bytes"`
-	SourceExtents int    `json:"source_extents"`
-	LocalExtents  int    `json:"local_extents"`
-	ZeroExtents   int    `json:"zero_extents"`
-	ManifestBytes uint64 `json:"manifest_bytes"`
+	DiskBytes          uint64 `json:"disk_bytes"`
+	SourceBytes        uint64 `json:"source_bytes"`
+	LocalBytes         uint64 `json:"local_bytes"`
+	ZeroBytes          uint64 `json:"zero_bytes"`
+	SourceExtents      int    `json:"source_extents"`
+	LocalExtents       int    `json:"local_extents"`
+	ZeroExtents        int    `json:"zero_extents"`
+	ManifestBytes      uint64 `json:"manifest_bytes"`
+	DeflateIndexBytes  uint64 `json:"deflate_index_bytes"`
+	DeflateIndexFiles  int    `json:"deflate_index_files"`
+	IndexRangeRequests uint64 `json:"index_range_requests"`
+	IndexRangeBytes    uint64 `json:"index_range_bytes"`
 }
 
 // ImportRestoreSourceMap converts a Rust partial-provenance sidecar and a
@@ -204,6 +215,10 @@ type RestoreSourceMapImportStats struct {
 // verifies mapped bytes against the retained image, hashes every local gap,
 // and never modifies or removes the raw disk.
 func ImportRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath string) (RestoreSourceMapImportStats, error) {
+	return importRestoreSourceMap(ctx, sourceMapPath, rawDiskPath, manifestPath, nil)
+}
+
+func importRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath string, client *http.Client) (RestoreSourceMapImportStats, error) {
 	var stats RestoreSourceMapImportStats
 	if ctx == nil {
 		return stats, errors.New("range-backed disk: nil restore source-map import context")
@@ -256,7 +271,16 @@ func ImportRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, man
 		return stats, errors.New("range-backed disk: restore-source-map import requires a flat raw disk, not QCOW2")
 	}
 
-	manifest, err := buildRestoreSourceManifest(ctx, provenance, disk, rawDiskPath)
+	var indexPaths []string
+	keepIndexes := false
+	defer func() {
+		if !keepIndexes {
+			for _, path := range indexPaths {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	manifest, err := buildRestoreSourceManifest(ctx, provenance, disk, rawDiskPath, client, &stats, &indexPaths)
 	if err != nil {
 		return stats, err
 	}
@@ -292,6 +316,7 @@ func ImportRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, man
 		return RestoreSourceMapImportStats{}, fmt.Errorf("range-backed disk: stat converted manifest: %w", err)
 	}
 	stats.ManifestBytes = uint64(info.Size())
+	keepIndexes = true
 	return stats, nil
 }
 
@@ -326,7 +351,7 @@ func readRestoreSourceProvenance(path string) (restoreSourceProvenance, error) {
 	return provenance, nil
 }
 
-func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourceProvenance, disk *os.File, rawDiskPath string) (Manifest, error) {
+func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourceProvenance, disk *os.File, rawDiskPath string, client *http.Client, stats *RestoreSourceMapImportStats, indexPaths *[]string) (Manifest, error) {
 	var manifest Manifest
 	if provenance.DiskSizeBytes == 0 || provenance.BlockBytes != restoreSourceMapBlockBytes ||
 		provenance.DiskSizeBytes > uint64(^uint64(0)>>1) || provenance.DiskSizeBytes%provenance.BlockBytes != 0 {
@@ -351,19 +376,32 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 		if source.ID == "" || len(source.ID) > 128 || source.URL != provenance.Archive.URL ||
 			source.SizeBytes != provenance.Archive.SizeBytes || source.ETag != provenance.Archive.ETag ||
 			parseErr != nil || parsed.Scheme != "https" || parsed.Host != archiveURL.Host || parsed.User != nil || parsed.Fragment != "" ||
-			source.Stored.Name == "" || len(source.Stored.Name) > 512 || source.Stored.SizeBytes == 0 ||
-			source.Stored.DataOffset > source.SizeBytes || source.Stored.SizeBytes > source.SizeBytes-source.Stored.DataOffset ||
+			source.Stored.Name == "" || len(source.Stored.Name) > 512 || source.Stored.SizeBytes == 0 || source.Stored.CompressedSizeBytes == 0 ||
+			source.Stored.DataOffset > source.SizeBytes || source.Stored.CompressedSizeBytes > source.SizeBytes-source.Stored.DataOffset ||
 			source.ViewSize == 0 || (source.UDIF == nil && source.ViewSize != source.Stored.SizeBytes) ||
-			(source.UDIF != nil && (source.UDIF.Partition != "Apple_APFS" || source.UDIF.SizeBytes != source.ViewSize)) {
+			(source.ZIPMethod == "stored" && source.Stored.CompressedSizeBytes != source.Stored.SizeBytes) ||
+			(source.ZIPMethod != "stored" && source.ZIPMethod != "deflated") ||
+			(source.UDIF != nil && (source.ZIPMethod != "stored" || source.UDIF.Partition != "Apple_APFS" || source.UDIF.SizeBytes != source.ViewSize)) {
 			return Manifest{}, ErrInvalidManifest
 		}
 		if _, exists := sourceByID[source.ID]; exists {
 			return Manifest{}, ErrInvalidManifest
 		}
 		sourceByID[source.ID] = source
-		converted := Source{
-			ID: source.ID, URL: source.URL, SizeBytes: source.SizeBytes, ETag: source.ETag,
-			Stored: &StoredMember{Name: source.Stored.Name, DataOffset: source.Stored.DataOffset, SizeBytes: source.Stored.SizeBytes, CRC32: source.Stored.CRC32},
+		converted := Source{ID: source.ID, URL: source.URL, SizeBytes: source.SizeBytes, ETag: source.ETag}
+		if source.ZIPMethod == "stored" {
+			converted.Stored = &StoredMember{Name: source.Stored.Name, DataOffset: source.Stored.DataOffset, SizeBytes: source.Stored.SizeBytes, CRC32: source.Stored.CRC32}
+		} else {
+			deflateMember, indexBytes, requests, rangeBytes, indexPath, err := buildRestoreDeflateIndex(ctx, source, rawDiskPath, client)
+			if err != nil {
+				return Manifest{}, err
+			}
+			*indexPaths = append(*indexPaths, indexPath)
+			stats.DeflateIndexBytes += indexBytes
+			stats.DeflateIndexFiles++
+			stats.IndexRangeRequests += requests
+			stats.IndexRangeBytes += rangeBytes
+			converted.Deflate = deflateMember
 		}
 		if source.UDIF != nil {
 			converted.UDIF = &UDIFView{Partition: source.UDIF.Partition, SizeBytes: source.UDIF.SizeBytes}
@@ -425,8 +463,11 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 			manifest.Extents = append(manifest.Extents, Extent{LogicalOffset: extent.LogicalOffset, Length: extent.LogicalLength, Zero: true})
 		} else {
 			source := sourceByID[*extent.SourceID]
-			localDigest, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, false)
-			if err != nil || !strings.EqualFold(localDigest, *extent.SHA256) {
+			localDigest, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, !provenance.SourceDataMaterializedLocally)
+			if err != nil {
+				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its materialization state: %w", extent.LogicalOffset, err)
+			}
+			if provenance.SourceDataMaterializedLocally && !strings.EqualFold(localDigest, *extent.SHA256) {
 				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its SHA-256", extent.LogicalOffset)
 			}
 			manifest.Extents = append(manifest.Extents, Extent{
@@ -474,8 +515,10 @@ func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExt
 		return 0, ErrInvalidManifest
 	}
 	expectedFormat := "zip-stored"
-	viewSize := source.Stored.SizeBytes
-	if source.UDIF != nil {
+	viewSize := source.ViewSize
+	if source.ZIPMethod == "deflated" {
+		expectedFormat = "zip-deflate"
+	} else if source.UDIF != nil {
 		expectedFormat = "zip-stored+udif"
 		viewSize = source.UDIF.SizeBytes
 	}
@@ -484,6 +527,110 @@ func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExt
 		return 0, ErrInvalidManifest
 	}
 	return end, nil
+}
+
+const (
+	restoreDeflateRangePageBytes  = uint64(4 << 20)
+	restoreDeflateRangeCacheBytes = uint64(16 << 20)
+)
+
+func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenance, rawDiskPath string, client *http.Client) (*DeflateMember, uint64, uint64, uint64, string, error) {
+	parsed, err := url.Parse(source.URL)
+	if err != nil {
+		return nil, 0, 0, 0, "", ErrInvalidManifest
+	}
+	seed := Manifest{
+		SchemaVersion: manifestVersion,
+		SizeBytes:     4096,
+		BlockBytes:    4096,
+		AllowedHosts:  []string{strings.ToLower(parsed.Host)},
+		Sources:       []Source{{ID: source.ID, URL: source.URL, SizeBytes: source.SizeBytes, ETag: source.ETag}},
+		Extents:       []Extent{{LogicalOffset: 0, Length: 4096, Zero: true}},
+	}
+	device, err := New(seed, Options{CacheBytes: 4096, RequestTimeout: 45 * time.Second, Retries: 3, Client: client})
+	if err != nil {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: initialize pinned source for Deflate index: %w", err)
+	}
+	defer device.Close()
+	rangeReader, err := device.OpenHTTPSourceReaderAt(source.ID, restoreDeflateRangePageBytes, restoreDeflateRangeCacheBytes)
+	if err != nil {
+		return nil, 0, 0, 0, "", err
+	}
+	member, err := indexeddeflate.FindZIPMember(rangeReader, source.SizeBytes, source.Stored.Name)
+	if err != nil {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: find Deflate ZIP member %q: %w", source.Stored.Name, err)
+	}
+	if member.DataOffset != source.Stored.DataOffset || member.CompressedSize != source.Stored.CompressedSizeBytes ||
+		member.UncompressedSize != source.Stored.SizeBytes || member.CRC32 != source.Stored.CRC32 {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: Deflate ZIP member %q changed from restore provenance", source.Stored.Name)
+	}
+	index, err := indexeddeflate.BuildIndex(&restoreDeflateMemberStream{
+		ctx: ctx, source: rangeReader, start: member.DataOffset, size: member.CompressedSize,
+	}, member.CompressedSize, member.UncompressedSize, indexeddeflate.DefaultStride)
+	if err != nil {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: build indexed Deflate checkpoints for %q: %w", source.Stored.Name, err)
+	}
+	if index.CRC32 != member.CRC32 {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: indexed Deflate CRC-32 mismatch for %q", source.Stored.Name)
+	}
+	indexHash := sha256.New()
+	indexNameDigest := sha256.Sum256([]byte(source.ID))
+	indexName := fmt.Sprintf("restore-deflate-%x.idx", indexNameDigest[:16])
+	indexPath := filepath.Join(filepath.Dir(rawDiskPath), indexName)
+	file, err := os.OpenFile(indexPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: create private Deflate index: %w", err)
+	}
+	written, writeErr := index.WriteTo(io.MultiWriter(file, indexHash))
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		_ = os.Remove(indexPath)
+		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: write private Deflate index: %w", err)
+	}
+	stats := device.SnapshotStats()
+	deflate := &DeflateMember{
+		Name: member.Name, DataOffset: member.DataOffset, CompressedSize: member.CompressedSize,
+		UncompressedSize: member.UncompressedSize, CRC32: member.CRC32,
+		IndexRootID: restoreSourceMapLocalRootID, IndexPath: indexName,
+		IndexSHA256:    hex.EncodeToString(indexHash.Sum(nil)),
+		RangePageBytes: restoreDeflateRangePageBytes, RangeCacheBytes: restoreDeflateRangeCacheBytes,
+		DecodedCacheBytes: indexeddeflate.DefaultCacheBytes,
+	}
+	return deflate, uint64(written), stats.RangeRequests, stats.RangeBytes, indexPath, nil
+}
+
+type restoreDeflateMemberStream struct {
+	ctx    context.Context
+	source *HTTPSourceReaderAt
+	start  uint64
+	size   uint64
+	offset uint64
+}
+
+func (stream *restoreDeflateMemberStream) Read(buffer []byte) (int, error) {
+	if err := stream.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(buffer) == 0 {
+		return 0, nil
+	}
+	if stream.offset >= stream.size {
+		return 0, io.EOF
+	}
+	wanted := len(buffer)
+	if uint64(wanted) > stream.size-stream.offset {
+		wanted = int(stream.size - stream.offset)
+	}
+	read, err := stream.source.ReadAtContext(stream.ctx, buffer[:wanted], int64(stream.start+stream.offset))
+	if read != wanted {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		return read, err
+	}
+	stream.offset += uint64(read)
+	return read, nil
 }
 
 func digestLocalRange(ctx context.Context, file *os.File, offset, length uint64, requireZero bool) (string, error) {

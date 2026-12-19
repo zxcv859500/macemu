@@ -1,6 +1,8 @@
 package rangebacked
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +14,132 @@ import (
 	"path/filepath"
 	"testing"
 )
+
+func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.Chmod(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	memberBytes := patternedBytes(8192, 91)
+	archiveBuffer := &bytes.Buffer{}
+	zipWriter := zip.NewWriter(archiveBuffer)
+	memberWriter, err := zipWriter.CreateHeader(&zip.FileHeader{Name: "BaseSystem.dmg", Method: zip.Deflate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memberWriter.Write(memberBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archiveBytes := append([]byte(nil), archiveBuffer.Bytes()...)
+	zipReader, err := zip.NewReader(bytes.NewReader(archiveBytes), int64(len(archiveBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipMember := zipReader.File[0]
+	dataOffset, err := zipMember.DataOffset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.Header.Get("If-Match") != `"deflate-map-v1"` {
+			http.Error(writer, "unexpected source request", http.StatusBadRequest)
+			return
+		}
+		start, end, ok := parseRangeHeader(request.Header.Get("Range"), uint64(len(archiveBytes)))
+		if !ok {
+			http.Error(writer, "invalid source range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		writer.Header().Set("ETag", `"deflate-map-v1"`)
+		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(archiveBytes)))
+		writer.Header().Set("Content-Length", fmt.Sprint(end-start+1))
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(archiveBytes[start : end+1])
+	}))
+	defer server.Close()
+
+	diskSize := uint64(2 * 4096)
+	diskPath := filepath.Join(localDir, "disk.raw")
+	if err := os.WriteFile(diskPath, make([]byte, diskSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provenance := restoreSourceProvenance{
+		SchemaVersion: 1, MapType: restoreSourceMapType, UnmappedDataRemainsLocal: true,
+		SourceDataMaterializedLocally: false, DiskSizeBytes: diskSize, BlockBytes: 4096,
+		Archive: restoreArchiveProvenance{URL: server.URL, SizeBytes: uint64(len(archiveBytes)), ETag: `"deflate-map-v1"`},
+		Sources: []restoreImageProvenance{{
+			ID: "base-system", ZIPMethod: "deflated", URL: server.URL, SizeBytes: uint64(len(archiveBytes)), ETag: `"deflate-map-v1"`,
+			Stored: restoreStoredProvenance{Name: zipMember.Name, DataOffset: uint64(dataOffset), CompressedSizeBytes: zipMember.CompressedSize64,
+				SizeBytes: zipMember.UncompressedSize64, CRC32: zipMember.CRC32},
+			ViewSize: uint64(len(memberBytes)),
+		}},
+		Extents: []restoreExtentProvenance{{
+			LogicalOffset: 0, LogicalLength: 4096, SourceID: stringPointer("base-system"),
+			SourceMember: stringPointer(zipMember.Name), SourceOffset: uint64Pointer(0),
+			CompressionFormat: "zip-deflate", DecompressionCheckpoint: json.RawMessage("null"), SHA256: stringPointer(digest(memberBytes[:4096])),
+		}},
+	}
+	mapPath := filepath.Join(localDir, "restore-source-map.json")
+	writeRestoreSourceMapFixture(t, mapPath, provenance)
+	manifestPath := filepath.Join(localDir, "range-backed.manifest.json")
+	stats, err := importRestoreSourceMap(context.Background(), mapPath, diskPath, manifestPath, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.DeflateIndexFiles != 1 || stats.DeflateIndexBytes == 0 || stats.IndexRangeRequests == 0 || stats.IndexRangeBytes == 0 {
+		t.Fatalf("Deflate index stats=%+v", stats)
+	}
+	manifest, err := InspectManifest(manifestPath, Options{CacheBytes: maxExtentBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Sources) != 1 || manifest.Sources[0].Deflate == nil || manifest.Sources[0].Stored != nil {
+		t.Fatalf("converted Deflate source=%+v", manifest.Sources)
+	}
+	indexPath := filepath.Join(localDir, filepath.FromSlash(manifest.Sources[0].Deflate.IndexPath))
+	indexInfo, err := os.Stat(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("index permissions=%#o", indexInfo.Mode().Perm())
+	}
+	device, err := LoadManifest(manifestPath, Options{CacheBytes: maxExtentBytes, Client: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	readback := make([]byte, 4096)
+	if n, err := device.ReadAt(readback, 0); err != nil || n != len(readback) {
+		t.Fatalf("sparse Deflate read=(%d,%v)", n, err)
+	}
+	if !bytes.Equal(readback, memberBytes[:4096]) {
+		t.Fatal("sparse Deflate source returned incorrect bytes")
+	}
+}
+
+func TestImportSparseRestoreSourceMapRejectsMaterializedSourceBytes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	disk := patternedBytes(4096, 33)
+	diskPath := filepath.Join(dir, "disk.raw")
+	if err := os.WriteFile(diskPath, disk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provenance := fixtureRestoreSourceMap("https://cdn.example.test/os.ipsw", disk)
+	provenance.SourceDataMaterializedLocally = false
+	mapPath := filepath.Join(dir, "restore-source-map.json")
+	writeRestoreSourceMapFixture(t, mapPath, provenance)
+	manifestPath := filepath.Join(dir, "range-backed.manifest.json")
+	if _, err := ImportRestoreSourceMap(context.Background(), mapPath, diskPath, manifestPath); err == nil {
+		t.Fatal("import accepted nonzero bytes in an omitted source extent")
+	}
+}
 
 func TestImportRestoreSourceMapBuildsReadableLocalAndRemoteManifest(t *testing.T) {
 	localDir := t.TempDir()
@@ -50,11 +178,12 @@ func TestImportRestoreSourceMapBuildsReadableLocalAndRemoteManifest(t *testing.T
 
 	provenance := restoreSourceProvenance{
 		SchemaVersion: 1, MapType: restoreSourceMapType, Complete: false, UnmappedDataRemainsLocal: true,
-		DiskSizeBytes: diskSize, BlockBytes: 4096,
+		SourceDataMaterializedLocally: true,
+		DiskSizeBytes:                 diskSize, BlockBytes: 4096,
 		Archive: restoreArchiveProvenance{URL: server.URL, SizeBytes: uint64(len(archive)), ETag: `"restore-map-v1"`},
 		Sources: []restoreImageProvenance{{
-			ID: "system", URL: server.URL, SizeBytes: uint64(len(archive)), ETag: `"restore-map-v1"`,
-			Stored:   restoreStoredProvenance{Name: "OS.dmg", DataOffset: 0, SizeBytes: uint64(len(archive)), CRC32: 0x12345678},
+			ID: "system", ZIPMethod: "stored", URL: server.URL, SizeBytes: uint64(len(archive)), ETag: `"restore-map-v1"`,
+			Stored:   restoreStoredProvenance{Name: "OS.dmg", DataOffset: 0, CompressedSizeBytes: uint64(len(archive)), SizeBytes: uint64(len(archive)), CRC32: 0x12345678},
 			ViewSize: uint64(len(archive)),
 		}},
 		Extents: []restoreExtentProvenance{
@@ -300,11 +429,12 @@ func fixtureRestoreSourceMap(sourceURL string, disk []byte) restoreSourceProvena
 	data := disk[:4096]
 	return restoreSourceProvenance{
 		SchemaVersion: 1, MapType: restoreSourceMapType, UnmappedDataRemainsLocal: true,
-		DiskSizeBytes: uint64(len(disk)), BlockBytes: 4096,
+		SourceDataMaterializedLocally: true,
+		DiskSizeBytes:                 uint64(len(disk)), BlockBytes: 4096,
 		Archive: restoreArchiveProvenance{URL: sourceURL, SizeBytes: 8192, ETag: `"fixture-v1"`},
 		Sources: []restoreImageProvenance{{
-			ID: "system", URL: sourceURL, SizeBytes: 8192, ETag: `"fixture-v1"`,
-			Stored: restoreStoredProvenance{Name: "OS.dmg", DataOffset: 0, SizeBytes: 8192, CRC32: 1}, ViewSize: 8192,
+			ID: "system", ZIPMethod: "stored", URL: sourceURL, SizeBytes: 8192, ETag: `"fixture-v1"`,
+			Stored: restoreStoredProvenance{Name: "OS.dmg", DataOffset: 0, CompressedSizeBytes: 8192, SizeBytes: 8192, CRC32: 1}, ViewSize: 8192,
 		}},
 		Extents: []restoreExtentProvenance{{
 			LogicalOffset: 0, LogicalLength: 4096, SourceID: stringPointer("system"),

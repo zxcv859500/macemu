@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rebuild and verify the pinned ranged restore, compressed QCOW2, striped-NBD, and source-map
+# Rebuild and verify the pinned ranged restore, compressed QCOW2, striped-NBD, and sparse source-map
 # patches on Linux. This uses only synthetic QCOW2 data; it never downloads or restores an IPSW.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +30,7 @@ declare -a patch_names=(
   reims-restore-striped-nbd-output.patch
   reims-restore-tss-http-endpoint.patch
   reims-restore-source-map.patch
+  reims-restore-sparse-source-data.patch
 )
 declare -a patch_hashes=(
   13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb
@@ -43,6 +44,7 @@ declare -a patch_hashes=(
   a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee
   ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8
   6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c
+  c5ae8efe5c07f8c2cd46f36033d43ce4faa4c72d8c26949792a6f89d261faaea
 )
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then

@@ -1,0 +1,588 @@
+diff --git a/crates/reims-ctl/src/restore.rs b/crates/reims-ctl/src/restore.rs
+index 84a6b15..2d514c0 100644
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -78,6 +78,7 @@ impl Restorer for Pipeline {
+             disk_format: reims_restore::disk::DiskFormat::Raw,
+             disk_nbd_socket: None,
+             source_map: None,
++            omit_source_data: false,
+             ecid: None,
+         };
+         let mut shown = Shown::default();
+diff --git a/crates/reims-restore/src/containers.rs b/crates/reims-restore/src/containers.rs
+index 983da39..cd4a8eb 100644
+--- a/crates/reims-restore/src/containers.rs
++++ b/crates/reims-restore/src/containers.rs
+@@ -214,7 +214,7 @@ fn system_volume<'a>(
+ }
+ 
+ /// A file's length and where its bytes come from.
+-fn open_data(data: &Data, src: &Sources) -> Result<(u64, Bytes)> {
++fn open_data(data: &Data, src: &mut Sources) -> Result<(u64, Bytes)> {
+     Ok(match data {
+         Data::Bytes(b) => (b.len() as u64, Bytes::Held(b.clone())),
+         Data::Member(m) => {
+@@ -232,18 +232,57 @@ fn open_data(data: &Data, src: &Sources) -> Result<(u64, Bytes)> {
+             )
+         }
+         Data::Plain(m) => {
+-            let (len, r) = image::plain_stream(src.ipsw, m, src.keys)?;
+-            (
+-                len,
+-                Bytes::Stream {
++            let map_plain_member = src
++                .source_map
++                .as_deref()
++                .is_some_and(|map| !map.source_data_materialized_locally());
++            if map_plain_member {
++                let member = src.ipsw.member(m)?.clone();
++                let mut probe = src.ipsw.reader(m)?;
++                let mut prefix = [0u8; 4];
++                probe.read_exact(&mut prefix)?;
++                ensure!(
++                    !crate::aea::is_aea(&prefix),
++                    "sparse source mapping cannot omit decrypted AEA member {m}"
++                );
++                let source_id = format!("plain-{}", &sha256_hex(m.as_bytes())[..32]);
++                src.source_map
++                    .as_deref_mut()
++                    .context("sparse plain member has no restore source map")?
++                    .register_plain_member(&source_id, &member)?;
++                let (len, r) = image::plain_stream(src.ipsw, m, src.keys)?;
++                ensure!(
++                    len == member.size,
++                    "plain member {m} changed its stream length"
++                );
++                (
+                     len,
+-                    r,
+-                    source_id: None,
+-                    source_runs: None,
+-                    source_member: None,
+-                    source_udif: false,
+-                },
+-            )
++                    Bytes::Stream {
++                        len,
++                        r,
++                        source_id: Some(source_id),
++                        source_runs: Some(vec![SourceRunMapping {
++                            len,
++                            source_offset: Some(0),
++                        }]),
++                        source_member: Some(member.name),
++                        source_udif: false,
++                    },
++                )
++            } else {
++                let (len, r) = image::plain_stream(src.ipsw, m, src.keys)?;
++                (
++                    len,
++                    Bytes::Stream {
++                        len,
++                        r,
++                        source_id: None,
++                        source_runs: None,
++                        source_member: None,
++                        source_udif: false,
++                    },
++                )
++            }
+         }
+         Data::Stitched {
+             component,
+@@ -270,7 +309,7 @@ fn open_data(data: &Data, src: &Sources) -> Result<(u64, Bytes)> {
+ fn entries_volume<'a>(
+     v: &'a plan::Volume,
+     entries: &[plan::Entry],
+-    src: &Sources,
++    src: &mut Sources,
+ ) -> Result<(VolumeDef<'a>, Vec<Bytes>)> {
+     let mut items = Vec::with_capacity(entries.len());
+     let mut bytes: Vec<Option<Bytes>> = Vec::with_capacity(entries.len());
+@@ -361,6 +400,7 @@ fn copy_exact_with_source_map<W: Write + Seek>(
+     progress: &mut dyn FnMut() -> Result<()>,
+ ) -> Result<()> {
+     const IO_BYTES: usize = 1 << 20;
++    let materialize_source_data = map.source_data_materialized_locally();
+     let mapped_length = runs.iter().try_fold(0u64, |total, run| {
+         total
+             .checked_add(run.len)
+@@ -390,7 +430,11 @@ fn copy_exact_with_source_map<W: Write + Seek>(
+                     let n = buf.len().min(extent_left as usize);
+                     r.read_exact(&mut buf[..n])?;
+                     hash.update(&buf[..n]);
+-                    w.write_all(&buf[..n])?;
++                    if materialize_source_data {
++                        w.write_all(&buf[..n])?;
++                    } else {
++                        w.seek(SeekFrom::Current(n as i64))?;
++                    }
+                     progress()?;
+                     extent_left -= n as u64;
+                 }
+@@ -596,6 +640,7 @@ mod source_map_copy_tests {
+                 etag: "\"fixture-v1\"".into(),
+             },
+             8 << 20,
++            true,
+         )
+         .unwrap();
+         map.register_system_member(
+@@ -621,6 +666,35 @@ mod source_map_copy_tests {
+         map
+     }
+ 
++    fn sparse_plain_member_map() -> RestoreSourceMap {
++        let mut map = RestoreSourceMap::new(
++            ArchivePin {
++                url: "https://updates.example.test/restore.ipsw".into(),
++                size_bytes: 1 << 30,
++                etag: "\"fixture-v1\"".into(),
++            },
++            8 << 20,
++            false,
++        )
++        .unwrap();
++        map.register_plain_member(
++            "base-system",
++            &Member {
++                name: "BaseSystem.dmg".into(),
++                data_start: 4096,
++                compressed_size: 2048,
++                size: 4113,
++                method: Method::Deflated,
++                crc32: 0,
++                mode: None,
++                mtime: 0,
++                dir: false,
++            },
++        )
++        .unwrap();
++        map
++    }
++
+     #[test]
+     fn mapped_and_hole_runs_preserve_stream_alignment_and_hashes() {
+         let mut input = vec![0x7a; 4096];
+@@ -716,6 +790,48 @@ mod source_map_copy_tests {
+         .unwrap_err();
+         assert!(error.to_string().contains("source hole returned nonzero"));
+     }
++
++    #[test]
++    fn sparse_deflate_source_keeps_aligned_member_bytes_unwritten() {
++        let mut bytes = vec![0x53; 4096];
++        bytes.extend_from_slice(&[0x2e; 17]);
++        let expected_tail = bytes[4096..].to_vec();
++        let mut source = Cursor::new(bytes.clone());
++        let mut output = Cursor::new(vec![0; bytes.len()]);
++        let runs = [SourceRunMapping {
++            len: bytes.len() as u64,
++            source_offset: Some(0),
++        }];
++        let mut map = sparse_plain_member_map();
++        copy_exact_with_source_map(
++            &mut source,
++            &mut output,
++            bytes.len() as u64,
++            0,
++            "base-system",
++            "BaseSystem.dmg",
++            false,
++            &runs,
++            &mut map,
++            &mut || Ok(()),
++        )
++        .unwrap();
++        let output = output.into_inner();
++        assert!(output[..4096].iter().all(|byte| *byte == 0));
++        assert_eq!(&output[4096..], expected_tail);
++        let path = std::env::temp_dir().join(format!(
++            "macemu-sparse-source-map-copy-{}.json",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_file(&path);
++        map.write_new(&path).unwrap();
++        let value: serde_json::Value =
++            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
++        let _ = std::fs::remove_file(path);
++        assert_eq!(value["source_data_materialized_locally"], false);
++        assert_eq!(value["sources"][0]["zip_method"], "deflated");
++        assert_eq!(value["extents"][0]["compression_format"], "zip-deflate");
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/reims-restore/src/main.rs b/crates/reims-restore/src/main.rs
+index 88da06e..eaadea8 100644
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -72,6 +72,9 @@ enum Command {
+         /// Write a partial, hash-verified source map for pinned-range restores; the full disk remains.
+         #[arg(long, value_name = "PATH")]
+         source_map: Option<PathBuf>,
++        /// Keep verified source-backed disk ranges sparse. Requires --source-map and flat raw output.
++        #[arg(long)]
++        omit_source_data: bool,
+         /// The VM's ECID, in hex; random by default.
+         #[arg(long, value_parser = parse_hex)]
+         ecid: Option<u64>,
+@@ -131,6 +134,7 @@ fn main() -> Result<()> {
+             disk_format,
+             disk_nbd_socket,
+             source_map,
++            omit_source_data,
+             ecid,
+             ipsw_length,
+             ipsw_etag,
+@@ -141,6 +145,7 @@ fn main() -> Result<()> {
+             disk_format,
+             disk_nbd_socket,
+             source_map,
++            omit_source_data,
+             ecid,
+             range_pin(ipsw_length, ipsw_etag)?,
+         ),
+@@ -182,6 +187,7 @@ fn restore(
+     disk_format: DiskFormat,
+     disk_nbd_socket: Option<PathBuf>,
+     source_map: Option<PathBuf>,
++    omit_source_data: bool,
+     ecid: Option<u64>,
+     range_pin: Option<(u64, String)>,
+ ) -> Result<()> {
+@@ -191,6 +197,14 @@ fn restore(
+         source_map.is_none() || range_pin.is_some(),
+         "--source-map requires --ipsw-length and --ipsw-etag pinned to a ranged Apple IPSW"
+     );
++    ensure!(
++        !omit_source_data || source_map.is_some(),
++        "--omit-source-data requires --source-map"
++    );
++    ensure!(
++        !omit_source_data || (disk_format == DiskFormat::Raw && disk_nbd_socket.is_none()),
++        "--omit-source-data requires flat raw output without --disk-nbd-socket"
++    );
+     let disk_size = disk_gib
+         .checked_mul(1 << 30)
+         .with_context(|| format!("a disk of {disk_gib} GiB is too large"))?;
+@@ -202,6 +216,7 @@ fn restore(
+         disk_format,
+         disk_nbd_socket,
+         source_map,
++        omit_source_data,
+         ecid,
+     };
+     on_interrupt_cancel();
+diff --git a/crates/reims-restore/src/pipeline.rs b/crates/reims-restore/src/pipeline.rs
+index d138ce7..3b8a2ae 100644
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -42,6 +42,8 @@ pub struct Restore {
+     pub disk_format: DiskFormat,
+     /// Optional partial provenance sidecar for system-volume blocks read from pinned Apple ranges.
+     pub source_map: Option<PathBuf>,
++    /// Leave verified source-backed ranges sparse in a flat raw disk instead of copying them.
++    pub omit_source_data: bool,
+     /// Optional raw striped-NBD endpoint that stores the compressed QCOW2 image itself.
+     /// Its descriptor and server lifecycle are owned by the caller.
+     pub disk_nbd_socket: Option<PathBuf>,
+@@ -123,6 +125,7 @@ const AUX_SIZE: u64 = aux::SIZE as u64;
+ const RETAINED_FREE_SPACE_BYTES: u64 = 1 << 30;
+ const RETAINED_FREE_SPACE_ENV: &str = "MACEMU_RESTORE_RETAINED_FREE_BYTES";
+ const EXTRA_RETAINED_FREE_SPACE_ENV: &str = "MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES";
++const SPARSE_OUTPUT_ALLOWANCE_BYTES: u64 = 128 << 20;
+ 
+ fn retained_free_space_bytes_with_floor_and_extra(
+     floor: Option<&str>,
+@@ -373,6 +376,14 @@ fn run_with_source(
+             path.display()
+         );
+     }
++    ensure!(
++        !r.omit_source_data || r.source_map.is_some(),
++        "omitting source data requires --source-map"
++    );
++    ensure!(
++        !r.omit_source_data || (r.disk_format == DiskFormat::Raw && r.disk_nbd_socket.is_none()),
++        "omitting source data requires flat raw disk output without striped NBD"
++    );
+     ensure!(
+         r.disk_size >= MIN_DISK,
+         "a {} disk is too small for macOS: give it at least {}",
+@@ -392,7 +403,29 @@ fn run_with_source(
+         .to_owned();
+     let container = image::open_container(&ipsw, &os, &keys)?;
+     let system = container.system_volume()?;
+-    let images = plan::copied_images(&install)?
++    let copied_images = plan::copied_images(&install)?;
++    if r.omit_source_data {
++        for name in copied_images
++            .iter()
++            .collect::<std::collections::BTreeSet<_>>()
++        {
++            let member = ipsw.member(name)?;
++            let mut reader = ipsw.reader(name)?;
++            let mut prefix = [0u8; 4];
++            std::io::Read::read_exact(&mut reader, &mut prefix)
++                .with_context(|| format!("inspect sparse-mapped image member {name}"))?;
++            ensure!(
++                !crate::aea::is_aea(&prefix),
++                "sparse restore cannot omit encrypted AEA image member {name}"
++            );
++            ensure!(
++                member.size > 0,
++                "sparse restore image member {name} is empty"
++            );
++        }
++    }
++    let images = copied_images
++        .into_iter()
+         .into_iter()
+         .try_fold(0u64, |total, member| {
+             let bytes = ipsw.member(&member)?.size;
+@@ -405,6 +438,8 @@ fn run_with_source(
+     );
+     let need = if r.disk_nbd_socket.is_some() {
+         preflight_nbd_local_output_bytes(table.isc().len())?
++    } else if r.omit_source_data {
++        preflight_sparse_output_bytes()?
+     } else {
+         preflight_output_bytes(r.disk_format, system_bytes, images)?
+     };
+@@ -523,7 +558,11 @@ fn run_with_source(
+ 
+     let aux = aux::trimmed(&secrets.nvram, &sfr_manifest)?;
+     let mut source_map = match (&r.source_map, archive_pin) {
+-        (Some(_), Some(pin)) => Some(RestoreSourceMap::new(pin, r.disk_size)?),
++        (Some(_), Some(pin)) => Some(RestoreSourceMap::new(
++            pin,
++            r.disk_size,
++            !r.omit_source_data,
++        )?),
+         (Some(_), None) => bail!("restore source maps require a pinned Apple IPSW range source"),
+         (None, _) => None,
+     };
+@@ -701,6 +740,20 @@ fn preflight_output_bytes(format: DiskFormat, system: u64, images: u64) -> Resul
+     }
+ }
+ 
++/// A sparse restore does not write the system streams or copied images locally. Reserve a
++/// bounded local-output planning allowance for metadata plus the two auxiliary images; the live
++/// storage monitor remains the final guard if the generated local data exceeds the estimate.
++fn preflight_sparse_output_bytes() -> Result<u64> {
++    let auxiliary = AUX_SIZE
++        .checked_mul(2)
++        .context("twice the auxiliary size overflows u64")?;
++    checked_bytes_add(
++        SPARSE_OUTPUT_ALLOWANCE_BYTES,
++        auxiliary,
++        "sparse restore local output allowance",
++    )
++}
++
+ /// Local output for a striped-NBD restore: the largest possible iBoot partition copy, three
+ /// auxiliary images, and 128 MiB for metadata and temporary files. The root QCOW2's allocation
+ /// is bounded separately by the NBD store's durable per-filesystem reserves.
+@@ -2138,6 +2191,13 @@ mod tests {
+         assert!(space_needed(u64::MAX - overhead + 1, 0).is_err());
+     }
+ 
++    #[test]
++    fn sparse_restore_preflight_counts_local_auxiliary_and_metadata_only() {
++        let sparse_need = preflight_sparse_output_bytes().unwrap();
++        assert_eq!(sparse_need, SPARSE_OUTPUT_ALLOWANCE_BYTES + AUX_SIZE * 2);
++        assert!(sparse_need < preflight_output_bytes(DiskFormat::Raw, 10 << 30, 10 << 30).unwrap());
++    }
++
+     #[test]
+     fn secrets_bind_nvram_to_the_disk() {
+         let t = Table::layout(64 << 30).unwrap();
+diff --git a/crates/reims-restore/src/source_map.rs b/crates/reims-restore/src/source_map.rs
+index 8d0edb2..1adc09e 100644
+--- a/crates/reims-restore/src/source_map.rs
++++ b/crates/reims-restore/src/source_map.rs
+@@ -63,12 +63,17 @@ pub struct ArchivePin {
+ pub struct RestoreSourceMap {
+     archive: ArchivePin,
+     disk_size_bytes: u64,
++    source_data_materialized_locally: bool,
+     sources: Vec<Value>,
+     extents: Vec<Value>,
+ }
+ 
+ impl RestoreSourceMap {
+-    pub fn new(archive: ArchivePin, disk_size_bytes: u64) -> Result<Self> {
++    pub fn new(
++        archive: ArchivePin,
++        disk_size_bytes: u64,
++        source_data_materialized_locally: bool,
++    ) -> Result<Self> {
+         ensure!(
+             archive.url.starts_with("https://"),
+             "source map requires an HTTPS IPSW URL"
+@@ -93,6 +98,7 @@ impl RestoreSourceMap {
+         Ok(Self {
+             archive,
+             disk_size_bytes,
++            source_data_materialized_locally,
+             sources: Vec::new(),
+             extents: Vec::new(),
+         })
+@@ -131,27 +137,95 @@ impl RestoreSourceMap {
+             layers.udif || view_size_bytes == member.size,
+             "a non-UDIF source view must cover its whole stored ZIP member"
+         );
++        self.register_source(source_id, member, view_size_bytes, layers.udif)?;
++        Ok(())
++    }
++
++    /// Registers an unencrypted ZIP member whose complete byte stream is copied into the guest
++    /// disk. Its source offsets address the member's uncompressed bytes.
++    pub fn register_plain_member(&mut self, source_id: &str, member: &Member) -> Result<()> {
++        ensure!(
++            !member.dir,
++            "restore source map cannot address a ZIP directory"
++        );
++        self.register_source(source_id, member, member.size, false)
++    }
++
++    pub fn source_data_materialized_locally(&self) -> bool {
++        self.source_data_materialized_locally
++    }
++
++    fn register_source(
++        &mut self,
++        source_id: &str,
++        member: &Member,
++        view_size_bytes: u64,
++        udif: bool,
++    ) -> Result<()> {
++        ensure!(
++            !source_id.is_empty() && source_id.len() <= 128,
++            "source map id must be 1–128 bytes"
++        );
++        ensure!(
++            !member.name.is_empty() && member.name.len() <= 512,
++            "source member name must be 1–512 bytes"
++        );
++        ensure!(
++            member.data_start <= self.archive.size_bytes
++                && member.compressed_size <= self.archive.size_bytes - member.data_start,
++            "source member exceeds the pinned IPSW"
++        );
++        ensure!(view_size_bytes > 0, "source view is empty");
+         ensure!(
+-            !self
+-                .sources
+-                .iter()
+-                .any(|source| source["id"].as_str() == Some(source_id)),
+-            "duplicate source map id {source_id}"
++            !udif || (member.method == Method::Stored && member.compressed_size == member.size),
++            "UDIF source views currently require stored ZIP members"
+         );
++        ensure!(
++            udif || view_size_bytes == member.size,
++            "non-UDIF source view must cover the complete ZIP member"
++        );
++        if let Some(existing) = self
++            .sources
++            .iter()
++            .find(|source| source["id"].as_str() == Some(source_id))
++        {
++            ensure!(
++                existing["url"].as_str() == Some(self.archive.url.as_str())
++                    && existing["size_bytes"].as_u64() == Some(self.archive.size_bytes)
++                    && existing["etag"].as_str() == Some(self.archive.etag.as_str())
++                    && existing["zip_method"].as_str()
++                        == Some(match member.method {
++                            Method::Stored => "stored",
++                            Method::Deflated => "deflated",
++                        })
++                    && existing["stored"]["name"].as_str() == Some(member.name.as_str())
++                    && existing["stored"]["data_offset"].as_u64() == Some(member.data_start)
++                    && existing["stored"]["compressed_size_bytes"].as_u64()
++                        == Some(member.compressed_size)
++                    && existing["stored"]["size_bytes"].as_u64() == Some(member.size)
++                    && existing["stored"]["crc32"].as_u64() == Some(u64::from(member.crc32))
++                    && existing["view_size_bytes"].as_u64() == Some(view_size_bytes)
++                    && existing["udif"].is_object() == udif,
++                "source map id {source_id} was registered with conflicting metadata"
++            );
++            return Ok(());
++        }
+         let mut source = json!({
+             "id": source_id,
+             "url": self.archive.url,
+             "size_bytes": self.archive.size_bytes,
+             "etag": self.archive.etag,
++            "zip_method": match member.method { Method::Stored => "stored", Method::Deflated => "deflated" },
+             "stored": {
+                 "name": member.name,
+                 "data_offset": member.data_start,
++                "compressed_size_bytes": member.compressed_size,
+                 "size_bytes": member.size,
+                 "crc32": member.crc32
+             },
+             "view_size_bytes": view_size_bytes
+         });
+-        if layers.udif {
++        if udif {
+             source["udif"] = json!({
+                 "partition": "Apple_APFS",
+                 "size_bytes": view_size_bytes
+@@ -182,6 +256,15 @@ impl RestoreSourceMap {
+             source["stored"]["name"].as_str() == Some(source_member),
+             "extent source member does not match its registered source"
+         );
++        let method = source["zip_method"]
++            .as_str()
++            .context("source map has no ZIP method")?;
++        let compression_format = match (method, udif) {
++            ("stored", true) => "zip-stored+udif",
++            ("stored", false) => "zip-stored",
++            ("deflated", false) => "zip-deflate",
++            _ => anyhow::bail!("source extent transform does not match its ZIP member"),
++        };
+         ensure!(
+             source["udif"].is_object() == udif,
+             "extent transform does not match its registered source"
+@@ -203,7 +286,7 @@ impl RestoreSourceMap {
+             "source_id": source_id,
+             "source_member": source_member,
+             "source_offset": source_offset,
+-            "compression_format": if udif { "zip-stored+udif" } else { "zip-stored" },
++            "compression_format": compression_format,
+             "decompression_checkpoint": Value::Null,
+             "sha256": sha256,
+             "locally_generated": false,
+@@ -266,7 +349,10 @@ impl RestoreSourceMap {
+         let result = (|| -> Result<()> {
+             {
+                 let mut output = BoundedWriter::new(&mut file, byte_limit);
+-                output.write_all(b"{\"schema_version\":1,\"map_type\":\"macemu.restore-source-provenance\",\"complete\":false,\"unmapped_data_remains_local\":true,\"disk_size_bytes\":")?;
++                output.write_all(b"{\"schema_version\":1,\"map_type\":\"macemu.restore-source-provenance\",\"complete\":false,\"unmapped_data_remains_local\":true,\"source_data_materialized_locally\":")?;
++                serde_json::to_writer(&mut output, &self.source_data_materialized_locally)
++                    .context("write source-data materialization state")?;
++                output.write_all(b",\"disk_size_bytes\":")?;
+                 serde_json::to_writer(&mut output, &self.disk_size_bytes)
+                     .context("write restore source map disk size")?;
+                 output.write_all(b",\"block_bytes\":4096,\"archive\":")?;
+@@ -339,6 +425,7 @@ impl RestoreSourceMap {
+             "map_type": "macemu.restore-source-provenance",
+             "complete": false,
+             "unmapped_data_remains_local": true,
++            "source_data_materialized_locally": self.source_data_materialized_locally,
+             "disk_size_bytes": self.disk_size_bytes,
+             "block_bytes": BLOCK_BYTES,
+             "archive": {
+@@ -365,6 +452,7 @@ mod tests {
+                 etag: "\"fixture-v1\"".into(),
+             },
+             8 << 20,
++            true,
+         )
+         .unwrap();
+         map.register_system_member(
