@@ -16,10 +16,18 @@ import time
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GUEST_ROOT = Path("/System/Volumes/Data")
-CHUNK_SIZE = 256
+# The early single-user shell drops commands at its 256-byte input limit.
+# Leave room for the destination path, shell syntax, and completion marker.
+CHUNK_SIZE = 64
+MAX_SHELL_COMMAND_BYTES = 240
 
 
 def vm_input(cli: str, run_id: str, run_root: Path, serial_log: Path, command: str) -> int:
+	command_bytes = command.encode("ascii")
+	if len(command_bytes) > MAX_SHELL_COMMAND_BYTES:
+		raise RuntimeError(
+			f"guest shell command is {len(command_bytes)} bytes; limit is {MAX_SHELL_COMMAND_BYTES}"
+		)
 	start_offset = serial_log.stat().st_size
 	env = os.environ.copy()
 	env.setdefault("MACEMU_RUN_ROOT", str(run_root))
@@ -87,8 +95,16 @@ def stage_bytes(
 		command = f"printf %s {chunk} >> {temporary} && echo {marker.decode('ascii')}"
 		start = vm_input(cli, run_id, run_root, serial_log, command)
 		wait_for_marker(serial_log, marker, start)
+	decode_marker = f"{stage_token}_DECODED".encode("ascii")
+	command = f"base64 -D -i {temporary} -o {target} && echo {decode_marker.decode('ascii')}"
+	start = vm_input(cli, run_id, run_root, serial_log, command)
+	wait_for_marker(serial_log, decode_marker, start)
+	mode_marker = f"{stage_token}_MODE_SET".encode("ascii")
+	command = f"chmod {mode} {target} && echo {mode_marker.decode('ascii')}"
+	start = vm_input(cli, run_id, run_root, serial_log, command)
+	wait_for_marker(serial_log, mode_marker, start)
 	complete_marker = f"{stage_token}_COMPLETE".encode("ascii")
-	command = f"base64 -D -i {temporary} -o {target} && rm -f {temporary} && chmod {mode} {target} && echo {complete_marker.decode('ascii')}"
+	command = f"rm -f {temporary} && echo {complete_marker.decode('ascii')}"
 	start = vm_input(cli, run_id, run_root, serial_log, command)
 	wait_for_marker(serial_log, complete_marker, start)
 
@@ -149,16 +165,16 @@ def main() -> int:
 		"644",
 		"plist",
 	)
-	key_b64 = base64.b64encode((public_key + "\n").encode("utf-8")).decode("ascii")
-	key_marker = f"MACEMU_KEY_{secrets.token_hex(12).upper()}_READY".encode("ascii")
-	start = vm_input(
+	stage_bytes(
 		args.cli,
 		args.run_id,
 		args.run_root,
 		serial_log,
-		f"printf %s {key_b64} | base64 -D > {macemu_dir}/root-authorized-key.pub && chmod 644 {macemu_dir}/root-authorized-key.pub && echo {key_marker.decode('ascii')}",
+		(public_key + "\n").encode("utf-8"),
+		macemu_dir / "root-authorized-key.pub",
+		"644",
+		"public_key",
 	)
-	wait_for_marker(serial_log, key_marker, start)
 	final_marker = f"MACEMU_STAGED_{secrets.token_hex(12).upper()}_READY".encode("ascii")
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {final_marker.decode('ascii')}")
 	wait_for_marker(serial_log, final_marker, start)
