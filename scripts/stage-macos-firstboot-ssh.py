@@ -22,6 +22,18 @@ CHUNK_SIZE = 64
 MAX_SHELL_COMMAND_BYTES = 240
 
 
+def shell_marker(marker: bytes) -> str:
+	"""Quote-split a marker so terminal echo cannot satisfy its own wait."""
+	text = marker.decode("ascii")
+	if (
+		not text.startswith("MACEMU_")
+		or not text[7:]
+		or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in text)
+	):
+		raise ValueError("guest completion marker is not a safe MACEMU token")
+	return f"MACEMU_'{text[7:]}'"
+
+
 def vm_input(cli: str, run_id: str, run_root: Path, serial_log: Path, command: str) -> int:
 	command_bytes = command.encode("ascii")
 	if len(command_bytes) > MAX_SHELL_COMMAND_BYTES:
@@ -87,24 +99,24 @@ def stage_bytes(
 	stage_slug = "".join(ch if ch.isalnum() else "_" for ch in stage_name).upper()
 	stage_token = f"MACEMU_{stage_slug}_{secrets.token_hex(12).upper()}"
 	begin_marker = f"{stage_token}_BEGIN".encode("ascii")
-	start = vm_input(cli, run_id, run_root, serial_log, f": > {temporary} && echo {begin_marker.decode('ascii')}")
+	start = vm_input(cli, run_id, run_root, serial_log, f": > {temporary} && echo {shell_marker(begin_marker)}")
 	wait_for_marker(serial_log, begin_marker, start)
 	for index, offset in enumerate(range(0, len(encoded), CHUNK_SIZE)):
 		marker = f"{stage_token}_PART_{index:02d}".encode("ascii")
 		chunk = encoded[offset : offset + CHUNK_SIZE]
-		command = f"printf %s {chunk} >> {temporary} && echo {marker.decode('ascii')}"
+		command = f"printf %s {chunk} >> {temporary} && echo {shell_marker(marker)}"
 		start = vm_input(cli, run_id, run_root, serial_log, command)
 		wait_for_marker(serial_log, marker, start)
 	decode_marker = f"{stage_token}_DECODED".encode("ascii")
-	command = f"base64 -D -i {temporary} -o {target} && echo {decode_marker.decode('ascii')}"
+	command = f"base64 -D -i {temporary} -o {target} && echo {shell_marker(decode_marker)}"
 	start = vm_input(cli, run_id, run_root, serial_log, command)
 	wait_for_marker(serial_log, decode_marker, start)
 	mode_marker = f"{stage_token}_MODE_SET".encode("ascii")
-	command = f"chmod {mode} {target} && echo {mode_marker.decode('ascii')}"
+	command = f"chmod {mode} {target} && echo {shell_marker(mode_marker)}"
 	start = vm_input(cli, run_id, run_root, serial_log, command)
 	wait_for_marker(serial_log, mode_marker, start)
 	complete_marker = f"{stage_token}_COMPLETE".encode("ascii")
-	command = f"rm -f {temporary} && echo {complete_marker.decode('ascii')}"
+	command = f"rm -f {temporary} && echo {shell_marker(complete_marker)}"
 	start = vm_input(cli, run_id, run_root, serial_log, command)
 	wait_for_marker(serial_log, complete_marker, start)
 
@@ -128,6 +140,13 @@ def main() -> int:
 	public_key = args.root_public_key.read_text(encoding="utf-8").strip()
 	if len(public_key.split()) < 2 or not public_key.startswith("ssh-"):
 		parser.error("root public key file is not a supported SSH public key")
+	key_validation = subprocess.run(
+		["ssh-keygen", "-l", "-f", str(args.root_public_key)],
+		capture_output=True,
+		text=True,
+	)
+	if key_validation.returncode != 0:
+		parser.error("root public key file failed host-side SSH key validation")
 
 	mount_token = secrets.token_hex(12).upper()
 	mount_ready = f"MACEMU_DATA_{mount_token}_READY".encode("ascii")
@@ -135,7 +154,7 @@ def main() -> int:
 	mount_command = (
 		f"/sbin/mount -P 2 >/dev/null 2>&1; "
 		f"if /sbin/mount | /usr/bin/grep -Fq ' on /System/Volumes/Data '; "
-		f"then echo {mount_ready.decode('ascii')}; else echo {mount_missing.decode('ascii')}; fi"
+		f"then echo {shell_marker(mount_ready)}; else echo {shell_marker(mount_missing)}; fi"
 	)
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, mount_command)
 	wait_for_either(serial_log, mount_ready, mount_missing, start, timeout_seconds=30.0)
@@ -143,7 +162,7 @@ def main() -> int:
 	launch_daemons = GUEST_ROOT / "Library/LaunchDaemons"
 	dir_token = secrets.token_hex(12).upper()
 	dir_marker = f"MACEMU_DIRS_{dir_token}_READY".encode("ascii")
-	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"mkdir -p {macemu_dir} {launch_daemons} && echo {dir_marker.decode('ascii')}")
+	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"mkdir -p {macemu_dir} {launch_daemons} && echo {shell_marker(dir_marker)}")
 	wait_for_marker(serial_log, dir_marker, start)
 	stage_bytes(
 		args.cli,
@@ -176,7 +195,7 @@ def main() -> int:
 		"public_key",
 	)
 	final_marker = f"MACEMU_STAGED_{secrets.token_hex(12).upper()}_READY".encode("ascii")
-	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {final_marker.decode('ascii')}")
+	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {shell_marker(final_marker)}")
 	wait_for_marker(serial_log, final_marker, start)
 	print(f"staged first-boot SSH job into {args.run_id}")
 	return 0

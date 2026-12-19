@@ -28,33 +28,82 @@ fi
 if [[ ! -f "$public_key_file" || ! -r "$public_key_file" ]]; then
 	fail 'public key file is missing or unreadable'
 fi
-key_count="$(/usr/bin/awk 'NF && $1 !~ /^#/ { count++ } END { print count + 0 }' "$public_key_file")"
-if [[ "$key_count" != '1' ]] || ! /usr/bin/ssh-keygen -l -f "$public_key_file" >/dev/null; then
-	fail 'public key file must contain exactly one valid SSH public key'
+if ! /usr/bin/awk '
+	NF && $1 !~ /^#/ {
+		count++
+		if (count > 1 || NF < 2 || $1 !~ /^(ssh-|ecdsa-|sk-)/) exit 1
+		print $2
+	}
+	END { if (count != 1) exit 1 }
+' "$public_key_file" | /usr/bin/base64 -D >/dev/null 2>&1; then
+	fail 'public key file must contain exactly one SSH key with valid base64 data'
 fi
 
 root_ssh='/private/var/root/.ssh'
 /bin/mkdir -p /private/etc/ssh
 /bin/mkdir -p "$root_ssh"
-/usr/sbin/chown root:wheel /private/var/root "$root_ssh"
+/usr/sbin/chown 0:0 /private/var/root "$root_ssh"
 /bin/chmod 0700 "$root_ssh"
-/usr/bin/install -o root -g wheel -m 0600 "$public_key_file" "$root_ssh/authorized_keys"
+umask 077
+/bin/cat "$public_key_file" > "$root_ssh/authorized_keys"
+/usr/sbin/chown 0:0 "$root_ssh/authorized_keys"
+/bin/chmod 0600 "$root_ssh/authorized_keys"
 
-# OpenDirectory is available only after normal launchd startup. Generate the
-# guest host key here instead of in single-user mode, where getpwuid(0) has no
-# Directory Services backend.
-/usr/bin/ssh-keygen -A
-/usr/sbin/systemsetup -setremotelogin on
-/bin/launchctl enable system/com.openssh.sshd
-/bin/launchctl kickstart -k system/com.openssh.sshd
+# RunAtLoad can precede OpenDirectory and SystemConfiguration readiness on a
+# cold boot. Retry their host-key and Remote Login operations instead of
+# failing once and leaving the first account inaccessible until another boot.
+host_keys_ready=false
+attempt=0
+while (( attempt < 30 )); do
+	attempt=$((attempt + 1))
+	if /usr/bin/ssh-keygen -A; then
+		host_keys_ready=true
+		break
+	fi
+	printf 'OpenDirectory is not ready for SSH host keys; retry %d/30\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$host_keys_ready" != 'true' ]]; then
+	fail 'OpenDirectory did not become ready for SSH host-key generation'
+fi
 
-remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
+remote_login=''
+attempt=0
+while (( attempt < 30 )); do
+	attempt=$((attempt + 1))
+	if /usr/sbin/systemsetup -setremotelogin on; then
+		remote_login="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
+		if [[ "$remote_login" == *On* ]]; then
+			break
+		fi
+	fi
+	printf 'SystemConfiguration is not ready for Remote Login; retry %d/30\n' "$attempt"
+	/bin/sleep 2
+done
 if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
-/bin/launchctl print system/com.openssh.sshd >/dev/null
+
+sshd_ready=false
+attempt=0
+while (( attempt < 15 )); do
+	attempt=$((attempt + 1))
+	if /bin/launchctl enable system/com.openssh.sshd &&
+		/bin/launchctl kickstart -k system/com.openssh.sshd &&
+		/bin/launchctl print system/com.openssh.sshd >/dev/null; then
+		sshd_ready=true
+		break
+	fi
+	printf 'launchd has not exposed the OpenSSH service; retry %d/15\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$sshd_ready" != 'true' ]]; then
+	fail 'launchd did not expose the OpenSSH service'
+fi
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
-/usr/bin/install -o root -g wheel -m 0600 /dev/null "$completion_marker"
+: > "$completion_marker"
+/usr/sbin/chown 0:0 "$completion_marker"
+/bin/chmod 0600 "$completion_marker"
 
 # The bootstrap is a one-shot. Remove the plist before unloading this job:
 # launchd may terminate the job as soon as bootout succeeds. The completion
