@@ -17983,10 +17983,11 @@
       "license": "no conclusion about Apple software-use terms; technical implementation is kept separate"
     },
     "verification": {
-      "targeted_go_tests": "passed before the final error-path message correction: internal/imagemanifest, internal/runconfig, internal/qcow2overlay, internal/vmstart, internal/restoreorchestrator, cmd/macemu",
+      "targeted_go_tests": "passed after final error-path correction: internal/imagemanifest, internal/runconfig, internal/qcow2overlay, internal/vmstart, internal/restoreorchestrator, cmd/macemu",
+      "targeted_go_vet": "passed for the same six affected packages using Go 1.26.5",
+      "gofmt": "gofmt -d reported no changes for all modified Go files",
       "full_go_test": "all packages passed except two stale native_smoke_v1_test assertions (O_EXCL vs mkstemp; cloud SDK path expected in local Apple probe)",
-      "go_tool_availability": "current Cloud PATH exposes a Go launcher shim but no native go test, go vet, or gofmt commands; retest was therefore unavailable after the final error-path correction",
-      "format": "git diff --check passed; final correction is limited to avoiding nil %w wrapping and returning explicit changed/not-consumed errors"
+      "go_tool": "/tmp/go/bin/go version go1.26.5; /usr/bin/go is a non-compiler launcher shim"
     },
     "attempt_07": {
       "completed_tss_and_localpolicy": true,
@@ -18005,6 +18006,55 @@
       "physical_3_to_5_gib_target": "unproven",
       "next": "clear regenerable Go build cache; rerun restore alone; import and measure real sparse allocation, network, RAM, and mapped boot"
     },
-    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-07/"
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-07/",
+    "attempt_08": {
+      "evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-08/",
+      "started_utc": "2026-12-19T04:50:39Z",
+      "finished_utc": "2026-12-19T05:31:42Z",
+      "duration_seconds": 2463,
+      "ipsw": "official macOS 14.6.1 (23G93), length 14790601661, strong ETag pinned; body not stored",
+      "tss": "official Apple TSS HTTP endpoint returned boot tickets and LocalPolicy signatures",
+      "oom_kill_increment": 0,
+      "logical_output_bytes": 68719476736,
+      "allocated_output_before_cleanup_bytes": 263229440,
+      "free_bytes_start": 1337872384,
+      "retained_floor_bytes": 1073741824,
+      "free_bytes_at_failure": 1073737728,
+      "failure": "write and map Macintosh HD files stopped 4096 bytes below the retained floor",
+      "go_build_cache_present": false,
+      "network_interface_rx_delta_bytes": 17918536229,
+      "network_interface_tx_delta_bytes": 62766200,
+      "network_measurement_limit": "aggregate eth1 counters; not an HTTP Range request counter and includes any other host traffic",
+      "sidecar_finalized": false,
+      "partial_raw_output_cleaned": true,
+      "restore_log_raw_bytes": 6887,
+      "restore_log_sha256": "744b30d1e8907ce1b5faec8638e6b70b99f82483287bbbce6f2266af2c654212",
+      "restore_log_compressed": "restore.log.gz; gzip integrity and byte-for-byte decompression comparison passed",
+      "restore_log_compressed_bytes": 1258,
+      "restore_log_compressed_sha256": "c6b453c3e698eb11414dd5220cf041e9c7610c1f9f2c2bd3e56844a75395de13"
+    }
+  },
+  "mv001_overlay_headroom_sparse_retry_d342": {
+    "decision": "D-342",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "attempt_08_failed_4096_bytes_below_floor; further_overlay_headroom_pending",
+    "based_on_commit": "04cab9e",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "attempt": "D-340 restore passed TSS and LocalPolicy and allocated 263229440 bytes before the 1 GiB retained-space floor stopped Macintosh HD file writes 4096 bytes below the threshold; no OOM; partial raw output removed; source-map sidecar not finalized",
+    "measurement": "eth1 RX delta 17918536229 bytes in 2463 seconds, greater than the 14790601661-byte archive length; aggregate interface counter is not exact Range response accounting",
+    "storage_action": "removed the regenerable 215 MiB Go test cache before attempt 08; next move the existing /tmp/go toolchain into task tmpfs to reclaim about 350 MiB of overlay storage while preserving it for Go verification",
+    "verification": "Go 1.26.5 targeted package tests, targeted vet, and gofmt check passed after final D-341 code correction",
+    "storage_result": {
+      "real_sparse_restore_completed": false,
+      "real_tuple_imported": false,
+      "mapped_qemu_boot": false,
+      "physical_3_to_5_gib_target": "unproven",
+      "next": "relocate native Go toolchain to tmpfs; retry isolated restore; measure exact HTTP Range bytes; import and boot the resulting map"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-08/"
   }
 }
