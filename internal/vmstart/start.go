@@ -526,11 +526,22 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 	if err != nil {
 		return "", fmt.Errorf("verify prior EACS run result: %w", err)
 	}
-	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
-		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == supervisor.OutcomePassed {
-		return "", errors.New("prior run has no finalized retained EACS overlay evidence")
+	if err := validateEACSResumeJournalEvidence(recovered); err != nil {
+		return "", err
 	}
 	return retainedEACSStorageDir(runRoot, previousDir, previous.VMappleDisks.EACSResumeRunDir)
+}
+
+func validateEACSResumeJournalEvidence(recovered supervisor.RecoveredRun) error {
+	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
+		recovered.Outcome == supervisor.OutcomePassed {
+		return errors.New("prior run has no finalized retained EACS overlay evidence")
+	}
+	if !recovered.Result.Cleanup.EACSOverlayRetained &&
+		(recovered.Result.Cleanup.QEMUProcessExited == nil || !*recovered.Result.Cleanup.QEMUProcessExited) {
+		return errors.New("prior run has no retained EACS marker or verified QEMU exit")
+	}
+	return nil
 }
 
 func retainedEACSAuxRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig) (string, error) {

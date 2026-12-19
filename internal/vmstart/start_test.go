@@ -178,6 +178,27 @@ func TestRetainedEACSStorageDirRejectsStaleAncestor(t *testing.T) {
 	}
 }
 
+func TestValidateEACSResumeJournalEvidenceAcceptsVerifiedExitWithoutRetentionMarker(t *testing.T) {
+	processExited := true
+	recovered := supervisor.RecoveredRun{
+		State: supervisor.StateFinished, Finalization: "complete", Outcome: supervisor.OutcomeCancelled,
+		Result: &supervisor.FinalRunResult{Cleanup: supervisor.RunCleanupEvidence{QEMUProcessExited: &processExited}},
+	}
+	if err := validateEACSResumeJournalEvidence(recovered); err != nil {
+		t.Fatalf("accept finalized unmarked run with verified QEMU exit; storage verifier checks retained files next: %v", err)
+	}
+
+	processExited = false
+	if err := validateEACSResumeJournalEvidence(recovered); err == nil || !strings.Contains(err.Error(), "verified QEMU exit") {
+		t.Fatalf("accept unmarked run without verified QEMU exit: %v", err)
+	}
+	processExited = true
+	recovered.Finalization = "pending"
+	if err := validateEACSResumeJournalEvidence(recovered); err == nil || !strings.Contains(err.Error(), "finalized retained EACS") {
+		t.Fatalf("accept unfinalized run: %v", err)
+	}
+}
+
 func TestProvisioningStorageProgressReporterUsesRunControl(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "control.sock")
