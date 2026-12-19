@@ -184,25 +184,13 @@ func RetainedRootAllocatedBytes(runDir string) (uint64, error) {
 	}
 	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
 	if _, err := os.Lstat(descriptorPath); errors.Is(err, os.ErrNotExist) {
-		rootPath := filepath.Join(runDir, "root-overlay.qcow2")
-		info, statErr := os.Lstat(rootPath)
-		if statErr != nil {
-			return 0, fmt.Errorf("qcow2 overlay: inspect retained root: %w", statErr)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-			return 0, errors.New("qcow2 overlay: retained root must be a private regular file")
-		}
-		allocated, err := storage.AllocatedBytes(rootPath)
-		if err != nil {
-			return 0, fmt.Errorf("qcow2 overlay: measure retained root allocation: %w", err)
-		}
-		return allocated, nil
+		return retainedSingleFileRootAllocatedBytes(runDir)
 	} else if err != nil {
 		return 0, fmt.Errorf("qcow2 overlay: inspect retained root descriptor: %w", err)
 	}
 	descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
 	if err != nil {
-		return 0, fmt.Errorf("qcow2 overlay: read retained root descriptor: %w", err)
+		return retainedRootAllocationAfterDescriptorReadFailure(runDir, err)
 	}
 	shards := make([]stripenbd.Shard, len(descriptor.Shards))
 	for index, shard := range descriptor.Shards {
@@ -227,6 +215,32 @@ func RetainedRootAllocatedBytes(runDir string) (uint64, error) {
 		total += allocated
 	}
 	return total, nil
+}
+
+func retainedRootAllocationAfterDescriptorReadFailure(runDir string, readErr error) (uint64, error) {
+	if errors.Is(readErr, os.ErrNotExist) {
+		descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+		if _, statErr := os.Lstat(descriptorPath); errors.Is(statErr, os.ErrNotExist) {
+			return retainedSingleFileRootAllocatedBytes(runDir)
+		}
+	}
+	return 0, fmt.Errorf("qcow2 overlay: read retained root descriptor: %w", readErr)
+}
+
+func retainedSingleFileRootAllocatedBytes(runDir string) (uint64, error) {
+	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+	info, err := os.Lstat(rootPath)
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: inspect retained root: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return 0, errors.New("qcow2 overlay: retained root must be a private regular file")
+	}
+	allocated, err := storage.AllocatedBytes(rootPath)
+	if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: measure retained root allocation: %w", err)
+	}
+	return allocated, nil
 }
 
 type stripedOverlayEndpoint struct {

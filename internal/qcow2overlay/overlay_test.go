@@ -1354,6 +1354,24 @@ func TestTransferRetainedEACSFileMovesRootAndAUX(t *testing.T) {
 	}
 }
 
+func TestRetainedRootAllocationFallsBackWhenDescriptorDisappears(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+	if err := os.WriteFile(rootPath, []byte("retained QCOW2 root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	allocated, err := retainedRootAllocationAfterDescriptorReadFailure(
+		runDir, fmt.Errorf("striped NBD: inspect descriptor: %w", os.ErrNotExist),
+	)
+	if err != nil || allocated == 0 {
+		t.Fatalf("single-file retained root allocation=%d err=%v, want allocated file without descriptor", allocated, err)
+	}
+}
+
 func TestPrepareReportsAUXAllocationAtBoundedIntervals(t *testing.T) {
 	request, _, _ := overlayFixture(t, "raw", true)
 	var reports []uint64
