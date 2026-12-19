@@ -1000,6 +1000,164 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}
 }
 
+func TestPrepareBuildsRangeBackedOverlayAcrossRunAndImageFilesystems(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("multi-filesystem range-backed overlay integration is exercised on Linux")
+	}
+	qemuImg := os.Getenv("MACEMU_QEMU_IMG")
+	qemuIO := os.Getenv("MACEMU_QEMU_IO")
+	if qemuImg == "" || qemuIO == "" {
+		t.Skip("set MACEMU_QEMU_IMG and MACEMU_QEMU_IO to run the QEMU overlay integration")
+	}
+	for _, path := range []string{qemuImg, qemuIO} {
+		if !filepath.IsAbs(path) {
+			t.Fatalf("QEMU tool path must be absolute: %q", path)
+		}
+	}
+	if _, err := os.Stat("/dev/shm"); err != nil {
+		t.Skip("/dev/shm is unavailable for the second overlay filesystem")
+	}
+	libraryPath := os.Getenv("MACEMU_QEMU_LIBRARY_PATH")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	storeDir, err := os.MkdirTemp("/tmp", "macemu-range-overlay-images-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(storeDir) })
+	const imageID = "range-backed-raw-fixture"
+	imageDir := filepath.Join(storeDir, imageID)
+	if err := os.Mkdir(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir, err := os.MkdirTemp("/dev/shm", "macemu-range-overlay-run-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+
+	rootBytes := bytes.Repeat([]byte{0x37}, 1<<20)
+	rootHash := digest(rootBytes)
+	if err := os.WriteFile(filepath.Join(imageDir, "disk.raw"), rootBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	auxPath := filepath.Join(imageDir, "aux.img.trimmed")
+	auxFile, err := os.OpenFile(auxPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auxFile.Truncate(auxBytes); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Chmod(0o400); err != nil {
+		_ = auxFile.Close()
+		t.Fatal(err)
+	}
+	if err := auxFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	auxHash := zeroDigest(auxBytes)
+	rangeMap := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		SourceRootSHA256: rootHash,
+		LocalRoots:       []rangebacked.LocalRoot{{ID: "image", Path: imageDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.raw",
+			LocalRootID: "image", SHA256: rootHash,
+		}},
+	}
+	rangeMapBytes, err := json.Marshal(rangeMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapPath := filepath.Join(imageDir, "range-map.json")
+	if err := os.WriteFile(mapPath, rangeMapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mapHash := digest(rangeMapBytes)
+	sourceHash := digest([]byte("multi-filesystem range-map fixture"))
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion, ImageID: imageID, Status: "unverified",
+		Source: imagemanifest.Source{Digest: stringPtr("sha256:" + sourceHash)},
+		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: stringPtr("fixture-build"), Arch: "arm64"},
+		Root: imagemanifest.Root{
+			Path: "disk.raw", Format: "raw", SHA256: &rootHash,
+			RangeBackedManifestPath: stringPtr("range-map.json"), RangeBackedManifestSHA256: &mapHash,
+		},
+		Aux: imagemanifest.Aux{
+			Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxHash,
+			SourceSHA256: &auxHash, HeaderRemovedBytes: uint64Ptr(0), NormalizerVersion: stringPtr("fixture"),
+		},
+		Machine:      imagemanifest.Machine{ECIDDecimal: stringPtr("1"), CompatibleBackendIDs: []string{"ambrosia-vmapple-tcg"}},
+		Capabilities: imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	manifestBytes, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), manifestBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	storageRoots, err := StorageDirectoriesWithRangeMap(storeDir, imageID, runDir, mapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(storageRoots) != 2 {
+		t.Skipf("test needs distinct /tmp and /dev/shm filesystems, got %d", len(storageRoots))
+	}
+	request := Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg",
+		Qualification: true, ProfileGuestDiskAccess: true,
+		RunDir: runDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+		RootGrowthLimitBytes: 16 << 20, RetainedFreeBytes: 16 << 20,
+		RangeBackedBaseManifestPath: mapPath, RangeBackedBaseStrict: true,
+	}
+	overlay, err := Prepare(ctx, request)
+	if err != nil {
+		t.Fatalf("prepare multi-filesystem strict range-backed overlay: %v", err)
+	}
+	defer overlay.RemoveAfterQEMUExit()
+	if overlay.Path != "" || overlay.NBDURI == "" || overlay.BasePath != "" || overlay.BaseNBDURI == "" {
+		t.Fatalf("range-backed overlay metadata=%+v, want striped writable and mapped read-only NBD endpoints", overlay)
+	}
+	descriptor, err := stripenbd.ReadDescriptor(filepath.Join(runDir, "root-overlay.shards.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(descriptor.Shards) != 2 {
+		t.Fatalf("overlay has %d shards, want run and image-store filesystems", len(descriptor.Shards))
+	}
+	var inRun, inStore bool
+	for _, shard := range descriptor.Shards {
+		inRun = inRun || strings.HasPrefix(shard.Path, runDir+string(filepath.Separator))
+		inStore = inStore || strings.HasPrefix(shard.Path, storeDir+string(filepath.Separator))
+	}
+	if !inRun || !inStore {
+		t.Fatalf("overlay shards do not span the run and image-store filesystems: %+v", descriptor.Shards)
+	}
+	command := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", "-c", "read -P 0xa5 4096 4096", overlay.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("write/read multi-filesystem overlay: %v: %s", err, output)
+	}
+	allocated, err := overlay.WritableAllocatedBytes()
+	if err != nil || allocated == 0 || allocated > request.RootGrowthLimitBytes {
+		t.Fatalf("multi-filesystem overlay allocation=%d err=%v, want (0,%d]", allocated, err, request.RootGrowthLimitBytes)
+	}
+}
+
 func TestTransferRetainedEACSReusesRootAndMovesState(t *testing.T) {
 	root := t.TempDir()
 	sourceDir := filepath.Join(root, "run-source")

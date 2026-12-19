@@ -697,6 +697,30 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			}
 		}
 		outputTarget = stripedOverlay.uri
+	} else if rangeMapPath != "" && rangeMapStrict {
+		// A source-backed flat root can keep its compact immutable extents on
+		// the image filesystem while the qualification overlay uses both that
+		// filesystem and the run filesystem. This avoids forcing all guest
+		// writes onto a nearly full run volume.
+		overlayRoots, rootsErr := stripenbd.UniqueFilesystemPaths([]string{runDir, storeDir})
+		if rootsErr != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: select range-backed writable overlay filesystems: %w", rootsErr)
+		}
+		if len(overlayRoots) > 1 {
+			stripedOverlay, err = createStripedOverlayOnRoots(
+				commandCtx, runDir, descriptorPath, overlayRoots,
+				uint64(verification.RootVirtualBytes), request.RetainedFreeBytes, nil,
+			)
+			if err != nil {
+				return Overlay{}, fmt.Errorf("qcow2 overlay: plan multi-filesystem range-backed overlay: %w", err)
+			}
+			if request.Qualification {
+				if err := stripedOverlay.store.EnableAccessProfile(filepath.Join(runDir, "root-overlay.access.json")); err != nil {
+					return Overlay{}, fmt.Errorf("qcow2 overlay: enable range-backed writable-root access profile: %w", err)
+				}
+			}
+			outputTarget = stripedOverlay.uri
+		}
 	}
 
 	createArgs := []string{
