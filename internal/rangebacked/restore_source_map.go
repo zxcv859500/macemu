@@ -537,8 +537,8 @@ func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExt
 }
 
 const (
-	restoreDeflateRangePageBytes  = uint64(4 << 20)
-	restoreDeflateRangeCacheBytes = uint64(16 << 20)
+	restoreDeflateRangePageBytes  = uint64(1 << 20)
+	restoreDeflateRangeCacheBytes = uint64(64 << 20)
 )
 
 func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenance, rawDiskPath string, client *http.Client) (*DeflateMember, uint64, uint64, uint64, string, error) {

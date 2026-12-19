@@ -11,13 +11,13 @@ import (
 
 const (
 	// DefaultStride bounds the distance inflated for a random uncompressed read.
-	DefaultStride     = 4 << 20
+	DefaultStride     = 1 << 20
 	MinStride         = 64 << 10
 	MaxStride         = 64 << 20
 	MaxRegionBytes    = 64 << 20
-	DefaultCacheBytes = 16 << 20
+	DefaultCacheBytes = 64 << 20
 	MaxCacheBytes     = 128 << 20
-	MaxIndexBytes     = 128 << 20
+	MaxIndexBytes     = 256 << 20
 	windowBytes       = 32 << 10
 	indexVersion      = 2
 )
