@@ -1,0 +1,229 @@
+diff --git a/crates/reims-restore/apfs/src/canon.rs b/crates/reims-restore/apfs/src/canon.rs
+index f5c978c..30ce522 100644
+--- a/crates/reims-restore/apfs/src/canon.rs
++++ b/crates/reims-restore/apfs/src/canon.rs
+@@ -143,19 +143,127 @@ pub fn file_infos(stream_id: u64, content: &[u8], block_size: usize) -> Vec<Reco
+         let mut buf = vec![0u8; blocks * block_size];
+         buf[..seg.len()].copy_from_slice(seg);
+         let hash: [u8; 32] = Sha256::digest(&buf).into();
+-        let mut key = Vec::with_capacity(16);
+-        key.extend_from_slice(&fs::key_word(stream_id, rec::FILE_INFO).to_le_bytes());
+-        key.extend_from_slice(&((1u64 << 56) | off as u64).to_le_bytes());
+-        let mut val = Vec::with_capacity(35);
+-        val.extend_from_slice(&(blocks as u16).to_le_bytes());
+-        val.push(32);
+-        val.extend_from_slice(&hash);
+-        out.push(Record { key, val });
++        out.push(file_info_record(stream_id, off as u64, blocks, hash));
+         off = end;
+     }
+     out
+ }
+ 
++fn file_info_record(stream_id: u64, off: u64, blocks: usize, hash: [u8; 32]) -> Record {
++    let mut key = Vec::with_capacity(16);
++    key.extend_from_slice(&fs::key_word(stream_id, rec::FILE_INFO).to_le_bytes());
++    key.extend_from_slice(&((1u64 << 56) | off).to_le_bytes());
++    let mut val = Vec::with_capacity(35);
++    val.extend_from_slice(&(blocks as u16).to_le_bytes());
++    val.push(32);
++    val.extend_from_slice(&hash);
++    Record { key, val }
++}
++
++/// Build a stream's seal hashes from physical extents without holding the whole file in memory.
++/// At most one padded [`SEGMENT`] and the resulting file_info records are retained.
++fn file_infos_from_runs(
++    stream_id: u64,
++    size: u64,
++    block_size: u64,
++    runs: &[crate::write::copy::SourceRun],
++    mut read_at: impl FnMut(u64, &mut [u8]) -> crate::Result<()>,
++) -> crate::Result<Vec<Record>> {
++    use sha2::{Digest, Sha256};
++
++    if block_size == 0 {
++        return Err(crate::Error::Unsupported(
++            "an APFS block size is zero".into(),
++        ));
++    }
++    let run_bytes = runs.iter().try_fold(0u64, |total, run| {
++        total
++            .checked_add(run.len)
++            .ok_or_else(|| crate::Error::Unsupported("file stream length overflows".into()))
++    })?;
++    if run_bytes != size {
++        return Err(crate::Error::Unsupported(format!(
++            "file extents do not cover the {size}-byte stream"
++        )));
++    }
++    if runs.iter().any(|run| run.len == 0) {
++        return Err(crate::Error::Unsupported(
++            "file stream has an empty extent".into(),
++        ));
++    }
++    let segment_bytes = SEGMENT as u64;
++    let block_size_usize = usize::try_from(block_size)
++        .map_err(|_| crate::Error::Unsupported("APFS block size is too large".into()))?;
++    let buffer_size = SEGMENT
++        .checked_add(block_size_usize)
++        .ok_or_else(|| crate::Error::Unsupported("seal buffer size overflows".into()))?;
++    let mut buffer = vec![0u8; buffer_size];
++    let mut records = Vec::new();
++    let mut logical = 0u64;
++    let mut run_index = 0usize;
++    let mut run_start = 0u64;
++    while logical < size {
++        while run_index < runs.len()
++            && run_start
++                .checked_add(runs[run_index].len)
++                .is_some_and(|end| end <= logical)
++        {
++            run_start += runs[run_index].len;
++            run_index += 1;
++        }
++        let actual = (size - logical).min(segment_bytes);
++        let padded = actual.div_ceil(block_size) * block_size;
++        let padded_len = usize::try_from(padded)
++            .map_err(|_| crate::Error::Unsupported("seal segment is too large".into()))?;
++        buffer[..padded_len].fill(0);
++        let end = logical + actual;
++        let (mut index, mut start) = (run_index, run_start);
++        while index < runs.len() && start < end {
++            let run = &runs[index];
++            let run_end = start
++                .checked_add(run.len)
++                .ok_or_else(|| crate::Error::Unsupported("file extent offset overflows".into()))?;
++            let from = logical.max(start);
++            let to = end.min(run_end);
++            if from < to {
++                if let Some(physical) = run.phys {
++                    let source_offset = physical
++                        .checked_mul(block_size)
++                        .and_then(|base| base.checked_add(from - start))
++                        .ok_or_else(|| {
++                            crate::Error::Unsupported("file extent source offset overflows".into())
++                        })?;
++                    let dst_start = usize::try_from(from - logical).map_err(|_| {
++                        crate::Error::Unsupported("seal offset is too large".into())
++                    })?;
++                    let dst_end = usize::try_from(to - logical).map_err(|_| {
++                        crate::Error::Unsupported("seal offset is too large".into())
++                    })?;
++                    read_at(source_offset, &mut buffer[dst_start..dst_end])?;
++                }
++            }
++            if run_end <= end {
++                index += 1;
++                start = run_end;
++            } else {
++                break;
++            }
++        }
++        run_index = index;
++        run_start = start;
++        let hash: [u8; 32] = Sha256::digest(&buffer[..padded_len]).into();
++        records.push(file_info_record(
++            stream_id,
++            logical,
++            usize::try_from(padded / block_size)
++                .map_err(|_| crate::Error::Unsupported("seal block count is too large".into()))?,
++            hash,
++        ));
++        logical = end;
++    }
++    Ok(records)
++}
++
+ /// The content stream a file's `file_info` hashes, and its stream identifier: an uncompressed
+ /// file's data stream (keyed by the inode id), or a resource-fork-compressed file's decoded
+ /// content (keyed by the resource fork's stream id). `None` for a directory, a symbolic link, an
+@@ -399,11 +507,21 @@ pub fn sealed_set(vol: &crate::Volume, t: u64) -> crate::Result<SealedSet> {
+             .map(|&x| source[x].clone())
+             .collect();
+         let inode = fs::Inode::parse(ival).expect("parsed above");
+-        let stream = file_stream(oid, ival, &xs, || -> crate::Result<Vec<u8>> {
+-            if inode.bsd_flags & crate::decmpfs::UF_COMPRESSED == 0 {
+-                let size = inode.dstream().map_or(0, |d| d.size);
+-                return read_runs(&runs_of(inode.private_id, size));
++        if inode.bsd_flags & crate::decmpfs::UF_COMPRESSED == 0 {
++            let size = inode.dstream().map_or(0, |d| d.size);
++            if size > 0 {
++                let runs = runs_of(inode.private_id, size);
++                infos.extend(file_infos_from_runs(
++                    oid,
++                    size,
++                    bs,
++                    &runs,
++                    |source_offset, buf| c.read_bytes(source_offset / bs, source_offset % bs, buf),
++                )?);
+             }
++            continue;
++        }
++        let stream = file_stream(oid, ival, &xs, || -> crate::Result<Vec<u8>> {
+             let attr = |name: &[u8]| {
+                 xs.iter()
+                     .find(|(k, _)| fs::xattr_name(k) == name)
+@@ -459,3 +577,62 @@ pub fn sealed_set(vol: &crate::Volume, t: u64) -> crate::Result<SealedSet> {
+         shared_streams,
+     })
+ }
++
++#[cfg(test)]
++mod streaming_file_info_tests {
++    use super::*;
++    use crate::write::copy::SourceRun;
++
++    #[test]
++    fn streaming_file_info_matches_the_whole_buffer_for_sparse_runs() {
++        let block = 4096u64;
++        let source: Vec<u8> = (0..16 * block).map(|n| (n % 251) as u8).collect();
++        let runs = [
++            SourceRun {
++                len: 5 * block,
++                phys: Some(2),
++            },
++            SourceRun {
++                len: 3 * block,
++                phys: None,
++            },
++            SourceRun {
++                len: 2 * block + 17,
++                phys: Some(12),
++            },
++        ];
++        let mut expected = source[(2 * block) as usize..(7 * block) as usize].to_vec();
++        expected.resize(expected.len() + (3 * block) as usize, 0);
++        expected.extend_from_slice(&source[(12 * block) as usize..(14 * block + 17) as usize]);
++        let actual = file_infos_from_runs(42, expected.len() as u64, block, &runs, |off, buf| {
++            let start = usize::try_from(off).unwrap();
++            buf.copy_from_slice(&source[start..start + buf.len()]);
++            Ok(())
++        })
++        .unwrap();
++        let whole = file_infos(42, &expected, block as usize);
++        assert_eq!(actual.len(), whole.len());
++        for (actual, whole) in actual.iter().zip(whole) {
++            assert_eq!(actual.key, whole.key);
++            assert_eq!(actual.val, whole.val);
++        }
++    }
++
++    #[test]
++    fn streaming_file_info_reads_large_files_in_bounded_segments() {
++        let size = 64 << 20;
++        let runs = [SourceRun {
++            len: size,
++            phys: Some(0),
++        }];
++        let mut largest_read = 0;
++        let records = file_infos_from_runs(9, size, 4096, &runs, |_, buf| {
++            largest_read = largest_read.max(buf.len());
++            buf.fill(0x5a);
++            Ok(())
++        })
++        .unwrap();
++        assert_eq!(records.len(), size as usize / SEGMENT);
++        assert_eq!(largest_read, SEGMENT);
++    }
++}

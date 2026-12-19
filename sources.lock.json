@@ -17700,5 +17700,123 @@
       "docs/PROGRESS.md": "731475d0df2406773294c546dc023ac551faa55a38fc3d469695a65dda23f50f",
       "docs/DECISIONS.md": "9732c192a149a9ee783bd4be7930eecd5bf6d32205cb37b259aa16be12f59cda"
     }
+  },
+  "mv001_apfs_streamed_seal_hashes_p8_d339": {
+    "decision": "D-339",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "bounded_uncompressed_file_info_hashing_verified; retry_sparse_restore_pending",
+    "based_on_commit": "6d626865cf7f498672a3beed9011d978556221b3",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "pinned_reims_source": {
+      "repository": "https://github.com/steelbrain/reims-vgpu",
+      "commit": "a096219de829868f33d649270a6c69d62907efa1",
+      "archive_url": "https://codeload.github.com/steelbrain/reims-vgpu/tar.gz/a096219de829868f33d649270a6c69d62907efa1",
+      "archive_sha256": "a199f63c557447f17a1971cd48f0bb963162f8c21c2b969888bc6ac97680fdc2",
+      "ordered_restore_patch_stack": [
+        {
+          "name": "reims-restore-conditional-range.patch",
+          "sha256": "13734f3a62ad7326b731a5af65f96be81c9a24158244d9483f93d86fb44fd9eb"
+        },
+        {
+          "name": "reims-restore-extra-tss-ca.patch",
+          "sha256": "a52768f669ce120ad55091281d16f6984c2f02a46f93fd3d9f20e34d980f2c87"
+        },
+        {
+          "name": "reims-restore-qcow2-nbd.patch",
+          "sha256": "e6a69909de81dd28bc4f76d4e36b67f93e44366eab946b590baa13b3293d2c9b"
+        },
+        {
+          "name": "reims-restore-qcow2-output.patch",
+          "sha256": "8d9d6e5a69f22189dcb901b25576d451f0d6532a1a2c0d67b253e62f70cf23aa"
+        },
+        {
+          "name": "reims-restore-preflight-overflow.patch",
+          "sha256": "2e1721192d36e2f4db797ba54ab17767c02133aaea6bffe3010ccbc20f0eaaf1"
+        },
+        {
+          "name": "reims-restore-storage-progress.patch",
+          "sha256": "a1851b18fb661c0068c98a25f3afefc330f40059dcad6dfeb0223fe7e6f65f74"
+        },
+        {
+          "name": "reims-restore-output-floor.patch",
+          "sha256": "2c2a9cc5fcbc9f214f729ffbc749922aa2c3fa54eb0c8c757d85a3a6c4655cbe"
+        },
+        {
+          "name": "reims-restore-qcow2-adaptive-space-preflight.patch",
+          "sha256": "4317aeafe47034c95b46be187814de3e55255324049d2b165ff0eb217bc9c659"
+        },
+        {
+          "name": "reims-restore-striped-nbd-output.patch",
+          "sha256": "a1bd22a830f1ab39867710e1e725c845c98147b85853f058402eb72293299fee"
+        },
+        {
+          "name": "reims-restore-tss-http-endpoint.patch",
+          "sha256": "ec2f9c59d312822de8f00c5762d3104cf6fda0a2d270e4c19cdaa6897f90cab8"
+        },
+        {
+          "name": "reims-restore-source-map.patch",
+          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+        },
+        {
+          "name": "reims-restore-sparse-source-data.patch",
+          "sha256": "c5ae8efe5c07f8c2cd46f36033d43ce4faa4c72d8c26949792a6f89d261faaea"
+        },
+        {
+          "name": "reims-restore-streamed-seal-hashes.patch",
+          "sha256": "19ced8b5c75363f73efb24cb1de4328ad1faea10c3c9d72f599d6e8210360df5"
+        }
+      ]
+    },
+    "implementation": {
+      "change": "reims-apfs::canon::sealed_set hashes uncompressed APFS file contents from physical runs in 16 KiB seal segments, including zero holes and final block padding",
+      "memory": "fixed 16 KiB input segment plus block padding; retains generated file_info records, whose count scales with file size",
+      "integrity": "record keys, segment offsets, block counts, zero padding and SHA-256 bytes match the prior whole-buffer algorithm",
+      "compressed_files": "resource-fork decmpfs files retain the existing decode path",
+      "patch": "patches/reims-restore-streamed-seal-hashes.patch"
+    },
+    "verification": {
+      "apfs_tests": "18 passed, 0 failed; includes sparse-run/tail equality against existing whole-buffer records and a 64 MiB stream with a 16 KiB maximum read",
+      "restore_tests": "162 passed, 0 failed, 2 ignored; nightly-2026-11-03; sequential threads; TMPDIR=/tmp",
+      "all_targets": "cargo check --locked --all-targets passed for reims-restore and reims-ctl",
+      "binary": "reims-restore built with D-339 streamed APFS hash change",
+      "patch_stack": "D-339 patch dry-run and full 13-patch ordered stack application passed against pinned upstream",
+      "go": "prior D-338 tests, race and vet remain passing; no Go code changed in D-339",
+      "format": "cargo fmt and git diff --check passed"
+    },
+    "live_restore_attempts": {
+      "pinned_ipsw": "macOS 14.6.1 (23G93), official 14,790,601,661-byte Apple IPSW with strong ETag pin; full body not stored",
+      "https_default": "UnknownIssuer from Cloud HTTPS proxy",
+      "https_with_cloud_ca": "TLS verification passed; Apple TSS proxy response was HTTP 503 upstream connection failure",
+      "official_tss_http": "exact project-allowlisted http://gs.apple.com/TSS/controller?action=2 returned boot tickets and LocalPolicy signatures",
+      "memory_failure": "cgroup OOM kill while sealing the main container; memory.max 17,179,869,184 bytes, memory.peak 17,179,873,280 bytes, oom_kill incremented by one",
+      "root_cause": "canon::sealed_set read each complete uncompressed file into a Vec before computing 16 KiB file_info hashes",
+      "disk_checkpoint": "64 GiB logical disk sparse file; 80 allocated 512-byte blocks (40,960 bytes); AUX still sparse; no completed source map or imported manifest",
+      "private_logs": [
+        "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-01/restore.log",
+        "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-02/restore.log",
+        "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-03/restore.log"
+      ]
+    },
+    "storage_result": {
+      "ipsw_body_saved": false,
+      "full_restore_completed": false,
+      "real_sidecar_imported": false,
+      "allocated_delta_measured": false,
+      "qemu_boot_from_map": false,
+      "physical_3_to_5_gib_target": "unproven",
+      "existing_other_shards_modified": false,
+      "next": "retry with streamed seal hashes; import a real sidecar and measure persistent allocated blocks, then boot the mapped disk"
+    },
+    "artifact_sha256": {
+      "patches/reims-restore-streamed-seal-hashes.patch": "19ced8b5c75363f73efb24cb1de4328ad1faea10c3c9d72f599d6e8210360df5",
+      "scripts/run-restore-validation-linux.sh": "e23ba8dd8589c33f75e97163cc0ac460e38f4e533d16b67623da8168aa814867",
+      "TODO.md": "947247a03fe2cb4078b1e9fedf7f51731f67b8fdb9e921ff570876bb17279371",
+      "docs/PROGRESS.md": "af8826d9f23b6bc0aa5368903c2c66840c44c91cbebd3d4b6a72bd0eca19de8d",
+      "docs/DECISIONS.md": "e381e5f2aeb281ca129fc09804eff30c4f2836315003d19ac7662f4fb2ebd541"
+    }
   }
 }
