@@ -18038,7 +18038,7 @@
     "decision": "D-342",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "attempt_08_failed_4096_bytes_below_floor; further_overlay_headroom_pending",
+    "status": "attempt_08_failed_4096_bytes_below_floor; Go_toolchain_relocated; attempt_09_failed_4096_bytes_below_floor",
     "based_on_commit": "04cab9e",
     "related_spec": [
       "R-001",
@@ -18055,6 +18055,62 @@
       "physical_3_to_5_gib_target": "unproven",
       "next": "relocate native Go toolchain to tmpfs; retry isolated restore; measure exact HTTP Range bytes; import and boot the resulting map"
     },
-    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-08/"
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-08/",
+    "toolchain_move": {
+      "toolchain": "Go 1.26.5",
+      "from": "/tmp/go",
+      "to": "/dev/shm/macemu-go-toolchain",
+      "preserved_symlink": "/tmp/go -> /dev/shm/macemu-go-toolchain",
+      "overlay_allocated_bytes_recovered": 232413581,
+      "verification": "/tmp/go/bin/go version returned go1.26.5; targeted tests, vet, and gofmt passed before move"
+    },
+    "attempt_09": {
+      "evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-09/",
+      "started_utc": "2026-12-19T05:36:25Z",
+      "finished_utc": "2026-12-19T06:18:57Z",
+      "duration_seconds": 2552,
+      "ipsw": "official macOS 14.6.1 (23G93), length 14790601661, strong ETag pinned; body not stored",
+      "tss": "official Apple TSS HTTP endpoint returned boot tickets and LocalPolicy signatures",
+      "oom_kill_increment": 0,
+      "logical_output_bytes": 68719476736,
+      "allocated_output_before_cleanup_bytes": 545263616,
+      "free_bytes_start": 1619046400,
+      "retained_floor_bytes": 1073741824,
+      "free_bytes_at_failure": 1073737728,
+      "failure": "write and map Macintosh HD files stopped 4096 bytes below the retained floor",
+      "network_interface_rx_delta_bytes": 18671672231,
+      "network_interface_tx_delta_bytes": 54150982,
+      "network_measurement_limit": "aggregate eth1 counters; not an HTTP Range request counter and includes any other host traffic",
+      "sidecar_finalized": false,
+      "partial_raw_output_cleaned": true,
+      "restore_log_raw_bytes": 7457,
+      "restore_log_sha256": "36eb61ed23939e9782e8069e14e57bc77348a5e5b3c87aa8e41fead17ba9ea59",
+      "restore_log_compressed": "restore.log.gz; gzip integrity and byte-for-byte decompression comparison passed",
+      "restore_log_compressed_bytes": 1348,
+      "restore_log_compressed_sha256": "992c91a953d9abe7778ebdac135240eab846eef15f824be9b5db10c9b467d474"
+    }
+  },
+  "mv001_overlay_floor_tuning_d343": {
+    "decision": "D-343",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "Go_toolchain_relocated; attempt_09_stopped_at_default_floor; next_retry_512MiB_floor",
+    "based_on_commit": "6e4262f",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "storage_change": "moved the preserved Go 1.26.5 toolchain from overlay /tmp/go to /dev/shm/macemu-go-toolchain and replaced /tmp/go with a symlink; recovered 232413581 overlay-allocated bytes",
+    "attempt": "D-340 restore passed TSS and LocalPolicy and allocated 545263616 bytes before the 1 GiB retained-space floor stopped Macintosh HD file writes 4096 bytes below threshold; no OOM; partial output removed; source-map sidecar not finalized",
+    "measurement": "eth1 RX delta 18671672231 bytes in 2552 seconds; aggregate interface counter is not exact Range response accounting",
+    "verification": "Go 1.26.5 targeted tests, targeted vet, and gofmt check passed on final D-341 source before the toolchain move",
+    "next": "retry with 512 MiB restore and image-store floors, then import the map and record exact HTTP Range response bytes",
+    "storage_result": {
+      "real_sparse_restore_completed": false,
+      "real_tuple_imported": false,
+      "mapped_qemu_boot": false,
+      "physical_3_to_5_gib_target": "unproven"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-09/"
   }
 }
