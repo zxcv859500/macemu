@@ -140,6 +140,67 @@ func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.
 	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same imported root, AUX") {
 		t.Fatalf("EACS resume accepted a different image tuple: %v", err)
 	}
+
+	const unmarkedSourceRunID = "run-eacs-unmarked-source-003"
+	unmarkedSourceRunDir := filepath.Join(rootDir, unmarkedSourceRunID)
+	if err := os.Mkdir(unmarkedSourceRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unmarkedConfig := sourceConfig
+	setRunDirectory(&unmarkedConfig, unmarkedSourceRunID, unmarkedSourceRunDir)
+	if err := WriteDaemonConfig(filepath.Join(unmarkedSourceRunDir, "daemon.json"), unmarkedConfig); err != nil {
+		t.Fatalf("write unmarked EACS source config: %v", err)
+	}
+	rootOverlay, err := os.OpenFile(filepath.Join(unmarkedSourceRunDir, "root-overlay.qcow2"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rootOverlay.Truncate(4096); err != nil {
+		_ = rootOverlay.Close()
+		t.Fatal(err)
+	}
+	if err := rootOverlay.Close(); err != nil {
+		t.Fatal(err)
+	}
+	aux, err := os.OpenFile(filepath.Join(unmarkedSourceRunDir, "aux.img.trimmed"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(vmappleAuxDiskBytes); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if err := aux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	unmarkedJournal, err := NewJournal(filepath.Join(unmarkedSourceRunDir, "journal"), unmarkedSourceRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting, StateStopping} {
+		if err := unmarkedJournal.Transition(state, "test unmarked source transition"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evidence.Cleanup.EACSOverlayRetained = false
+	if err := unmarkedJournal.FinishWithEvidence(OutcomeCancelled, "endpoint close failed after files were synced", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err := unmarkedJournal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	currentConfig = sourceConfig
+	setRunDirectory(&currentConfig, "run-eacs-resume-002", currentDir)
+	currentConfig.VMappleDisks.EACSResumeRunDir = unmarkedSourceRunDir
+	if err := validateEACSResumeSource(currentConfig, unmarkedSourceRunDir); err != nil {
+		t.Fatalf("recover finalized EACS source whose retained marker was missed: %v", err)
+	}
+	if err := os.Remove(filepath.Join(unmarkedSourceRunDir, "aux.img.trimmed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEACSResumeSource(currentConfig, unmarkedSourceRunDir); err == nil || !strings.Contains(err.Error(), "recover unmarked retained") {
+		t.Fatalf("resume accepted an unmarked EACS source with a missing AUX disk: %v", err)
+	}
 }
 
 func TestQEMURuntimeLibraryPathUsesOnlyThePlatformLibraryVariable(t *testing.T) {

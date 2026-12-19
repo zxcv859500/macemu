@@ -175,14 +175,32 @@ func rangeMapStorageRoots(manifestPath string) ([]string, error) {
 }
 
 // RetainedRootAllocatedBytes measures the physical allocation of a retained
-// striped EACS overlay. A caller can subtract this already-paid allocation
-// from the next run's preflight growth reserve while still monitoring only
-// additional guest writes.
+// EACS root, whether it is stored as striped shards or a single QCOW2 file. A
+// caller can subtract this already-paid allocation from the next run's
+// preflight growth reserve while monitoring only additional guest writes.
 func RetainedRootAllocatedBytes(runDir string) (uint64, error) {
 	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir {
 		return 0, errors.New("qcow2 overlay: retained run directory must be absolute and clean")
 	}
-	descriptor, err := stripenbd.ReadDescriptor(filepath.Join(runDir, "root-overlay.shards.json"))
+	descriptorPath := filepath.Join(runDir, "root-overlay.shards.json")
+	if _, err := os.Lstat(descriptorPath); errors.Is(err, os.ErrNotExist) {
+		rootPath := filepath.Join(runDir, "root-overlay.qcow2")
+		info, statErr := os.Lstat(rootPath)
+		if statErr != nil {
+			return 0, fmt.Errorf("qcow2 overlay: inspect retained root: %w", statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return 0, errors.New("qcow2 overlay: retained root must be a private regular file")
+		}
+		allocated, err := storage.AllocatedBytes(rootPath)
+		if err != nil {
+			return 0, fmt.Errorf("qcow2 overlay: measure retained root allocation: %w", err)
+		}
+		return allocated, nil
+	} else if err != nil {
+		return 0, fmt.Errorf("qcow2 overlay: inspect retained root descriptor: %w", err)
+	}
+	descriptor, err := stripenbd.ReadDescriptor(descriptorPath)
 	if err != nil {
 		return 0, fmt.Errorf("qcow2 overlay: read retained root descriptor: %w", err)
 	}
@@ -839,18 +857,31 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 	imageDir := filepath.Join(storeDir, request.ImageID)
-	sourceIndependentRange := request.RangeBackedBaseManifestPath != "" && request.RangeBackedBaseStrict
+	rangeMapPath := request.RangeBackedBaseManifestPath
+	rangeMapStrict := request.RangeBackedBaseStrict
+	if manifest.Root.RangeBackedManifestPath != nil {
+		pinnedMapPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.RangeBackedManifestPath))
+		if rangeMapPath != "" && filepath.Clean(rangeMapPath) != pinnedMapPath {
+			return Overlay{}, errors.New("qcow2 overlay: range-backed base map differs from the map pinned by the image tuple")
+		}
+		rangeMapPath, rangeMapStrict = pinnedMapPath, true
+	}
+	sourceIndependentRange := rangeMapPath != "" && rangeMapStrict &&
+		(manifest.Root.RangeBackedManifestPath != nil || manifest.Root.StorageDescriptorPath != nil)
 	var verification imagemanifest.FileVerification
 	basePath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
 	if sourceIndependentRange {
-		if manifest.Root.SHA256 == nil || manifest.Root.StorageDescriptorPath == nil {
-			return Overlay{}, errors.New("qcow2 overlay: source-independent range-backed resume requires a pinned striped root identity")
+		if manifest.Root.SHA256 == nil || (manifest.Root.StorageDescriptorPath == nil && manifest.Root.RangeBackedManifestPath == nil) {
+			return Overlay{}, errors.New("qcow2 overlay: source-independent range-backed resume requires a pinned root identity")
+		}
+		if manifest.Root.RangeBackedManifestPath != nil && (manifest.Root.Format != "raw" || manifest.Root.StorageDescriptorPath != nil) {
+			return Overlay{}, errors.New("qcow2 overlay: tuple-pinned range-backed source requires a flat raw root")
 		}
 		nonRoot, err := imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable AUX and restore inputs: %w", err)
 		}
-		rootVirtualBytes, err := InspectRangeBackedBaseIdentity(request.RangeBackedBaseManifestPath, *manifest.Root.SHA256)
+		rootVirtualBytes, err := InspectRangeBackedBaseIdentity(rangeMapPath, *manifest.Root.SHA256)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: verify source-independent range map: %w", err)
 		}
@@ -920,8 +951,8 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 	overlayBackingFormat := manifest.Root.Format
 	baseNBDURI := ""
 	baseFormat := manifest.Root.Format
-	if request.RangeBackedBaseManifestPath != "" {
-		if baseEndpoint == nil && !request.RangeBackedBaseStrict {
+	if rangeMapPath != "" {
+		if baseEndpoint == nil && !rangeMapStrict {
 			cleanup()
 			return Overlay{}, errors.New("qcow2 overlay: range-backed root requires an original striped QCOW2 source")
 		}
@@ -942,8 +973,8 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 			sourceSocket = filepath.Join(baseEndpoint.socketDir, "b.sock")
 		}
 		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
-			request.RangeBackedBaseManifestPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
-			request.QEMUImg, request.LibraryPath, sourceSocket, request.RangeBackedBaseStrict,
+			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
+			request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
 		)
 		if err != nil {
 			cleanup()
@@ -1015,9 +1046,9 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 	if overlayEndpoint != nil {
 		outputTarget = overlayEndpoint.uri
 	}
-	if manifest.Root.Format != "qcow2" {
+	if manifest.Root.Format != "qcow2" && !(sourceIndependentRange && manifest.Root.Format == "raw") {
 		cleanup()
-		return Overlay{}, errors.New("qcow2 overlay: retained EACS overlay must be backed by a QCOW2 root")
+		return Overlay{}, errors.New("qcow2 overlay: retained EACS overlay requires a QCOW2 root or a pinned raw range-backed root")
 	}
 	if _, err := runQEMUImg(commandCtx, request.QEMUImg, runDir, request.LibraryPath,
 		"rebase", "-u", "-f", "qcow2", "-F", overlayBackingFormat, "-b", overlayBacking, outputTarget); err != nil {
@@ -1076,9 +1107,9 @@ func restoreConfigPath(imageDir string, manifest imagemanifest.Manifest) string 
 }
 
 // ExpandRetained resumes a retained QCOW2 container. It extends the final
-// shard's append-only tail in place when needed, then transfers the descriptor
-// and AUX state into the new run without copying the container. The immutable
-// base is never copied.
+// shard's append-only tail in place when needed, then transfers the root and
+// AUX state into the new run without copying the container. The immutable base
+// is never copied.
 func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (_ Overlay, retErr error) {
 	if ctx == nil || !filepath.IsAbs(request.RunDir) || !filepath.IsAbs(targetRunDir) || filepath.Clean(targetRunDir) != targetRunDir ||
 		request.RunDir == targetRunDir || filepath.Dir(request.RunDir) != filepath.Dir(targetRunDir) || request.RootGrowthLimitBytes == 0 {
@@ -1090,8 +1121,15 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 
 	resumeRequest := request
 	// Reopen the source with its original QCOW2 backing first. The new guest
-	// profile belongs to the target run and is attached after ownership moves.
+	// profile for a single-file root belongs to the target run. A striped root
+	// attaches its profiler after its descriptor moves to the target run.
 	resumeRequest.ProfileGuestDiskAccess = false
+	resumeRequest.GuestAccessRunDir = targetRunDir
+	if _, err := os.Lstat(filepath.Join(request.RunDir, "root-overlay.shards.json")); errors.Is(err, os.ErrNotExist) {
+		resumeRequest.ProfileGuestDiskAccess = request.ProfileGuestDiskAccess
+	} else if err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect retained EACS descriptor: %w", err)
+	}
 	source, err := ReopenRetained(ctx, resumeRequest)
 	if err != nil {
 		return Overlay{}, err
@@ -1102,7 +1140,18 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 			retErr = errors.Join(retErr, source.stripedOverlay.close(), source.stripedBackingBase.close(), source.stripedBase.close())
 		}
 	}()
-	if source.stripedOverlay == nil || source.stripedBase == nil || source.NBDURI == "" {
+	if source.stripedOverlay == nil {
+		if source.Path == "" || source.NBDURI != "" {
+			return Overlay{}, errors.New("qcow2 overlay: retained single-file EACS root is incomplete")
+		}
+		resumed, err := transferRetainedEACSFile(source, targetRunDir)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root file into resume run: %w", err)
+		}
+		cleanupSource = false
+		return resumed, nil
+	}
+	if source.stripedBase == nil || source.NBDURI == "" {
 		return Overlay{}, errors.New("qcow2 overlay: EACS root expansion requires a striped source and verified striped base")
 	}
 
@@ -1135,6 +1184,68 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	}
 	cleanupSource = false
 	return resumed, nil
+}
+
+func transferRetainedEACSFile(source Overlay, targetRunDir string) (_ Overlay, retErr error) {
+	if source.runDir == "" || source.stripedOverlay != nil || source.Path != filepath.Join(source.runDir, "root-overlay.qcow2") ||
+		source.NBDURI != "" || source.AuxPath != filepath.Join(source.runDir, "aux.img.trimmed") {
+		return Overlay{}, errors.New("retained EACS root file is incomplete")
+	}
+	targetRoot := filepath.Join(targetRunDir, "root-overlay.qcow2")
+	targetAux := filepath.Join(targetRunDir, "aux.img.trimmed")
+	for _, path := range []string{targetRoot, targetAux} {
+		if _, err := os.Lstat(path); err == nil {
+			return Overlay{}, fmt.Errorf("resume disk path already exists: %s", filepath.Base(path))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Overlay{}, fmt.Errorf("inspect resume disk path %s: %w", filepath.Base(path), err)
+		}
+	}
+	receiptPath := filepath.Join(source.runDir, "eacs-resumed-to.json")
+	if _, err := os.Lstat(receiptPath); err == nil {
+		return Overlay{}, errors.New("retained EACS source was already transferred")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Overlay{}, fmt.Errorf("inspect EACS transfer receipt: %w", err)
+	}
+	if err := syncPrivateRegular(source.Path, 0); err != nil {
+		return Overlay{}, fmt.Errorf("verify retained root before ownership transfer: %w", err)
+	}
+	if err := syncPrivateRegular(source.AuxPath, auxBytes); err != nil {
+		return Overlay{}, fmt.Errorf("verify retained AUX before ownership transfer: %w", err)
+	}
+	rootMoved, auxMoved := false, false
+	rollback := func(cause error) error {
+		var rollbackErr error
+		if auxMoved {
+			rollbackErr = errors.Join(rollbackErr, os.Rename(targetAux, source.AuxPath))
+		}
+		if rootMoved {
+			rollbackErr = errors.Join(rollbackErr, os.Rename(targetRoot, source.Path))
+		}
+		rollbackErr = errors.Join(rollbackErr, syncDirectory(source.runDir), syncDirectory(targetRunDir))
+		return errors.Join(cause, rollbackErr)
+	}
+	if err := os.Rename(source.Path, targetRoot); err != nil {
+		return Overlay{}, fmt.Errorf("move retained root file: %w", err)
+	}
+	rootMoved = true
+	if err := os.Rename(source.AuxPath, targetAux); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("move retained AUX disk: %w", err))
+	}
+	auxMoved = true
+	if err := writeEACSResumeReceipt(receiptPath, filepath.Base(source.runDir), filepath.Base(targetRunDir)); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("record retained root transfer: %w", err))
+	}
+	if err := errors.Join(syncDirectory(source.runDir), syncDirectory(targetRunDir)); err != nil {
+		_ = os.Remove(receiptPath)
+		return Overlay{}, rollback(fmt.Errorf("sync retained root transfer: %w", err))
+	}
+	return Overlay{
+		ImageID: source.ImageID, ECIDDecimal: source.ECIDDecimal, Path: targetRoot, AuxPath: targetAux,
+		RestoreConfigPath: source.RestoreConfigPath, BasePath: source.BasePath, BaseNBDURI: source.BaseNBDURI,
+		BaseFormat: source.BaseFormat, BaseSHA256: source.BaseSHA256, VirtualBytes: source.VirtualBytes,
+		runDir: targetRunDir, TransferredEACS: true,
+		stripedBase: source.stripedBase, stripedBackingBase: source.stripedBackingBase,
+	}, nil
 }
 
 // ForkRetained prepares an independent writable child of a retained EACS root.
@@ -1773,6 +1884,23 @@ func (o Overlay) RetainAfterQEMUExit() error {
 	}
 	result = errors.Join(result, o.stripedOverlay.close(), o.stripedBackingBase.close(), o.stripedBase.close(), syncDirectory(o.runDir))
 	return result
+}
+
+// VerifyRetainedAfterQEMUExit confirms that an exited run still owns a private
+// root/AUX pair. It is safe to use after RetainAfterQEMUExit reports an
+// endpoint-close error: root and AUX sync are attempted before endpoints close.
+func (o Overlay) VerifyRetainedAfterQEMUExit() error {
+	if o.runDir == "" || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
+		return errors.New("qcow2 overlay: invalid retained EACS verification handle")
+	}
+	if o.Path != "" {
+		if o.Path != filepath.Join(o.runDir, "root-overlay.qcow2") || o.NBDURI != "" || o.stripedOverlay != nil {
+			return errors.New("qcow2 overlay: retained single-file EACS path is inconsistent")
+		}
+	} else if o.stripedOverlay == nil || o.NBDURI == "" || o.stripedOverlay.descriptor != filepath.Join(o.runDir, "root-overlay.shards.json") {
+		return errors.New("qcow2 overlay: retained striped EACS path is inconsistent")
+	}
+	return VerifyRetainedRun(o.runDir)
 }
 
 // VerifyRetainedRun reopens and syncs a previously retained EACS root/AUX pair.

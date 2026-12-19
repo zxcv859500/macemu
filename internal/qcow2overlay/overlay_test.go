@@ -1270,6 +1270,90 @@ func TestTransferRetainedEACSReusesRootAndMovesState(t *testing.T) {
 	}
 }
 
+func TestTransferRetainedEACSFileMovesRootAndAUX(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "run-source")
+	targetDir := filepath.Join(root, "run-target")
+	for _, directory := range []string{sourceDir, targetDir} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sourceRoot := filepath.Join(sourceDir, "root-overlay.qcow2")
+	rootBytes := []byte("retained single-file guest state")
+	if err := os.WriteFile(sourceRoot, rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceAux := filepath.Join(sourceDir, "aux.img.trimmed")
+	aux, err := os.OpenFile(sourceAux, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aux.Truncate(auxBytes); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if _, err := aux.WriteAt([]byte("updated EACS AUX"), 128); err != nil {
+		_ = aux.Close()
+		t.Fatal(err)
+	}
+	if err := errors.Join(aux.Sync(), aux.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	allocatedBefore, err := RetainedRootAllocatedBytes(sourceDir)
+	if err != nil || allocatedBefore == 0 {
+		t.Fatalf("measure retained single-file root allocation=%d err=%v", allocatedBefore, err)
+	}
+	source := Overlay{
+		ImageID: "macos-test", ECIDDecimal: "1", Path: sourceRoot,
+		AuxPath: sourceAux, BaseFormat: "raw", VirtualBytes: 64 << 30, runDir: sourceDir,
+	}
+	resumed, err := transferRetainedEACSFile(source, targetDir)
+	if err != nil {
+		t.Fatalf("transfer retained single-file EACS state: %v", err)
+	}
+	if resumed.runDir != targetDir || resumed.Path != filepath.Join(targetDir, "root-overlay.qcow2") ||
+		resumed.NBDURI != "" || resumed.AuxPath != filepath.Join(targetDir, "aux.img.trimmed") || !resumed.TransferredEACS {
+		t.Fatalf("transferred overlay=%+v, want moved private root/AUX files", resumed)
+	}
+	for _, sourcePath := range []string{sourceRoot, sourceAux} {
+		if _, err := os.Lstat(sourcePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("source file %s remains after transfer: %v", filepath.Base(sourcePath), err)
+		}
+	}
+	gotRoot, err := os.ReadFile(resumed.Path)
+	if err != nil || !bytes.Equal(gotRoot, rootBytes) {
+		t.Fatalf("transferred root bytes=%q err=%v", gotRoot, err)
+	}
+	var auxReadback [16]byte
+	auxFile, err := os.Open(resumed.AuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := auxFile.ReadAt(auxReadback[:], 128)
+	closeErr := auxFile.Close()
+	if err := errors.Join(readErr, closeErr); err != nil || string(auxReadback[:]) != "updated EACS AUX" {
+		t.Fatalf("transferred AUX bytes=%q err=%v", auxReadback[:], err)
+	}
+	allocatedAfter, err := RetainedRootAllocatedBytes(targetDir)
+	if err != nil || allocatedAfter != allocatedBefore {
+		t.Fatalf("retained root allocation before=%d after=%d err=%v", allocatedBefore, allocatedAfter, err)
+	}
+	if err := VerifyRetainedRun(targetDir); err != nil {
+		t.Fatalf("verify transferred single-file EACS state: %v", err)
+	}
+	if err := resumed.RetainAfterQEMUExit(); err != nil {
+		t.Fatalf("retain transferred single-file EACS state: %v", err)
+	}
+	if err := resumed.VerifyRetainedAfterQEMUExit(); err != nil {
+		t.Fatalf("verify retained single-file EACS state after endpoint close: %v", err)
+	}
+	if err := resumed.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove transferred single-file EACS state: %v", err)
+	}
+}
+
 func TestPrepareReportsAUXAllocationAtBoundedIntervals(t *testing.T) {
 	request, _, _ := overlayFixture(t, "raw", true)
 	var reports []uint64

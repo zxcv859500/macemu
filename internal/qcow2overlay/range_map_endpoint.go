@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
@@ -27,6 +28,8 @@ type rangeMapEndpoint struct {
 	err           error
 }
 
+const rangeMapSourceReadTimeout = 2 * time.Minute
+
 func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||
 		!filepath.IsAbs(diagnosticDir) || filepath.Clean(diagnosticDir) != diagnosticDir ||
@@ -35,7 +38,8 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 		return nil, errors.New("QCOW2 overlay: invalid range-backed base identity")
 	}
 	device, err := rangebacked.LoadManifest(manifestPath, rangebacked.Options{
-		CacheBytes: 64 << 20, UnmappedLogPath: filepath.Join(diagnosticDir, "range-map-unmapped.jsonl"),
+		CacheBytes: 64 << 20, RequestTimeout: rangeMapSourceReadTimeout,
+		UnmappedLogPath: filepath.Join(diagnosticDir, "range-map-unmapped.jsonl"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("QCOW2 overlay: load range-backed base map: %w", err)

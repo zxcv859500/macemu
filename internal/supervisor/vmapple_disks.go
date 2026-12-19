@@ -370,9 +370,16 @@ func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
 	if err != nil {
 		return fmt.Errorf("supervisor config: verify EACS source result: %w", err)
 	}
-	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
-		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == OutcomePassed {
+	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil || recovered.Outcome == OutcomePassed {
 		return errors.New("supervisor config: EACS source run has no finalized retained overlay evidence")
+	}
+	if !recovered.Result.Cleanup.EACSOverlayRetained {
+		if recovered.Result.Cleanup.QEMUProcessExited == nil || !*recovered.Result.Cleanup.QEMUProcessExited {
+			return errors.New("supervisor config: EACS source run has no verified QEMU exit")
+		}
+		if err := qcow2overlay.VerifyRetainedRun(resumeDir); err != nil {
+			return fmt.Errorf("supervisor config: recover unmarked retained EACS root/AUX pair: %w", err)
+		}
 	}
 	return nil
 }
@@ -438,7 +445,11 @@ func retainEACSOverlayAfterQEMUExit(config DaemonConfig, overlay **qcow2overlay.
 	current := *overlay
 	*overlay = nil
 	if err := current.RetainAfterQEMUExit(); err != nil {
-		return true, false, err
+		if verifyErr := current.VerifyRetainedAfterQEMUExit(); verifyErr == nil {
+			return true, true, err
+		} else {
+			return true, false, errors.Join(err, fmt.Errorf("verify retained EACS root/AUX pair: %w", verifyErr))
+		}
 	}
 	return true, true, nil
 }
