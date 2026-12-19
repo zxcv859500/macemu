@@ -17823,7 +17823,7 @@
     "decision": "D-340",
     "work_item": "MV-001/MV-005",
     "provider": "codex_cloud_linux",
-    "status": "near_floor_progress_rate_limiter_verified; retry_attempt_07_pending",
+    "status": "near_floor_progress_rate_limiter_verified; attempt_07_failed_24576_bytes_below_floor",
     "based_on_commit": "6feeb61",
     "related_spec": [
       "R-001",
@@ -17942,6 +17942,69 @@
       "TODO.md": "2661d13fb5167a8a843819c5c7424b6cd467abed3fa39acb21a98a1c1a4cc7e7",
       "docs/PROGRESS.md": "3cd2fe5a105bfa675f49630404f5b3807b672ff3693696b2a7eb361d311c763c",
       "docs/DECISIONS.md": "9b85a2f66ef9333dd5809dcb978c7cded340b393156f30bdafbed8ef33e540ac"
+    },
+    "attempt_07": {
+      "evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-07/",
+      "started_utc": "2026-12-19T03:52:54Z",
+      "finished_utc": "2026-12-19T04:37:18Z",
+      "duration_seconds": 2664,
+      "ipsw": "official macOS 14.6.1 (23G93), length 14790601661, strong ETag pinned; body not stored",
+      "tss": "official Apple TSS HTTP endpoint returned boot tickets and LocalPolicy signatures",
+      "oom_kill_increment": 0,
+      "allocated_output_before_cleanup_bytes": 135307264,
+      "free_bytes_start": 1340198912,
+      "retained_floor_bytes": 1073741824,
+      "free_bytes_at_failure": 1073717248,
+      "failure": "retained-space monitor stopped 24576 bytes below floor during sparse container writes",
+      "concurrent_allocation": "Go verification build cache measured 152 MiB while restore ran; total filesystem free-space decline was 226701312 bytes",
+      "sidecar_finalized": false,
+      "partial_raw_output_cleaned": true,
+      "restore_log_raw_bytes": 6804,
+      "restore_log_sha256": "20d1956263c7d9fc1e86e3fbb3897f022be6043080de3479f6c3adf56148e79b",
+      "restore_log_compressed": "restore.log.gz; gzip integrity and byte-for-byte decompression comparison passed",
+      "restore_log_compressed_bytes": 1214,
+      "restore_log_compressed_sha256": "9bd109980c245337df577484876644e2d524ad376efd2ac731252bb6e4433785"
     }
+  },
+  "mv001_sparse_map_tuple_first_boot_d341": {
+    "decision": "D-341",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "range_backed_restore_import_and_first_boot_path_wired; real_restore_pending",
+    "based_on_commit": "bf0ddffae47cc41fbf1a6a5f96a11f8602ba84b3",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "implementation": {
+      "restore": "macemu image restore --range-backed runs reims-restore with --omit-source-data and --source-map, converts the completed provenance sidecar to a strict range-backed manifest, and imports the flat raw output",
+      "tuple": "same-filesystem consume moves preserve sparse root allocation; Deflate indexes and map move into the immutable tuple; local paths are rebound; manifest pins map SHA-256; ordinary import rollback restores source outputs",
+      "first_boot": "qualified vm start auto-selects the tuple-pinned strict range map and serves the base through NBD under an ordinary writable QCOW2 overlay without requiring an EACS fork",
+      "license": "no conclusion about Apple software-use terms; technical implementation is kept separate"
+    },
+    "verification": {
+      "targeted_go_tests": "passed before the final error-path message correction: internal/imagemanifest, internal/runconfig, internal/qcow2overlay, internal/vmstart, internal/restoreorchestrator, cmd/macemu",
+      "full_go_test": "all packages passed except two stale native_smoke_v1_test assertions (O_EXCL vs mkstemp; cloud SDK path expected in local Apple probe)",
+      "go_tool_availability": "current Cloud PATH exposes a Go launcher shim but no native go test, go vet, or gofmt commands; retest was therefore unavailable after the final error-path correction",
+      "format": "git diff --check passed; final correction is limited to avoiding nil %w wrapping and returning explicit changed/not-consumed errors"
+    },
+    "attempt_07": {
+      "completed_tss_and_localpolicy": true,
+      "allocated_output_before_failure_bytes": 135307264,
+      "free_bytes_at_failure": 1073717248,
+      "retained_floor_bytes": 1073741824,
+      "shortfall_bytes": 24576,
+      "concurrent_go_build_cache_mib": 152,
+      "oom_kill_increment": 0,
+      "sidecar_finalized": false
+    },
+    "storage_result": {
+      "real_sparse_restore_completed": false,
+      "real_tuple_imported": false,
+      "mapped_qemu_boot": false,
+      "physical_3_to_5_gib_target": "unproven",
+      "next": "clear regenerable Go build cache; rerun restore alone; import and measure real sparse allocation, network, RAM, and mapped boot"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-07/"
   }
 }

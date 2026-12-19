@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -28,10 +29,13 @@ const (
 // Request is the Cloud-side restore configuration. IPSW input must be an HTTPS
 // URL pinned by both byte length and a strong ETag; the full archive is never saved.
 type Request struct {
-	RestoreProgram   string
-	IPSWURL          string
-	IPSWLength       uint64
-	IPSWETag         string
+	RestoreProgram string
+	IPSWURL        string
+	IPSWLength     uint64
+	IPSWETag       string
+	// RangeBacked uses a sparse raw root plus a verified source-range map instead
+	// of materializing a full QCOW2 restore disk in striped local storage.
+	RangeBacked      bool
 	RestoreOutputDir string
 	ImageStoreDir    string
 	ImageID          string
@@ -127,6 +131,9 @@ func run(ctx context.Context, request Request, execute processRunner, importOutp
 	}
 	if pathsOverlap(outputDir, request.ImageStoreDir) {
 		return Result{}, errors.New("restore orchestrator: restore output and image store must not overlap")
+	}
+	if request.RangeBacked {
+		return runRangeBackedRestore(workCtx, request, outputDir, execute, importOutput, makeMonitor)
 	}
 	shardRoots := request.ShardRoots
 	if resumeDescriptor != nil {
@@ -284,6 +291,16 @@ func capacityPlanFromDescriptor(descriptor stripenbd.Descriptor) (stripenbd.Capa
 }
 
 func restoreArgs(request Request, outputDir, socketPath string) []string {
+	if request.RangeBacked {
+		args := []string{
+			"restore", "--source-map", filepath.Join(outputDir, "restore-source-map.json"), "--omit-source-data",
+			"--ipsw-length", strconv.FormatUint(request.IPSWLength, 10), "--ipsw-etag", request.IPSWETag,
+		}
+		if request.ECID != nil {
+			args = append(args, "--ecid", strconv.FormatUint(*request.ECID, 16))
+		}
+		return append(args, request.IPSWURL, outputDir)
+	}
 	args := []string{
 		"restore", request.IPSWURL, outputDir,
 		"--disk-gib", strconv.FormatUint(request.DiskGiB, 10),
@@ -295,6 +312,57 @@ func restoreArgs(request Request, outputDir, socketPath string) []string {
 		args = append(args, "--ecid", strconv.FormatUint(*request.ECID, 16))
 	}
 	return args
+}
+
+func runRangeBackedRestore(ctx context.Context, request Request, outputDir string, execute processRunner, importOutput importer, makeMonitor monitorFactory) (Result, error) {
+	stdoutPath := filepath.Join(outputDir, "restore.stdout.log")
+	stderrPath := filepath.Join(outputDir, "restore.stderr.log")
+	stdout, err := os.OpenFile(stdoutPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return Result{}, fmt.Errorf("restore orchestrator: create stdout log: %w", err)
+	}
+	stderr, err := os.OpenFile(stderrPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = stdout.Close()
+		return Result{}, fmt.Errorf("restore orchestrator: create stderr log: %w", err)
+	}
+	runErr := execute(ctx, request.RestoreProgram, restoreArgs(request, outputDir, ""), request.RestoreOutputFreeFloor, stdout, stderr)
+	logErr := errors.Join(stdout.Sync(), stdout.Close(), stderr.Sync(), stderr.Close())
+	if contextErr := ctx.Err(); contextErr != nil {
+		return Result{}, errors.Join(contextErr, runErr, logErr)
+	}
+	if runErr != nil {
+		return Result{}, errors.Join(fmt.Errorf("restore orchestrator: range-backed restore command failed: %w", runErr), logErr)
+	}
+	if logErr != nil {
+		return Result{}, fmt.Errorf("restore orchestrator: sync restore logs: %w", logErr)
+	}
+	rawRoot := filepath.Join(outputDir, "disk.img")
+	provenance := filepath.Join(outputDir, "restore-source-map.json")
+	mapPath := filepath.Join(outputDir, "range-map.json")
+	stats, err := rangebacked.ImportRestoreSourceMap(ctx, provenance, rawRoot, mapPath)
+	if err != nil {
+		return Result{}, fmt.Errorf("restore orchestrator: build range-backed disk map: %w", err)
+	}
+	monitor, err := makeMonitor(request.ImageStoreDir, request.ImageFreeFloor)
+	if err != nil {
+		return Result{}, fmt.Errorf("restore orchestrator: image tuple storage preflight: %w", err)
+	}
+	sourceURI := request.IPSWURL
+	imported, err := importOutput(ctx, imagemanifest.ImportRequest{
+		RestoreOutputDir: outputDir, ImageStoreDir: request.ImageStoreDir,
+		StorageMonitor: monitor, ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+		ImageID: request.ImageID, SourceURI: &sourceURI, UsageReviewRef: request.UsageReviewRef,
+		GuestVersion: request.GuestVersion, GuestBuild: request.GuestBuild,
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("restore orchestrator: import range-backed restore output: %w", err)
+	}
+	return Result{
+		Image: imported, DiskBytes: stats.DiskBytes,
+		StoragePlan:      stripenbd.CapacityPlan{CapacityBytes: stats.DiskBytes, RetainedBytes: request.RetainedFreeBytes},
+		RestoreStdoutLog: stdoutPath, RestoreStderrLog: stderrPath,
+	}, nil
 }
 
 func validateRequest(request Request) error {
@@ -325,7 +393,7 @@ func validateRequest(request Request) error {
 			return fmt.Errorf("restore orchestrator: %s path must be absolute and clean", name)
 		}
 	}
-	if request.DiskGiB == 0 || request.DiskGiB > maxRestoreGiB || request.DiskGiB > ^uint64(0)>>30 {
+	if !request.RangeBacked && (request.DiskGiB == 0 || request.DiskGiB > maxRestoreGiB || request.DiskGiB > ^uint64(0)>>30) {
 		return errors.New("restore orchestrator: disk size must be between 1 and 256 GiB")
 	}
 	if request.RetainedFreeBytes == 0 {
@@ -343,7 +411,11 @@ func validateRequest(request Request) error {
 	if request.UsageReviewRef != nil && (len(*request.UsageReviewRef) > 2048 || strings.ContainsAny(*request.UsageReviewRef, "\x00\r\n")) {
 		return errors.New("restore orchestrator: usage review reference is invalid")
 	}
-	if request.ResumeDescriptorPath == "" {
+	if request.RangeBacked {
+		if request.ResumeDescriptorPath != "" || request.ReplanResumeReserves || len(request.ShardRoots) != 0 || len(request.ShardReserves) != 0 {
+			return errors.New("restore orchestrator: range-backed restore does not use a resume descriptor or striped shard roots")
+		}
+	} else if request.ResumeDescriptorPath == "" {
 		if request.ReplanResumeReserves {
 			return errors.New("restore orchestrator: resume reserve replanning requires a resume descriptor")
 		}

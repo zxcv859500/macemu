@@ -260,6 +260,20 @@ func TestParseImageRestoreArgsAcceptsResumeDescriptor(t *testing.T) {
 	}
 }
 
+func TestParseImageRestoreArgsAcceptsRangeBackedModeWithoutLocalShards(t *testing.T) {
+	args := imageRestoreTestArgs()
+	args = withoutNthArg(withoutNthArg(args, "--shard-root", 1), "--shard-root", 0)
+	args = withoutArg(args, "--disk-gib")
+	args = append(args[:len(args)-1], "--range-backed", "--json")
+	parsed, err := parseImageRestoreArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.request.RangeBacked || len(parsed.request.ShardRoots) != 0 || parsed.request.DiskGiB != 0 {
+		t.Fatalf("parsed range-backed request=%+v", parsed.request)
+	}
+}
+
 func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 	valid := imageRestoreTestArgs()
 	tests := []struct {

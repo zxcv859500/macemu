@@ -410,6 +410,88 @@ func TestPrepareCreatesPrivateQualifiedOverlay(t *testing.T) {
 	}
 }
 
+func TestPrepareUsesTuplePinnedRangeMapForFirstBoot(t *testing.T) {
+	request, rootPath, _ := overlayFixture(t, "raw", false)
+	request.Qualification = true
+	request.ProfileGuestDiskAccess = true
+	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootBytes, err := os.ReadFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapManifest := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		LocalRoots: []rangebacked.LocalRoot{{ID: "base", Path: imageDir}}, SourceRootSHA256: *manifest.Root.SHA256,
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: filepath.Base(rootPath),
+			LocalRootID: "base", SHA256: digest(rootBytes),
+		}},
+	}
+	mapBytes, err := json.Marshal(mapManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapName := "range-map.json"
+	mapPath := filepath.Join(imageDir, mapName)
+	if err := os.WriteFile(mapPath, mapBytes, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	mapHash := digest(mapBytes)
+	manifest.Root.RangeBackedManifestPath = &mapName
+	manifest.Root.RangeBackedManifestSHA256 = &mapHash
+	encodedManifest, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), encodedManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shim := `#!/bin/sh
+set -eu
+if [ "$1" = snapshot ]; then exit 0; fi
+if [ "$1" = create ]; then
+  shift
+  previous=""
+  target=""
+  backing=""
+  for argument in "$@"; do
+    if [ "$previous" = "-b" ]; then backing="$argument"; fi
+    target="$previous"
+    previous="$argument"
+  done
+  printf '%s' 'synthetic qcow2' > "$target"
+  printf '%s' "$backing" > "$0.backing"
+  exit 0
+fi
+if [ "$1" = info ]; then
+  backing="$(cat "$0.backing")"
+  printf '{"filename":"%s","format":"qcow2","virtual-size":65536,"cluster-size":4096,"backing-filename":"%s","full-backing-filename":"%s","backing-filename-format":"raw","format-specific":{"type":"qcow2","data":{"compression-type":"zstd","corrupt":false}}}\n' "$3" "$backing" "$backing"
+  exit 0
+fi
+exit 2
+`
+	shimPath := filepath.Join(t.TempDir(), "qemu-img")
+	if err := os.WriteFile(shimPath, []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request.QEMUImg = shimPath
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overlay.BasePath != "" || overlay.BaseNBDURI == "" || overlay.BaseFormat != "raw" || overlay.VirtualBytes != int64(len(rootBytes)) || overlay.Path == "" {
+		_ = overlay.RemoveAfterQEMUExit()
+		t.Fatalf("first-boot sparse source fields=%+v", overlay)
+	}
+	if err := overlay.RemoveAfterQEMUExit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrepareSeedsRetainedAUXIntoFreshSparseRunCopy(t *testing.T) {
 	request, _, _ := overlayFixture(t, "raw", true)
 	seedDir := filepath.Join(filepath.Dir(request.RunDir), "retained-eacs")

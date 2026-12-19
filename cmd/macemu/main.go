@@ -387,7 +387,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--range-backed-base-map MANIFEST [--range-backed-base-strict]]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -553,8 +553,8 @@ func parseArgs(args []string) (controlArgs, error) {
 	if parsed.forkEACSRunID != "" && (!parsed.qualification || parsed.retainForEACS || parsed.operation != "start" || !validRunID(parsed.forkEACSRunID)) {
 		return parsed, errors.New("--fork-eacs-run requires vm start --qualification, a disposable child, and a path-safe prior run ID")
 	}
-	if parsed.rangeBackedBaseMap != "" && (parsed.forkEACSRunID == "" || !filepath.IsAbs(parsed.rangeBackedBaseMap) || filepath.Clean(parsed.rangeBackedBaseMap) != parsed.rangeBackedBaseMap) {
-		return parsed, errors.New("--range-backed-base-map requires --fork-eacs-run and an absolute clean manifest path")
+	if parsed.rangeBackedBaseMap != "" && (!parsed.qualification || !filepath.IsAbs(parsed.rangeBackedBaseMap) || filepath.Clean(parsed.rangeBackedBaseMap) != parsed.rangeBackedBaseMap) {
+		return parsed, errors.New("--range-backed-base-map requires --qualification and an absolute clean manifest path")
 	}
 	if parsed.rangeBackedBaseStrict && parsed.rangeBackedBaseMap == "" {
 		return parsed, errors.New("--range-backed-base-strict requires --range-backed-base-map")

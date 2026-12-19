@@ -38,3 +38,28 @@ scripts/run-and-import-live-restore-macos.sh
 ```
 
 The output and image store must be private directories on the same filesystem. The script creates missing directories with owner-only permissions and verifies the paths before downloading build sources or contacting Apple. Python 3 is required for checked space arithmetic. For QCOW2, it builds the pinned QEMU tools if the selected output path does not exist; this also requires Xcode Command Line Tools, Ninja, and Homebrew `glib`, `zstd`, and `pkg-config`. It needs the pinned nightly Rust toolchain used by the restore runner and Go 1.26.5 for import. It defaults to macOS 14.6.1 (23G93), a 64 MiB new-allocation cap, and a 1 GiB retained-space margin. Before restore starts, the combined script reserves the image allocation cap plus any amount by which the requested final margin exceeds 1 GiB. This lets restore hand off enough free bytes for import and still retain the requested margin. The standalone restore runner accepts `MACEMU_RESTORE_EXTRA_RETAINED_FREE_BYTES` for the same additional reserve. Override the guest and storage values with `MACEMU_GUEST_VERSION`, `MACEMU_GUEST_BUILD`, `MACEMU_MAX_IMAGE_ALLOCATION_BYTES`, and `MACEMU_RETAINED_FREE_BYTES` when needed. A failed restore leaves its output for diagnosis; a failed import rolls back ordinary moves so the output can be retried. A successful import still creates an `unverified` tuple and does not boot macOS.
+
+## Cloud sparse restore with an on-demand root
+
+`macemu image restore --range-backed` selects the sparse raw restore path. The pinned restore writes source-backed aligned ranges as holes and records their IPSW byte extents in a provenance sidecar; the Go importer builds bounded private Deflate indexes, moves the raw root/map/index files into the immutable tuple on the same filesystem, and pins the map hash in the image manifest. It does not store the full IPSW or materialize omitted source ranges during import. At first boot, the tuple-pinned map is served through strict read-only NBD under the normal writable QCOW2 overlay. Missing or invalid ranges fail reads instead of silently returning zeros.
+
+The restore output and image store must be private, non-overlapping directories on the same filesystem. A typical invocation is:
+
+```sh
+macemu image restore \
+  --restore-program /private/macemu/bin/reims-restore \
+  --ipsw-url https://updates.cdn-apple.com/path/to/pinned.ipsw \
+  --ipsw-length 14790601661 \
+  --ipsw-etag '"strong-etag-from-pinned-metadata"' \
+  --restore-output /private/macemu/restore-output \
+  --restore-output-retained-free-bytes 1073741824 \
+  --image-store /private/macemu/images \
+  --image-id macos-14.6.1-range-backed \
+  --guest-version 14.6.1 \
+  --retained-free-bytes 1073741824 \
+  --image-retained-free-bytes 1073741824 \
+  --range-backed \
+  --json
+```
+
+The command writes the restore provenance and range map only after restore completes, then imports them with consume semantics. A failed import rolls moved restore outputs back. The resulting tuple is still `unverified`; range-map integrity and restore completion do not qualify the image or establish that macOS has booted. Actual Cloud boot, SSH, native execution, and shutdown evidence are separate qualification steps. This path is under active validation; no completed real sparse restore has yet been imported through it.

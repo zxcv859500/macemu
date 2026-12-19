@@ -396,12 +396,22 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			HostKeyEnrollment:               *manifest.Bootstrap.HostKeyEnrollment,
 		}
 	}
-	if request.RangeBackedBaseStrict && (!request.Qualification || request.RangeBackedBaseManifestPath == "" ||
-		!filepath.IsAbs(request.RangeBackedBaseManifestPath) || filepath.Clean(request.RangeBackedBaseManifestPath) != request.RangeBackedBaseManifestPath) {
-		return Resolution{}, errors.New("run config: strict range-backed base requires qualification and an absolute clean map path")
-	}
 	imageDir := filepath.Join(request.ImageStoreDir, request.Runtime.ImageID)
-	verified, err := verifyImageTuple(ctx, imageDir, manifest, request.RangeBackedBaseManifestPath, request.RangeBackedBaseStrict)
+	rangeMapPath := request.RangeBackedBaseManifestPath
+	rangeMapStrict := request.RangeBackedBaseStrict
+	if manifest.Root.RangeBackedManifestPath != nil {
+		pinnedMapPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.RangeBackedManifestPath))
+		if rangeMapPath != "" && filepath.Clean(rangeMapPath) != pinnedMapPath {
+			return Resolution{}, errors.New("run config: range-backed map path differs from the map pinned by the image tuple")
+		}
+		rangeMapPath = pinnedMapPath
+		rangeMapStrict = true
+	}
+	if rangeMapStrict && (rangeMapPath == "" || (!request.Qualification && manifest.Root.RangeBackedManifestPath == nil) ||
+		!filepath.IsAbs(rangeMapPath) || filepath.Clean(rangeMapPath) != rangeMapPath) {
+		return Resolution{}, errors.New("run config: strict range-backed base requires a qualification or tuple-pinned map and an absolute clean map path")
+	}
+	verified, err := verifyImageTuple(ctx, imageDir, manifest, rangeMapPath, rangeMapStrict)
 	if err != nil {
 		return Resolution{}, fmt.Errorf("run config: verify image tuple: %w", err)
 	}
@@ -538,13 +548,15 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			ProvisioningHosts: append([]string(nil), request.ProvisioningHosts...),
 		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
-			ImageStoreDir:             request.ImageStoreDir,
-			ImageID:                   request.Runtime.ImageID,
-			BackendID:                 request.Backend.ID,
-			QEMUImg:                   request.Backend.QEMUImg,
-			Qualification:             request.Qualification,
-			QualificationProvisioning: request.QualificationProvisioning,
-			RetainForPromotion:        request.Runtime.Storage.RetainForPromotion,
+			ImageStoreDir:               request.ImageStoreDir,
+			ImageID:                     request.Runtime.ImageID,
+			BackendID:                   request.Backend.ID,
+			QEMUImg:                     request.Backend.QEMUImg,
+			Qualification:               request.Qualification,
+			QualificationProvisioning:   request.QualificationProvisioning,
+			RetainForPromotion:          request.Runtime.Storage.RetainForPromotion,
+			RangeBackedBaseManifestPath: rangeMapPath,
+			RangeBackedBaseStrict:       rangeMapStrict,
 		},
 		PromotionBootstrap: promotionBootstrap,
 		Storage:            supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},

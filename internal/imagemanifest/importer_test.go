@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"hash/adler32"
 	"hash/crc32"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -134,6 +136,69 @@ func TestImportRestoreOutputCreatesUnverifiedSparseTuple(t *testing.T) {
 	loaded, err := LoadPrivate(storeDir, manifest.ImageID)
 	if err != nil || loaded.ImageID != manifest.ImageID {
 		t.Fatalf("LoadPrivate result=%+v err=%v", loaded, err)
+	}
+}
+
+func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootBytes := bytes.Repeat([]byte("m"), 4096)
+	rootPath := filepath.Join(restoreDir, "disk.img")
+	if err := os.WriteFile(rootPath, rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	identifier := machineIdentifierPlist(0xfedcba9876543210, 16)
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), identifier, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provenance := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		LocalRoots: []rangebacked.LocalRoot{{ID: "restore-source", Path: restoreDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
+			LocalRootID: "restore-source", SHA256: sha256Hex(rootBytes),
+		}},
+	}
+	mapBytes, err := json.Marshal(provenance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "restore-source-map.json"), mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := "23G93"
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "range-backed-candidate",
+		GuestVersion: "14.6.1", GuestBuild: &build,
+		ConsumeRestoreOutput: true, RangeBackedManifestPath: "restore-source-map.json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := result.Manifest
+	if manifest.Root.Path != "disk.raw" || manifest.Root.RangeBackedManifestPath == nil || *manifest.Root.RangeBackedManifestPath != "range-map.json" ||
+		manifest.Root.RangeBackedManifestSHA256 == nil || manifest.Root.SHA256 == nil || *manifest.Root.SHA256 != sha256Hex(rootBytes) {
+		t.Fatalf("range-backed root metadata=%+v", manifest.Root)
+	}
+	if _, err := os.Stat(rootPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore root was not consumed: %v", err)
+	}
+	converted, err := rangebacked.InspectManifest(filepath.Join(result.Directory, "range-map.json"), rangebacked.Options{CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if converted.SourceRootSHA256 != *manifest.Root.SHA256 || len(converted.LocalRoots) != 1 || converted.LocalRoots[0].Path != result.Directory || converted.Extents[0].LocalPath != "disk.raw" {
+		t.Fatalf("tuple source map=%+v", converted)
+	}
+	if _, err := VerifyFiles(context.Background(), result.Directory, manifest); err != nil {
+		t.Fatalf("verify imported range-backed tuple: %v", err)
 	}
 }
 

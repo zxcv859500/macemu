@@ -105,10 +105,12 @@ type Guest struct {
 
 // Root identifies the main virtual disk.
 type Root struct {
-	Path                  string  `json:"path"`
-	Format                string  `json:"format"`
-	SHA256                *string `json:"sha256"`
-	StorageDescriptorPath *string `json:"storage_descriptor_path,omitempty"`
+	Path                      string  `json:"path"`
+	Format                    string  `json:"format"`
+	SHA256                    *string `json:"sha256"`
+	StorageDescriptorPath     *string `json:"storage_descriptor_path,omitempty"`
+	RangeBackedManifestPath   *string `json:"range_backed_manifest_path,omitempty"`
+	RangeBackedManifestSHA256 *string `json:"range_backed_manifest_sha256,omitempty"`
 }
 
 // Artifact identifies an immutable, hashed file produced by the restore flow.
@@ -239,6 +241,26 @@ func (m Manifest) Validate() error {
 	if err := validateOptionalSHA256(m.Root.SHA256, "root.sha256"); err != nil {
 		return err
 	}
+	if (m.Root.RangeBackedManifestPath == nil) != (m.Root.RangeBackedManifestSHA256 == nil) {
+		return errors.New("image manifest: range-backed root requires both manifest path and SHA-256")
+	}
+	if m.Root.RangeBackedManifestPath != nil {
+		if m.Root.Format != "raw" || m.Root.SHA256 == nil || m.Root.StorageDescriptorPath != nil {
+			return errors.New("image manifest: range-backed root requires a pinned raw root and no striped descriptor")
+		}
+		if err := validateRelativePath(*m.Root.RangeBackedManifestPath, "root.range_backed_manifest_path"); err != nil {
+			return err
+		}
+		if err := validateOptionalSHA256(m.Root.RangeBackedManifestSHA256, "root.range_backed_manifest_sha256"); err != nil {
+			return err
+		}
+		if *m.Root.RangeBackedManifestSHA256 == "" {
+			return errors.New("image manifest: root.range_backed_manifest_sha256 is required")
+		}
+		if *m.Root.RangeBackedManifestPath == m.Root.Path {
+			return errors.New("image manifest: range-backed manifest path must differ from root path")
+		}
+	}
 	if m.Root.StorageDescriptorPath != nil {
 		if m.SchemaVersion != StripedSchemaVersion {
 			return errors.New("image manifest: striped root storage requires schema version 2")
@@ -262,6 +284,9 @@ func (m Manifest) Validate() error {
 	if m.Root.StorageDescriptorPath != nil && *m.Root.StorageDescriptorPath == m.Aux.Path {
 		return errors.New("image manifest: root storage descriptor and aux paths must be distinct")
 	}
+	if m.Root.RangeBackedManifestPath != nil && *m.Root.RangeBackedManifestPath == m.Aux.Path {
+		return errors.New("image manifest: range-backed manifest and aux paths must be distinct")
+	}
 	if m.RestoreConfig != nil {
 		if err := validateRelativePath(m.RestoreConfig.Path, "restore_config.path"); err != nil {
 			return err
@@ -276,8 +301,9 @@ func (m Manifest) Validate() error {
 			return errors.New("image manifest: restore_config.sha256 is required")
 		}
 		if m.RestoreConfig.Path == m.Root.Path || m.RestoreConfig.Path == m.Aux.Path ||
-			(m.Root.StorageDescriptorPath != nil && m.RestoreConfig.Path == *m.Root.StorageDescriptorPath) {
-			return errors.New("image manifest: restore config path must be distinct from root, aux, and root descriptor paths")
+			(m.Root.StorageDescriptorPath != nil && m.RestoreConfig.Path == *m.Root.StorageDescriptorPath) ||
+			(m.Root.RangeBackedManifestPath != nil && m.RestoreConfig.Path == *m.Root.RangeBackedManifestPath) {
+			return errors.New("image manifest: restore config path must be distinct from root, aux, and root metadata paths")
 		}
 	}
 	if m.Aux.Format != "normalized-chrp-nvram" {
@@ -539,6 +565,9 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
 		}
 	}
+	if err := verifyRangeBackedManifest(ctx, root, manifest.Root); err != nil {
+		return FileVerification{}, err
+	}
 	return FileVerification{
 		RootFormat: rootFormat, RootSHA256: rootHash, RootBytes: rootBytes, RootVirtualBytes: rootVirtualBytes,
 		AuxSHA256: auxHash, AuxBytes: auxBytes,
@@ -594,7 +623,29 @@ func VerifyAuxAndRestoreConfig(ctx context.Context, imageDir string, manifest Ma
 			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
 		}
 	}
+	if err := verifyRangeBackedManifest(ctx, root, manifest.Root); err != nil {
+		return FileVerification{}, err
+	}
 	return FileVerification{AuxSHA256: auxHash, AuxBytes: auxBytes}, nil
+}
+
+func verifyRangeBackedManifest(ctx context.Context, root *os.Root, disk Root) error {
+	if disk.RangeBackedManifestPath == nil {
+		return nil
+	}
+	mapFile, _, err := openRegular(root, *disk.RangeBackedManifestPath, "range-backed source map")
+	if err != nil {
+		return err
+	}
+	mapHash, _, hashErr := hashFile(ctx, mapFile)
+	closeErr := mapFile.Close()
+	if hashErr != nil || closeErr != nil {
+		return errors.Join(fmt.Errorf("image manifest: verify range-backed source map: %w", hashErr), closeErr)
+	}
+	if disk.RangeBackedManifestSHA256 == nil || !strings.EqualFold(mapHash, *disk.RangeBackedManifestSHA256) {
+		return errors.New("image manifest: range-backed source map SHA-256 mismatch")
+	}
+	return nil
 }
 
 func openRegular(root *os.Root, relativePath, label string) (*os.File, os.FileInfo, error) {
@@ -821,7 +872,8 @@ func (g *Guest) UnmarshalJSON(data []byte) error {
 func (r *Root) UnmarshalJSON(data []byte) error {
 	type wire Root
 	var value wire
-	if err := decodeStrictObjectOptional(data, &value, []string{"path", "format", "sha256"}, []string{"storage_descriptor_path"}); err != nil {
+	if err := decodeStrictObjectOptional(data, &value, []string{"path", "format", "sha256"},
+		[]string{"storage_descriptor_path", "range_backed_manifest_path", "range_backed_manifest_sha256"}); err != nil {
 		return err
 	}
 	*r = Root(value)

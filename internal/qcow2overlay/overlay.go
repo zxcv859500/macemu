@@ -477,21 +477,52 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: %w", err)
 	}
 	imageDir := filepath.Join(storeDir, request.ImageID)
-	verification, err := imagemanifest.VerifyFiles(ctx, imageDir, manifest)
-	if err != nil {
-		return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable image tuple: %w", err)
-	}
-	basePath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
-	baseInfo, err := os.Lstat(basePath)
+	imageRootPath := filepath.Join(imageDir, filepath.FromSlash(manifest.Root.Path))
+	basePath := imageRootPath
+	baseInfo, err := os.Lstat(imageRootPath)
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect immutable root: %w", err)
 	}
 	if baseInfo.Mode()&os.ModeSymlink != 0 || !baseInfo.Mode().IsRegular() || baseInfo.Mode().Perm()&0o222 != 0 {
 		return Overlay{}, errors.New("qcow2 overlay: immutable root must be a non-writable regular file")
 	}
+	var verification imagemanifest.FileVerification
+	rangeMapPath := request.RangeBackedBaseManifestPath
+	rangeMapStrict := request.RangeBackedBaseStrict
+	if manifest.Root.RangeBackedManifestPath != nil {
+		pinnedMapPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.RangeBackedManifestPath))
+		if rangeMapPath != "" && filepath.Clean(rangeMapPath) != pinnedMapPath {
+			return Overlay{}, errors.New("qcow2 overlay: range-backed base map differs from the map pinned by the image tuple")
+		}
+		rangeMapPath, rangeMapStrict = pinnedMapPath, true
+	}
+	if rangeMapStrict && rangeMapPath != "" && manifest.Root.SHA256 != nil &&
+		(manifest.Root.RangeBackedManifestPath != nil || manifest.Root.StorageDescriptorPath != nil) {
+		verification, err = imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable tuple inputs: %w", err)
+		}
+		rootVirtualBytes, inspectErr := InspectRangeBackedBaseIdentity(rangeMapPath, *manifest.Root.SHA256)
+		if inspectErr != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify strict range-backed root: %w", inspectErr)
+		}
+		if manifest.Root.RangeBackedManifestPath != nil && (manifest.Root.Format != "raw" || manifest.Root.StorageDescriptorPath != nil) {
+			return Overlay{}, errors.New("qcow2 overlay: tuple-pinned range-backed source requires a flat raw root")
+		}
+		verification.RootFormat = manifest.Root.Format
+		verification.RootSHA256 = *manifest.Root.SHA256
+		verification.RootVirtualBytes = rootVirtualBytes
+		basePath = ""
+	} else {
+		verification, err = imagemanifest.VerifyFiles(ctx, imageDir, manifest)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: verify immutable image tuple: %w", err)
+		}
+	}
 	if verification.AuxBytes != auxBytes {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: normalized AUX size is %d bytes, want %d", verification.AuxBytes, auxBytes)
 	}
+	stripedRoot := manifest.Root.StorageDescriptorPath != nil
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	baseBacking := basePath
@@ -506,7 +537,20 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			retErr = errors.Join(retErr, stripedBase.close())
 		}
 	}()
-	if manifest.Root.StorageDescriptorPath != nil {
+	if rangeMapPath != "" && rangeMapStrict {
+		profilePath := ""
+		if request.ProfileGuestDiskAccess {
+			profilePath = filepath.Join(runDir, "root-base.access.json")
+		}
+		stripedBase, err = openRangeBackedBaseEndpoint(
+			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath,
+			runDir, request.QEMUImg, request.LibraryPath, "", true,
+		)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: serve strict range-backed root: %w", err)
+		}
+		baseBacking = stripedBase.uri
+	} else if manifest.Root.StorageDescriptorPath != nil {
 		descriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 		store, err := stripenbd.OpenDescriptor(descriptorPath)
 		if err != nil {
@@ -553,29 +597,36 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	}
 	overlayBacking := baseBacking
 	overlayBackingFormat := manifest.Root.Format
+	if rangeMapPath != "" && rangeMapStrict {
+		overlayBackingFormat = "raw"
+	}
 	if request.ProfileGuestDiskAccess {
 		if stripedBase == nil {
 			return Overlay{}, errors.New("qcow2 overlay: guest-LBA profiling requires a striped QCOW2 base export")
 		}
-		profileDir := request.GuestAccessRunDir
-		if profileDir == "" {
-			profileDir = runDir
+		if stripedBase.rangeMap != nil {
+			// The strict source-map endpoint already records decoded guest LBAs.
+		} else {
+			profileDir := request.GuestAccessRunDir
+			if profileDir == "" {
+				profileDir = runDir
+			}
+			profilePath, err := guestAccessProfilePath(profileDir)
+			if err != nil {
+				return Overlay{}, err
+			}
+			guest, err := startGuestAccessEndpoint(
+				request.QEMUImg, request.RunDir, request.LibraryPath,
+				filepath.Join(stripedBase.socketDir, "b.sock"), verification.RootVirtualBytes,
+				profilePath,
+			)
+			if err != nil {
+				return Overlay{}, fmt.Errorf("qcow2 overlay: start guest-LBA profiler: %w", err)
+			}
+			stripedBase.guest = guest
+			overlayBacking = guest.uri
+			overlayBackingFormat = "raw"
 		}
-		profilePath, err := guestAccessProfilePath(profileDir)
-		if err != nil {
-			return Overlay{}, err
-		}
-		guest, err := startGuestAccessEndpoint(
-			request.QEMUImg, request.RunDir, request.LibraryPath,
-			filepath.Join(stripedBase.socketDir, "b.sock"), verification.RootVirtualBytes,
-			profilePath,
-		)
-		if err != nil {
-			return Overlay{}, fmt.Errorf("qcow2 overlay: start guest-LBA profiler: %w", err)
-		}
-		stripedBase.guest = guest
-		overlayBacking = guest.uri
-		overlayBackingFormat = "raw"
 	}
 
 	path := filepath.Join(runDir, "root-overlay.qcow2")
@@ -588,7 +639,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect run disk path: %w", err)
 		}
 	}
-	if stripedBase == nil {
+	if !stripedRoot {
 		if _, err := os.Lstat(path); err == nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: run disk path already exists: %s", filepath.Base(path))
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -616,7 +667,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		}
 	}()
 	outputTarget := path
-	if stripedBase != nil {
+	if stripedRoot {
 		var baseDescriptor stripenbd.Descriptor
 		baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))
 		baseDescriptor, err = stripenbd.ReadDescriptor(baseDescriptorPath)

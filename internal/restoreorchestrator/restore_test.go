@@ -2,6 +2,7 @@ package restoreorchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -30,6 +32,28 @@ func TestRestoreArgsPinRangeAndNBDOutput(t *testing.T) {
 	} {
 		if !strings.Contains(joined, value) {
 			t.Fatalf("restore arguments %q omit %q", joined, value)
+		}
+	}
+}
+
+func TestRangeBackedRestoreArgsOmitNBDAndFullSourceMaterialization(t *testing.T) {
+	request := Request{
+		RangeBacked: true, RestoreProgram: "/tools/reims-restore", IPSWURL: "https://example.invalid/restore.ipsw",
+		IPSWLength: 14790601661, IPSWETag: `"strong-etag"`,
+	}
+	args := restoreArgs(request, "/private/restore", "")
+	joined := strings.Join(args, " ")
+	for _, value := range []string{
+		"restore", "--source-map /private/restore/restore-source-map.json", "--omit-source-data",
+		"--ipsw-length 14790601661", `--ipsw-etag "strong-etag"`, request.IPSWURL, "/private/restore",
+	} {
+		if !strings.Contains(joined, value) {
+			t.Fatalf("range-backed restore arguments %q omit %q", joined, value)
+		}
+	}
+	for _, forbidden := range []string{"--disk-nbd-socket", "--disk-format", "--disk-gib"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("range-backed restore arguments %q unexpectedly contain %q", joined, forbidden)
 		}
 	}
 }
@@ -117,6 +141,82 @@ func TestRunKeepsStripedNBDAliveThroughRestoreThenImports(t *testing.T) {
 	}
 	if _, err := os.Stat(result.RestoreStderrLog); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunRangeBackedRestoreSkipsStripedRootAndImportsItsMap(t *testing.T) {
+	request, cleanup := newTestRequest(t)
+	defer cleanup()
+	request.RangeBacked = true
+	request.DiskGiB = 0
+	request.ShardRoots = nil
+	request.ShardReserves = nil
+	request.Timeout = time.Minute
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.RestoreProgram = program
+	var executeCalled, importCalled, monitorCalled bool
+	execute := func(ctx context.Context, gotProgram string, args []string, retainedFloor uint64, stdout, stderr *os.File) error {
+		executeCalled = true
+		if gotProgram != program || retainedFloor != request.RestoreOutputFreeFloor || len(args) != 10 ||
+			args[0] != "restore" || args[1] != "--source-map" || args[3] != "--omit-source-data" || args[8] != request.IPSWURL || args[9] != request.RestoreOutputDir {
+			t.Fatalf("range-backed restore execution: program=%q args=%q retained=%d", gotProgram, args, retainedFloor)
+		}
+		if err := os.WriteFile(filepath.Join(request.RestoreOutputDir, "disk.img"), make([]byte, 4096), 0o600); err != nil {
+			return err
+		}
+		provenance := map[string]any{
+			"schema_version": 1, "map_type": "macemu.restore-source-provenance", "complete": false,
+			"unmapped_data_remains_local": true, "source_data_materialized_locally": false,
+			"disk_size_bytes": 4096, "block_bytes": 4096,
+			"archive": map[string]any{"url": request.IPSWURL, "size_bytes": request.IPSWLength, "etag": request.IPSWETag},
+			"sources": []any{},
+			"extents": []any{map[string]any{
+				"logical_offset": 0, "logical_length": 4096, "source_id": nil, "source_member": nil, "source_offset": nil,
+				"compression_format": "none", "decompression_checkpoint": nil, "sha256": nil,
+				"locally_generated": false, "zero_extent": true, "integrity": "implicit-zero",
+			}},
+		}
+		encoded, err := json.Marshal(provenance)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(args[2], encoded, 0o600); err != nil {
+			return err
+		}
+		_, _ = stdout.Write([]byte("range restore output\n"))
+		_, _ = stderr.Write([]byte("range restore diagnostics\n"))
+		return ctx.Err()
+	}
+	fakeImporter := func(_ context.Context, got imagemanifest.ImportRequest) (imagemanifest.ImportResult, error) {
+		importCalled = true
+		if !got.ConsumeRestoreOutput || got.RangeBackedManifestPath != "range-map.json" || got.ImageID != request.ImageID || got.StorageMonitor == nil {
+			t.Fatalf("range-backed import request=%+v", got)
+		}
+		mapManifest, err := rangebacked.InspectManifest(filepath.Join(got.RestoreOutputDir, "range-map.json"), rangebacked.Options{CacheBytes: 4096})
+		if err != nil || mapManifest.SizeBytes != 4096 {
+			t.Fatalf("converted source map=%+v err=%v", mapManifest, err)
+		}
+		return imagemanifest.ImportResult{
+			Directory: filepath.Join(got.ImageStoreDir, got.ImageID), ManifestPath: filepath.Join(got.ImageStoreDir, got.ImageID, "manifest.json"),
+			Manifest: imagemanifest.Manifest{ImageID: got.ImageID, Status: "unverified", Guest: imagemanifest.Guest{Version: got.GuestVersion, Build: got.GuestBuild}},
+		}, nil
+	}
+	monitorFactory := func(directory string, retained uint64) (*storage.Monitor, error) {
+		monitorCalled = true
+		if directory != request.ImageStoreDir || retained != request.ImageFreeFloor {
+			t.Fatalf("monitor directory=%q retained=%d", directory, retained)
+		}
+		return &storage.Monitor{}, nil
+	}
+	result, err := run(context.Background(), request, execute, fakeImporter, monitorFactory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !executeCalled || !importCalled || !monitorCalled || result.DiskBytes != 4096 || result.StoragePlan.CapacityBytes != 4096 {
+		t.Fatalf("range-backed result=%+v execute=%v import=%v monitor=%v", result, executeCalled, importCalled, monitorCalled)
 	}
 }
 

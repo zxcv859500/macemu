@@ -326,9 +326,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 			}
 		}
 		if config.VMappleDisks.RangeBackedBaseManifestPath != "" &&
-			(config.VMappleDisks.EACSForkRunDir == "" || !filepath.IsAbs(config.VMappleDisks.RangeBackedBaseManifestPath) ||
-				filepath.Clean(config.VMappleDisks.RangeBackedBaseManifestPath) != config.VMappleDisks.RangeBackedBaseManifestPath) {
-			return errors.New("supervisor config: range-backed source maps require an absolute manifest path on an EACS fork run")
+			(!filepath.IsAbs(config.VMappleDisks.RangeBackedBaseManifestPath) ||
+				filepath.Clean(config.VMappleDisks.RangeBackedBaseManifestPath) != config.VMappleDisks.RangeBackedBaseManifestPath ||
+				(!config.VMappleDisks.RangeBackedBaseStrict && config.VMappleDisks.EACSForkRunDir == "")) {
+			return errors.New("supervisor config: strict source maps require an absolute path; read-through maps require an EACS fork")
 		}
 		if config.VMappleDisks.RangeBackedBaseStrict && config.VMappleDisks.RangeBackedBaseManifestPath == "" {
 			return errors.New("supervisor config: strict range-backed mode requires a source map")
