@@ -118,7 +118,10 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		}
 		journal, err := ReadJournal(filepath.Join(runRoot, entry.Name(), "journal"), entry.Name())
 		if err == nil && journal.State == StateFinished && journal.Finalization == "complete" {
-			if journal.OSReady != nil || journal.ValidationReady != nil || journal.Outcome == OutcomePassed {
+			if journal.Result != nil && journal.Result.Cleanup.EACSOverlayRetained {
+				state.status = "protected_eacs_retention"
+				state.reason = "finalized run records a retained EACS root/AUX overlay for resumption"
+			} else if journal.OSReady != nil || journal.ValidationReady != nil || journal.Outcome == OutcomePassed {
 				state.status = "protected_evidence"
 				state.reason = "retained verified OS_READY or VALIDATION_READY evidence"
 			} else {

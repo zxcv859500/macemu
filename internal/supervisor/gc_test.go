@@ -357,6 +357,41 @@ func TestGarbageCollectProtectsVerifiedBootEvidence(t *testing.T) {
 	}
 }
 
+func TestGarbageCollectProtectsRetainedEACSOverlay(t *testing.T) {
+	root := privateRunRoot(t)
+	runID := "run-gc-retained-eacs"
+	qemuExited := true
+	processCleanupVerified := true
+	runDir := writeGarbageCollectionRunWithEvidence(t, root, runID, true, nil, RunResultEvidence{
+		Cleanup: RunCleanupEvidence{
+			QEMUProcessExited:      &qemuExited,
+			ProcessCleanupVerified: &processCleanupVerified,
+			EACSOverlayRetained:    true,
+			Errors:                 []string{},
+		},
+	})
+
+	result, err := GarbageCollect(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	for _, run := range result.Runs {
+		if run.RunID == runID {
+			status = run.Status
+		}
+	}
+	if status != "protected_eacs_retention" {
+		t.Fatalf("retained EACS run status=%q, want protected_eacs_retention", status)
+	}
+	if _, err := GarbageCollect(root, runID); err == nil {
+		t.Fatal("GC deleted a run containing a retained EACS overlay")
+	}
+	if _, err := os.Stat(runDir); err != nil {
+		t.Fatalf("retained EACS run was removed: %v", err)
+	}
+}
+
 func TestGarbageCollectRejectsSymlinkedRootAndUnfinishedDelete(t *testing.T) {
 	t.Run("symlinked root", func(t *testing.T) {
 		realRoot := privateRunRoot(t)
@@ -381,6 +416,10 @@ func TestGarbageCollectRejectsSymlinkedRootAndUnfinishedDelete(t *testing.T) {
 }
 
 func writeGarbageCollectionRun(t *testing.T, root, runID string, finalized bool, args []string) string {
+	return writeGarbageCollectionRunWithEvidence(t, root, runID, finalized, args, RunResultEvidence{})
+}
+
+func writeGarbageCollectionRunWithEvidence(t *testing.T, root, runID string, finalized bool, args []string, evidence RunResultEvidence) string {
 	t.Helper()
 	runDir := filepath.Join(root, runID)
 	if err := os.Mkdir(runDir, 0o700); err != nil {
@@ -406,7 +445,7 @@ func writeGarbageCollectionRun(t *testing.T, root, runID string, finalized bool,
 		t.Fatal(err)
 	}
 	if finalized {
-		if err := journal.Finish(OutcomeBlocked, "gc fixture finalized blocked run"); err != nil {
+		if err := journal.FinishWithEvidence(OutcomeBlocked, "gc fixture finalized blocked run", evidence); err != nil {
 			t.Fatal(err)
 		}
 	}
