@@ -261,6 +261,12 @@ func (reader *ReaderAt) decodeRegion(ctx context.Context, checkpoint int) (*cach
 	if regionBytes > reader.cacheLimit || regionBytes > MaxRegionBytes {
 		return nil, ErrCacheTooSmall
 	}
+	if data, err := decodeCheckpointRegion(ctx, reader.source, point, reader.index.CompressedSize, regionBytes); !errors.Is(err, ErrIndexBuildRequires) {
+		if err != nil {
+			return nil, fmt.Errorf("inflate indexed DEFLATE region: %w", err)
+		}
+		return &cachedRegion{checkpoint: checkpoint, data: data}, nil
+	}
 	compressedBytes := reader.index.CompressedSize - point.CompressedOffset
 	section := &sourceSection{ctx: ctx, source: reader.source, offset: int64(point.CompressedOffset), length: int64(compressedBytes)}
 	shifted, err := newShiftedReader(section, point)

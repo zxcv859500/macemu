@@ -2,6 +2,11 @@
 
 package indexeddeflate
 
+import (
+	"context"
+	"io"
+)
+
 type zlibIndexer struct{}
 
 func newZlibIndexer(uint64) (*zlibIndexer, error) { return nil, ErrIndexBuildRequires }
@@ -12,3 +17,7 @@ func (*zlibIndexer) Checkpoints() ([]Checkpoint, error) {
 }
 func (*zlibIndexer) CRC32() uint32 { return 0 }
 func (*zlibIndexer) Close()        {}
+
+func decodeCheckpointRegion(context.Context, io.ReaderAt, Checkpoint, uint64, uint64) ([]byte, error) {
+	return nil, ErrIndexBuildRequires
+}

@@ -29,7 +29,7 @@ func TestQEMUEnvironmentAllowsPinnedLavapipeSettingsOnly(t *testing.T) {
 	}
 }
 
-func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioning(t *testing.T) {
+func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioningOrStrictRangeReads(t *testing.T) {
 	runDir := t.TempDir()
 	if err := os.Chmod(runDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioning(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-be-inherited")
 	t.Setenv("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock")
 
-	provisioning, err := daemonEnvironment(runDir, NetworkModeProvisioning)
+	provisioning, err := daemonEnvironment(runDir, NetworkModeProvisioning, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +62,24 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioning(t *testing.T) {
 		t.Fatalf("QEMU environment inherited a host proxy setting: %q", qemu)
 	}
 
-	offline, err := daemonEnvironment(runDir, NetworkModeDisabled)
+	offline, err := daemonEnvironment(runDir, NetworkModeDisabled, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(strings.Join(offline, "\n"), "PROXY") {
 		t.Fatalf("offline daemon environment inherited a host proxy setting: %q", offline)
+	}
+
+	rangeBacked, err := daemonEnvironment(runDir, NetworkModeDisabled, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rangeEnv := strings.Join(rangeBacked, "\n")
+	if !strings.Contains(rangeEnv, "HTTPS_PROXY=http://cloud-egress-proxy:8080") ||
+		!strings.Contains(rangeEnv, "https_proxy=http://cloud-egress-proxy:8080") {
+		t.Fatalf("strict range-backed daemon environment=%q; want configured host proxy for source extents", rangeBacked)
+	}
+	if strings.Contains(rangeEnv, "AWS_SECRET_ACCESS_KEY") || strings.Contains(rangeEnv, "SSH_AUTH_SOCK") {
+		t.Fatalf("strict range-backed daemon environment inherited an unrelated host secret: %q", rangeBacked)
 	}
 }

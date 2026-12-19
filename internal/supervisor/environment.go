@@ -66,11 +66,12 @@ func qemuEnvironment(explicit []string, privateDir string) ([]string, error) {
 	return env, nil
 }
 
-// daemonEnvironment adds the host's configured HTTP proxy only to the detached
-// provisioning supervisor. QEMU continues to receive qemuEnvironment's
-// restricted environment, so Cloud credentials and proxy settings are not
-// passed into the guest device process.
-func daemonEnvironment(privateDir string, networkMode string) ([]string, error) {
+// daemonEnvironment adds the host's configured HTTP proxy only when the
+// detached supervisor needs host-side network access for provisioning or
+// strict range-backed source reads. QEMU continues to receive
+// qemuEnvironment's restricted environment, so Cloud credentials and proxy
+// settings are not passed into the guest device process.
+func daemonEnvironment(privateDir string, networkMode string, strictRangeBackedSource bool) ([]string, error) {
 	env, err := qemuEnvironment(nil, privateDir)
 	if err != nil {
 		return nil, err
@@ -80,7 +81,7 @@ func daemonEnvironment(privateDir string, networkMode string) ([]string, error) 
 		key, value, _ := strings.Cut(entry, "=")
 		values[key] = value
 	}
-	if networkMode == NetworkModeProvisioning {
+	if networkMode == NetworkModeProvisioning || strictRangeBackedSource {
 		for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
 			if value, ok := os.LookupEnv(key); ok && value != "" {
 				values[key] = value
