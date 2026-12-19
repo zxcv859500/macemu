@@ -25,10 +25,26 @@ type ZIPMember struct {
 	DataOffset       uint64
 }
 
-// FindZIPMember reads the ZIP directory through ReaderAt and returns the
-// range of one named member. It handles ZIP64 archives without materializing
-// the archive or its file bodies.
+// FindZIPMember reads a named Deflate-compressed member from a ZIP directory.
+// It handles ZIP64 archives without materializing the archive or its bodies.
 func FindZIPMember(source io.ReaderAt, sourceSize uint64, name string) (ZIPMember, error) {
+	member, err := findZIPEntry(source, sourceSize, name)
+	if err != nil {
+		return ZIPMember{}, err
+	}
+	if member.Method != 8 {
+		return ZIPMember{}, fmt.Errorf("ZIP member %q is not Deflate-compressed", name)
+	}
+	return member, nil
+}
+
+// FindZIPEntry reads the bounded metadata for one stored or Deflate-compressed
+// member, including its exact body offset and ZIP64 sizes.
+func FindZIPEntry(source io.ReaderAt, sourceSize uint64, name string) (ZIPMember, error) {
+	return findZIPEntry(source, sourceSize, name)
+}
+
+func findZIPEntry(source io.ReaderAt, sourceSize uint64, name string) (ZIPMember, error) {
 	if source == nil || sourceSize < 22 || sourceSize > uint64(1<<63-1) || name == "" {
 		return ZIPMember{}, errors.New("invalid ZIP source or member name")
 	}
@@ -154,8 +170,8 @@ func FindZIPMember(source io.ReaderAt, sourceSize uint64, name string) (ZIPMembe
 func parseZIPMember(source io.ReaderAt, sourceSize uint64, name string, fixed, memberName, extra []byte) (ZIPMember, error) {
 	flags := binary.LittleEndian.Uint16(fixed[8:10])
 	method := binary.LittleEndian.Uint16(fixed[10:12])
-	if method != 8 || flags&(1|64) != 0 {
-		return ZIPMember{}, fmt.Errorf("ZIP member %q is encrypted or is not Deflate-compressed", name)
+	if (method != 0 && method != 8) || flags&(1|64) != 0 {
+		return ZIPMember{}, fmt.Errorf("ZIP member %q is encrypted or uses unsupported compression method %d", name, method)
 	}
 	compressed := uint64(binary.LittleEndian.Uint32(fixed[20:24]))
 	uncompressed := uint64(binary.LittleEndian.Uint32(fixed[24:28]))
@@ -207,6 +223,9 @@ func parseZIPMember(source io.ReaderAt, sourceSize uint64, name string, fixed, m
 	dataOffset := localOffset + 30 + localNameLength + localExtraLength
 	if dataOffset > sourceSize || compressed > sourceSize-dataOffset {
 		return ZIPMember{}, errors.New("ZIP member body exceeds the source object")
+	}
+	if method == 0 && compressed != uncompressed {
+		return ZIPMember{}, errors.New("stored ZIP member has different compressed and uncompressed sizes")
 	}
 	return ZIPMember{
 		Name: name, Method: method, Flags: flags, CRC32: binary.LittleEndian.Uint32(fixed[16:20]),

@@ -19,6 +19,8 @@ type memberReaderAt struct {
 	size   uint64
 }
 
+func (reader *memberReaderAt) Len() uint64 { return reader.size }
+
 func (reader *memberReaderAt) ReadAt(buffer []byte, offset int64) (int, error) {
 	return reader.ReadAtContext(context.Background(), buffer, offset)
 }

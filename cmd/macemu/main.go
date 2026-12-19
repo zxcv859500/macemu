@@ -93,6 +93,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "deflate-index" {
 		return runDeflateIndexCLI(ctx, args[1:], stdout)
 	}
+	if len(args) > 0 && args[0] == "udif-read" {
+		return runUDIFReadCLI(ctx, args[1:], stdout)
+	}
 	if len(args) > 0 && args[0] == "image" {
 		return runImageCLI(ctx, args, stdout)
 	}

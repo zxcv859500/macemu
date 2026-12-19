@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/indexeddeflate"
+	"github.com/zxcv859500/macemu/internal/udif"
 )
 
 const (
@@ -47,6 +48,10 @@ var (
 	ErrUnmapped        = errors.New("range-backed disk: requested bytes have no source mapping")
 	ErrReadOnly        = errors.New("range-backed disk: source device is read-only")
 )
+
+type contextReaderAt interface {
+	ReadAtContext(context.Context, []byte, int64) (int, error)
+}
 
 // Manifest maps guest byte ranges to verified source ranges, local immutable
 // data, or explicitly declared zero ranges. Unmapped bytes are errors; they
@@ -79,6 +84,8 @@ type Source struct {
 	SizeBytes uint64         `json:"size_bytes"`
 	ETag      string         `json:"etag,omitempty"`
 	Deflate   *DeflateMember `json:"deflate,omitempty"`
+	Stored    *StoredMember  `json:"stored,omitempty"`
+	UDIF      *UDIFView      `json:"udif,omitempty"`
 }
 
 // DeflateMember describes one raw-DEFLATE ZIP member within Source. Its local
@@ -96,6 +103,26 @@ type DeflateMember struct {
 	RangePageBytes    uint64 `json:"range_page_bytes,omitempty"`
 	RangeCacheBytes   uint64 `json:"range_cache_bytes,omitempty"`
 	DecodedCacheBytes uint64 `json:"decoded_cache_bytes,omitempty"`
+}
+
+// StoredMember describes one uncompressed ZIP member inside Source. Its bytes
+// remain in the pinned archive and are read directly from aligned HTTP ranges.
+type StoredMember struct {
+	Name            string `json:"name"`
+	DataOffset      uint64 `json:"data_offset"`
+	SizeBytes       uint64 `json:"size_bytes"`
+	CRC32           uint32 `json:"crc32"`
+	RangePageBytes  uint64 `json:"range_page_bytes,omitempty"`
+	RangeCacheBytes uint64 `json:"range_cache_bytes,omitempty"`
+}
+
+// UDIFView maps a Deflate-decoded DMG member to its virtual disk or one named
+// partition. SizeBytes pins the projected virtual view length found in koly/
+// blkx; open-time parsing verifies it against the member's actual metadata.
+type UDIFView struct {
+	Partition  string `json:"partition,omitempty"`
+	SizeBytes  uint64 `json:"size_bytes"`
+	CacheBytes uint64 `json:"cache_bytes,omitempty"`
 }
 
 // Extent maps one guest interval. SourceID/SourceOffset selects an identity
@@ -148,6 +175,10 @@ type Stats struct {
 	DeflateDecodedBytes      uint64 `json:"deflate_decoded_bytes"`
 	DeflateRegionLoadNanos   uint64 `json:"deflate_region_load_nanos"`
 	DeflateCacheBytes        uint64 `json:"deflate_cache_bytes"`
+	UDIFCacheHits            uint64 `json:"udif_cache_hits"`
+	UDIFCacheMisses          uint64 `json:"udif_cache_misses"`
+	UDIFDecodedChunks        uint64 `json:"udif_decoded_chunks"`
+	UDIFCacheBytes           uint64 `json:"udif_cache_bytes"`
 	ActiveFetches            int    `json:"active_fetches"`
 	ActiveReads              int    `json:"active_reads"`
 }
@@ -170,6 +201,8 @@ type Device struct {
 	localDirs     map[string]string
 	sources       map[string]Source
 	deflated      map[string]*indexeddeflate.ReaderAt
+	transformed   map[string]contextReaderAt
+	udifs         map[string]*udif.ReaderAt
 	sourceReaders []*HTTPSourceReaderAt
 	allowed       map[string]struct{}
 	client        *http.Client
@@ -267,20 +300,67 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		fetchSlots:  make(chan struct{}, options.MaxConcurrentFetches),
 		readSlots:   make(chan struct{}, options.MaxConcurrentReads),
 		deflated:    make(map[string]*indexeddeflate.ReaderAt),
+		transformed: make(map[string]contextReaderAt),
+		udifs:       make(map[string]*udif.ReaderAt),
 		unmappedLog: unmappedLog,
 	}
 	for _, source := range sources {
-		if source.Deflate == nil {
+		if source.Deflate == nil && source.Stored == nil && source.UDIF == nil {
 			continue
 		}
-		reader, err := device.openDeflatedSource(source)
+		if (source.Deflate == nil) == (source.Stored == nil) {
+			if unmappedLog != nil {
+				_ = unmappedLog.Close()
+			}
+			return nil, ErrInvalidManifest
+		}
+		var deflateReader *indexeddeflate.ReaderAt
+		var transformed contextReaderAt
+		var err error
+		if source.Deflate != nil {
+			deflateReader, err = device.openDeflatedSource(source)
+			transformed = deflateReader
+		} else {
+			stored := source.Stored
+			rangeReader, openErr := device.OpenHTTPSourceReaderAt(source.ID, stored.RangePageBytes, stored.RangeCacheBytes)
+			if openErr != nil {
+				err = openErr
+			} else {
+				transformed = &memberReaderAt{source: rangeReader, start: stored.DataOffset, size: stored.SizeBytes}
+			}
+		}
 		if err != nil {
 			if unmappedLog != nil {
 				_ = unmappedLog.Close()
 			}
 			return nil, err
 		}
-		device.deflated[source.ID] = reader
+		if deflateReader != nil {
+			device.deflated[source.ID] = deflateReader
+		}
+		if source.UDIF != nil {
+			view := source.UDIF
+			udifSource, ok := transformed.(udif.Source)
+			if !ok {
+				err = errors.New("source member reader has no bounded length")
+			}
+			var udifReader *udif.ReaderAt
+			if err == nil {
+				udifReader, err = udif.OpenWithCache(udifSource, view.Partition, view.CacheBytes)
+			}
+			if err == nil && udifReader.Len() != view.SizeBytes {
+				err = fmt.Errorf("UDIF view has %d bytes, manifest pins %d", udifReader.Len(), view.SizeBytes)
+			}
+			if err != nil {
+				if unmappedLog != nil {
+					_ = unmappedLog.Close()
+				}
+				return nil, fmt.Errorf("range-backed disk: open UDIF view for source %q: %w", source.ID, err)
+			}
+			device.udifs[source.ID] = udifReader
+			transformed = udifReader
+		}
+		device.transformed[source.ID] = transformed
 	}
 	return device, nil
 }
@@ -409,6 +489,28 @@ func validateManifest(manifest Manifest, options Options) error {
 		if source.ETag != "" && (strings.HasPrefix(source.ETag, "W/") || len(source.ETag) < 2 || source.ETag[0] != '"' || source.ETag[len(source.ETag)-1] != '"') {
 			return ErrInvalidManifest
 		}
+		if source.UDIF != nil && ((source.Deflate == nil) == (source.Stored == nil) || source.UDIF.SizeBytes == 0 || source.UDIF.SizeBytes > math.MaxInt64 ||
+			strings.TrimSpace(source.UDIF.Partition) != source.UDIF.Partition || source.UDIF.CacheBytes > 1<<30) {
+			return ErrInvalidManifest
+		}
+		if source.Stored != nil {
+			member := source.Stored
+			if source.ETag == "" || strings.TrimSpace(member.Name) != member.Name || member.Name == "" || member.SizeBytes == 0 ||
+				member.DataOffset > source.SizeBytes || member.SizeBytes > source.SizeBytes-member.DataOffset || member.SizeBytes > math.MaxInt64 {
+				return ErrInvalidManifest
+			}
+			pageBytes := member.RangePageBytes
+			if pageBytes == 0 {
+				pageBytes = defaultSourcePageBytes
+			}
+			rangeCacheBytes := member.RangeCacheBytes
+			if rangeCacheBytes == 0 {
+				rangeCacheBytes = defaultSourceCacheBytes
+			}
+			if pageBytes > maxExtentBytes || pageBytes%manifest.BlockBytes != 0 || rangeCacheBytes < pageBytes || rangeCacheBytes > maxSourceCacheBytes {
+				return ErrInvalidManifest
+			}
+		}
 		if source.Deflate != nil {
 			member := source.Deflate
 			if source.ETag == "" || strings.TrimSpace(member.Name) != member.Name || member.Name == "" ||
@@ -488,8 +590,12 @@ func validateManifest(manifest Manifest, options Options) error {
 		if extent.SourceID != "" {
 			source, exists := sources[extent.SourceID]
 			sourceSize := source.SizeBytes
-			if exists && source.Deflate != nil {
+			if exists && source.UDIF != nil {
+				sourceSize = source.UDIF.SizeBytes
+			} else if exists && source.Deflate != nil {
 				sourceSize = source.Deflate.UncompressedSize
+			} else if exists && source.Stored != nil {
+				sourceSize = source.Stored.SizeBytes
 			}
 			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 || extent.SourceOffset > sourceSize || extent.Length > sourceSize-extent.SourceOffset {
 				return ErrInvalidManifest
@@ -822,7 +928,7 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 	}
 	data := make([]byte, int(extent.Length))
 	if extent.SourceID != "" {
-		if reader := d.deflated[extent.SourceID]; reader != nil {
+		if reader := d.transformed[extent.SourceID]; reader != nil {
 			read, readErr := reader.ReadAtContext(ctx, data, int64(extent.SourceOffset))
 			if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data)) {
 				return nil, fmt.Errorf("range-backed disk: read indexed source: %w", readErr)
@@ -831,7 +937,7 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 				return nil, io.ErrUnexpectedEOF
 			}
 		} else {
-			if d.sources[extent.SourceID].Deflate != nil {
+			if d.sources[extent.SourceID].Deflate != nil || d.sources[extent.SourceID].Stored != nil || d.sources[extent.SourceID].UDIF != nil {
 				return nil, ErrInvalidManifest
 			}
 			if err := d.fetchRange(ctx, d.sources[extent.SourceID], extent, data); err != nil {
@@ -1030,6 +1136,13 @@ func (d *Device) SnapshotStats() Stats {
 		stats.DeflateDecodedBytes += decodeStats.DecodedBytes
 		stats.DeflateRegionLoadNanos += decodeStats.RegionLoadNanos
 		stats.DeflateCacheBytes += decodeStats.CacheBytes
+	}
+	for _, reader := range d.udifs {
+		decodeStats := reader.SnapshotStats()
+		stats.UDIFCacheHits += decodeStats.CacheHits
+		stats.UDIFCacheMisses += decodeStats.CacheMisses
+		stats.UDIFDecodedChunks += decodeStats.Decoded
+		stats.UDIFCacheBytes += decodeStats.CacheBytes
 	}
 	return stats
 }

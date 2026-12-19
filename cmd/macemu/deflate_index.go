@@ -18,6 +18,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
+	"github.com/zxcv859500/macemu/internal/udif"
 )
 
 type deflateIndexResult struct {
@@ -68,6 +69,13 @@ type deflateReadResult struct {
 	DecodedBytes             uint64 `json:"decoded_bytes"`
 	DecodedCacheBytes        uint64 `json:"decoded_cache_bytes"`
 	DecodedRegionLoadNanos   uint64 `json:"decoded_region_load_nanos"`
+	UDIF                     bool   `json:"udif"`
+	UDIFPartition            string `json:"udif_partition,omitempty"`
+	UDIFSizeBytes            uint64 `json:"udif_size_bytes,omitempty"`
+	UDIFCacheHits            uint64 `json:"udif_cache_hits,omitempty"`
+	UDIFCacheMisses          uint64 `json:"udif_cache_misses,omitempty"`
+	UDIFDecodedChunks        uint64 `json:"udif_decoded_chunks,omitempty"`
+	UDIFCacheBytes           uint64 `json:"udif_cache_bytes,omitempty"`
 	ElapsedMilliseconds      int64  `json:"elapsed_milliseconds"`
 	Error                    string `json:"error,omitempty"`
 }
@@ -256,6 +264,9 @@ func runDeflateReadCLI(ctx context.Context, args []string, stdout io.Writer) int
 	pageFlag := flags.Uint64("range-page-bytes", 4<<20, "aligned conditional range page size")
 	cacheFlag := flags.Uint64("range-cache-bytes", 16<<20, "maximum compressed range cache")
 	decodedCacheFlag := flags.Uint64("decoded-cache-bytes", indexeddeflate.DefaultCacheBytes, "maximum decoded region cache")
+	udifFlag := flags.Bool("udif", false, "interpret the decoded member as a UDIF disk image")
+	udifPartitionFlag := flags.String("udif-partition", "", "read one unique UDIF partition whose name contains this text")
+	udifCacheFlag := flags.Uint64("udif-cache-bytes", 64<<20, "maximum decompressed UDIF chunk cache")
 	timeoutFlag := flags.Duration("request-timeout", 45*time.Second, "timeout for each source range")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return fail(errors.New("usage: macemu deflate-read --url HTTPS_URL --etag ETAG --source-size BYTES --member ZIP_NAME --index PRIVATE_PATH --index-sha256 SHA256 --offset BYTES --length BYTES"))
@@ -299,17 +310,36 @@ func runDeflateReadCLI(ctx context.Context, args []string, stdout io.Writer) int
 	if index.CRC32 != member.CRC32 || index.CompressedSize != member.CompressedSize || index.UncompressedSize != member.UncompressedSize {
 		return fail(errors.New("private index does not match the pinned ZIP member"))
 	}
-	if *offsetFlag > member.UncompressedSize || uint64(*lengthFlag) > member.UncompressedSize-*offsetFlag {
-		return fail(errors.New("requested uncompressed range exceeds the ZIP member"))
-	}
 	compressed := &zipMemberReaderAt{source: source, member: member}
 	decoder, err := indexeddeflate.NewReaderAtWithCache(compressed, index, *decodedCacheFlag)
 	if err != nil {
 		return fail(err)
 	}
+	var reader io.ReaderAt = decoder
+	viewSize := member.UncompressedSize
+	var udifReader *udif.ReaderAt
+	if *udifFlag || *udifPartitionFlag != "" {
+		udifReader, err = udif.OpenWithCache(decoder, *udifPartitionFlag, *udifCacheFlag)
+		if err != nil {
+			return fail(fmt.Errorf("open decoded member as UDIF: %w", err))
+		}
+		reader = udifReader
+		viewSize = udifReader.Len()
+	}
+	if *offsetFlag > viewSize || uint64(*lengthFlag) > viewSize-*offsetFlag {
+		return fail(errors.New("requested range exceeds the selected decoded image view"))
+	}
 	data := make([]byte, *lengthFlag)
 	for repeat := 0; repeat < *repeatFlag; repeat++ {
-		n, readErr := decoder.ReadAtContext(ctx, data, int64(*offsetFlag))
+		var n int
+		var readErr error
+		if contextual, ok := reader.(interface {
+			ReadAtContext(context.Context, []byte, int64) (int, error)
+		}); ok {
+			n, readErr = contextual.ReadAtContext(ctx, data, int64(*offsetFlag))
+		} else {
+			n, readErr = reader.ReadAt(data, int64(*offsetFlag))
+		}
 		if readErr != nil && !(errors.Is(readErr, io.EOF) && n == len(data)) {
 			return fail(fmt.Errorf("read indexed member range: %w", readErr))
 		}
@@ -341,6 +371,16 @@ func runDeflateReadCLI(ctx context.Context, args []string, stdout io.Writer) int
 	response.DecodedBytes = decodeStats.DecodedBytes
 	response.DecodedCacheBytes = decodeStats.CacheBytes
 	response.DecodedRegionLoadNanos = decodeStats.RegionLoadNanos
+	if udifReader != nil {
+		udifStats := udifReader.SnapshotStats()
+		response.UDIF = true
+		response.UDIFPartition = *udifPartitionFlag
+		response.UDIFSizeBytes = udifReader.Len()
+		response.UDIFCacheHits = udifStats.CacheHits
+		response.UDIFCacheMisses = udifStats.CacheMisses
+		response.UDIFDecodedChunks = udifStats.Decoded
+		response.UDIFCacheBytes = udifStats.CacheBytes
+	}
 	response.ElapsedMilliseconds = time.Since(started).Milliseconds()
 	if err := json.NewEncoder(stdout).Encode(response); err != nil {
 		return 2
@@ -399,6 +439,8 @@ type zipMemberReaderAt struct {
 	source *rangebacked.HTTPSourceReaderAt
 	member indexeddeflate.ZIPMember
 }
+
+func (reader *zipMemberReaderAt) Len() uint64 { return reader.member.CompressedSize }
 
 func (reader *zipMemberReaderAt) ReadAt(buffer []byte, offset int64) (int, error) {
 	return reader.ReadAtContext(context.Background(), buffer, offset)
