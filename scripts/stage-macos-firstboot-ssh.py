@@ -84,6 +84,34 @@ def wait_for_either(serial_log: Path, success: bytes, failure: bytes, start_offs
 	raise RuntimeError(f"guest did not report {success.decode('ascii')} within {timeout_seconds:g}s")
 
 
+def clear_stale_completion_marker(cli: str, run_id: str, run_root: Path, serial_log: Path) -> str:
+	"""Make a newly staged SSH identity eligible for the one-shot bootstrap."""
+	marker_dir = GUEST_ROOT / "Library/MacEmu"
+	marker_name = "firstboot-ssh.done"
+	token = secrets.token_hex(4).upper()
+	removed = f"MACEMU_MR_{token}".encode("ascii")
+	absent = f"MACEMU_MA_{token}".encode("ascii")
+	failed = f"MACEMU_MF_{token}".encode("ascii")
+	ready = f"MACEMU_RD_{token}".encode("ascii")
+	command = (
+		f"cd {marker_dir} && if test -e {marker_name}; then "
+		f"rm -f {marker_name} && echo {shell_marker(removed)} || echo {shell_marker(failed)}; "
+		f"else echo {shell_marker(absent)}; fi && echo {shell_marker(ready)}"
+	)
+	start = vm_input(cli, run_id, run_root, serial_log, command)
+	wait_for_marker(serial_log, ready, start)
+	with serial_log.open("rb") as stream:
+		stream.seek(start)
+		output = stream.read()
+	if failed in output:
+		raise RuntimeError("guest could not remove the stale first-boot SSH completion marker")
+	if removed in output:
+		return "removed"
+	if absent in output:
+		return "absent"
+	raise RuntimeError("guest did not report the first-boot SSH completion marker state")
+
+
 def stage_bytes(
 	cli: str,
 	run_id: str,
@@ -164,6 +192,7 @@ def main() -> int:
 	dir_marker = f"MACEMU_DIRS_{dir_token}_READY".encode("ascii")
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"mkdir -p {macemu_dir} {launch_daemons} && echo {shell_marker(dir_marker)}")
 	wait_for_marker(serial_log, dir_marker, start)
+	marker_state = clear_stale_completion_marker(args.cli, args.run_id, args.run_root, serial_log)
 	stage_bytes(
 		args.cli,
 		args.run_id,
@@ -197,7 +226,7 @@ def main() -> int:
 	final_marker = f"MACEMU_STAGED_{secrets.token_hex(12).upper()}_READY".encode("ascii")
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {shell_marker(final_marker)}")
 	wait_for_marker(serial_log, final_marker, start)
-	print(f"staged first-boot SSH job into {args.run_id}")
+	print(f"staged first-boot SSH job into {args.run_id}; stale marker {marker_state}")
 	return 0
 
 
