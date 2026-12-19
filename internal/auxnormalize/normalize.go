@@ -12,6 +12,7 @@ import (
 	"hash/adler32"
 	"hash/crc32"
 	"io"
+	"os"
 )
 
 const (
@@ -58,6 +59,42 @@ type Result struct {
 // unknown layouts instead of guessing a header offset. If Normalize returns an error after
 // writing starts, the caller must discard any bytes written to dst.
 func Normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Result, error) {
+	return normalize(ctx, src, size, dst)
+}
+
+// NormalizeSparse writes a validated AUX image into an empty regular file,
+// seeking over sufficiently large zero runs while preserving its logical
+// length and digest. The destination must be an empty file at offset zero.
+func NormalizeSparse(ctx context.Context, src io.ReaderAt, size int64, dst *os.File) (Result, error) {
+	if dst == nil {
+		return Result{}, errors.New("aux normalizer: sparse destination is required")
+	}
+	info, err := dst.Stat()
+	if err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: inspect sparse destination: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 {
+		return Result{}, errors.New("aux normalizer: sparse destination must be an empty regular file")
+	}
+	position, err := dst.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: inspect sparse destination position: %w", err)
+	}
+	if position != 0 {
+		return Result{}, errors.New("aux normalizer: sparse destination must start at offset zero")
+	}
+	writer := &sparseFileWriter{file: dst}
+	result, err := normalize(ctx, src, size, writer)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := dst.Truncate(writer.position); err != nil {
+		return Result{}, fmt.Errorf("aux normalizer: set sparse destination length: %w", err)
+	}
+	return result, nil
+}
+
+func normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Result, error) {
 	if ctx == nil {
 		return Result{}, errors.New("aux normalizer: nil context")
 	}
@@ -124,6 +161,60 @@ func Normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) 
 		HeaderRemovedBytes: uint64(headerSize),
 		NormalizerVersion:  Version,
 	}, nil
+}
+
+const sparseZeroRunBytes = 4096
+
+type sparseFileWriter struct {
+	file     *os.File
+	position int64
+}
+
+func (w *sparseFileWriter) Write(data []byte) (int, error) {
+	for offset := 0; offset < len(data); {
+		if data[offset] == 0 {
+			end := offset + 1
+			for end < len(data) && data[end] == 0 {
+				end++
+			}
+			if end-offset >= sparseZeroRunBytes {
+				if _, err := w.file.Seek(int64(end-offset), io.SeekCurrent); err != nil {
+					return offset, err
+				}
+				w.position += int64(end - offset)
+				offset = end
+				continue
+			}
+			written, err := w.write(data[offset:end])
+			if err != nil {
+				return offset + written, err
+			}
+			offset = end
+			continue
+		}
+		end := offset + 1
+		for end < len(data) && data[end] != 0 {
+			end++
+		}
+		written, err := w.write(data[offset:end])
+		if err != nil {
+			return offset + written, err
+		}
+		offset = end
+	}
+	return len(data), nil
+}
+
+func (w *sparseFileWriter) write(data []byte) (int, error) {
+	written, err := w.file.Write(data)
+	w.position += int64(written)
+	if err != nil {
+		return written, err
+	}
+	if written != len(data) {
+		return written, io.ErrShortWrite
+	}
+	return written, nil
 }
 
 func validateVZHeader(header []byte) error {

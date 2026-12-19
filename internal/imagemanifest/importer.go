@@ -400,7 +400,12 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		_ = storedAux.Close()
 		return ImportResult{}, fmt.Errorf("image importer: create normalized aux image: %w", err)
 	}
-	auxResult, normalizeErr := auxnormalize.Normalize(ctx, storedAux, storedAuxInfo.Size(), allocationProgress.wrap(trimmedFile))
+	auxResult, normalizeErr := auxnormalize.NormalizeSparse(ctx, storedAux, storedAuxInfo.Size(), trimmedFile)
+	if normalizeErr == nil {
+		if err := allocationProgress.report(); err != nil {
+			normalizeErr = fmt.Errorf("report normalized aux allocation: %w", err)
+		}
+	}
 	closeStoredErr := storedAux.Close()
 	if normalizeErr != nil {
 		_ = trimmedFile.Close()

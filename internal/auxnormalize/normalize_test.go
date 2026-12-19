@@ -10,8 +10,12 @@ import (
 	"hash/adler32"
 	"hash/crc32"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 func TestNormalizeValidPinnedRestoreAux(t *testing.T) {
@@ -50,6 +54,53 @@ func TestNormalizeAlreadyNormalizedPayloadIsIdempotent(t *testing.T) {
 	if result.SourceSHA256 != hex.EncodeToString(wantHash[:]) || result.NormalizedSHA256 != hex.EncodeToString(wantHash[:]) ||
 		result.SourceBytes != payloadBytes || result.NormalizedBytes != payloadBytes || result.HeaderRemovedBytes != 0 {
 		t.Fatalf("already-normalized result=%+v", result)
+	}
+}
+
+func TestNormalizeSparseFilePreservesLogicalImageAndAvoidsZeroAllocation(t *testing.T) {
+	source := fixture()
+	path := filepath.Join(t.TempDir(), "aux.img.trimmed")
+	destination, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, normalizeErr := NormalizeSparse(context.Background(), bytes.NewReader(source), int64(len(source)), destination)
+	closeErr := destination.Close()
+	if normalizeErr != nil {
+		t.Fatal(normalizeErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != payloadBytes {
+		t.Fatalf("sparse image logical size=%d, want %d", info.Size(), payloadBytes)
+	}
+	actual := sha256.New()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(actual, file); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(actual.Sum(nil)); got != result.NormalizedSHA256 {
+		t.Fatalf("sparse image SHA-256=%s, normalized digest=%s", got, result.NormalizedSHA256)
+	}
+	allocated, err := storage.AllocatedBytes(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("sparse AUX logical=%d allocated=%d saved=%d bytes", info.Size(), allocated, uint64(info.Size())-allocated)
+	if allocated >= uint64(payloadBytes)/2 {
+		t.Fatalf("sparse image allocated %d bytes for a %d-byte logical image; zero runs were not skipped", allocated, payloadBytes)
 	}
 }
 
