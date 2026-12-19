@@ -148,6 +148,42 @@ func TestIndexBinaryRoundTripAndRead(t *testing.T) {
 	}
 }
 
+func TestBuildIndexSkipsTerminalBlockBoundary(t *testing.T) {
+	var compressed bytes.Buffer
+	writer, err := flate.NewWriter(&compressed, flate.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain []byte
+	for n := 0; n < 3; n++ {
+		chunk := bytes.Repeat([]byte{byte('A' + n)}, 512<<10)
+		if _, err := writer.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+		plain = append(plain, chunk...)
+		if n < 2 {
+			if err := writer.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	index, err := BuildIndex(bytes.NewReader(compressed.Bytes()), uint64(compressed.Len()), uint64(len(plain)), MinStride)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Checkpoints) < 3 {
+		t.Fatalf("BuildIndex produced only %d checkpoints", len(index.Checkpoints))
+	}
+	last := index.Checkpoints[len(index.Checkpoints)-1]
+	if last.UncompressedOffset >= uint64(len(plain)) || last.CompressedOffset >= uint64(compressed.Len()) {
+		t.Fatalf("terminal checkpoint is not a valid restart point: %+v", last)
+	}
+}
+
 func TestBuildIndexRejectsTruncatedAndMismatchedStreams(t *testing.T) {
 	plain := bytes.Repeat([]byte("macemu"), 1<<16)
 	compressed := rawDeflate(t, plain)

@@ -130,20 +130,23 @@ static int macemu_indexer_feed(macemu_indexer *s, const unsigned char *data, siz
 		if (produced != 0) s->crc32 = (uint32_t)crc32(s->crc32, s->output, produced);
 		s->input_len = s->z.avail_in;
 		if (s->input_len != 0) memmove(s->input, s->z.next_in, s->input_len);
-		if ((s->z.data_type & 128) != 0) {
-			int saved = macemu_save_checkpoint(s);
-			if (saved != Z_OK) {
-				strncpy(s->error, "could not save DEFLATE checkpoint", sizeof(s->error) - 1);
-				return saved;
-			}
-		}
 		if (ret == Z_STREAM_END) {
 			s->ended = 1;
 			if (s->input_len != 0) {
 				strncpy(s->error, "trailing bytes after raw DEFLATE stream", sizeof(s->error) - 1);
 				return Z_DATA_ERROR;
 			}
+			// The final block boundary is not a restart point: it can point at
+			// the end of the member with residual bits, outside the valid input
+			// range. The previous block checkpoint already bounds the last read.
 			return Z_OK;
+		}
+		if ((s->z.data_type & 128) != 0) {
+			int saved = macemu_save_checkpoint(s);
+			if (saved != Z_OK) {
+				strncpy(s->error, "could not save DEFLATE checkpoint", sizeof(s->error) - 1);
+				return saved;
+			}
 		}
 		if (ret != Z_OK && ret != Z_BUF_ERROR) {
 			strncpy(s->error, s->z.msg == NULL ? "invalid raw DEFLATE stream" : s->z.msg, sizeof(s->error) - 1);

@@ -103,6 +103,13 @@ func BuildIndex(r io.Reader, compressedSize, uncompressedSize, stride uint64) (I
 	if err != nil {
 		return Index{}, err
 	}
+	// A block boundary can be reported before zlib returns Z_STREAM_END on a
+	// subsequent call. Its output offset is EOF, so it cannot serve any read
+	// and its compressed offset may include terminal padding bits. Keep the
+	// preceding restart point to bound the final decode region instead.
+	if len(checkpoints) > 1 && checkpoints[len(checkpoints)-1].UncompressedOffset == uncompressedSize {
+		checkpoints = checkpoints[:len(checkpoints)-1]
+	}
 	index := Index{
 		CRC32:            indexer.CRC32(),
 		CompressedSize:   compressedSize,
@@ -118,42 +125,45 @@ func BuildIndex(r io.Reader, compressedSize, uncompressedSize, stride uint64) (I
 
 // Validate checks index ordering, bounds, and a conservative serialized-size cap.
 func (index Index) Validate() error {
+	invalid := func(reason string) error {
+		return fmt.Errorf("%w: %s", ErrInvalidIndex, reason)
+	}
 	if index.Stride < MinStride || index.Stride > MaxStride || index.CompressedSize == 0 {
-		return ErrInvalidIndex
+		return invalid("invalid stride or empty compressed stream")
 	}
 	if index.CompressedSize > uint64(^uint64(0)>>1) || index.UncompressedSize > uint64(^uint64(0)>>1) {
-		return ErrInvalidIndex
+		return invalid("member exceeds the supported signed offset range")
 	}
 	if len(index.Checkpoints) == 0 || len(index.Checkpoints) > MaxIndexBytes/(windowBytes+32) {
-		return ErrInvalidIndex
+		return invalid("checkpoint count exceeds the index limit")
 	}
 	first := index.Checkpoints[0]
 	if first.UncompressedOffset != 0 || first.CompressedOffset != 0 || first.Bits != 0 || len(first.Dictionary) != 0 {
-		return ErrInvalidIndex
+		return invalid("first checkpoint is not the stream origin")
 	}
 	var previousOut, previousIn uint64
 	serialized := uint64(48)
 	for n, point := range index.Checkpoints {
 		if point.Bits > 7 || len(point.Dictionary) > windowBytes || point.UncompressedOffset > index.UncompressedSize || point.CompressedOffset >= index.CompressedSize {
-			return ErrInvalidIndex
+			return invalid(fmt.Sprintf("checkpoint %d is out of member bounds", n))
 		}
 		if n > 0 && (point.UncompressedOffset <= previousOut || point.CompressedOffset < previousIn) {
-			return ErrInvalidIndex
+			return invalid(fmt.Sprintf("checkpoint %d is not ordered", n))
 		}
 		if n > 0 && point.UncompressedOffset-previousOut > MaxRegionBytes {
-			return ErrInvalidIndex
+			return invalid(fmt.Sprintf("checkpoint %d leaves a region larger than %d bytes", n, MaxRegionBytes))
 		}
 		if point.Bits > 0 && point.CompressedOffset+1 >= index.CompressedSize {
-			return ErrInvalidIndex
+			return invalid(fmt.Sprintf("checkpoint %d bit offset reaches the end of the member", n))
 		}
 		previousOut, previousIn = point.UncompressedOffset, point.CompressedOffset
 		serialized += 24 + uint64(len(point.Dictionary))
 		if serialized > MaxIndexBytes {
-			return ErrInvalidIndex
+			return invalid("serialized checkpoint data exceeds the index limit")
 		}
 	}
 	if index.UncompressedSize-previousOut > MaxRegionBytes {
-		return ErrInvalidIndex
+		return invalid("final region exceeds the maximum decode size")
 	}
 	return nil
 }
