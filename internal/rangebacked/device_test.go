@@ -68,7 +68,8 @@ func TestReadAtUsesVerifiedRangeAndCachesExtent(t *testing.T) {
 		}
 	}
 	stats := device.SnapshotStats()
-	if stats.CacheMisses != 1 || stats.CacheHits != 1 || stats.RangeRequests != 1 || stats.RangeBytes != 4096 || stats.CacheBytes != 4096 {
+	if stats.CacheMisses != 1 || stats.CacheHits != 1 || stats.RangeRequests != 1 || stats.RangeBytes != 4096 ||
+		stats.CacheBytes != 4096 || stats.ExtentBytesLoaded != 4096 || stats.ExtentBytesVerified != 4096 {
 		t.Fatalf("range cache stats=%+v", stats)
 	}
 	if !device.ReadOnly() || device.Size() != 8192 {

@@ -264,7 +264,7 @@
 +                        .with_context(|| format!("write {}'s files", v.name))?,
 +                    _ => anyhow::bail!("incomplete source-map metadata for {}", v.name),
 +                },
-@@ -358,0 +581,138 @@
+@@ -358,0 +581,183 @@
 +}
 +
 +#[cfg(test)]
@@ -403,6 +403,51 @@
 +        .unwrap_err();
 +        assert!(error.to_string().contains("source hole returned nonzero"));
 +    }
++
++    #[test]
++    fn large_source_run_is_emitted_as_verified_one_mib_extents() {
++        const MIB: usize = 1 << 20;
++        let bytes = vec![0x3c; 2 * MIB + 4096];
++        let mut source = Cursor::new(bytes.clone());
++        let mut output = Cursor::new(vec![0; bytes.len()]);
++        let runs = [SourceRunMapping {
++            len: bytes.len() as u64,
++            source_offset: Some(0),
++        }];
++        let mut map = source_map();
++        copy_exact_with_source_map(
++            &mut source,
++            &mut output,
++            bytes.len() as u64,
++            0,
++            "system-image",
++            "OS.dmg",
++            true,
++            &runs,
++            &mut map,
++            &mut || Ok(()),
++        )
++        .unwrap();
++        assert_eq!(output.into_inner(), bytes);
++        let path = std::env::temp_dir().join(format!(
++            "macemu-source-map-chunked-{}.json",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_file(&path);
++        map.write_new(&path).unwrap();
++        let value: serde_json::Value =
++            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
++        let _ = std::fs::remove_file(&path);
++        let extents = value["extents"].as_array().unwrap();
++        assert_eq!(extents.len(), 3);
++        assert_eq!(extents[0]["logical_length"], MIB);
++        assert_eq!(extents[0]["source_offset"], 0);
++        assert_eq!(extents[1]["logical_offset"], MIB);
++        assert_eq!(extents[1]["source_offset"], MIB);
++        assert_eq!(extents[1]["logical_length"], MIB);
++        assert_eq!(extents[2]["logical_offset"], 2 * MIB);
++        assert_eq!(extents[2]["logical_length"], 4096);
++    }
 --- a/crates/reims-restore/src/image.rs
 +++ b/crates/reims-restore/src/image.rs
 @@ -142,2 +142,2 @@
@@ -524,8 +569,8 @@
 +use crate::ipsw::{Member, Method};
 +
 +pub const BLOCK_BYTES: u64 = 4096;
-+pub const MAX_EXTENT_BYTES: u64 = 64 << 20;
-+pub const MAX_EXTENTS: usize = 100_000;
++pub const MAX_EXTENT_BYTES: u64 = 1 << 20;
++pub const MAX_EXTENTS: usize = 125_000;
 +pub const MAX_SOURCE_MAP_BYTES: u64 = 64 << 20;
 +
 +struct BoundedWriter<W> {
@@ -834,7 +879,7 @@
 +    fn check_extent(&self, offset: u64, length: u64) -> Result<()> {
 +        ensure!(
 +            length > 0 && length <= MAX_EXTENT_BYTES && length % BLOCK_BYTES == 0,
-+            "source map extent length must be block-aligned and at most 64 MiB"
++            "source map extent length must be block-aligned and at most 1 MiB"
 +        );
 +        ensure!(
 +            offset % BLOCK_BYTES == 0

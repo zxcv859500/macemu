@@ -24,9 +24,9 @@ const (
 	restoreSourceMapVersion      = 1
 	restoreSourceMapType         = "macemu.restore-source-provenance"
 	restoreSourceMapMaxBytes     = int64(64 << 20)
-	restoreSourceMapMaxExtents   = 100_000
+	restoreSourceMapMaxExtents   = 125_000
 	restoreManifestMaxBytes      = uint64(64 << 20)
-	restoreManifestMaxExtents    = 240_000
+	restoreManifestMaxExtents    = 300_000
 	restoreLocalExtentBytes      = uint64(8 << 20)
 	restoreSourceMapBlockBytes   = uint64(4096)
 	restoreSourceMapMaxDiskBytes = uint64(256 << 30)

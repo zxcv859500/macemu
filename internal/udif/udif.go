@@ -16,8 +16,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/aixiansheng/lzfse"
 	"github.com/ulikunitz/xz"
+	"github.com/zxcv859500/macemu/internal/lzfse"
 )
 
 const (

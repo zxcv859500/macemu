@@ -17487,7 +17487,7 @@
         },
         {
           "name": "reims-restore-source-map.patch",
-          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+          "sha256": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
         }
       ]
     },
@@ -17536,7 +17536,7 @@
     "private_evidence": "../macemu-private/evidence/mv001-restore-source-map-p5-2026-12-19-01.md",
     "private_evidence_sha256": "21f4e412e6eb8cc7f858f4b018355e7c76a67bec41948b29ab87bf3299090e5d",
     "artifact_sha256": {
-      "patches/reims-restore-source-map.patch": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c",
+      "patches/reims-restore-source-map.patch": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819",
       "scripts/run-restore-validation-linux.sh": "47e27f76760fe2e52b6ec88ace10477d556210e4dc29c49c948f050ed29d609d",
       "TODO.md": "cb0e7a08ce8fbe2ba1dc65e195e46932d57ec69428dcb8efd6c20005a2c16f34",
       "docs/PROGRESS.md": "e2a153c86224884c99a14303f9fc92fd0f3d1a93d4a1dc74cec920c04684673b",
@@ -17657,7 +17657,7 @@
         },
         {
           "name": "reims-restore-source-map.patch",
-          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+          "sha256": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
         },
         {
           "name": "reims-restore-sparse-source-data.patch",
@@ -17759,7 +17759,7 @@
         },
         {
           "name": "reims-restore-source-map.patch",
-          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+          "sha256": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
         },
         {
           "name": "reims-restore-sparse-source-data.patch",
@@ -17877,7 +17877,7 @@
         },
         {
           "name": "reims-restore-source-map.patch",
-          "sha256": "6c5d534dc602af01a741667d759839c3b50fab9068ddff5108405d245e78a23c"
+          "sha256": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
         },
         {
           "name": "reims-restore-sparse-source-data.patch",
@@ -18112,5 +18112,30 @@
       "physical_3_to_5_gib_target": "unproven"
     },
     "private_evidence": "../macemu-private/evidence/mv001-sparse-restore-2026-12-19-09/"
+  },
+  "mv001_range_map_rechunk_d347": {
+    "decision": "D-347",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "compact_LZFSE_V2_fix_verified; full_1MiB_source_map_rehash_running",
+    "based_on_commit": "ba1553f",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "storage_change": "split authenticated source extents into 1 MiB children; persist exact private HTTP/range-backed byte statistics; preserve source offsets and original tuple",
+    "root_cause": "a valid 202-byte compact LZFSE V2 frequency header in UDIF chunk 367 was rejected because the prior Go decoder read a fixed 748-byte header",
+    "verification": "Go focused tests passed for internal/lzfse, internal/udif, internal/rangebacked, internal/qcow2overlay, and cmd/macemu; Linux CGO-disabled and Darwin ARM64 CGO-disabled builds passed; direct extent SHA matched and one-extent rechunk emitted four verified children",
+    "full_map_rechunk": "running; source map declares 18708951040 remote logical bytes; output is a new private map; original root and map are preserved",
+    "artifact_sha256": {
+      "go.mod": "70726d2ce642a956d3c0f8836ddba2d70fdcf66b09cd74f250e46c1866deb310",
+      "internal/lzfse/lzfse.go": "e130dfbcf53fed82fba1235acca6b5ed4578ac14fca5a161c5115268cab345aa",
+      "internal/lzfse/lzfse_v2_header_test.go": "ba88a9163eb5dae966086938bb648d148994d361246d21228a8730c58dd23630",
+      "internal/rangebacked/rechunk.go": "8f77bfeb9d669e4ad517ca6ff583a262d7c0cba675c18a1d55c2c40bf5d7c5e4",
+      "cmd/macemu/range_map_rechunk.go": "e1b3411afdaf50713672c92ceb31a3750dc3836b8414c83d25118508c845b15d",
+      "patches/reims-restore-source-map.patch": "e85f0074ca6730c19aefdffd2e5853751b5e52dd88a1826eb71edcb2d2749819"
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-range-map-rechunk-d347-2026-12-19-01/",
+    "private_evidence_sha256": "aa7e4e76ddafd7c25df006a1855f64248d611c814954fb95c5ec99aa448f4349"
   }
 }

@@ -16,7 +16,7 @@ import (
 )
 
 func TestRestoreManifestExtentBudgetCoversUnmappedGaps(t *testing.T) {
-	// A provenance map can contribute 100k source extents and up to one local
+	// A provenance map can contribute 125k source extents and up to one local
 	// gap between each pair. Splitting 256 GiB of gaps into 8 MiB extents stays
 	// within this bounded converted-manifest allowance.
 	maxGapCount := uint64(restoreSourceMapMaxExtents + 1)

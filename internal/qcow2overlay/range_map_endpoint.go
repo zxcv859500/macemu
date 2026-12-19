@@ -22,6 +22,7 @@ type rangeMapEndpoint struct {
 	profileServer *stripenbd.Server
 	rawDir        string
 	profileDir    string
+	statsPath     string
 	once          sync.Once
 	err           error
 }
@@ -57,7 +58,10 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("QCOW2 overlay: create range-map socket directory: %w", err), device.Close())
 	}
-	endpoint := &rangeMapEndpoint{device: device, rawDir: rawDir}
+	endpoint := &rangeMapEndpoint{
+		device: device, rawDir: rawDir,
+		statsPath: filepath.Join(diagnosticDir, "range-backed-stats.json"),
+	}
 	cleanup := func(cause error) (*stripedBaseEndpoint, error) {
 		return nil, errors.Join(cause, endpoint.close())
 	}
@@ -141,6 +145,14 @@ func (endpoint *rangeMapEndpoint) close() error {
 			errs = append(errs, endpoint.rawServer.Close())
 		}
 		if endpoint.device != nil {
+			if endpoint.statsPath != "" {
+				data, err := json.MarshalIndent(endpoint.device.SnapshotStats(), "", "  ")
+				if err == nil {
+					data = append(data, '\n')
+					err = writePrivateFileExclusive(endpoint.statsPath, data)
+				}
+				errs = append(errs, err)
+			}
 			errs = append(errs, endpoint.device.Close())
 		}
 		if endpoint.fallback != nil {

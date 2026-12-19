@@ -164,6 +164,8 @@ type Stats struct {
 	RangeRequests            uint64 `json:"range_requests"`
 	RangeBytes               uint64 `json:"range_bytes"`
 	CacheBytes               uint64 `json:"cache_bytes"`
+	ExtentBytesLoaded        uint64 `json:"extent_bytes_loaded"`
+	ExtentBytesVerified      uint64 `json:"extent_bytes_verified"`
 	SourcePageCacheHits      uint64 `json:"source_page_cache_hits"`
 	SourcePageCacheMisses    uint64 `json:"source_page_cache_misses"`
 	SourcePageCoalescedReads uint64 `json:"source_page_coalesced_reads"`
@@ -218,12 +220,14 @@ type Device struct {
 	unmappedLog   *os.File
 	unmappedCount int
 
-	readRequests  atomic.Uint64
-	readBytes     atomic.Uint64
-	cacheHits     atomic.Uint64
-	cacheMisses   atomic.Uint64
-	rangeRequests atomic.Uint64
-	rangeBytes    atomic.Uint64
+	readRequests        atomic.Uint64
+	readBytes           atomic.Uint64
+	cacheHits           atomic.Uint64
+	cacheMisses         atomic.Uint64
+	rangeRequests       atomic.Uint64
+	rangeBytes          atomic.Uint64
+	extentBytesLoaded   atomic.Uint64
+	extentBytesVerified atomic.Uint64
 }
 
 // New validates a source map and creates a block device with a byte-bounded
@@ -972,11 +976,13 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 			return nil, fmt.Errorf("range-backed disk: close local extent: %w", closeErr)
 		}
 	}
+	d.extentBytesLoaded.Add(extent.Length)
 	want, _ := decodeDigest(extent.SHA256)
 	got := sha256.Sum256(data)
 	if got != want {
 		return nil, errors.New("range-backed disk: extent SHA-256 mismatch")
 	}
+	d.extentBytesVerified.Add(extent.Length)
 	return data, nil
 }
 
@@ -1110,15 +1116,17 @@ func (d *Device) SnapshotStats() Stats {
 	sourceReaders := append([]*HTTPSourceReaderAt(nil), d.sourceReaders...)
 	d.mu.Unlock()
 	stats := Stats{
-		ReadRequests:  d.readRequests.Load(),
-		ReadBytes:     d.readBytes.Load(),
-		CacheHits:     d.cacheHits.Load(),
-		CacheMisses:   d.cacheMisses.Load(),
-		RangeRequests: d.rangeRequests.Load(),
-		RangeBytes:    d.rangeBytes.Load(),
-		CacheBytes:    cacheBytes,
-		ActiveFetches: len(d.fetchSlots),
-		ActiveReads:   len(d.readSlots),
+		ReadRequests:        d.readRequests.Load(),
+		ReadBytes:           d.readBytes.Load(),
+		CacheHits:           d.cacheHits.Load(),
+		CacheMisses:         d.cacheMisses.Load(),
+		RangeRequests:       d.rangeRequests.Load(),
+		RangeBytes:          d.rangeBytes.Load(),
+		CacheBytes:          cacheBytes,
+		ExtentBytesLoaded:   d.extentBytesLoaded.Load(),
+		ExtentBytesVerified: d.extentBytesVerified.Load(),
+		ActiveFetches:       len(d.fetchSlots),
+		ActiveReads:         len(d.readSlots),
 	}
 	for _, reader := range sourceReaders {
 		sourceStats := reader.SnapshotStats()
