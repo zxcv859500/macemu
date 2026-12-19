@@ -53,6 +53,29 @@ func startGuestAccessEndpoint(qemuImg, runDir, libraryPath, rawSocket string, vi
 	if err != nil {
 		return nil, err
 	}
+	return profileGuestAccessEndpoint(endpoint, runDir, profilePath)
+}
+
+// startRawGuestAccessEndpoint profiles an already-raw read-only NBD export.
+// Range-backed roots expose guest LBAs directly, so they must not be passed
+// through qemu-nbd's QCOW2 decoder.
+func startRawGuestAccessEndpoint(runDir, rawSocket string, virtualBytes int64, profilePath string) (*guestAccessEndpoint, error) {
+	if !filepath.IsAbs(runDir) || filepath.Clean(runDir) != runDir ||
+		!filepath.IsAbs(rawSocket) || filepath.Clean(rawSocket) != rawSocket || virtualBytes <= 0 {
+		return nil, errors.New("invalid raw guest access profiler configuration")
+	}
+	proxy, err := stripenbd.ConnectNBDProxy(rawSocket)
+	if err != nil {
+		return nil, fmt.Errorf("connect raw guest disk export: %w", err)
+	}
+	endpoint := &guestAccessEndpoint{proxy: proxy}
+	if proxy.Size() != uint64(virtualBytes) {
+		return nil, errors.Join(fmt.Errorf("raw guest disk export has %d bytes, want %d", proxy.Size(), virtualBytes), endpoint.close())
+	}
+	return profileGuestAccessEndpoint(endpoint, runDir, profilePath)
+}
+
+func profileGuestAccessEndpoint(endpoint *guestAccessEndpoint, runDir, profilePath string) (*guestAccessEndpoint, error) {
 	cleanup := func(cause error) (*guestAccessEndpoint, error) {
 		return nil, errors.Join(cause, endpoint.close())
 	}
@@ -67,12 +90,12 @@ func startGuestAccessEndpoint(qemuImg, runDir, libraryPath, rawSocket string, vi
 	profiledSocket := filepath.Join(profiledDir, "g.sock")
 	server, err := stripenbd.Start(profiledSocket, endpoint.proxy)
 	if err != nil {
-		return cleanup(fmt.Errorf("serve decoded guest disk: %w", err))
+		return cleanup(fmt.Errorf("serve profiled guest disk: %w", err))
 	}
 	endpoint.server = server
 	endpoint.uri, err = stripenbd.UnixSocketURI(profiledSocket)
 	if err != nil {
-		return cleanup(fmt.Errorf("build guest-profile NBD URI: %w", err))
+		return cleanup(fmt.Errorf("build profiled guest disk NBD URI: %w", err))
 	}
 	return endpoint, nil
 }

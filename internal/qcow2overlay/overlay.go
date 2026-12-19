@@ -1444,16 +1444,27 @@ func transferRetainedEACS(source Overlay, targetRunDir string, request Request, 
 	}
 	if request.ProfileGuestDiskAccess {
 		if source.stripedBase == nil || source.stripedBase.socketDir == "" {
-			return Overlay{}, rollback(errors.New("guest-LBA profiling requires a live striped QCOW2 base"))
+			return Overlay{}, rollback(errors.New("guest-LBA profiling requires a live read-only base export"))
 		}
 		profilePath, err := guestAccessProfilePath(targetRunDir)
 		if err != nil {
 			return Overlay{}, rollback(err)
 		}
-		guest, err := startGuestAccessEndpoint(
-			request.QEMUImg, targetRunDir, request.LibraryPath,
-			filepath.Join(source.stripedBase.socketDir, "b.sock"), source.VirtualBytes, profilePath,
-		)
+		rawSocket := filepath.Join(source.stripedBase.socketDir, "b.sock")
+		var guest *guestAccessEndpoint
+		switch source.BaseFormat {
+		case "qcow2":
+			guest, err = startGuestAccessEndpoint(
+				request.QEMUImg, targetRunDir, request.LibraryPath,
+				rawSocket, source.VirtualBytes, profilePath,
+			)
+		case "raw":
+			guest, err = startRawGuestAccessEndpoint(
+				targetRunDir, rawSocket, source.VirtualBytes, profilePath,
+			)
+		default:
+			return Overlay{}, rollback(fmt.Errorf("guest-LBA profiling does not support base format %q", source.BaseFormat))
+		}
 		if err != nil {
 			return Overlay{}, rollback(fmt.Errorf("start resumed guest-LBA profiler: %w", err))
 		}

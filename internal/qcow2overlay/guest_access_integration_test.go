@@ -85,6 +85,72 @@ func TestDecodedQCOW2NBDProxyProfilesGuestLBAs(t *testing.T) {
 	}
 }
 
+func TestRawNBDProxyProfilesGuestLBAs(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shardDir := filepath.Join(root, "shard")
+	if err := os.Mkdir(shardDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const diskBytes = 4 << 20
+	store, err := stripenbd.CreateShards([]stripenbd.Shard{{Path: filepath.Join(shardDir, "base.raw"), SizeBytes: diskBytes}}, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const offset = int64(8193)
+	want := make([]byte, 4096)
+	for index := range want {
+		want[index] = byte(index*17 + 3)
+	}
+	if n, err := store.WriteAt(want, offset); err != nil || n != len(want) {
+		t.Fatalf("write raw guest bytes: n=%d err=%v", n, err)
+	}
+
+	socketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(socketDir)
+	rawSocket := filepath.Join(socketDir, "b.sock")
+	server, err := stripenbd.StartReadOnly(rawSocket, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	profilePath := filepath.Join(root, "root-guest.access.json")
+	endpoint, err := startRawGuestAccessEndpoint(root, rawSocket, diskBytes, profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readback := make([]byte, len(want))
+	if n, err := endpoint.proxy.ReadAt(readback, offset); err != nil || n != len(readback) {
+		_ = endpoint.close()
+		t.Fatalf("read raw guest bytes through profiler: n=%d err=%v", n, err)
+	}
+	if string(readback) != string(want) {
+		_ = endpoint.close()
+		t.Fatal("raw guest profiler returned different bytes")
+	}
+	if err := endpoint.close(); err != nil {
+		t.Fatalf("close raw guest profiler: %v", err)
+	}
+	data, err := os.ReadFile(profilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profile stripenbd.AccessProfileSnapshot
+	if err := json.Unmarshal(data, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile.AddressSpace != "guest_disk_bytes" || profile.ReadBytes != uint64(len(readback)) ||
+		!accessProfileHas(profile.ReadBlocks4K, 2) || !accessProfileHas(profile.ReadBlocks4K, 3) {
+		t.Fatalf("raw guest profile did not record guest LBAs: %+v", profile)
+	}
+}
+
 func accessProfileHas(bitmap []byte, block uint64) bool {
 	return block/8 < uint64(len(bitmap)) && bitmap[block/8]&(1<<(block%8)) != 0
 }
