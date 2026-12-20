@@ -330,11 +330,6 @@ func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T
 	if err := result.NativeReadiness.ValidatePassed(); err != nil {
 		t.Fatalf("native readiness evidence was not retained for diagnostics: %v", err)
 	}
-	passed := result
-	passed.Outcome = OutcomePassed
-	if err := validateFinalRunResult(passed); err == nil || !strings.Contains(err.Error(), "EACS-retained overlay") {
-		t.Fatalf("EACS-retained PASSED result error=%v; want rejection", err)
-	}
 	guestExit := 0
 	jobResult := &job.JobResultDocument{
 		SchemaVersion: job.JobResultSchemaVersion, RunID: "run-eacs-retained-001", JobID: "job-0123456789abcdef0123456789abcdef",
@@ -345,6 +340,28 @@ func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T
 		Assertions: []job.JobAssertionResult{}, ExpectedArtifacts: []job.Artifact{},
 		CleanupReasonCodes: []string{}, InfrastructureReasons: []string{}, Warnings: []string{},
 	}
+	passedEvidence := evidence
+	passedEvidence.JobResult = jobResult
+	passedEvidence.Guest = validTestOSReadyEvidence().runGuestIdentity()
+	passedEvidence.BackendManifestSHA256 = stringPointer("sha256:" + strings.Repeat("a", 64))
+	passedEvidence.ImageManifestSHA256 = stringPointer("sha256:" + strings.Repeat("b", 64))
+	passedEvidence.RuntimeSHA256 = stringPointer("sha256:" + strings.Repeat("c", 64))
+	passedEvidence.ProfileSHA256 = stringPointer(jobResult.JobSpecDigest)
+	passedEvidence.Capabilities = map[string]string{"native_toolchain": "available", "guest_boot": "available", "gui_session": "unknown"}
+	passedEvidence.PhaseDeadlinesUTC = map[string]string{"guest_job": completed.Add(time.Minute).Format(time.RFC3339Nano)}
+	passedEvidence.PhaseTimeoutsMS = map[string]int64{"guest_job": 60_000}
+	passedEvidence.EvidenceLevel = "reproduced"
+	passedStop := StopResult{ExitCode: 0, ProcessExited: true, GuestShutdown: true, Method: "guest-powerdown"}
+	passedEvidence.Cleanup.StopResult = &passedStop
+	passedEvidence.Cleanup.QEMUExitCode = &guestExit
+	passedEvidence.Cleanup.QEMUProcessExited = &trueValue
+	passedEvidence.Cleanup.GuestShutdown = &trueValue
+	passedEvidence.Cleanup.BaseIntegrityVerified = &trueValue
+	passed, err := buildFinalRunResult("run-eacs-retained-001", completed.Add(-time.Second), completed, time.Second,
+		OutcomePassed, "native-smoke job passed with retained EACS state", StateStopping, passedEvidence)
+	if err != nil || !passed.Cleanup.EACSOverlayRetained || passed.Cleanup.RunDisksRetained {
+		t.Fatalf("build passing EACS-retained result=%+v error=%v; want passing but non-promotable result", passed, err)
+	}
 	recoveredEvidence := evidence
 	recoveredEvidence.JobResult = jobResult
 	interrupted, err := buildFinalRunResult("run-eacs-retained-001", completed.Add(-time.Second), completed, time.Second,
@@ -352,7 +369,7 @@ func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T
 	if err != nil || interrupted.JobResult == nil || interrupted.Cleanup.EACSOverlayRetained != true {
 		t.Fatalf("recovered retained EACS result with durable job evidence=%+v err=%v", interrupted, err)
 	}
-	promoted := result
+	promoted := passed
 	promoted.Cleanup.RunDisksRetained = true
 	if err := validateFinalRunResult(promoted); err == nil {
 		t.Fatal("EACS overlay retention was accepted as a promotion candidate")

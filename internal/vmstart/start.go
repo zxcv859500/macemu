@@ -540,8 +540,7 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 }
 
 func validateEACSResumeJournalEvidence(recovered supervisor.RecoveredRun) error {
-	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
-		recovered.Outcome == supervisor.OutcomePassed {
+	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil {
 		return errors.New("prior run has no finalized retained EACS overlay evidence")
 	}
 	if !recovered.Result.Cleanup.EACSOverlayRetained &&
@@ -584,7 +583,7 @@ func retainedEACSAuxRunDir(runRoot, runID string, current supervisor.VMappleDisk
 		return "", fmt.Errorf("verify EACS AUX seed result: %w", err)
 	}
 	if recovered.State != supervisor.StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
-		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == supervisor.OutcomePassed {
+		!recovered.Result.Cleanup.EACSOverlayRetained {
 		return "", errors.New("EACS AUX seed run has no finalized retained overlay evidence")
 	}
 	if err := qcow2overlay.VerifyRetainedRun(seedDir); err != nil {

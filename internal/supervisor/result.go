@@ -302,11 +302,11 @@ func validateFinalRunResult(result FinalRunResult) error {
 	}
 	if result.Cleanup.EACSOverlayRetained {
 		stop := result.Cleanup.StopResult
-		if result.Cleanup.RunDisksRetained || result.Outcome == OutcomePassed ||
+		if result.Cleanup.RunDisksRetained ||
 			result.Cleanup.QEMUProcessExited == nil || !*result.Cleanup.QEMUProcessExited ||
 			result.Cleanup.ProcessCleanupVerified == nil || !*result.Cleanup.ProcessCleanupVerified ||
 			stop != nil && !stop.ProcessExited {
-			return errors.New("journal: EACS-retained overlay requires a stopped non-promoted qualification run")
+			return errors.New("journal: EACS-retained overlay requires a stopped, non-promotable qualification run")
 		}
 	}
 	if result.PhaseDeadlinesUTC == nil || result.PhaseTimeoutsMS == nil || result.Capabilities == nil || result.Commands == nil || result.Assertions == nil ||

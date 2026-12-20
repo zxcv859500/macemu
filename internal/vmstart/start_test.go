@@ -199,6 +199,19 @@ func TestValidateEACSResumeJournalEvidenceAcceptsVerifiedExitWithoutRetentionMar
 	}
 }
 
+func TestValidateEACSResumeJournalEvidenceAcceptsPassedRetainedRun(t *testing.T) {
+	processExited := true
+	recovered := supervisor.RecoveredRun{
+		State: supervisor.StateFinished, Finalization: "complete", Outcome: supervisor.OutcomePassed,
+		Result: &supervisor.FinalRunResult{Cleanup: supervisor.RunCleanupEvidence{
+			QEMUProcessExited: &processExited, EACSOverlayRetained: true,
+		}},
+	}
+	if err := validateEACSResumeJournalEvidence(recovered); err != nil {
+		t.Fatalf("accept finalized passing EACS-retained run for restart: %v", err)
+	}
+}
+
 func TestProvisioningStorageProgressReporterUsesRunControl(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "control.sock")

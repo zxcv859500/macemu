@@ -376,7 +376,7 @@ func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
 	if err != nil {
 		return fmt.Errorf("supervisor config: verify EACS source result: %w", err)
 	}
-	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil || recovered.Outcome == OutcomePassed {
+	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil {
 		return errors.New("supervisor config: EACS source run has no finalized retained overlay evidence")
 	}
 	if !recovered.Result.Cleanup.EACSOverlayRetained {
@@ -424,7 +424,7 @@ func validateEACSAuxSeedSource(config DaemonConfig, seedDir string) error {
 		return fmt.Errorf("supervisor config: verify EACS AUX seed result: %w", err)
 	}
 	if recovered.State != StateFinished || recovered.Finalization != "complete" || recovered.Result == nil ||
-		!recovered.Result.Cleanup.EACSOverlayRetained || recovered.Outcome == OutcomePassed {
+		!recovered.Result.Cleanup.EACSOverlayRetained {
 		return errors.New("supervisor config: EACS AUX seed run has no finalized retained overlay evidence")
 	}
 	if err := qcow2overlay.VerifyRetainedRun(seedDir); err != nil {
