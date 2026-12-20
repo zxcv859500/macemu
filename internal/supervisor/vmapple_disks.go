@@ -275,7 +275,12 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		if err := validateEACSAuxSeedSource(config, diskConfig.EACSAuxSeedRunDir); err != nil {
 			return nil, nil, err
 		}
-		request.RetainedAUXPath = filepath.Join(diskConfig.EACSAuxSeedRunDir, "aux.img.trimmed")
+		seedAUXPath := filepath.Join(diskConfig.EACSAuxSeedRunDir, "aux.img.trimmed")
+		if diskConfig.EACSForkRunDir != "" {
+			request.ForkAUXPath = seedAUXPath
+		} else {
+			request.RetainedAUXPath = seedAUXPath
+		}
 	}
 	if diskConfig.EACSForkRunDir != "" {
 		if err := validateEACSResumeSource(config, diskConfig.EACSForkRunDir); err != nil {

@@ -160,8 +160,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if inputs.ForkEACSRunID != "" && (!inputs.Qualification || inputs.RetainForEACS || !validResumeRunID(inputs.ForkEACSRunID)) {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS fork requires qualification mode, a disposable child, and a path-safe prior run ID"))
 	}
-	if inputs.ForkEACSRunID != "" && (inputs.ResumeEACSRunID != "" || inputs.EACSAuxSeedRunID != "") {
-		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS fork cannot be combined with resume or AUX seeding"))
+	if inputs.ForkEACSRunID != "" && inputs.ResumeEACSRunID != "" {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS fork cannot be combined with resume"))
 	}
 	if inputs.RangeBackedBaseManifestPath != "" && (!inputs.Qualification || !filepath.IsAbs(inputs.RangeBackedBaseManifestPath) ||
 		filepath.Clean(inputs.RangeBackedBaseManifestPath) != inputs.RangeBackedBaseManifestPath) {
@@ -170,8 +170,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	if inputs.RangeBackedBaseStrict && inputs.RangeBackedBaseManifestPath == "" {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("strict range-backed mode requires a source map"))
 	}
-	if inputs.EACSAuxSeedRunID != "" && (!inputs.Qualification || !inputs.RetainForEACS || !validResumeRunID(inputs.EACSAuxSeedRunID) || inputs.ResumeEACSRunID != "") {
-		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS AUX seeding requires qualification mode, retained EACS state, and a path-safe prior run ID; it cannot be combined with EACS resume"))
+	if inputs.EACSAuxSeedRunID != "" && (!inputs.Qualification || (!inputs.RetainForEACS && inputs.ForkEACSRunID == "") || !validResumeRunID(inputs.EACSAuxSeedRunID) || inputs.ResumeEACSRunID != "") {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS AUX seeding requires qualification mode, retained or forked EACS state, and a path-safe prior run ID; it cannot be combined with EACS resume"))
 	}
 	runtime, err := runtimeconfig.ReadFile(inputs.RuntimePath)
 	if err != nil {

@@ -394,7 +394,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -578,14 +578,14 @@ func parseArgs(args []string) (controlArgs, error) {
 	if parsed.rangeBackedBaseStrict && parsed.rangeBackedBaseMap == "" {
 		return parsed, errors.New("--range-backed-base-strict requires --range-backed-base-map")
 	}
-	if parsed.seedEACSAuxRunID != "" && (!parsed.qualification || !parsed.retainForEACS || parsed.operation != "start" || !validRunID(parsed.seedEACSAuxRunID)) {
-		return parsed, errors.New("--seed-eacs-aux-run requires vm start --qualification --retain-for-eacs and a path-safe prior run ID")
+	if parsed.seedEACSAuxRunID != "" && (!parsed.qualification || (!parsed.retainForEACS && parsed.forkEACSRunID == "") || parsed.operation != "start" || !validRunID(parsed.seedEACSAuxRunID)) {
+		return parsed, errors.New("--seed-eacs-aux-run requires vm start --qualification with --retain-for-eacs or --fork-eacs-run and a path-safe prior run ID")
 	}
 	if parsed.seedEACSAuxRunID != "" && parsed.resumeEACSRunID != "" {
 		return parsed, errors.New("--seed-eacs-aux-run and --resume-eacs-run are mutually exclusive")
 	}
-	if parsed.forkEACSRunID != "" && (parsed.resumeEACSRunID != "" || parsed.seedEACSAuxRunID != "") {
-		return parsed, errors.New("--fork-eacs-run cannot be combined with --resume-eacs-run or --seed-eacs-aux-run")
+	if parsed.forkEACSRunID != "" && parsed.resumeEACSRunID != "" {
+		return parsed, errors.New("--fork-eacs-run cannot be combined with --resume-eacs-run")
 	}
 	if parsed.qualificationWriteBudgetBytes != 0 && !parsed.qualification {
 		return parsed, errors.New("--qualification-write-budget-bytes requires --qualification")

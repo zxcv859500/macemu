@@ -263,6 +263,16 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 		t.Fatalf("ValidateDaemonConfig accepted retained disposable EACS child: %v", err)
 	}
 	candidate.VMappleDisks.RetainForEACS = false
+	runRoot := filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath))
+	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(runRoot, "run-eacs-fork-004")
+	candidate.VMappleDisks.EACSAuxSeedRunDir = filepath.Join(runRoot, "run-eacs-seed-004")
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig disposable EACS fork with independently seeded AUX: %v", err)
+	}
+	candidate.VMappleDisks.EACSForkRunDir = ""
+	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "AUX seeding requires") {
+		t.Fatalf("ValidateDaemonConfig accepted disposable AUX seeding without a fork or retention: %v", err)
+	}
 	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(filepath.Dir(candidate.QEMU.QMPPath), "nested-run")
 	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS fork requires") {
 		t.Fatalf("ValidateDaemonConfig accepted nested EACS fork directory: %v", err)

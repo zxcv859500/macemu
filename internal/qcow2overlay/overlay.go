@@ -71,6 +71,10 @@ type Request struct {
 	// ForkRetainedRunDir keeps a finalized EACS root/AUX pair as the read-only
 	// parent of a disposable child overlay for one qualification run.
 	ForkRetainedRunDir string
+	// ForkAUXPath optionally supplies the AUX seed for a forked child when a
+	// different retained run has the NVRAM state required by the selected boot.
+	// The supervisor validates that source run against the same image tuple.
+	ForkAUXPath string
 	// RangeBackedBaseManifestPath substitutes a source-root-bound sparse map for
 	// the immutable root during an EACS reopen. The map also backs pflash reads.
 	RangeBackedBaseManifestPath string
@@ -1331,6 +1335,15 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 	if request.RetainedAUXPath != "" && filepath.Clean(request.RetainedAUXPath) != filepath.Clean(parent.AuxPath) {
 		return Overlay{}, errors.New("qcow2 overlay: forked AUX source must be the selected retained EACS run")
 	}
+	auxSourcePath := parent.AuxPath
+	if request.ForkAUXPath != "" {
+		seedRunDir := filepath.Dir(request.ForkAUXPath)
+		if !filepath.IsAbs(request.ForkAUXPath) || filepath.Clean(request.ForkAUXPath) != request.ForkAUXPath ||
+			filepath.Base(request.ForkAUXPath) != "aux.img.trimmed" || filepath.Dir(seedRunDir) != filepath.Dir(request.RunDir) || seedRunDir == request.RunDir {
+			return Overlay{}, errors.New("qcow2 overlay: fork AUX seed must be a private file in a sibling run")
+		}
+		auxSourcePath = request.ForkAUXPath
+	}
 	childRootPath := filepath.Join(request.RunDir, "root-overlay.qcow2")
 	for _, path := range []string{auxPath, childRootPath, filepath.Join(request.RunDir, "root-overlay.shards.json")} {
 		if _, err := os.Lstat(path); err == nil {
@@ -1339,7 +1352,7 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect fork disk path %s: %w", filepath.Base(path), err)
 		}
 	}
-	if err := copyRetainedAux(commandCtx, parent.AuxPath, auxPath, request.Progress); err != nil {
+	if err := copyRetainedAux(commandCtx, auxSourcePath, auxPath, request.Progress); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX for fork: %w", err)
 	}
 

@@ -320,7 +320,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 		if config.VMappleDisks.EACSForkRunDir != "" {
 			forkDir := config.VMappleDisks.EACSForkRunDir
 			if !config.VMappleDisks.Qualification || config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
-				config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "" ||
+				config.VMappleDisks.EACSResumeRunDir != "" ||
 				!filepath.IsAbs(forkDir) || filepath.Clean(forkDir) != forkDir || filepath.Dir(forkDir) != filepath.Dir(runDir) || forkDir == runDir {
 				return errors.New("supervisor config: EACS fork requires a sibling retained qualification source and a disposable child run")
 			}
@@ -336,9 +336,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
 			seedDir := config.VMappleDisks.EACSAuxSeedRunDir
-			if !config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.RetainForPromotion ||
+			if !config.VMappleDisks.Qualification || (!config.VMappleDisks.RetainForEACS && config.VMappleDisks.EACSForkRunDir == "") ||
+				config.VMappleDisks.RetainForPromotion || config.VMappleDisks.EACSResumeRunDir != "" ||
 				!filepath.IsAbs(seedDir) || filepath.Clean(seedDir) != seedDir || filepath.Dir(seedDir) != filepath.Dir(runDir) || seedDir == runDir {
-				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and continued EACS retention")
+				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and either continued retention or a disposable EACS fork")
 			}
 		}
 		retainedCandidateProvisioning := config.VMappleDisks.QualificationProvisioning &&

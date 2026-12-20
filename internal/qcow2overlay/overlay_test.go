@@ -875,10 +875,34 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if err := os.Mkdir(forkRunDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	seedRunDir := filepath.Join(filepath.Dir(runDir), "run-aux-seed")
+	if err := os.Mkdir(seedRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedAuxPath := filepath.Join(seedRunDir, "aux.img.trimmed")
+	if err := copyRetainedAux(ctx, filepath.Join(runDir, "aux.img.trimmed"), seedAuxPath, nil); err != nil {
+		t.Fatalf("prepare independent retained AUX seed: %v", err)
+	}
+	seedAux, err := os.OpenFile(seedAuxPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedAux.WriteAt([]byte("seeded-nvram"), 1<<20); err != nil {
+		_ = seedAux.Close()
+		t.Fatal(err)
+	}
+	if err := seedAux.Sync(); err != nil {
+		_ = seedAux.Close()
+		t.Fatal(err)
+	}
+	if err := seedAux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seedAuxDigest := fileDigest(t, seedAuxPath)
 	forked, err := ForkRetained(ctx, Request{
 		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
 		ProfileGuestDiskAccess: true, RunDir: forkRunDir, ForkRetainedRunDir: runDir,
-		QEMUImg: qemuImg, LibraryPath: libraryPath, RootGrowthLimitBytes: overlayCapacityBytes,
+		ForkAUXPath: seedAuxPath, QEMUImg: qemuImg, LibraryPath: libraryPath, RootGrowthLimitBytes: overlayCapacityBytes,
 	})
 	if err != nil {
 		t.Fatalf("fork retained EACS root: %v", err)
@@ -893,6 +917,9 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	}()
 	if forked.Path != "" || forked.NBDURI == "" || forked.stripedParent == nil || forked.stripedOverlay == nil || forked.TransferredEACS {
 		t.Fatalf("fork result=%+v; want an independent writable striped child and live retained parent", forked)
+	}
+	if digest := fileDigest(t, forked.AuxPath); digest != seedAuxDigest {
+		t.Fatalf("forked AUX digest=%s, want selected retained seed %s", digest, seedAuxDigest)
 	}
 	if err := forked.RetainAfterQEMUExit(); err == nil || !strings.Contains(err.Error(), "live parent backing") {
 		t.Fatalf("fork child retention error=%v; want fail-closed ephemeral-parent rejection", err)
