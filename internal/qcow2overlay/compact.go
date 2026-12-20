@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -38,14 +40,24 @@ type CompactionReport struct {
 	BackingPreserved          bool   `json:"backing_preserved"`
 	ComparisonBackingIsolated bool   `json:"comparison_backing_isolated"`
 	ContentComparePassed      bool   `json:"content_compare_passed"`
+	ContentCompareMethod      string `json:"content_compare_method,omitempty"`
+	ContentCompareBytes       uint64 `json:"content_compare_bytes,omitempty"`
+	ContentCompareRanges      uint64 `json:"content_compare_ranges,omitempty"`
 	Qcow2CheckPassed          bool   `json:"qcow2_check_passed"`
 	ReportPath                string `json:"report_path"`
 	FailureCategory           string `json:"failure_category,omitempty"`
 }
 
 type qcow2MapExtent struct {
-	Length     uint64 `json:"length"`
-	Compressed bool   `json:"compressed"`
+	Start      *uint64 `json:"start"`
+	Length     uint64  `json:"length"`
+	Depth      *uint64 `json:"depth"`
+	Compressed bool    `json:"compressed"`
+}
+
+type compactionRange struct {
+	start uint64
+	end   uint64
 }
 
 type qcow2CheckResult struct {
@@ -57,7 +69,8 @@ type qcow2CheckResult struct {
 
 // CompactForRetention writes an offline compressed copy of a cleanly stopped,
 // single-file QCOW2 root. The copy keeps the exact immutable backing reference,
-// and replaces the old file only after qemu-img compare and check both pass.
+// and replaces the old file only after QCOW2 integrity checks and byte comparison
+// of root-owned ranges both pass. Backing ranges inherit from the same immutable image.
 // Striped overlays and disposable forks are left untouched.
 func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath string, timeout time.Duration) (CompactionReport, error) {
 	report := CompactionReport{SchemaVersion: 1, Status: "skipped", CompressionType: "zstd"}
@@ -201,15 +214,22 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	}
 	report.Qcow2CheckPassed = true
 	report.CompressedClusters = check.CompressedClusters
-	mapData, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "map", "--output=json", target)
+	sourceMapData, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "map", "--output=json", o.Path)
 	if err != nil {
-		return finish("failed", fmt.Errorf("inspect compressed QCOW2 clusters: %w", err))
+		return finish("failed", fmt.Errorf("inspect retained QCOW2 allocation map: %w", err))
 	}
-	var extents []qcow2MapExtent
-	if err := decodeSingleJSON(mapData, &extents); err != nil {
+	targetMapData, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "map", "--output=json", target)
+	if err != nil {
+		return finish("failed", fmt.Errorf("inspect compressed QCOW2 allocation map: %w", err))
+	}
+	var sourceExtents, targetExtents []qcow2MapExtent
+	if err := decodeSingleJSON(sourceMapData, &sourceExtents); err != nil {
+		return finish("failed", fmt.Errorf("decode retained QCOW2 map: %w", err))
+	}
+	if err := decodeSingleJSON(targetMapData, &targetExtents); err != nil {
 		return finish("failed", fmt.Errorf("decode compressed QCOW2 map: %w", err))
 	}
-	for _, extent := range extents {
+	for _, extent := range targetExtents {
 		if extent.Compressed {
 			if extent.Length > ^uint64(0)-report.CompressedLogicalBytes {
 				return finish("failed", errors.New("qcow2 overlay: compressed extent byte count overflowed"))
@@ -220,10 +240,23 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	if report.CompressedClusters == 0 || report.CompressedLogicalBytes == 0 {
 		return finish("no_compressed_clusters", nil)
 	}
-	if _, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "compare", o.Path, target); err != nil {
-		return finish("failed", fmt.Errorf("compare original and compacted root: %w", err))
+	sourceRanges, err := rootOwnedRanges(sourceExtents, uint64(o.VirtualBytes))
+	if err != nil {
+		return finish("failed", fmt.Errorf("validate retained QCOW2 allocation map: %w", err))
+	}
+	targetRanges, err := rootOwnedRanges(targetExtents, uint64(o.VirtualBytes))
+	if err != nil {
+		return finish("failed", fmt.Errorf("validate compacted QCOW2 allocation map: %w", err))
+	}
+	compareBytes, compareRanges, err := compareRootOwnedContent(operation, qemuImg, o.runDir, libraryPath,
+		o.Path, target, uint64(o.VirtualBytes), sourceRanges, targetRanges)
+	if err != nil {
+		return finish("failed", fmt.Errorf("compare original and compacted root allocated ranges: %w", err))
 	}
 	report.ContentComparePassed = true
+	report.ContentCompareMethod = "root_allocated_ranges"
+	report.ContentCompareBytes = compareBytes
+	report.ContentCompareRanges = compareRanges
 	if comparisonBacking != backing {
 		if _, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath,
 			"rebase", "-u", "-f", "qcow2", "-F", o.BaseFormat, "-b", backing, target); err != nil {
@@ -285,6 +318,180 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	}
 	report.BytesReclaimed = originalAllocated - compactedAllocated
 	return finish("compacted", nil)
+}
+
+func rootOwnedRanges(extents []qcow2MapExtent, virtualBytes uint64) ([]compactionRange, error) {
+	if len(extents) == 0 || virtualBytes == 0 {
+		return nil, errors.New("QCOW2 map is empty")
+	}
+	ranges := make([]compactionRange, 0, len(extents))
+	var cursor uint64
+	for _, extent := range extents {
+		if extent.Start == nil || extent.Depth == nil || extent.Length == 0 || *extent.Start != cursor || extent.Length > virtualBytes-cursor {
+			return nil, errors.New("QCOW2 map has a missing, overlapping, or out-of-bounds extent")
+		}
+		end := cursor + extent.Length
+		if *extent.Depth == 0 {
+			if len(ranges) != 0 && ranges[len(ranges)-1].end == cursor {
+				ranges[len(ranges)-1].end = end
+			} else {
+				ranges = append(ranges, compactionRange{start: cursor, end: end})
+			}
+		}
+		cursor = end
+	}
+	if cursor != virtualBytes {
+		return nil, errors.New("QCOW2 map does not cover the complete virtual disk")
+	}
+	return ranges, nil
+}
+
+func unionCompactionRanges(first, second []compactionRange) []compactionRange {
+	ranges := append(append(make([]compactionRange, 0, len(first)+len(second)), first...), second...)
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
+	merged := make([]compactionRange, 0, len(ranges))
+	for _, current := range ranges {
+		if len(merged) != 0 && current.start <= merged[len(merged)-1].end {
+			if current.end > merged[len(merged)-1].end {
+				merged[len(merged)-1].end = current.end
+			}
+			continue
+		}
+		merged = append(merged, current)
+	}
+	return merged
+}
+
+func compareRootOwnedContent(ctx context.Context, qemuImg, runDir, libraryPath, sourcePath, targetPath string,
+	virtualBytes uint64, sourceRanges, targetRanges []compactionRange) (compared, rangeCount uint64, resultErr error) {
+	ranges := unionCompactionRanges(sourceRanges, targetRanges)
+	if len(ranges) == 0 {
+		return 0, 0, nil
+	}
+	rangeCount = uint64(len(ranges))
+	qemuNBD := filepath.Join(filepath.Dir(qemuImg), "qemu-nbd")
+	if err := requireExecutable(qemuNBD); err != nil {
+		return 0, 0, fmt.Errorf("qemu-nbd is required for bounded root content comparison: %w", err)
+	}
+	source, err := startQcow2NBDReader(ctx, qemuNBD, runDir, libraryPath, sourcePath, "source")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, source.close()) }()
+	target, err := startQcow2NBDReader(ctx, qemuNBD, runDir, libraryPath, targetPath, "target")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, target.close()) }()
+	if source.proxy.Size() != virtualBytes || target.proxy.Size() != virtualBytes {
+		return 0, 0, errors.New("decoded QCOW2 export size differs from the verified virtual disk")
+	}
+	stopOnCancel := context.AfterFunc(ctx, func() {
+		_ = source.proxy.SetReadDeadline(time.Now())
+		_ = target.proxy.SetReadDeadline(time.Now())
+	})
+	defer stopOnCancel()
+
+	const chunkBytes = 1 << 20
+	left, right := make([]byte, chunkBytes), make([]byte, chunkBytes)
+	for _, current := range ranges {
+		for offset := current.start; offset < current.end; {
+			if err := ctx.Err(); err != nil {
+				return compared, uint64(len(ranges)), err
+			}
+			length := min(uint64(chunkBytes), current.end-offset)
+			leftChunk, rightChunk := left[:int(length)], right[:int(length)]
+			if n, err := source.proxy.ReadAt(leftChunk, int64(offset)); err != nil || n != len(leftChunk) {
+				if err == nil {
+					err = io.ErrUnexpectedEOF
+				}
+				return compared, uint64(len(ranges)), fmt.Errorf("read retained root at byte %d: read %d of %d: %w", offset, n, len(leftChunk), err)
+			}
+			if n, err := target.proxy.ReadAt(rightChunk, int64(offset)); err != nil || n != len(rightChunk) {
+				if err == nil {
+					err = io.ErrUnexpectedEOF
+				}
+				return compared, uint64(len(ranges)), fmt.Errorf("read compacted root at byte %d: read %d of %d: %w", offset, n, len(rightChunk), err)
+			}
+			if !bytes.Equal(leftChunk, rightChunk) {
+				return compared, uint64(len(ranges)), fmt.Errorf("root contents differ at byte %d", offset)
+			}
+			offset += length
+			compared += length
+		}
+	}
+	return compared, uint64(len(ranges)), nil
+}
+
+func startQcow2NBDReader(ctx context.Context, qemuNBD, runDir, libraryPath, image, name string) (*guestAccessEndpoint, error) {
+	dir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		return nil, fmt.Errorf("create %s comparison socket directory: %w", name, err)
+	}
+	endpoint := &guestAccessEndpoint{decodedDir: dir}
+	cleanup := func(cause error) (*guestAccessEndpoint, error) {
+		return nil, errors.Join(cause, endpoint.close())
+	}
+	socket := filepath.Join(dir, "c.sock")
+	logPath := filepath.Join(dir, "qemu-nbd.log")
+	endpoint.temporaryLogPath = logPath
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return cleanup(fmt.Errorf("create %s comparison log: %w", name, err))
+	}
+	command := exec.Command(qemuNBD, "--persistent", "--read-only", "--socket", socket, "--shared=16", "--format=qcow2", image)
+	command.Dir = runDir
+	command.Env = qemuToolEnvironment(runDir, libraryPath)
+	command.Stdout = io.Discard
+	command.Stderr = logFile
+	if err := command.Start(); err != nil {
+		_ = logFile.Close()
+		return cleanup(fmt.Errorf("start %s QCOW2 content reader: %w", name, err))
+	}
+	endpoint.process = command
+	endpoint.processDone = make(chan struct{})
+	go func() {
+		endpoint.processErr = command.Wait()
+		if closeErr := logFile.Close(); closeErr != nil {
+			endpoint.processErr = errors.Join(endpoint.processErr, closeErr)
+		}
+		close(endpoint.processDone)
+	}()
+	if err := waitForGuestSocketContext(ctx, socket, endpoint.processDone, func() error { return endpoint.processErr }, logPath); err != nil {
+		return cleanup(err)
+	}
+	proxy, err := stripenbd.ConnectNBDProxy(socket)
+	if err != nil {
+		return cleanup(fmt.Errorf("connect %s QCOW2 content reader: %w", name, err))
+	}
+	endpoint.proxy = proxy
+	return endpoint, nil
+}
+
+func waitForGuestSocketContext(ctx context.Context, socketPath string, processDone <-chan struct{}, processErr func() error, logPath string) error {
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if info, err := os.Lstat(socketPath); err == nil {
+			if info.Mode()&os.ModeSocket != 0 && info.Mode()&os.ModeSymlink == 0 {
+				return nil
+			}
+			return errors.New("qemu-nbd created a non-socket comparison path")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect qemu-nbd comparison socket: %w", err)
+		}
+		select {
+		case <-processDone:
+			return fmt.Errorf("qemu-nbd exited before creating comparison socket: %w: %s", processErr(), tailLog(logPath))
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("timed out waiting for qemu-nbd comparison socket: %s", tailLog(logPath))
+		case <-ticker.C:
+		}
+	}
 }
 
 type compactionComparisonBacking struct {

@@ -17,16 +17,17 @@ import (
 )
 
 type guestAccessEndpoint struct {
-	proxy       *stripenbd.NBDProxy
-	server      *stripenbd.Server
-	process     *exec.Cmd
-	processDone chan struct{}
-	processErr  error
-	decodedDir  string
-	profiledDir string
-	uri         string
-	once        sync.Once
-	err         error
+	proxy            *stripenbd.NBDProxy
+	server           *stripenbd.Server
+	process          *exec.Cmd
+	processDone      chan struct{}
+	processErr       error
+	decodedDir       string
+	profiledDir      string
+	temporaryLogPath string
+	uri              string
+	once             sync.Once
+	err              error
 }
 
 func guestAccessProfilePath(runDir string) (string, error) {
@@ -236,6 +237,11 @@ func (endpoint *guestAccessEndpoint) close() error {
 					<-endpoint.processDone
 					errs = append(errs, unexpectedQEMUExit(endpoint.processErr))
 				}
+			}
+		}
+		if endpoint.temporaryLogPath != "" {
+			if err := os.Remove(endpoint.temporaryLogPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
 			}
 		}
 		for _, directory := range []string{endpoint.profiledDir, endpoint.decodedDir} {

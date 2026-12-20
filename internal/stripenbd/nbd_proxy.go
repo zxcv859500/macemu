@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -112,6 +113,15 @@ func (proxy *NBDProxy) negotiate() error {
 }
 
 func (proxy *NBDProxy) Size() uint64 { return proxy.size }
+
+// SetReadDeadline bounds a blocked NBD read and is safe to call while ReadAt
+// is waiting for a server response.
+func (proxy *NBDProxy) SetReadDeadline(deadline time.Time) error {
+	if proxy == nil || proxy.stream == nil {
+		return ErrClosed
+	}
+	return proxy.stream.SetReadDeadline(deadline)
+}
 
 // ReadOnly reports that all modifying operations are rejected by this device.
 func (proxy *NBDProxy) ReadOnly() bool { return true }

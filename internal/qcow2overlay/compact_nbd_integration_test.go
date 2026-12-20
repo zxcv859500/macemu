@@ -109,7 +109,11 @@ func TestCompactForRetentionIsolatesRangeBackedCompareConnections(t *testing.T) 
 	}
 	if report.Status != "compacted" || !report.BackingPreserved || !report.ComparisonBackingIsolated ||
 		!report.ContentComparePassed || !report.Qcow2CheckPassed || report.CompressedClusters == 0 ||
+		report.ContentCompareMethod != "root_allocated_ranges" || report.ContentCompareBytes == 0 ||
+		report.ContentCompareBytes >= uint64(virtualBytes) || report.ContentCompareRanges == 0 ||
 		report.CompactedAllocatedBytes >= report.OriginalAllocatedBytes || report.BytesReclaimed == 0 {
 		t.Fatalf("range-backed compaction did not prove safe storage savings: %+v", report)
 	}
+	t.Logf("bounded comparison checked %d bytes across %d root-owned ranges of a %d-byte virtual disk",
+		report.ContentCompareBytes, report.ContentCompareRanges, virtualBytes)
 }
