@@ -131,6 +131,25 @@ if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
 
+# A successful launchctl kickstart and Remote Login setting do not prove that
+# sshd is accepting connections. Require the guest TCP listener to return its
+# SSH protocol banner before recording firstboot completion; otherwise the
+# KeepAlive job retries and leaves serial diagnostics for the next attempt.
+sshd_banner=''
+attempt=0
+while (( attempt < 30 )); do
+	attempt=$((attempt + 1))
+	sshd_banner="$(/usr/bin/nc -n -w 3 127.0.0.1 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
+	if [[ "$sshd_banner" == SSH-2.0-* ]]; then
+		break
+	fi
+	printf 'OpenSSH has not returned a protocol banner; retry %d/30\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+	fail 'OpenSSH did not return an SSH protocol banner'
+fi
+
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
 : > "$completion_marker"
 /usr/sbin/chown 0:0 "$completion_marker"
@@ -140,5 +159,5 @@ fi
 # launchd may terminate the job as soon as bootout succeeds. The completion
 # marker lets an operator safely rerun the script.
 /bin/rm -f "$launch_daemon"
-printf 'root_key=installed\nremote_login=%s\nsshd=enabled\n' "$remote_login"
+printf 'root_key=installed\nremote_login=%s\nsshd=enabled\nssh_banner=%s\n' "$remote_login" "${sshd_banner%% *}"
 /bin/launchctl bootout system/com.macemu.firstboot-ssh >/dev/null 2>&1 || true
