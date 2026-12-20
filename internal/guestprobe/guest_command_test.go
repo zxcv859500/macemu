@@ -72,6 +72,24 @@ func TestGuestCommandTerminationPreservesStartFailureCategory(t *testing.T) {
 	}
 }
 
+func TestDecodeGuestRunnerErrorPreservesPrivateDirectoryFailure(t *testing.T) {
+	for code, message := range map[string]string{
+		"GUEST_RUNNER_ROOT_INVALID":     "rejected the private job root",
+		"GUEST_RUNNER_TEMP_UNAVAILABLE": "could not create its private command temporary directory",
+	} {
+		t.Run(code, func(t *testing.T) {
+			payload, err := json.Marshal(guestprotocol.ErrorFrame{ReasonCode: code})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var probeErr *ProbeError
+			if err := decodeGuestRunnerError(payload); !errors.As(err, &probeErr) || probeErr.Code != code || !strings.Contains(err.Error(), message) {
+				t.Fatalf("decoded runner error=%v, want %s with safe diagnostic", err, code)
+			}
+		})
+	}
+}
+
 func TestRunGuestCommandAbortsMismatchedAndUnpersistedAcknowledgments(t *testing.T) {
 	for _, mode := range []string{"ack-mismatch", "ack-store-failure"} {
 		t.Run(mode, func(t *testing.T) {

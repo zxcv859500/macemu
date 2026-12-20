@@ -3877,3 +3877,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/supervisor -run 'TestCleanupVMappleRunDisks' -count=1`, `go test ./internal/guestprotocol ./internal/guestprobe -count=1`, and the combined guestprotocol/guestprobe/supervisor run pass. The first combined run exposed a fixture that was rejected before `exec`; after changing it to a present script with a missing interpreter, the targeted suites passed. The synthetic cleanup case confirms an unverified candidate tuple still receives content-integrity verification.
 - **Next:** start from the retained EACS parent with the qualification job artifact reserve, run the original artifact-producing guest job, inspect the classified start result while QEMU is live, then verify successful job handling, guest-initiated shutdown, restart, and validation again. Preserve current range-backed/image evidence and keep candidate promotion separate.
 - **Affected contracts:** SPEC R-001/R-005; M2 job execution; M3 readiness; P0/P7 immutable-base and overlay integrity; graceful shutdown and restart.
+
+## D-374 · Preserve private guest-runner failure categories
+
+- **Date/status:** 2026-12-20; error-code preservation and regression tests pass; live diagnosis pending.
+- **Evidence:** run `run-20261220T114211Z-f36e64025712e4ba` passed authenticated OS_READY and native-smoke VALIDATION_READY on macOS 14.6.1/23G93 arm64. The 1 MiB-reserved artifact job was accepted but no command started; the result contained `GUEST_RUNNER_UNAVAILABLE` and `GUEST_ARTIFACT_STATE_UNKNOWN`. Post-run base integrity verified true, confirming the D-373 cleanup correction. QMP powerdown did not produce a guest shutdown; QEMU quit was forced. Strict range-map miss evidence remained empty.
+- **Decision:** preserve the runner's stable `GUEST_RUNNER_ROOT_INVALID` and `GUEST_RUNNER_TEMP_UNAVAILABLE` error frames at the host boundary. The previous mapping merged them into `GUEST_RUNNER_UNAVAILABLE`, hiding whether the extracted job root was rejected or its private temp directory could not be created. Keep raw filesystem paths and guest stderr out of public job evidence.
+- **Implementation:** `decodeGuestRunnerError` now returns the exact bounded reason code with a safe description. Regression tests cover both cases.
+- **Verification:** `go test ./internal/guestprobe ./internal/guestprotocol -count=1` passes.
+- **Next:** relaunch from the retained EACS parent using the updated Darwin/arm64 guest runner, read the specific reason while live, fix the path/permission issue, then re-run the artifact-producing Swift job and verify shutdown/restart.
+- **Affected contracts:** SPEC R-001/R-005; M2 job execution; P0–P9 evidence and lifecycle integrity.

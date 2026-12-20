@@ -446,8 +446,11 @@ func decodeGuestRunnerError(payload []byte) error {
 	if err != nil {
 		return guestCommandProtocolError("guest runner returned an invalid error frame")
 	}
-	if response.ReasonCode == "GUEST_RUNNER_ROOT_INVALID" || response.ReasonCode == "GUEST_RUNNER_TEMP_UNAVAILABLE" {
-		return probeError("GUEST_RUNNER_UNAVAILABLE", errors.New("guest runner could not prepare its private job directory"))
+	switch response.ReasonCode {
+	case "GUEST_RUNNER_ROOT_INVALID":
+		return probeError(response.ReasonCode, errors.New("guest runner rejected the private job root"))
+	case "GUEST_RUNNER_TEMP_UNAVAILABLE":
+		return probeError(response.ReasonCode, errors.New("guest runner could not create its private command temporary directory"))
 	}
 	return probeError(response.ReasonCode, errors.New("guest runner rejected or failed the command session"))
 }
