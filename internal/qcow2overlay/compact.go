@@ -69,7 +69,11 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 		return report, fmt.Errorf("qcow2 overlay: validate compaction library path: %w", err)
 	}
 	report.ReportPath = filepath.Join(o.runDir, "private", compactReportName)
+	operationContext := ctx
 	finish := func(status string, cause error) (CompactionReport, error) {
+		if cause != nil && operationContext.Err() != nil {
+			cause = errors.Join(cause, operationContext.Err())
+		}
 		report.Status = status
 		if cause != nil {
 			report.FailureCategory = safeCompactionFailure(cause)
@@ -137,6 +141,7 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	}
 	operation, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	operationContext = operation
 
 	comparisonBacking := backing
 	comparisonMirror, err := o.openCompactionComparisonBacking()
@@ -423,6 +428,10 @@ func safeCompactionFailure(err error) string {
 		return "insufficient_storage"
 	case strings.Contains(value, "context deadline exceeded"), strings.Contains(value, "deadline"):
 		return "compaction_timeout"
+	case strings.Contains(value, "context canceled"):
+		return "compaction_cancelled"
+	case strings.Contains(value, "signal: killed"):
+		return "compaction_command_terminated"
 	case strings.Contains(value, "compare"):
 		return "content_compare_failed"
 	case strings.Contains(value, "check") || strings.Contains(value, "corrupt"):
