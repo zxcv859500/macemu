@@ -339,11 +339,17 @@ func classifyRunnerDeploymentFailure(parent, operation context.Context, phase st
 		return probeError("GUEST_RUNNER_DEPLOY_TIMEOUT", context.DeadlineExceeded)
 	case strings.Contains(message, "host key verification failed"), strings.Contains(message, "remote host identification has changed"):
 		return probeError("SSH_HOST_KEY_REJECTED", errors.New("OpenSSH rejected the enrolled guest host key"))
+	case phase == "SFTP" && strings.Contains(message, "no such file"):
+		return probeError("GUEST_RUNNER_REMOTE_DIRECTORY_UNAVAILABLE", errors.New("guest runner directory is missing or its parent is unavailable"))
+	case phase == "SFTP" && strings.Contains(message, "permission denied") && !strings.Contains(message, "publickey"):
+		return probeError("GUEST_RUNNER_REMOTE_DIRECTORY_UNAVAILABLE", errors.New("guest account cannot create the private runner directory"))
+	case phase == "SSH" && (strings.Contains(message, "no such file") || strings.Contains(message, "not found")):
+		return probeError("GUEST_RUNNER_REMOTE_EXECUTABLE_UNAVAILABLE", errors.New("the copied guest runner executable could not be started"))
 	case strings.Contains(message, "permission denied"):
 		return probeError("SSH_AUTHENTICATION_FAILED", errors.New("public-key authentication was rejected"))
 	case strings.Contains(message, "connection refused"), strings.Contains(message, "connection timed out"), strings.Contains(message, "no route to host"):
 		return probeError("SSH_UNAVAILABLE", errors.New("loopback SSH forwarding is not reachable"))
-	case strings.Contains(message, "no such file"), strings.Contains(message, "not found"), strings.Contains(message, "bad owner or permissions"), strings.Contains(message, "invalid format"):
+	case strings.Contains(message, "bad owner or permissions"), strings.Contains(message, "invalid format"):
 		return probeError("GUEST_RUNNER_UNAVAILABLE", errors.New("the guest runner or SSH inputs could not be opened"))
 	default:
 		return probeError("GUEST_RUNNER_DEPLOY_FAILED", fmt.Errorf("%s operation failed", phase))

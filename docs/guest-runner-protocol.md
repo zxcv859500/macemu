@@ -12,12 +12,14 @@ host-side integrations still require actual macOS guest evidence.
 
 ## Handshake
 
-The host uploads the binary to a nonce-named private directory under
-`/private/tmp` with SFTP, changes the directory and executable to mode 0700,
-then invokes the copied executable with `--handshake NONCE` over SSH. `NONCE`
-is a host-generated 64-character lowercase hexadecimal value. The runner
-writes one JSON line containing `protocol_version: 1` and the same nonce. The
-host checks both before reporting deployment success.
+The host uploads the binary to `/Library/MacEmu/macemu-runner-v1-<nonce>` with
+SFTP, changes the directory and executable to mode 0700, then invokes the
+copied executable with `--handshake NONCE` over SSH. This account-bootstrap
+staging directory is writable in the managed guest; `/private/tmp` was absent
+during its observed boot path. `NONCE` is a host-generated 64-character
+lowercase hexadecimal value. The runner writes one JSON line containing
+`protocol_version: 1` and the same nonce. The host checks both before reporting
+deployment success. Cleanup accepts only the exact staged directory and nonce.
 
 ## Source archive transfer
 

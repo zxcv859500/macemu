@@ -129,11 +129,12 @@ func validateCleanupResult(result CleanupResult) error {
 }
 
 func validGuestRunnerRoot(value string) bool {
-	if !filepath.IsAbs(value) || filepath.Clean(value) != value || filepath.Dir(value) != "/private/tmp" {
+	parent := filepath.Dir(GuestRunnerRemotePrefix)
+	if !filepath.IsAbs(value) || filepath.Clean(value) != value || filepath.Dir(value) != parent {
 		return false
 	}
 	runnerName := filepath.Base(value)
-	runnerPrefix := strings.TrimPrefix(GuestRunnerRemotePrefix, "/private/tmp/")
+	runnerPrefix := strings.TrimPrefix(GuestRunnerRemotePrefix, parent+string(filepath.Separator))
 	if !strings.HasPrefix(runnerName, runnerPrefix) {
 		return false
 	}

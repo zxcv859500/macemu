@@ -50,6 +50,7 @@ func TestCleanupRequestAndResultAreBoundToRunRootAndTicket(t *testing.T) {
 func TestCleanupProtocolRejectsUnsafeRootsAndMalformedMessages(t *testing.T) {
 	for _, root := range []string{
 		"/tmp/macemu-runner-v1-" + strings.Repeat("a", 64),
+		"/private/tmp/macemu-runner-v1-" + strings.Repeat("a", 64),
 		"/private/tmp/" + strings.Repeat("a", 64),
 		GuestRunnerRemotePrefix + strings.Repeat("A", 64),
 		GuestRunnerRemotePrefix + strings.Repeat("a", 63),

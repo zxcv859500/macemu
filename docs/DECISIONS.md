@@ -3887,3 +3887,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/guestprobe ./internal/guestprotocol -count=1` passes.
 - **Next:** relaunch from the retained EACS parent using the updated Darwin/arm64 guest runner, read the specific reason while live, fix the path/permission issue, then re-run the artifact-producing Swift job and verify shutdown/restart.
 - **Affected contracts:** SPEC R-001/R-005; M2 job execution; P0–P9 evidence and lifecycle integrity.
+
+## D-375 · Stage the guest runner under the writable account path
+
+- **Date/status:** 2026-12-20; path correction, diagnostic categories, tests, and Linux/Darwin builds pass; new live deployment verification pending.
+- **Evidence:** run `run-20261220T120100Z-e48a3a5d7236ee3a` reached authenticated OS_READY and native `VALIDATION_READY`. Its artifact job was accepted but no command started. `GUEST_RUNNER_UNAVAILABLE` came from deployment's generic “no such file” classifier, and the artifact remained unknown. The guest result confirms `base_integrity_verified=true`; the D-373 cleanup correction works. Earlier Cloud boot evidence found `/private/tmp` absent while the account-bootstrap flow used `/Library/MacEmu` as its writable staging path.
+- **Decision:** deploy nonce-owned runner directories beneath `/Library/MacEmu`, not `/private/tmp`. Keep the directory mode 0700 and nonce-bound cleanup validation, and return distinct stable codes for SFTP parent absence/permission, SSH authentication, and missing remote executable.
+- **Implementation:** `GuestRunnerRemotePrefix` and `validGuestRunnerRoot` now use `/Library/MacEmu/macemu-runner-v1-`. Deployment error classification separates SFTP path errors from SSH auth and executable errors. The protocol doc and cleanup tests match the new root.
+- **Verification:** `go test ./internal/guestprotocol ./internal/guestprobe ./cmd/macemu-guest-runner ./internal/supervisor -count=1` passes. Linux CLI/supervisor and Darwin/arm64 guest-runner builds pass.
+- **Next:** relaunch the candidate from the retained EACS parent using the updated CLI, supervisor, and guest runner. Verify SFTP deployment and handshake, run the artifact-producing Swift job, then continue lifecycle and storage validation.
+- **Affected contracts:** SPEC R-001/R-005; M2 authenticated job execution; private-runner cleanup; P0–P9 storage and lifecycle evidence.

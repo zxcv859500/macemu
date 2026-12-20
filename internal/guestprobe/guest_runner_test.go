@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,8 @@ func TestDeployGuestRunnerUsesPinnedSFTPAndNonceHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deployment.ProtocolVersion != 1 || len(deployment.Nonce) != 64 || !strings.HasPrefix(deployment.RemoteDirectory, guestRunnerRemotePrefix) || deployment.RemoteRunnerPath != deployment.RemoteDirectory+"/macemu-guest-runner" {
+	if deployment.ProtocolVersion != 1 || len(deployment.Nonce) != 64 || !strings.HasPrefix(deployment.RemoteDirectory, guestRunnerRemotePrefix) ||
+		strings.HasPrefix(deployment.RemoteDirectory, "/private/tmp/") || deployment.RemoteRunnerPath != deployment.RemoteDirectory+"/macemu-guest-runner" {
 		t.Fatalf("deployment=%+v", deployment)
 	}
 	if deployment.RunnerSHA256 != hex.EncodeToString(digest[:]) || deployment.IdentityFileSHA256 == "" || deployment.KnownHostsSHA256 == "" {
@@ -172,6 +174,24 @@ func TestDeployGuestRunnerClassifiesSFTPFailureAndTimeout(t *testing.T) {
 			})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("DeployGuestRunner(%+v,%v), want %s", deployment, err, test.want)
+			}
+		})
+	}
+}
+
+func TestClassifyRunnerDeploymentFailureDistinguishesGuestPaths(t *testing.T) {
+	for _, test := range []struct {
+		name, phase, message, want string
+	}{
+		{name: "missing sftp parent", phase: "SFTP", message: "remote mkdir: No such file or directory", want: "GUEST_RUNNER_REMOTE_DIRECTORY_UNAVAILABLE"},
+		{name: "unwritable sftp parent", phase: "SFTP", message: "Couldn't create directory: Permission denied", want: "GUEST_RUNNER_REMOTE_DIRECTORY_UNAVAILABLE"},
+		{name: "ssh authentication", phase: "SFTP", message: "Permission denied (publickey)", want: "SSH_AUTHENTICATION_FAILED"},
+		{name: "missing remote executable", phase: "SSH", message: "exec: No such file or directory", want: "GUEST_RUNNER_REMOTE_EXECUTABLE_UNAVAILABLE"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := classifyRunnerDeploymentFailure(context.Background(), context.Background(), test.phase, errors.New(test.message))
+			if got == nil || got.Code != test.want {
+				t.Fatalf("deployment failure=%v, want code %s", got, test.want)
 			}
 		})
 	}
