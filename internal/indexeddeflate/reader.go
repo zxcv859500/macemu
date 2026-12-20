@@ -151,11 +151,11 @@ func (reader *ReaderAt) ReadAtContext(ctx context.Context, p []byte, offset int6
 		if err != nil {
 			return done, err
 		}
-		within := current - reader.index.Checkpoints[checkpoint].UncompressedOffset
-		if within > uint64(len(region)) {
+		within := current - reader.index.Checkpoints[region.checkpoint].UncompressedOffset
+		if within > uint64(len(region.data)) {
 			return done, fmt.Errorf("%w: requested bytes exceed an indexed region", ErrInvalidIndex)
 		}
-		n := copy(p[done:], region[within:])
+		n := copy(p[done:], region.data[within:])
 		if n == 0 {
 			return done, fmt.Errorf("%w: empty indexed region", ErrInvalidIndex)
 		}
@@ -181,7 +181,7 @@ func (reader *ReaderAt) checkpointIndex(offset uint64) int {
 	return lo
 }
 
-func (reader *ReaderAt) loadRegion(ctx context.Context, checkpoint int) ([]byte, error) {
+func (reader *ReaderAt) loadRegion(ctx context.Context, checkpoint int) (*cachedRegion, error) {
 	for {
 		reader.mu.Lock()
 		if element := reader.entries[checkpoint]; element != nil {
@@ -189,7 +189,7 @@ func (reader *ReaderAt) loadRegion(ctx context.Context, checkpoint int) ([]byte,
 			reader.cache.MoveToFront(element)
 			region := element.Value.(*cachedRegion)
 			reader.mu.Unlock()
-			return region.data, nil
+			return region, nil
 		}
 		if call := reader.inflight[checkpoint]; call != nil {
 			reader.sharedReads++
@@ -205,7 +205,7 @@ func (reader *ReaderAt) loadRegion(ctx context.Context, checkpoint int) ([]byte,
 				}
 				return nil, call.err
 			}
-			return call.region.data, nil
+			return call.region, nil
 		}
 		call := &regionCall{done: make(chan struct{})}
 		reader.cacheMisses++
@@ -247,7 +247,7 @@ func (reader *ReaderAt) loadRegion(ctx context.Context, checkpoint int) ([]byte,
 		if err != nil {
 			return nil, err
 		}
-		return region.data, nil
+		return region, nil
 	}
 }
 
@@ -267,19 +267,183 @@ func (reader *ReaderAt) decodeRegion(ctx context.Context, checkpoint int) (*cach
 		}
 		return &cachedRegion{checkpoint: checkpoint, data: data}, nil
 	}
-	compressedBytes := reader.index.CompressedSize - point.CompressedOffset
-	section := &sourceSection{ctx: ctx, source: reader.source, offset: int64(point.CompressedOffset), length: int64(compressedBytes)}
+	data, err := decodePureGoRegion(ctx, reader.source, point, reader.index.CompressedSize, regionBytes)
+	if err != nil {
+		return nil, fmt.Errorf("inflate indexed DEFLATE region: %w", err)
+	}
+	return &cachedRegion{checkpoint: checkpoint, data: data}, nil
+}
+
+func decodePureGoRegion(ctx context.Context, source io.ReaderAt, point Checkpoint, compressedSize, regionBytes uint64) ([]byte, error) {
+	compressedBytes := compressedSize - point.CompressedOffset
+	section := &sourceSection{ctx: ctx, source: source, offset: int64(point.CompressedOffset), length: int64(compressedBytes)}
 	shifted, err := newShiftedReader(section, point)
 	if err != nil {
 		return nil, err
 	}
-	decoder := flate.NewReaderDict(shifted, point.Dictionary)
+	var decoderInput io.Reader = shifted
+	if point.Bits != 0 {
+		prefix, prefixBits := emptyBlockPrefix(uint8(8 - point.Bits))
+		decoderInput = &bitPrefixReader{
+			source: shifted, prefix: prefix, prefixBits: prefixBits, prefixBytes: prefixBits / 8,
+		}
+	}
+	decoder := flate.NewReaderDict(decoderInput, point.Dictionary)
 	defer decoder.Close()
-	region := &cachedRegion{checkpoint: checkpoint, data: make([]byte, int(regionBytes))}
-	if _, err := io.ReadFull(decoder, region.data); err != nil {
-		return nil, fmt.Errorf("inflate indexed DEFLATE region: %w", err)
+	region := make([]byte, int(regionBytes))
+	if _, err := io.ReadFull(decoder, region); err != nil {
+		return nil, err
 	}
 	return region, nil
+}
+
+type deflateBitWriter struct {
+	data []byte
+	bits uint8
+}
+
+func (writer *deflateBitWriter) write(value uint32, count uint8) {
+	for bit := uint8(0); bit < count; bit++ {
+		if writer.bits == 0 {
+			writer.data = append(writer.data, 0)
+		}
+		if value&(1<<bit) != 0 {
+			writer.data[len(writer.data)-1] |= 1 << writer.bits
+		}
+		writer.bits = (writer.bits + 1) & 7
+	}
+}
+
+// emptyBlockPrefix creates valid zero-output DEFLATE blocks whose bit length
+// leaves the following checkpoint at its original byte alignment. The dynamic
+// block's code-length runs are selected to provide an odd or even length; empty
+// fixed blocks add two bits modulo one byte. No output is added to the preset
+// history dictionary.
+func emptyBlockPrefix(alignBits uint8) ([]byte, int) {
+	var writer deflateBitWriter
+	odd := alignBits&1 != 0
+	writer.write(0, 1)  // BFINAL
+	writer.write(2, 2)  // BTYPE=dynamic Huffman
+	writer.write(0, 5)  // HLIT=257 codes
+	writer.write(0, 5)  // HDIST=1 code
+	writer.write(14, 4) // HCLEN=18 code-length codes
+	codeLengths := [18]uint32{}
+	if odd {
+		codeLengths[2], codeLengths[3], codeLengths[17] = 2, 2, 1 // symbols 18, 0, 1
+	} else {
+		codeLengths[2], codeLengths[3], codeLengths[17] = 1, 2, 2
+	}
+	for _, length := range codeLengths {
+		writer.write(length, 3)
+	}
+	if odd {
+		writer.write(3, 2)   // code-length symbol 18
+		writer.write(127, 7) // repeat 138 zero lengths
+		for range 118 {
+			writer.write(1, 2) // code-length symbol 0
+		}
+		writer.write(0, 1) // code-length symbol 1: EOB length
+		writer.write(0, 1) // code-length symbol 1: sole distance code
+	} else {
+		writer.write(0, 1)   // code-length symbol 18
+		writer.write(127, 7) // repeat 138 zero lengths
+		writer.write(0, 1)   // code-length symbol 18
+		writer.write(107, 7) // repeat 118 zero lengths
+		writer.write(3, 2)   // code-length symbol 1: EOB length
+		writer.write(3, 2)   // code-length symbol 1: sole distance code
+	}
+	writer.write(0, 1) // EOB code in the one-symbol literal/length tree
+	dynamicBits := len(writer.data)*8 - int((8-writer.bits)&7)
+	base := uint8(7)
+	if !odd {
+		base = 4
+	}
+	fixedBlocks := int(((alignBits + 8 - base) & 7) / 2)
+	for range fixedBlocks {
+		writer.write(0, 1) // BFINAL
+		writer.write(1, 2) // BTYPE=fixed Huffman
+		writer.write(0, 7) // empty block EOB
+	}
+	return writer.data, dynamicBits + fixedBlocks*10
+}
+
+// bitPrefixReader concatenates a finite LSB-first prefix with a byte stream.
+// It avoids materializing or shifting the potentially large compressed source.
+type bitPrefixReader struct {
+	source      io.Reader
+	prefix      []byte
+	prefixBits  int
+	prefixBytes int
+	prefixPos   int
+	shift       uint8
+	carry       byte
+	merged      bool
+	tailEmitted bool
+	buffer      []byte
+	pendingErr  error
+}
+
+func (reader *bitPrefixReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if reader.prefixBits == 0 {
+		return reader.source.Read(p)
+	}
+	n := copy(p, reader.prefix[reader.prefixPos:reader.prefixBytes])
+	reader.prefixPos += n
+	if n == len(p) {
+		return n, nil
+	}
+	if !reader.merged {
+		reader.shift = uint8(reader.prefixBits & 7)
+		reader.merged = true
+		if reader.shift != 0 {
+			reader.carry = reader.prefix[reader.prefixBytes] & byte((1<<reader.shift)-1)
+		}
+	}
+	if reader.pendingErr != nil {
+		if errors.Is(reader.pendingErr, io.EOF) && reader.shift != 0 && !reader.tailEmitted {
+			p[0] = reader.carry
+			reader.tailEmitted = true
+			return 1, nil
+		}
+		if n != 0 {
+			return n, nil
+		}
+		return 0, reader.pendingErr
+	}
+	if reader.shift == 0 {
+		m, err := reader.source.Read(p[n:])
+		if err != nil {
+			reader.pendingErr = err
+		}
+		if n != 0 && err != nil {
+			return n + m, nil
+		}
+		return n + m, err
+	}
+	if len(reader.buffer) < len(p)-n {
+		reader.buffer = make([]byte, len(p)-n)
+	}
+	read, err := reader.source.Read(reader.buffer[:len(p)-n])
+	if err != nil {
+		reader.pendingErr = err
+	}
+	for i := 0; i < read; i++ {
+		raw := reader.buffer[i]
+		p[n+i] = reader.carry | raw<<reader.shift
+		reader.carry = raw >> (8 - reader.shift)
+	}
+	if read == 0 && errors.Is(err, io.EOF) && reader.shift != 0 && !reader.tailEmitted && n < len(p) {
+		p[n] = reader.carry
+		reader.tailEmitted = true
+		return n + 1, nil
+	}
+	if n+read != 0 && err != nil {
+		return n + read, nil
+	}
+	return n + read, err
 }
 
 type sourceSection struct {
@@ -322,6 +486,7 @@ type shiftedReader struct {
 	source    io.Reader
 	carry     byte
 	carryBits uint8
+	tailRead  bool
 }
 
 func newShiftedReader(source io.Reader, point Checkpoint) (*shiftedReader, error) {
@@ -342,6 +507,11 @@ func (reader *shiftedReader) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	n, err := reader.source.Read(p)
+	if n == 0 && errors.Is(err, io.EOF) && reader.carryBits != 0 && !reader.tailRead {
+		p[0] = reader.carry
+		reader.tailRead = true
+		return 1, nil
+	}
 	if n > 0 && reader.carryBits > 0 {
 		carry := reader.carry
 		for i := 0; i < n; i++ {
