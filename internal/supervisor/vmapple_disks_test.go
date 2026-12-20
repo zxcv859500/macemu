@@ -57,13 +57,14 @@ func TestPrepareVMappleDisksWithoutOptInIsNoop(t *testing.T) {
 func TestRetainEACSOverlayAfterQEMUExitDoesNotFallBackToRemoval(t *testing.T) {
 	overlay := &qcow2overlay.Overlay{}
 	config := DaemonConfig{VMappleDisks: &VMappleDiskConfig{Qualification: true, RetainForEACS: true}}
-	handled, retained, err := retainEACSOverlayAfterQEMUExit(config, &overlay)
+	stop := StopResult{ProcessExited: true, GuestShutdown: true, ExitCode: 0, Method: "guest-shutdown"}
+	handled, retained, err := retainEACSOverlayAfterQEMUExit(config, stop, &overlay)
 	if !handled || retained || err == nil || overlay != nil {
 		t.Fatalf("EACS retention failure: handled=%t retained=%t overlay=%v error=%v; want handled error with no destructive-cleanup handle", handled, retained, overlay, err)
 	}
 
 	overlay = &qcow2overlay.Overlay{}
-	handled, retained, err = retainEACSOverlayAfterQEMUExit(DaemonConfig{}, &overlay)
+	handled, retained, err = retainEACSOverlayAfterQEMUExit(DaemonConfig{}, stop, &overlay)
 	if handled || retained || err != nil || overlay == nil {
 		t.Fatalf("non-EACS run retention: handled=%t retained=%t overlay=%v error=%v; want untouched handle", handled, retained, overlay, err)
 	}

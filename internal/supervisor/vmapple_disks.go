@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
@@ -438,12 +439,27 @@ func cleanupPreparedVMappleDisks(overlay qcow2overlay.Overlay, retained bool) er
 // every exit path when the run explicitly requested EACS retention. It clears
 // the caller's handle even if syncing fails so deferred cleanup cannot delete
 // the only copy of guest state after a retention error.
-func retainEACSOverlayAfterQEMUExit(config DaemonConfig, overlay **qcow2overlay.Overlay) (handled, retained bool, retErr error) {
+func retainEACSOverlayAfterQEMUExit(config DaemonConfig, stop StopResult, overlay **qcow2overlay.Overlay) (handled, retained bool, retErr error) {
 	if overlay == nil || *overlay == nil || config.VMappleDisks == nil || !config.VMappleDisks.RetainForEACS {
 		return false, false, nil
 	}
 	current := *overlay
 	*overlay = nil
+	if stop.ProcessExited && !stop.Forced && stop.GuestShutdown && stop.ExitCode == 0 && !stop.QMPLogTruncated &&
+		stop.QMPLogDiscardedBytes == 0 && stop.OutputLogError == "" && stop.SerialLogError == "" {
+		report, err := current.CompactForRetention(context.Background(), config.VMappleDisks.QEMUImg,
+			qemuRuntimeLibraryPath(config.QEMU.Env), 20*time.Minute)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: retained EACS root compaction failed status=%s category=%s error=%v\n",
+				report.Status, report.FailureCategory, err)
+		} else if report.Status == "compacted" {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: compacted retained EACS root allocated_bytes=%d->%d compressed_logical_bytes=%d compressed_clusters=%d\n",
+				report.OriginalAllocatedBytes, report.CompactedAllocatedBytes, report.CompressedLogicalBytes, report.CompressedClusters)
+		} else {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: retained EACS root compaction status=%s required_scratch_bytes=%d available_bytes=%d\n",
+				report.Status, report.RequiredScratchBytes, report.AvailableBytesAtStart)
+		}
+	}
 	if err := current.RetainAfterQEMUExit(); err != nil {
 		if verifyErr := current.VerifyRetainedAfterQEMUExit(); verifyErr == nil {
 			return true, true, err

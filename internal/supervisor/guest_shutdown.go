@@ -40,7 +40,7 @@ func guestShutdownRequestForRun(config DaemonConfig, ready *OSReadyEvidence, han
 		ExpectedOSVersion:    ready.GuestOSVersion,
 		ExpectedOSBuild:      ready.GuestOSBuild,
 		ExpectedArchitecture: ready.GuestArchitecture,
-		Timeout:              15 * time.Second,
+		Timeout:              60 * time.Second,
 	}, nil
 }
 

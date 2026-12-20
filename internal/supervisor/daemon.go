@@ -796,7 +796,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
 			var verified bool
 			var diskCleanupErr error
-			if handled, retained, retentionErr := retainEACSOverlayAfterQEMUExit(config, &overlay); handled {
+			if handled, retained, retentionErr := retainEACSOverlayAfterQEMUExit(config, shutdownErr, &overlay); handled {
 				eacsOverlayRetained = retained
 				diskCleanupErr = errors.Join(diskCleanupErr, retentionErr)
 			} else {
@@ -1280,7 +1280,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var eacsOverlayRetained bool
 	var eacsRetentionErr error
 	if result.ProcessExited {
-		_, eacsOverlayRetained, eacsRetentionErr = retainEACSOverlayAfterQEMUExit(config, &overlay)
+		_, eacsOverlayRetained, eacsRetentionErr = retainEACSOverlayAfterQEMUExit(config, result, &overlay)
 	}
 	stopMu.Lock()
 	if pendingFinalization != nil && journal.State() != StateFinished {

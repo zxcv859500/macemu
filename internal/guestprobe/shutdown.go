@@ -7,7 +7,10 @@ import (
 	"os/exec"
 )
 
-const guestShutdownRemoteCommand = "nohup /sbin/shutdown -h now >/dev/null 2>&1 </dev/null &"
+// Run shutdown in the authenticated SSH session. Backgrounding it can let
+// sshd tear down the session process group before macOS starts its shutdown;
+// the caller treats the QMP guest shutdown event as the authoritative result.
+const guestShutdownRemoteCommand = "sync && /sbin/shutdown -h now"
 
 // RequestShutdown asks an authenticated, pinned SSH guest to halt. The caller
 // must still verify the QMP SHUTDOWN guest=true event before treating the VM as
