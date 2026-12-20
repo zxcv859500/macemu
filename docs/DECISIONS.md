@@ -3829,3 +3829,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/guestprobe` and Linux builds of `cmd/macemu` and `cmd/macemu-supervisor` pass. No new authenticated SSH or guest readiness claim is made.
 - **Next:** resume `run-20261220T075221Z-7bba0c2f6ff9c829` with strict range backing, then inspect the journal and guest logs for the next specific SSH outcome. Continue through native toolchain provisioning, Swift compile/run, durable `VALIDATION_READY`, graceful shutdown, restart, and revalidation.
 - **Affected contracts:** SPEC R-001/R-005; M2 account/SSH/OS_READY; storage P0–P9.
+
+## D-369 · Use the staged guest directory for account bootstrap
+
+- **Date/status:** 2026-12-20; focused guestprobe tests and Linux CLI build pass; retained-state provisioning retry pending.
+- **Evidence:** `run-20261220T080632Z-45ccc07dc5a083d0` reached OS_READY on macOS 14.6.1 (23G93), arm64, with authenticated pinned SSH and verified guest file I/O; strict range mapping recorded zero unmapped reads. The subsequent streaming workflow failed with `MACOS_ACCOUNT_BOOTSTRAP_FAILED: context canceled`. It requested QMP powerdown, but the guest did not shut down; QMP quit was forced and the EACS overlay retained. The top-level start error is `PROVISIONING_FAILED`; the journal outcome `CANCELLED` reflects the requested stop. The exact guest-side SSH failure is not available from this run.
+- **Decision:** create the account-bootstrap archive workspace under `/Library/MacEmu`, which OS_READY just verified writable, and do not report the local cancellation used to stop a failed SSH child as the original child failure.
+- **Implementation:** `internal/guestprobe/macos_account_bootstrap.go` now uses `/Library/MacEmu/macemu-account-<nonce>`. On failure it distinguishes parent cancellation and deadline expiry from the client's own child cleanup, and reports the child exit status without logging SSH stderr or key material.
+- **Verification:** `go test ./internal/guestprobe` passes, including a fake SSH command that exits 23 and verifies the exit status survives cleanup. Linux `cmd/macemu` build and `git diff --check` pass.
+- **Next:** resume `run-20261220T080632Z-45ccc07dc5a083d0` with strict range backing and verify account setup, RAM-volume preparation, toolchain streaming, Swift compile/run, `VALIDATION_READY`, graceful shutdown, restart, and revalidation.
+- **Affected contracts:** SPEC R-001/R-005; M2 account/SSH; MV-005 toolchain provisioning; storage P0–P9.

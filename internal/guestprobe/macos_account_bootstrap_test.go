@@ -4,10 +4,15 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMacOSAccountBootstrapArchiveContainsOnlyPinnedScriptsAndPublicKey(t *testing.T) {
@@ -100,7 +105,7 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 }
 
 func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) {
-	command := macOSAccountBootstrapRemoteCommand("/private/tmp/macemu-account-0123")
+	command := macOSAccountBootstrapRemoteCommand("/Library/MacEmu/macemu-account-0123")
 	for _, expected := range []string{
 		"/bin/mkdir -m 0700",
 		"trap '/bin/rm -rf",
@@ -112,5 +117,50 @@ func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) 
 		if !strings.Contains(command, expected) {
 			t.Errorf("bootstrap command %q does not contain %q", command, expected)
 		}
+	}
+	if strings.Contains(command, "/private/tmp") {
+		t.Fatalf("bootstrap workspace depends on /private/tmp, which is absent during early guest boot: %q", command)
+	}
+}
+
+func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is unavailable")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDir := t.TempDir()
+	identity := filepath.Join(runDir, "identity")
+	keyCommand := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", identity)
+	if output, err := keyCommand.CombinedOutput(); err != nil {
+		t.Fatalf("generate temporary test identity: %v (%s)", err, output)
+	}
+	knownHosts := filepath.Join(runDir, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte(HostKeyAlias("hostkey://test/account-bootstrap")+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshProgram := filepath.Join(runDir, "ssh-fails")
+	if err := os.WriteFile(sshProgram, []byte("#!/bin/sh\n/bin/cat >/dev/null\nexit 23\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = BootstrapMacOSAccount(context.Background(), MacOSAccountBootstrapRequest{
+		SSHProgram: sshProgram, ResourceRoot: root, Port: 2222, RunDir: runDir,
+		Credentials: Credentials{
+			Username: "root", IdentityFile: identity, KnownHostsFile: knownHosts,
+			HostKeyAlias: HostKeyAlias("hostkey://test/account-bootstrap"),
+		},
+		ExpectedOSVersion: "14.6.1", ExpectedOSBuild: "23G93", ExpectedArchitecture: "arm64",
+		Timeout: 5 * time.Second,
+	})
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) || probeErr.Code != "MACOS_ACCOUNT_BOOTSTRAP_FAILED" {
+		t.Fatalf("bootstrap error=%v, want MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
+	}
+	if !strings.Contains(err.Error(), "SSH command exited with status 23") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("bootstrap error=%v, want the child exit status without self-cancellation", err)
 	}
 }

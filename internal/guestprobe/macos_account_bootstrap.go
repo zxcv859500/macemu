@@ -127,7 +127,7 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if _, err := rand.Read(nonceBytes[:]); err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", errors.New("create private bootstrap workspace identity"))
 	}
-	workspace := "/private/tmp/macemu-account-" + hex.EncodeToString(nonceBytes[:])
+	workspace := "/Library/MacEmu/macemu-account-" + hex.EncodeToString(nonceBytes[:])
 	remoteCommand := macOSAccountBootstrapRemoteCommand(workspace)
 	operation, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
@@ -158,10 +158,17 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 		_ = consumerStdin.Close()
 	}
 	producerErr := <-producerDone
-	if err := operation.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
+	if errors.Is(operation.Err(), context.DeadlineExceeded) {
+		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", context.DeadlineExceeded)
+	}
 	if producerErr != nil || consumerErr != nil || consumerStdout.Overflow || consumerStderr.Overflow {
+		var exitErr *exec.ExitError
+		if errors.As(consumerErr, &exitErr) {
+			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", fmt.Errorf("guest bootstrap SSH command exited with status %d", exitErr.ExitCode()))
+		}
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("guest account or RAM-volume bootstrap command failed"))
 	}
 	result, err := parseMacOSAccountBootstrapOutput(consumerStdout.String())
