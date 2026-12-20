@@ -92,10 +92,9 @@ if [[ "$host_keys_ready" != 'true' ]]; then
 	fail 'OpenDirectory did not become ready for SSH host-key generation'
 fi
 
-# Make the already-staged root key usable before changing Remote Login. The
-# systemsetup call below depends on authd/SystemAdministration, which may not
-# be ready during first boot. Keeping SSH available lets Cloud finish that
-# setup over the pinned host key even when systemsetup is still retrying.
+# Make the already-staged root key usable before changing Remote Login.
+# systemsetup may require Full Disk Access even from root, so the actual SSH
+# listener and pinned key authentication are verified separately below.
 sshd_ready=false
 attempt=0
 while (( attempt < 15 )); do
@@ -115,25 +114,24 @@ while (( attempt < 15 )); do
 	/bin/sleep 2
 done
 if [[ "$sshd_ready" != 'true' ]]; then
-	fail 'launchd did not expose the OpenSSH service'
+	printf 'launchd did not expose the stock OpenSSH service; continuing with the standalone MacEmu sshd\n'
 fi
-printf 'sshd=enabled before Remote Login configuration\n'
+printf 'stock_sshd_service=%s\n' "$sshd_ready"
 
-remote_login=''
-attempt=0
-while (( attempt < 30 )); do
-	attempt=$((attempt + 1))
-	if /usr/sbin/systemsetup -setremotelogin on; then
-		remote_login="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
-		if [[ "$remote_login" == *On* ]]; then
-			break
-		fi
+remote_login_status="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
+remote_login='off'
+if [[ "$remote_login_status" == *On* ]]; then
+	remote_login='on'
+else
+	remote_login_set_output="$(/usr/sbin/systemsetup -setremotelogin on 2>&1 || true)"
+	remote_login_status="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
+	if [[ "$remote_login_status" == *On* ]]; then
+		remote_login='on'
+	elif [[ "$remote_login_set_output" == *'Full Disk Access'* ]]; then
+		printf 'systemsetup requires Full Disk Access; continuing with direct SSH service verification\n'
+	else
+		printf 'Remote Login preference is unavailable; continuing with direct SSH service verification\n'
 	fi
-	printf 'SystemConfiguration is not ready for Remote Login; retry %d/30\n' "$attempt"
-	/bin/sleep 2
-done
-if [[ "$remote_login" != *On* ]]; then
-	fail 'Remote Login did not report On'
 fi
 
 # QEMU user networking uses 10.0.2.2 as the guest gateway. The interface can
@@ -162,8 +160,8 @@ if [[ "$route_ready" != 'true' ]]; then
 	printf 'default route remains unavailable after bounded retry\n'
 fi
 
-# A loaded launchd service and Remote Login setting do not prove that sshd is
-# accepting connections. Require the guest TCP listener to return its SSH
+# A loaded launchd service or Remote Login preference does not prove that sshd
+# is accepting connections. Require the guest TCP listener to return its SSH
 # protocol banner before recording firstboot completion; otherwise diagnose
 # the system socket service and try a regular long-running LaunchDaemon.
 sshd_banner=''
@@ -237,6 +235,62 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	fi
 fi
 
+# QEMU hostfwd connects to the guest's en0 address, not guest loopback. Keep a
+# dedicated launchd service enabled for that interface across guest reboots;
+# the one-shot bootstrap job itself is removed after it succeeds.
+guest_ipv4="$(/sbin/ifconfig en0 2>/dev/null | /usr/bin/awk '$1 == "inet" && $2 !~ /^127\./ { print $2; exit }')"
+if [[ ! "$guest_ipv4" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+	fail 'en0 did not have a guest IPv4 address for QEMU host forwarding'
+fi
+
+if [[ ! -f "$direct_sshd_plist" || ! -f "$direct_sshd_config" ]]; then
+	fail 'standalone SSH daemon files are missing'
+fi
+/bin/launchctl disable system/com.openssh.sshd || true
+/bin/launchctl bootout system/com.openssh.sshd >/dev/null 2>&1 || true
+/bin/launchctl bootout system/com.macemu.sshd >/dev/null 2>&1 || true
+/bin/cp "$direct_sshd_plist" "$direct_sshd_daemon"
+/usr/sbin/chown 0:0 "$direct_sshd_daemon"
+/bin/chmod 0644 "$direct_sshd_daemon"
+: > "$direct_sshd_log"
+/usr/sbin/chown 0:0 "$direct_sshd_log"
+/bin/chmod 0600 "$direct_sshd_log"
+/usr/sbin/chown 0:0 "$direct_sshd_config"
+/bin/chmod 0600 "$direct_sshd_config"
+if ! /usr/bin/plutil -lint "$direct_sshd_daemon"; then
+	fail 'standalone SSH LaunchDaemon plist validation failed'
+fi
+if ! /usr/sbin/sshd -t -f "$direct_sshd_config"; then
+	fail 'standalone SSH daemon configuration validation failed'
+fi
+/bin/launchctl enable system/com.macemu.sshd || true
+/bin/launchctl bootstrap system "$direct_sshd_daemon" || true
+
+guest_sshd_banner=''
+attempt=0
+while (( attempt < 20 )); do
+	attempt=$((attempt + 1))
+	guest_sshd_banner="$(/usr/bin/nc -n -w 1 "$guest_ipv4" 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
+	if [[ "$guest_sshd_banner" == SSH-2.0-* ]]; then
+		break
+	fi
+	printf 'Persistent OpenSSH has not returned a guest-interface banner; retry %d/20\n' "$attempt"
+	/bin/sleep 1
+done
+
+if [[ "$guest_sshd_banner" != SSH-2.0-* ]]; then
+	printf 'Guest interface and route:\n'
+	/sbin/ifconfig en0 2>&1 | /usr/bin/sed -n '1,24p' || true
+	printf 'TCP/22 listeners:\n'
+	/usr/sbin/lsof -nP -iTCP:22 -sTCP:LISTEN 2>&1 || true
+	printf 'Standalone OpenSSH launchd state:\n'
+	/bin/launchctl print system/com.macemu.sshd 2>&1 | /usr/bin/sed -n '1,80p' || true
+	printf 'Standalone OpenSSH log:\n'
+	/usr/bin/tail -n 80 "$direct_sshd_log" 2>&1 || true
+	fail 'persistent OpenSSH did not return a protocol banner on the QEMU guest interface'
+fi
+printf 'ssh_guest_interface=%s banner=%s\n' "$guest_ipv4" "${guest_sshd_banner%% *}"
+
 # A banner proves only that a server is listening. Verify a full key-authenticated
 # command for the first admin account before marking bootstrap complete. The
 # disposable key never leaves the guest and is removed from authorized_keys on
@@ -294,7 +348,7 @@ while (( attempt < 10 )); do
 		-o LogLevel=ERROR \
 		-o StrictHostKeyChecking=no \
 		-o UserKnownHostsFile=/dev/null \
-		-i "$auth_probe_key" macemu@127.0.0.1 '/usr/bin/id -u' 2>&1)" &&
+		-i "$auth_probe_key" "macemu@$guest_ipv4" '/usr/bin/id -u' 2>&1)" &&
 		[[ "$auth_probe_output" == "$auth_probe_uid" ]]; then
 		auth_probe_ok=true
 		break

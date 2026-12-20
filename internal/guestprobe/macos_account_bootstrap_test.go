@@ -87,7 +87,8 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 		"uid=505",
 		"created=yes",
 		"account_kind=admin",
-		"Remote Login: On",
+		"Remote Login: Off",
+		"SSH service: On",
 		macOSAccountBootstrapToken,
 		"",
 	}, "\n")
@@ -96,11 +97,40 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 		t.Fatalf("parse valid account bootstrap result: %v", err)
 	}
 	if result.Username != "macemu" || result.UID != 505 || !result.Created || result.AccountKind != "admin" ||
-		!result.RemoteLogin || result.RAMVolume != appleToolchainRAMVolume || result.RAMVolumeSize != 2147483648 {
+		result.RemoteLogin || !result.SSHServiceReady || result.RAMVolume != appleToolchainRAMVolume || result.RAMVolumeSize != 2147483648 {
 		t.Fatalf("account bootstrap result=%+v", result)
 	}
-	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "Remote Login: On", "Remote Login: Off", 1)); err == nil {
-		t.Fatal("account bootstrap accepted Remote Login Off")
+	onResult, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "Remote Login: Off", "Remote Login: On", 1))
+	if err != nil || !onResult.RemoteLogin {
+		t.Fatalf("account bootstrap failed to preserve Remote Login On: result=%+v err=%v", onResult, err)
+	}
+	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "SSH service: On", "SSH service: Off", 1)); err == nil {
+		t.Fatal("account bootstrap accepted an unavailable SSH service")
+	}
+}
+
+func TestVerifyManagedMacOSAccountSSHRequiresExpectedUID(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshProgram := filepath.Join(t.TempDir(), "ssh-check")
+	script := "#!/bin/sh\ncase \"$*\" in *'macemu@127.0.0.1 /usr/bin/id -u'*) printf '501\\n';; *) exit 24;; esac\n"
+	if err := os.WriteFile(sshProgram, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := Request{
+		SSHProgram: sshProgram, Port: 2222, RunDir: root, Timeout: time.Second,
+		Credentials: Credentials{
+			Username: "root", IdentityFile: filepath.Join(root, "unused-identity"),
+			KnownHostsFile: filepath.Join(root, "unused-known-hosts"), HostKeyAlias: HostKeyAlias("hostkey://test/account-bootstrap"),
+		},
+	}
+	if err := verifyManagedMacOSAccountSSH(context.Background(), request, 501); err != nil {
+		t.Fatalf("verify managed SSH account: %v", err)
+	}
+	if err := verifyManagedMacOSAccountSSH(context.Background(), request, 502); err == nil {
+		t.Fatal("managed SSH verification accepted a different UID")
 	}
 }
 
@@ -123,7 +153,7 @@ func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) 
 	}
 }
 
-func TestMacOSAccountBootstrapRetriesRemoteLoginDuringFirstBoot(t *testing.T) {
+func TestMacOSAccountBootstrapVerifiesOpenSSHWithoutSystemsetupWrite(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -133,15 +163,16 @@ func TestMacOSAccountBootstrapRetriesRemoteLoginDuringFirstBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, expected := range []string{
-		"while (( attempt < 30 ));",
-		"/usr/sbin/systemsetup -setremotelogin on || true",
-		"systemsetup -getremotelogin 2>&1 || true",
-		"SystemConfiguration is not ready for Remote Login; retry %d/30",
-		"/bin/sleep 2",
+		"/usr/sbin/systemsetup -getremotelogin 2>&1 || true",
+		"/usr/bin/nc -n -w 1 127.0.0.1 22",
+		"SSH service: On",
 	} {
 		if !strings.Contains(string(script), expected) {
-			t.Errorf("account bootstrap script does not retry transient Remote Login setup with %q", expected)
+			t.Errorf("account bootstrap script does not verify the SSH service with %q", expected)
 		}
+	}
+	if strings.Contains(string(script), "systemsetup -setremotelogin") || strings.Contains(string(script), "Remote Login did not report On") {
+		t.Fatal("account bootstrap still depends on changing the protected SystemConfiguration preference")
 	}
 }
 

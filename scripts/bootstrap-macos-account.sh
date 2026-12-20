@@ -132,27 +132,30 @@ if [[ "${MACEMU_SKIP_TOOLCHAIN_RAMDISK:-false}" != 'true' ]]; then
 	"$ramdisk_script" "$username"
 fi
 
-remote_login='deferred'
-if [[ "${MACEMU_SKIP_REMOTE_LOGIN:-false}" != 'true' ]]; then
-	# SSH can become ready before SystemConfiguration accepts Remote Login
-	# changes during first boot. Match the bounded retry used by the firstboot
-	# service so this root bootstrap can finish while that service is settling.
-	remote_login=''
-	attempt=0
-	while (( attempt < 30 )); do
-		attempt=$((attempt + 1))
-		/usr/sbin/systemsetup -setremotelogin on || true
-		remote_login="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
-		if [[ "$remote_login" == *On* ]]; then
-			break
-		fi
-		printf 'SystemConfiguration is not ready for Remote Login; retry %d/30\n' "$attempt"
-		/bin/sleep 2
-	done
-	if [[ "$remote_login" != *On* ]]; then
-		fail 'Remote Login did not report On'
+remote_login_status="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
+remote_login='Remote Login: Off'
+if [[ "$remote_login_status" == *On* ]]; then
+	remote_login='Remote Login: On'
+fi
+
+# systemsetup is protected by macOS Full Disk Access and may reject even a
+# root SSH session. The supported Cloud path enables its own launchd sshd;
+# verify the actual listener here and the managed account's key in the host.
+sshd_banner=''
+attempt=0
+while (( attempt < 8 )); do
+	attempt=$((attempt + 1))
+	sshd_banner="$(/usr/bin/nc -n -w 1 127.0.0.1 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
+	if [[ "$sshd_banner" == SSH-2.0-* ]]; then
+		break
 	fi
+	printf 'OpenSSH has not returned a protocol banner; retry %d/8\n' "$attempt"
+	/bin/sleep 1
+done
+if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+	fail 'OpenSSH did not return an SSH protocol banner'
 fi
 
 printf 'account=%s\nuid=%s\ncreated=%s\naccount_kind=%s\n%s\n' \
 	"$username" "$uid" "$created" "$account_kind" "$remote_login"
+printf 'SSH service: On\n'

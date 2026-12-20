@@ -22,7 +22,7 @@ const (
 	macOSAccountBootstrapTimeout = 10 * time.Minute
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "e23e3a804e3f00d2f1773c8e875fdd555ef364f256d60cf97b5628f834813ba0"
+	macOSAccountScriptSHA256     = "810d38fad587af5207986344c909789cb11084dd4a0aafd4228abf0c00d98464"
 	macOSRAMDiskScriptSHA256     = "15bb49972a2a274affcfa6f53e6b7f4b6b158861cf0258e4ac1362c5bd10528b"
 )
 
@@ -40,23 +40,26 @@ type MacOSAccountBootstrapRequest struct {
 	Timeout              time.Duration
 }
 
-// MacOSAccountBootstrapResult contains only guest account and RAM-volume
+// MacOSAccountBootstrapResult contains guest account, SSH, and RAM-volume
 // state. It never includes key bytes or host credential paths.
 type MacOSAccountBootstrapResult struct {
-	Username      string `json:"username"`
-	UID           int    `json:"uid"`
-	Created       bool   `json:"created"`
-	AccountKind   string `json:"account_kind"`
-	RemoteLogin   bool   `json:"remote_login"`
-	RAMVolume     string `json:"ram_volume"`
-	RAMVolumeSize uint64 `json:"ram_volume_size_bytes"`
+	Username                       string `json:"username"`
+	UID                            int    `json:"uid"`
+	Created                        bool   `json:"created"`
+	AccountKind                    string `json:"account_kind"`
+	RemoteLogin                    bool   `json:"remote_login"`
+	SSHServiceReady                bool   `json:"ssh_service_ready"`
+	ManagedAccountSSHAuthenticated bool   `json:"managed_account_ssh_authenticated"`
+	RAMVolume                      string `json:"ram_volume"`
+	RAMVolumeSize                  uint64 `json:"ram_volume_size_bytes"`
 }
 
 // BootstrapMacOSAccount creates or verifies the macemu admin account,
 // installs the public half of the existing root bootstrap key, prepares the
-// guest APFS RAM volume, and enables Remote Login. The scripts and public key
-// are streamed in one bounded tar archive over strict SSH; no key file or
-// package is materialized on the Cloud host.
+// guest APFS RAM volume, and verifies SSH login as the managed account. The
+// SystemConfiguration Remote Login flag is reported separately. The scripts
+// and public key are streamed in one bounded tar archive over strict SSH; no
+// key file or package is materialized on the Cloud host.
 func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapRequest) (MacOSAccountBootstrapResult, error) {
 	if ctx == nil || ctx.Err() != nil {
 		if ctx == nil {
@@ -179,7 +182,34 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
+	if err := verifyManagedMacOSAccountSSH(operation, sshRequest, result.UID); err != nil {
+		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
+	}
+	result.ManagedAccountSSHAuthenticated = true
 	return result, nil
+}
+
+func verifyManagedMacOSAccountSSH(ctx context.Context, request Request, expectedUID int) error {
+	if ctx == nil || ctx.Err() != nil || expectedUID < 500 {
+		return errors.New("managed macemu SSH verification inputs are invalid")
+	}
+	request.Credentials.Username = macOSAccountBootstrapName
+	request.Timeout = min(request.Timeout, 30*time.Second)
+	command := exec.CommandContext(ctx, request.SSHProgram, sshCommandArgs(request, "/usr/bin/id -u")...)
+	command.Dir = request.RunDir
+	command.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+	stdout := &boundedBuffer{limit: 64}
+	stderr := &boundedBuffer{limit: 4096}
+	command.Stdout = stdout
+	command.Stderr = stderr
+	if err := command.Run(); err != nil || stdout.Overflow || stderr.Overflow {
+		return errors.New("authenticate managed macemu account over pinned SSH")
+	}
+	uid, err := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	if err != nil || uid != expectedUID {
+		return errors.New("managed macemu SSH login returned an unexpected UID")
+	}
+	return nil
 }
 
 // macOSAccountBootstrapDiagnostic exposes only fixed, human-readable failure
@@ -284,12 +314,15 @@ func parseMacOSAccountBootstrapOutput(output string) (MacOSAccountBootstrapResul
 		if line == "Remote Login: On" {
 			result.RemoteLogin = true
 		}
+		if line == "SSH service: On" {
+			result.SSHServiceReady = true
+		}
 	}
 	uid, err := strconv.Atoi(fields["uid"])
 	if err != nil || uid < 500 || lastLine != macOSAccountBootstrapToken || fields["account"] != macOSAccountBootstrapName ||
 		(fields["created"] != "yes" && fields["created"] != "no") || fields["account_kind"] != "admin" ||
-		fields["volume"] != appleToolchainRAMVolume || fields["owner"] != macOSAccountBootstrapName || fields["size_bytes"] != "2147483648" || !result.RemoteLogin {
-		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, Remote Login, and RAM-volume bootstrap")
+		fields["volume"] != appleToolchainRAMVolume || fields["owner"] != macOSAccountBootstrapName || fields["size_bytes"] != "2147483648" || !result.SSHServiceReady {
+		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, SSH-service, and RAM-volume bootstrap")
 	}
 	result.Username, result.UID = macOSAccountBootstrapName, uid
 	result.Created = fields["created"] == "yes"

@@ -1003,7 +1003,7 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
 		})
 		if bootstrapErr != nil {
-			return stage, fmt.Errorf("bootstrap Cloud guest account, Remote Login, and APFS RAM volume: %w", bootstrapErr)
+			return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and APFS RAM volume: %w", bootstrapErr)
 		}
 		stage.FirstBootAccountBootstrap = &accountBootstrap
 	}
