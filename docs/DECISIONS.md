@@ -3849,3 +3849,11 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/guestprobe`, Linux `cmd/macemu` build, and `git diff --check` pass. The current managed run started before this change; no new native compile/run evidence exists yet.
 - **Next:** verify account/RAM-volume bootstrap and CLT/SDK streaming on the active run; use the new script on the next prewarm/qualification run to establish actual Swift compile/run and `VALIDATION_READY`, then test shutdown/restart/revalidation.
 - **Affected contracts:** SPEC R-001/R-005; M3 native build/run; storage P0–P9; 2 GiB bounded guest scratch.
+
+## D-371 · Record managed Cloud toolchain streaming before prewarm
+
+- **Date/status:** 2026-12-20; authenticated OS_READY and CLT/SDK subset streaming verified; Swift compile/run and `VALIDATION_READY` still open.
+- **Evidence:** strict-range run `run-20261220T081649Z-a4c433a8e75b8f90` reached macOS 14.6.1/23G93 arm64 with authenticated pinned SSH and guest file I/O. There were zero unmapped base reads. Guest account UID 501, Remote Login On, and a 2 GiB `/Volumes/MacEmuBuild` were confirmed. Pinned CLT/Swift and SDK trees of 819,223,266 and 101,074,891 bytes streamed and verified in that volume.
+- **Failure:** the subsequent native-smoke prewarm returned `SSH_CREDENTIAL_UNAVAILABLE`. This run predates D-370 and used `/private/tmp` for the probe workspace; earlier early-boot evidence found that path absent. The journal does not retain raw SSH stderr, so the path remains a likely cause, not proven. Guest powerdown was not observed and forced QMP quit occurred after the 120-second grace; `eacs_overlay_retained=true`.
+- **Next:** resume the retained overlay using the D-370 binary, which puts both smoke work and compiler temporary files on `/Volumes/MacEmuBuild`; capture the actual compile/run evidence and continue to durable `VALIDATION_READY`, graceful shutdown, restart, and revalidation.
+- **Affected contracts:** SPEC R-001/R-005; storage P0–P9; M2 authenticated SSH; M3 native toolchain and execution.
