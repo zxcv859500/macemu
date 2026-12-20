@@ -148,6 +148,8 @@ type Options struct {
 	Client               *http.Client
 	LocalDir             string
 	UnmappedLogPath      string
+	SourcePageCacheDir   string
+	SourcePageCacheBytes uint64
 	CacheBytes           uint64
 	MaxConcurrentFetches int
 	MaxConcurrentReads   int
@@ -157,32 +159,40 @@ type Options struct {
 
 // Stats is a point-in-time view of disk reads and range-cache activity.
 type Stats struct {
-	ReadRequests             uint64 `json:"read_requests"`
-	ReadBytes                uint64 `json:"read_bytes"`
-	CacheHits                uint64 `json:"cache_hits"`
-	CacheMisses              uint64 `json:"cache_misses"`
-	RangeRequests            uint64 `json:"range_requests"`
-	RangeBytes               uint64 `json:"range_bytes"`
-	CacheBytes               uint64 `json:"cache_bytes"`
-	ExtentBytesLoaded        uint64 `json:"extent_bytes_loaded"`
-	ExtentBytesVerified      uint64 `json:"extent_bytes_verified"`
-	SourcePageCacheHits      uint64 `json:"source_page_cache_hits"`
-	SourcePageCacheMisses    uint64 `json:"source_page_cache_misses"`
-	SourcePageCoalescedReads uint64 `json:"source_page_coalesced_reads"`
-	SourcePageCacheBytes     uint64 `json:"source_page_cache_bytes"`
-	DeflateCacheHits         uint64 `json:"deflate_cache_hits"`
-	DeflateCacheMisses       uint64 `json:"deflate_cache_misses"`
-	DeflateCoalescedReads    uint64 `json:"deflate_coalesced_reads"`
-	DeflateDecodedRegions    uint64 `json:"deflate_decoded_regions"`
-	DeflateDecodedBytes      uint64 `json:"deflate_decoded_bytes"`
-	DeflateRegionLoadNanos   uint64 `json:"deflate_region_load_nanos"`
-	DeflateCacheBytes        uint64 `json:"deflate_cache_bytes"`
-	UDIFCacheHits            uint64 `json:"udif_cache_hits"`
-	UDIFCacheMisses          uint64 `json:"udif_cache_misses"`
-	UDIFDecodedChunks        uint64 `json:"udif_decoded_chunks"`
-	UDIFCacheBytes           uint64 `json:"udif_cache_bytes"`
-	ActiveFetches            int    `json:"active_fetches"`
-	ActiveReads              int    `json:"active_reads"`
+	ReadRequests                   uint64 `json:"read_requests"`
+	ReadBytes                      uint64 `json:"read_bytes"`
+	CacheHits                      uint64 `json:"cache_hits"`
+	CacheMisses                    uint64 `json:"cache_misses"`
+	RangeRequests                  uint64 `json:"range_requests"`
+	RangeBytes                     uint64 `json:"range_bytes"`
+	CacheBytes                     uint64 `json:"cache_bytes"`
+	ExtentBytesLoaded              uint64 `json:"extent_bytes_loaded"`
+	ExtentBytesVerified            uint64 `json:"extent_bytes_verified"`
+	SourcePageCacheHits            uint64 `json:"source_page_cache_hits"`
+	SourcePageCacheMisses          uint64 `json:"source_page_cache_misses"`
+	SourcePageCoalescedReads       uint64 `json:"source_page_coalesced_reads"`
+	SourcePageCacheBytes           uint64 `json:"source_page_cache_bytes"`
+	PersistentPageCacheHits        uint64 `json:"persistent_page_cache_hits"`
+	PersistentPageCacheMisses      uint64 `json:"persistent_page_cache_misses"`
+	PersistentPageCacheWrites      uint64 `json:"persistent_page_cache_writes"`
+	PersistentPageCacheEvictions   uint64 `json:"persistent_page_cache_evictions"`
+	PersistentPageCacheCorruptions uint64 `json:"persistent_page_cache_corruptions"`
+	PersistentPageCacheWriteErrors uint64 `json:"persistent_page_cache_write_errors"`
+	PersistentPageCacheBytes       uint64 `json:"persistent_page_cache_bytes"`
+	PersistentPageCacheMaxBytes    uint64 `json:"persistent_page_cache_max_bytes"`
+	DeflateCacheHits               uint64 `json:"deflate_cache_hits"`
+	DeflateCacheMisses             uint64 `json:"deflate_cache_misses"`
+	DeflateCoalescedReads          uint64 `json:"deflate_coalesced_reads"`
+	DeflateDecodedRegions          uint64 `json:"deflate_decoded_regions"`
+	DeflateDecodedBytes            uint64 `json:"deflate_decoded_bytes"`
+	DeflateRegionLoadNanos         uint64 `json:"deflate_region_load_nanos"`
+	DeflateCacheBytes              uint64 `json:"deflate_cache_bytes"`
+	UDIFCacheHits                  uint64 `json:"udif_cache_hits"`
+	UDIFCacheMisses                uint64 `json:"udif_cache_misses"`
+	UDIFDecodedChunks              uint64 `json:"udif_decoded_chunks"`
+	UDIFCacheBytes                 uint64 `json:"udif_cache_bytes"`
+	ActiveFetches                  int    `json:"active_fetches"`
+	ActiveReads                    int    `json:"active_reads"`
 }
 
 type cacheItem struct {
@@ -198,16 +208,18 @@ type flight struct {
 
 // Device implements stripenbd.Device and advertises itself as read-only.
 type Device struct {
-	manifest      Manifest
-	options       Options
-	localDirs     map[string]string
-	sources       map[string]Source
-	deflated      map[string]*indexeddeflate.ReaderAt
-	transformed   map[string]contextReaderAt
-	udifs         map[string]*udif.ReaderAt
-	sourceReaders []*HTTPSourceReaderAt
-	allowed       map[string]struct{}
-	client        *http.Client
+	manifest                 Manifest
+	options                  Options
+	sourcePageCache          *persistentSourcePageCache
+	sourcePageCacheStatsBase sourcePageCacheStats
+	localDirs                map[string]string
+	sources                  map[string]Source
+	deflated                 map[string]*indexeddeflate.ReaderAt
+	transformed              map[string]contextReaderAt
+	udifs                    map[string]*udif.ReaderAt
+	sourceReaders            []*HTTPSourceReaderAt
+	allowed                  map[string]struct{}
+	client                   *http.Client
 
 	mu            sync.Mutex
 	cache         map[int]*list.Element
@@ -251,7 +263,8 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if options.CacheBytes == 0 || options.CacheBytes > maxAllowedCacheBytes || options.RequestTimeout <= 0 ||
 		options.MaxConcurrentFetches < 1 || options.MaxConcurrentFetches > maxConcurrentFetches ||
 		options.MaxConcurrentReads < 1 || options.MaxConcurrentReads > maxConcurrentReads ||
-		options.Retries < 0 || options.Retries > maxRequestRetries {
+		options.Retries < 0 || options.Retries > maxRequestRetries ||
+		(options.SourcePageCacheDir == "") != (options.SourcePageCacheBytes == 0) {
 		return nil, ErrInvalidManifest
 	}
 	if err := validateManifest(manifest, options); err != nil {
@@ -261,6 +274,14 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	var sourcePageCache *persistentSourcePageCache
+	if options.SourcePageCacheDir != "" {
+		sourcePageCache, err = openPersistentSourcePageCache(options.SourcePageCacheDir, options.SourcePageCacheBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sourcePageCacheStatsBase := sourcePageCache.snapshot()
 	var unmappedLog *os.File
 	if options.UnmappedLogPath != "" {
 		var err error
@@ -293,20 +314,22 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		return manifest.Extents[i].LogicalOffset < manifest.Extents[j].LogicalOffset
 	})
 	device := &Device{
-		manifest:    manifest,
-		options:     options,
-		localDirs:   localDirs,
-		sources:     sources,
-		allowed:     allowed,
-		client:      &clientCopy,
-		cache:       make(map[int]*list.Element),
-		inflight:    make(map[int]*flight),
-		fetchSlots:  make(chan struct{}, options.MaxConcurrentFetches),
-		readSlots:   make(chan struct{}, options.MaxConcurrentReads),
-		deflated:    make(map[string]*indexeddeflate.ReaderAt),
-		transformed: make(map[string]contextReaderAt),
-		udifs:       make(map[string]*udif.ReaderAt),
-		unmappedLog: unmappedLog,
+		manifest:                 manifest,
+		options:                  options,
+		sourcePageCache:          sourcePageCache,
+		sourcePageCacheStatsBase: sourcePageCacheStatsBase,
+		localDirs:                localDirs,
+		sources:                  sources,
+		allowed:                  allowed,
+		client:                   &clientCopy,
+		cache:                    make(map[int]*list.Element),
+		inflight:                 make(map[int]*flight),
+		fetchSlots:               make(chan struct{}, options.MaxConcurrentFetches),
+		readSlots:                make(chan struct{}, options.MaxConcurrentReads),
+		deflated:                 make(map[string]*indexeddeflate.ReaderAt),
+		transformed:              make(map[string]contextReaderAt),
+		udifs:                    make(map[string]*udif.ReaderAt),
+		unmappedLog:              unmappedLog,
 	}
 	for _, source := range sources {
 		if source.Deflate == nil && source.Stored == nil && source.UDIF == nil {
@@ -1135,6 +1158,15 @@ func (d *Device) SnapshotStats() Stats {
 		stats.SourcePageCoalescedReads += sourceStats.CoalescedReads
 		stats.SourcePageCacheBytes += sourceStats.CacheBytes
 	}
+	persistentStats := d.sourcePageCache.snapshot().since(d.sourcePageCacheStatsBase)
+	stats.PersistentPageCacheHits = persistentStats.Hits
+	stats.PersistentPageCacheMisses = persistentStats.Misses
+	stats.PersistentPageCacheWrites = persistentStats.Writes
+	stats.PersistentPageCacheEvictions = persistentStats.Evictions
+	stats.PersistentPageCacheCorruptions = persistentStats.Corruptions
+	stats.PersistentPageCacheWriteErrors = persistentStats.WriteErrors
+	stats.PersistentPageCacheBytes = persistentStats.Bytes
+	stats.PersistentPageCacheMaxBytes = persistentStats.MaxBytes
 	for _, reader := range d.deflated {
 		decodeStats := reader.SnapshotStats()
 		stats.DeflateCacheHits += decodeStats.CacheHits

@@ -82,6 +82,171 @@ func TestHTTPSourceReaderAtUsesAlignedPinnedPagesAndCache(t *testing.T) {
 	}
 }
 
+func TestHTTPSourceReaderAtReusesPersistentPagesAcrossDevices(t *testing.T) {
+	const sourceSize = 8192
+	source := patternedBytes(sourceSize, 73)
+	requests := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		if request.Header.Get("If-Match") != `"fixture-v1"` {
+			http.Error(writer, "missing pinned ETag", http.StatusPreconditionFailed)
+			return
+		}
+		var start, end uint64
+		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || start > end || end >= sourceSize {
+			http.Error(writer, "invalid range", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sourceSize))
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(source[start : end+1])
+	}))
+	defer server.Close()
+
+	cacheDir := filepath.Join(t.TempDir(), "source-pages")
+	manifest := fixtureManifest(server.URL, sourceSize, []Extent{{
+		LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: 0, SHA256: digest(source[:4096]),
+	}})
+	openReader := func() (*Device, *HTTPSourceReaderAt) {
+		device, err := New(manifest, Options{
+			CacheBytes: 4096, RequestTimeout: time.Second,
+			SourcePageCacheDir: cacheDir, SourcePageCacheBytes: 8192,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := device.OpenHTTPSourceReaderAt("ipsw", 4096, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return device, reader
+	}
+	read := func(reader *HTTPSourceReaderAt) {
+		t.Helper()
+		got := make([]byte, 64)
+		if n, err := reader.ReadAt(got, 128); err != nil || n != len(got) {
+			t.Fatalf("persistent page read=(%d,%v)", n, err)
+		}
+		if !bytes.Equal(got, source[128:192]) {
+			t.Fatal("persistent page returned different source bytes")
+		}
+	}
+
+	first, firstReader := openReader()
+	read(firstReader)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, secondReader := openReader()
+	read(secondReader)
+	defer second.Close()
+	if first.sourcePageCache != second.sourcePageCache {
+		t.Fatal("devices did not share the bounded page-cache instance")
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("HTTP requests=%d, want one request across two devices", requests.Load())
+	}
+	stats := second.SnapshotStats()
+	if stats.PersistentPageCacheHits != 1 || stats.PersistentPageCacheMisses != 0 || stats.PersistentPageCacheBytes != sourcePageCacheHeaderBytes+4096 {
+		t.Fatalf("persistent page-cache stats=%+v", stats)
+	}
+}
+
+func TestHTTPSourceReaderAtRejectsCorruptPersistentPageAndRefetches(t *testing.T) {
+	const sourceSize = 8192
+	source := patternedBytes(sourceSize, 91)
+	requests := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		var start, end uint64
+		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || start > end || end >= sourceSize {
+			http.Error(writer, "invalid range", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sourceSize))
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(source[start : end+1])
+	}))
+	defer server.Close()
+	cacheDir := filepath.Join(t.TempDir(), "source-pages")
+	manifest := fixtureManifest(server.URL, sourceSize, []Extent{{
+		LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: 0, SHA256: digest(source[:4096]),
+	}})
+	openReader := func() (*Device, *HTTPSourceReaderAt) {
+		device, err := New(manifest, Options{
+			CacheBytes: 4096, RequestTimeout: time.Second,
+			SourcePageCacheDir: cacheDir, SourcePageCacheBytes: 8192,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := device.OpenHTTPSourceReaderAt("ipsw", 4096, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return device, reader
+	}
+	first, firstReader := openReader()
+	if _, err := firstReader.ReadAt(make([]byte, 8), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("cache files=%v, error=%v", entries, err)
+	}
+	cacheFile := filepath.Join(cacheDir, entries[0].Name())
+	file, err := os.OpenFile(cacheFile, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("corrupt"), sourcePageCacheHeaderBytes+12); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, secondReader := openReader()
+	defer second.Close()
+	got := make([]byte, 16)
+	if n, err := secondReader.ReadAt(got, 0); err != nil || n != len(got) || !bytes.Equal(got, source[:len(got)]) {
+		t.Fatalf("refetched page=(%d,%v), bytes match=%t", n, err, bytes.Equal(got, source[:len(got)]))
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("HTTP requests=%d, want refetch after corruption", requests.Load())
+	}
+	stats := second.SnapshotStats()
+	if stats.PersistentPageCacheCorruptions != 1 || stats.PersistentPageCacheWrites != 1 {
+		t.Fatalf("corrupt-page recovery stats=%+v", stats)
+	}
+}
+
+func TestPersistentSourcePageCacheEvictsToConfiguredBound(t *testing.T) {
+	cache, err := openPersistentSourcePageCache(filepath.Join(t.TempDir(), "source-pages"), 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := byte('a'); index <= 'c'; index++ {
+		key := strings.Repeat(string(index), 64)
+		if err := cache.write(key, uint64(index), bytes.Repeat([]byte{index}, 32)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats := cache.snapshot()
+	if stats.Bytes > stats.MaxBytes || stats.Bytes != 2*(sourcePageCacheHeaderBytes+32) || stats.Evictions != 1 {
+		t.Fatalf("bounded cache stats=%+v", stats)
+	}
+	entries, err := os.ReadDir(cache.dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("bounded cache files=%d, error=%v", len(entries), err)
+	}
+}
+
 func TestHTTPSourceReaderAtRejectsMissingStrongETag(t *testing.T) {
 	manifest := Manifest{
 		SchemaVersion: manifestVersion,

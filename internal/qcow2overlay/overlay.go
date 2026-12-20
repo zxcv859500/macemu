@@ -576,7 +576,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		}
 		stripedBase, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath,
-			runDir, request.QEMUImg, request.LibraryPath, "", true,
+			runDir, filepath.Join(storeDir, ".macemu-source-pages"), request.QEMUImg, request.LibraryPath, "", true,
 		)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: serve strict range-backed root: %w", err)
@@ -988,7 +988,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		}
 		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
-			request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
+			filepath.Join(storeDir, ".macemu-source-pages"), request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
 		)
 		if err != nil {
 			cleanup()

@@ -169,7 +169,29 @@ func (reader *HTTPSourceReaderAt) loadPage(ctx context.Context, pageIndex uint64
 	reader.inflight[pageIndex] = flight
 	reader.mu.Unlock()
 
-	data, err := reader.fetchPage(ctx, pageIndex)
+	var data []byte
+	var err error
+	fromPersistentCache := false
+	if reader.device.sourcePageCache != nil {
+		pageStart := pageIndex * reader.pageBytes
+		pageLength := reader.pageBytes
+		if pageLength > reader.source.SizeBytes-pageStart {
+			pageLength = reader.source.SizeBytes - pageStart
+		}
+		data, fromPersistentCache = reader.device.sourcePageCache.read(
+			sourcePageCacheKey(reader.source, reader.pageBytes, pageIndex), pageIndex, pageLength,
+		)
+	}
+	if !fromPersistentCache {
+		data, err = reader.fetchPage(ctx, pageIndex)
+		if err == nil && reader.device.sourcePageCache != nil {
+			// The page is persisted only after fetchRange has checked the HTTP
+			// status, conditional ETag and exact Content-Range.
+			_ = reader.device.sourcePageCache.write(
+				sourcePageCacheKey(reader.source, reader.pageBytes, pageIndex), pageIndex, data,
+			)
+		}
+	}
 	reader.mu.Lock()
 	delete(reader.inflight, pageIndex)
 	flight.data, flight.err = data, err
