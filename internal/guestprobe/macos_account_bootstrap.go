@@ -167,7 +167,11 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if producerErr != nil || consumerErr != nil || consumerStdout.Overflow || consumerStderr.Overflow {
 		var exitErr *exec.ExitError
 		if errors.As(consumerErr, &exitErr) {
-			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", fmt.Errorf("guest bootstrap SSH command exited with status %d", exitErr.ExitCode()))
+			message := fmt.Sprintf("guest bootstrap SSH command exited with status %d", exitErr.ExitCode())
+			if detail := macOSAccountBootstrapDiagnostic(consumerStderr.String()); detail != "" {
+				message += ": " + detail
+			}
+			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New(message))
 		}
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("guest account or RAM-volume bootstrap command failed"))
 	}
@@ -176,6 +180,23 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
 	return result, nil
+}
+
+// macOSAccountBootstrapDiagnostic exposes only fixed, human-readable failure
+// messages emitted by the pinned guest scripts. SSH diagnostics and other
+// remote stderr may contain connection details, so do not copy them into run
+// results.
+func macOSAccountBootstrapDiagnostic(stderr string) string {
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) > 384 || strings.ContainsAny(line, "\r\x00") {
+			continue
+		}
+		if strings.HasPrefix(line, "macemu account bootstrap: ") || strings.HasPrefix(line, "macemu toolchain RAM disk: ") {
+			return line
+		}
+	}
+	return ""
 }
 
 func validateBootstrapPublicKey(value string) ([]byte, error) {

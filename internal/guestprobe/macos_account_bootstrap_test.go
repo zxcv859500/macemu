@@ -143,7 +143,7 @@ func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing
 		t.Fatal(err)
 	}
 	sshProgram := filepath.Join(runDir, "ssh-fails")
-	if err := os.WriteFile(sshProgram, []byte("#!/bin/sh\n/bin/cat >/dev/null\nexit 23\n"), 0o700); err != nil {
+	if err := os.WriteFile(sshProgram, []byte("#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s\\n' 'ssh client detail that must stay private' >&2\nprintf '%s\\n' 'macemu toolchain RAM disk: could not format the 2 GiB RAM disk as APFS' >&2\nexit 23\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,5 +162,11 @@ func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing
 	}
 	if !strings.Contains(err.Error(), "SSH command exited with status 23") || strings.Contains(err.Error(), "context canceled") {
 		t.Fatalf("bootstrap error=%v, want the child exit status without self-cancellation", err)
+	}
+	if !strings.Contains(err.Error(), "macemu toolchain RAM disk: could not format the 2 GiB RAM disk as APFS") {
+		t.Fatalf("bootstrap error=%v, want the pinned guest script failure", err)
+	}
+	if strings.Contains(err.Error(), "ssh client detail that must stay private") {
+		t.Fatalf("bootstrap error exposed unfiltered SSH stderr: %v", err)
 	}
 }
