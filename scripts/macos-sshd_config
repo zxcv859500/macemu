@@ -10,7 +10,11 @@ KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 StrictModes yes
 AuthorizedKeysFile .ssh/authorized_keys
-UsePAM yes
+# The headless first-boot account has no password credential; macOS PAM denies
+# its account phase even after OpenSSH accepts the public key. Keep this daemon
+# restricted to the explicit user allowlist and public-key authentication.
+UsePAM no
+AuthenticationMethods publickey
 UseDNS no
 LogLevel VERBOSE
 Subsystem sftp internal-sftp

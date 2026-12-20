@@ -237,6 +237,83 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	fi
 fi
 
+# A banner proves only that a server is listening. Verify a full key-authenticated
+# command for the first admin account before marking bootstrap complete. The
+# disposable key never leaves the guest and is removed from authorized_keys on
+# every exit path.
+auth_probe_dir="/Library/MacEmu/ssh-auth-probe.$$"
+/bin/mkdir -m 0700 "$auth_probe_dir"
+auth_probe_key="$auth_probe_dir/id_ed25519"
+auth_probe_public="$auth_probe_key.pub"
+auth_probe_keys='/Users/macemu/.ssh/authorized_keys'
+auth_probe_line=''
+auth_probe_uid=''
+
+auth_probe_cleanup() (
+	set +e
+	if [[ -n "$auth_probe_line" && -f "$auth_probe_keys" ]]; then
+		cleanup_keys="${auth_probe_keys}.macemu-cleanup.$$"
+		/usr/bin/grep -Fvx -- "$auth_probe_line" "$auth_probe_keys" > "$cleanup_keys"
+		if [[ -f "$cleanup_keys" ]]; then
+			/usr/sbin/chown "$auth_probe_uid":20 "$cleanup_keys"
+			/bin/chmod 0600 "$cleanup_keys"
+			/bin/mv -f "$cleanup_keys" "$auth_probe_keys"
+		fi
+	fi
+	/bin/rm -rf "$auth_probe_dir"
+)
+trap auth_probe_cleanup EXIT
+
+auth_probe_uid="$(/usr/bin/id -u macemu)"
+if [[ ! "$auth_probe_uid" =~ ^[0-9]+$ ]]; then
+	fail 'could not resolve the first admin account UID for the SSH authentication probe'
+fi
+if [[ ! -f "$auth_probe_keys" ]]; then
+	fail 'macemu authorized_keys is missing before the SSH authentication probe'
+fi
+if ! /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$auth_probe_key" >/dev/null 2>&1; then
+	fail 'could not create a disposable SSH authentication probe key'
+fi
+auth_probe_line="$(/bin/cat "$auth_probe_public")"
+auth_probe_staged="${auth_probe_keys}.macemu-probe.$$"
+/bin/cat "$auth_probe_keys" > "$auth_probe_staged"
+printf '\n%s\n' "$auth_probe_line" >> "$auth_probe_staged"
+/usr/sbin/chown "$auth_probe_uid":20 "$auth_probe_staged"
+/bin/chmod 0600 "$auth_probe_staged"
+/bin/mv -f "$auth_probe_staged" "$auth_probe_keys"
+
+auth_probe_output=''
+auth_probe_ok=false
+attempt=0
+while (( attempt < 10 )); do
+	attempt=$((attempt + 1))
+	if auth_probe_output="$(/usr/bin/ssh -F /dev/null \
+		-o BatchMode=yes \
+		-o ConnectTimeout=5 \
+		-o IdentitiesOnly=yes \
+		-o LogLevel=ERROR \
+		-o StrictHostKeyChecking=no \
+		-o UserKnownHostsFile=/dev/null \
+		-i "$auth_probe_key" macemu@127.0.0.1 '/usr/bin/id -u' 2>&1)" &&
+		[[ "$auth_probe_output" == "$auth_probe_uid" ]]; then
+		auth_probe_ok=true
+		break
+	fi
+	printf 'SSH public-key command has not succeeded; retry %d/10\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$auth_probe_ok" != 'true' ]]; then
+	printf 'SSH authentication probe output: %s\n' "$auth_probe_output"
+	if [[ -f "$direct_sshd_log" ]]; then
+		printf 'Standalone OpenSSH log after authentication probe:\n'
+		/usr/bin/tail -n 80 "$direct_sshd_log" 2>&1 || true
+	fi
+	fail 'key-authenticated SSH command did not succeed for the macemu account'
+fi
+printf 'ssh_auth=publickey uid=%s\n' "$auth_probe_uid"
+auth_probe_cleanup
+trap - EXIT
+
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
 : > "$completion_marker"
 /usr/sbin/chown 0:0 "$completion_marker"
