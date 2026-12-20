@@ -198,6 +198,26 @@ def main() -> int:
 		args.run_id,
 		args.run_root,
 		serial_log,
+		(REPO_ROOT / "scripts/bootstrap-macos-account.sh").read_bytes(),
+		macemu_dir / "bootstrap-macos-account.sh",
+		"755",
+		"account_script",
+	)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
+		(REPO_ROOT / "scripts/bootstrap-macos-toolchain-ramdisk.sh").read_bytes(),
+		macemu_dir / "bootstrap-macos-toolchain-ramdisk.sh",
+		"755",
+		"ramdisk_script",
+	)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
 		(REPO_ROOT / "scripts/bootstrap-macos-firstboot-ssh.sh").read_bytes(),
 		macemu_dir / "bootstrap-macos-firstboot-ssh.sh",
 		"755",

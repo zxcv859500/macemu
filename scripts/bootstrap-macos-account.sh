@@ -123,13 +123,16 @@ if [[ "${MACEMU_SKIP_TOOLCHAIN_RAMDISK:-false}" != 'true' ]]; then
 	"$ramdisk_script" "$username"
 fi
 
-remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
-if [[ "$remote_login" == *Off* ]]; then
-	/usr/sbin/systemsetup -setremotelogin on
+remote_login='deferred'
+if [[ "${MACEMU_SKIP_REMOTE_LOGIN:-false}" != 'true' ]]; then
 	remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
-fi
-if [[ "$remote_login" != *On* ]]; then
-	fail 'Remote Login did not report On'
+	if [[ "$remote_login" == *Off* ]]; then
+		/usr/sbin/systemsetup -setremotelogin on
+		remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
+	fi
+	if [[ "$remote_login" != *On* ]]; then
+		fail 'Remote Login did not report On'
+	fi
 fi
 
 printf 'account=%s\nuid=%s\ncreated=%s\naccount_kind=%s\n%s\n' \

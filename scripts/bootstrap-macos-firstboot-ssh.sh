@@ -18,7 +18,7 @@ completion_marker="$2"
 launch_daemon='/Library/LaunchDaemons/com.macemu.firstboot-ssh.plist'
 log_file='/Library/MacEmu/firstboot-ssh.log'
 
-exec >>"$log_file" 2>&1
+exec > >(/usr/bin/tee -a "$log_file" /dev/console) 2>&1
 printf 'first-boot SSH bootstrap started at %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 if [[ -e "$completion_marker" ]]; then
@@ -49,6 +49,27 @@ umask 077
 /usr/sbin/chown 0:0 "$root_ssh/authorized_keys"
 /bin/chmod 0600 "$root_ssh/authorized_keys"
 
+# A pristine restore has no local login account yet. Create the key-only admin
+# from the normal system boot launchd context before asking OpenDirectory to
+# generate host keys or start SSH. Defer the build RAM disk until the managed
+# SSH provisioning step so firstboot doesn't reserve guest memory too early.
+account_ready=false
+attempt=0
+while (( attempt < 30 )); do
+	attempt=$((attempt + 1))
+	if MACEMU_SKIP_REMOTE_LOGIN=true MACEMU_SKIP_TOOLCHAIN_RAMDISK=true /bin/bash \
+		/Library/MacEmu/bootstrap-macos-account.sh macemu 'MacEmu Cloud' "$public_key_file" admin; then
+		account_ready=true
+		break
+	fi
+	printf 'OpenDirectory has not completed first-account setup; retry %d/30\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$account_ready" != 'true' ]]; then
+	fail 'OpenDirectory did not create the first Cloud admin account'
+fi
+printf 'account=macemu admin key installed\n'
+
 # RunAtLoad can precede OpenDirectory and SystemConfiguration readiness on a
 # cold boot. Retry their host-key and Remote Login operations instead of
 # failing once and leaving the first account inaccessible until another boot.
@@ -67,6 +88,32 @@ if [[ "$host_keys_ready" != 'true' ]]; then
 	fail 'OpenDirectory did not become ready for SSH host-key generation'
 fi
 
+# Make the already-staged root key usable before changing Remote Login. The
+# systemsetup call below depends on authd/SystemAdministration, which may not
+# be ready during first boot. Keeping SSH available lets Cloud finish that
+# setup over the pinned host key even when systemsetup is still retrying.
+sshd_ready=false
+attempt=0
+while (( attempt < 15 )); do
+	attempt=$((attempt + 1))
+	if /bin/launchctl enable system/com.openssh.sshd; then
+		if ! /bin/launchctl print system/com.openssh.sshd >/dev/null 2>&1; then
+			/bin/launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist || true
+		fi
+		if /bin/launchctl kickstart -k system/com.openssh.sshd &&
+			/bin/launchctl print system/com.openssh.sshd >/dev/null; then
+			sshd_ready=true
+			break
+		fi
+	fi
+	printf 'launchd has not exposed the OpenSSH service; retry %d/15\n' "$attempt"
+	/bin/sleep 2
+done
+if [[ "$sshd_ready" != 'true' ]]; then
+	fail 'launchd did not expose the OpenSSH service'
+fi
+printf 'sshd=enabled before Remote Login configuration\n'
+
 remote_login=''
 attempt=0
 while (( attempt < 30 )); do
@@ -84,22 +131,6 @@ if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
 
-sshd_ready=false
-attempt=0
-while (( attempt < 15 )); do
-	attempt=$((attempt + 1))
-	if /bin/launchctl enable system/com.openssh.sshd &&
-		/bin/launchctl kickstart -k system/com.openssh.sshd &&
-		/bin/launchctl print system/com.openssh.sshd >/dev/null; then
-		sshd_ready=true
-		break
-	fi
-	printf 'launchd has not exposed the OpenSSH service; retry %d/15\n' "$attempt"
-	/bin/sleep 2
-done
-if [[ "$sshd_ready" != 'true' ]]; then
-	fail 'launchd did not expose the OpenSSH service'
-fi
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
 : > "$completion_marker"
 /usr/sbin/chown 0:0 "$completion_marker"
