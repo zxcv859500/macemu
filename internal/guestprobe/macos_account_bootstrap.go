@@ -22,8 +22,8 @@ const (
 	macOSAccountBootstrapTimeout = 10 * time.Minute
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "b609fb36573f7818abaff03ca82f120dee91514c80cdcb1547aff7e9a5070a27"
-	macOSRAMDiskScriptSHA256     = "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99"
+	macOSAccountScriptSHA256     = "3a1c5dfa547868e6b09488a49e28e713be7e05658993067a20d962b17a71cb7f"
+	macOSRAMDiskScriptSHA256     = "15bb49972a2a274affcfa6f53e6b7f4b6b158861cf0258e4ac1362c5bd10528b"
 )
 
 // MacOSAccountBootstrapRequest binds the first-account setup operation to the

@@ -1,5 +1,14 @@
 #!/bin/bash
-set -euo pipefail
+set -Eeuo pipefail
+
+account_bootstrap_unexpected_error() {
+	status_code="$1"
+	error_line="$2"
+	trap - ERR
+	printf 'macemu account bootstrap: command failed at line %s (status %s)\n' "$error_line" "$status_code" >&2
+	exit "$status_code"
+}
+trap 'account_bootstrap_unexpected_error "$?" "$LINENO"' ERR
 
 fail() {
 	printf 'macemu account bootstrap: %s\n' "$1" >&2
