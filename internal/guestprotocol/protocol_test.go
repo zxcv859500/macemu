@@ -51,6 +51,23 @@ func TestProtocolAbortAcknowledgedCommandWithoutStartingIt(t *testing.T) {
 	}
 }
 
+func TestProtocolReportsSafeMissingExecutableFailure(t *testing.T) {
+	root := runnerRoot(t, "echo must not run\n")
+	request := validRequest()
+	toolPath := filepath.Join(root, "project", "tool")
+	if err := os.WriteFile(toolPath, []byte("#!/missing/macemu-test-interpreter\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	frames, err := serveAndCollect(t, root, request, ControlCommit)
+	if err != nil {
+		t.Fatalf("Serve missing executable: %v", err)
+	}
+	result := decodeFrame[Result](t, frames.result)
+	if result.Status != "start_failed" || result.ReasonCode != "GUEST_COMMAND_NOT_FOUND" {
+		t.Fatalf("missing executable result=%+v", result)
+	}
+}
+
 func TestProtocolSecretValuesUseSeparateFrameAndBecomeEnvironment(t *testing.T) {
 	secret := []byte("private-job-token")
 	root := runnerRoot(t, "printf '%s' \"$BUILD_TOKEN\"\n")

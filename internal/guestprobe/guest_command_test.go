@@ -49,6 +49,29 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 	}
 }
 
+func TestGuestCommandTerminationPreservesStartFailureCategory(t *testing.T) {
+	for _, code := range []string{
+		"GUEST_COMMAND_NOT_FOUND",
+		"GUEST_COMMAND_PERMISSION_DENIED",
+		"GUEST_COMMAND_INVALID_EXECUTABLE",
+		"GUEST_COMMAND_START_FAILED",
+	} {
+		t.Run(code, func(t *testing.T) {
+			result := guestprotocol.Request{Version: guestprotocol.Version}.Result("start_failed")
+			result.ReasonCode = code
+			termination, err := guestCommandTermination(result)
+			var probeErr *ProbeError
+			if termination.Kind != job.TerminationUnknown || !errors.As(err, &probeErr) || probeErr.Code != code {
+				t.Fatalf("termination=%+v error=%v, want preserved reason %s", termination, err, code)
+			}
+		})
+	}
+	result := guestprotocol.Request{Version: guestprotocol.Version}.Result("start_failed")
+	if _, err := guestCommandTermination(result); err == nil || !strings.Contains(err.Error(), "unsupported reason code") {
+		t.Fatalf("unclassified start failure error=%v", err)
+	}
+}
+
 func TestRunGuestCommandAbortsMismatchedAndUnpersistedAcknowledgments(t *testing.T) {
 	for _, mode := range []string{"ack-mismatch", "ack-store-failure"} {
 		t.Run(mode, func(t *testing.T) {

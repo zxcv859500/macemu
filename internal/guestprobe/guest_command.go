@@ -414,10 +414,21 @@ func guestCommandTermination(result guestprotocol.Result) (job.CommandTerminatio
 		}
 		return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("interrupted guest exit lacks termination evidence")
 	case "start_failed":
-		if result.ExitCode != nil || result.Signal != "" || result.ReasonCode != "GUEST_COMMAND_START_FAILED" {
+		if result.ExitCode != nil || result.Signal != "" {
 			return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("guest start failure has inconsistent status fields")
 		}
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_RUNNER_UNAVAILABLE", errors.New("guest runner could not start the requested executable"))
+		switch result.ReasonCode {
+		case "GUEST_COMMAND_NOT_FOUND":
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError(result.ReasonCode, errors.New("requested guest executable or its interpreter was not found"))
+		case "GUEST_COMMAND_PERMISSION_DENIED":
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError(result.ReasonCode, errors.New("guest denied execution permission for the requested executable"))
+		case "GUEST_COMMAND_INVALID_EXECUTABLE":
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError(result.ReasonCode, errors.New("requested guest executable has an unsupported format"))
+		case "GUEST_COMMAND_START_FAILED":
+			return job.CommandTermination{Kind: job.TerminationUnknown}, probeError(result.ReasonCode, errors.New("guest could not start the requested executable"))
+		default:
+			return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("guest start failure has an unsupported reason code")
+		}
 	case "result_unknown":
 		if result.ReasonCode == "" {
 			return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("unknown guest result omitted its reason code")

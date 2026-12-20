@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -179,6 +180,32 @@ func TestCleanupVMappleRunDisksRemovesRunDisksAndVerifiesBase(t *testing.T) {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("run disk %q remains or could not be inspected: %v", filepath.Base(path), err)
 		}
+	}
+}
+
+func TestCleanupVMappleRunDisksVerifiesUnverifiedCandidateTuple(t *testing.T) {
+	config, overlay := runDiskCleanupFixture(t)
+	manifest, err := imagemanifest.LoadPrivate(config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Status = "unverified"
+	manifest.Qualification = nil
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID, "manifest.json")
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, verified, err := cleanupVMappleRunDisks(context.Background(), config, &overlay, true)
+	if err != nil {
+		t.Fatalf("cleanup unverified candidate tuple: %v", err)
+	}
+	if !removed || verified == nil || !*verified {
+		t.Fatalf("cleanup result removed=%t verified=%v, want true/true", removed, verified)
 	}
 }
 

@@ -170,9 +170,6 @@ func verifyRunBaseIntegrity(ctx context.Context, config DaemonConfig, overlay qc
 	if err != nil {
 		return err
 	}
-	if err := imagemanifest.CheckUsable(manifest, disks.BackendID); err != nil {
-		return err
-	}
 	if manifest.ImageID != overlay.ImageID || manifest.Machine.ECIDDecimal == nil || *manifest.Machine.ECIDDecimal != overlay.ECIDDecimal {
 		return errors.New("image identity or ECID no longer matches the prepared run disks")
 	}

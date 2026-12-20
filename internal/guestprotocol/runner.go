@@ -165,7 +165,7 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 	if err := command.Start(); err != nil {
 		command.Env = nil
 		result := request.Result("start_failed")
-		result.ReasonCode = "GUEST_COMMAND_START_FAILED"
+		result.ReasonCode = commandStartFailureReason(err)
 		if frameErr := writeJSONFrame(stdout, FrameResult, result); frameErr != nil {
 			return frameErr
 		}
@@ -224,6 +224,19 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 		return fmt.Errorf("guest protocol: write result: %w", err)
 	}
 	return nil
+}
+
+func commandStartFailureReason(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "GUEST_COMMAND_NOT_FOUND"
+	case errors.Is(err, os.ErrPermission):
+		return "GUEST_COMMAND_PERMISSION_DENIED"
+	case errors.Is(err, syscall.ENOEXEC):
+		return "GUEST_COMMAND_INVALID_EXECUTABLE"
+	default:
+		return "GUEST_COMMAND_START_FAILED"
+	}
 }
 
 type outputMux struct {
