@@ -561,7 +561,8 @@ func runOutcomeExitCode(outcome supervisor.RunOutcome) int {
 }
 
 func jobShutdownWait(config supervisor.DaemonConfig) time.Duration {
-	// Match qemuStopBound plus the guest job-tree cleanup allowance.
+	// Match qemuStopBound plus the guest job-tree cleanup allowance. EACS
+	// retention also performs an offline QCOW2 compaction before finalizing.
 	qemu := config.QEMU
 	if qemu.CommandTimeout <= 0 {
 		qemu.CommandTimeout = 3 * time.Second
@@ -578,6 +579,10 @@ func jobShutdownWait(config supervisor.DaemonConfig) time.Duration {
 	if qemu.KILLTimeout <= 0 {
 		qemu.KILLTimeout = 3 * time.Second
 	}
-	return 3*qemu.CommandTimeout + qemu.GracefulStopTimeout + qemu.QMPQuitTimeout +
+	wait := 3*qemu.CommandTimeout + qemu.GracefulStopTimeout + qemu.QMPQuitTimeout +
 		qemu.TERMTimeout + qemu.KILLTimeout + 10*time.Second + 20*time.Second
+	if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
+		wait += 22 * time.Minute
+	}
+	return wait
 }

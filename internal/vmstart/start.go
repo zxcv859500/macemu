@@ -354,6 +354,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		if resolution.DaemonConfig.VMappleDisks == nil {
 			return Result{RunID: runID}, startError("INPUT_INVALID", 2, errors.New("EACS resume requires a VMapple disk tuple"))
 		}
+		if _, err := supervisor.RecoverEACSRunForResume(ctx, inputs.RunRoot, inputs.ResumeEACSRunID); err != nil {
+			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, fmt.Errorf("recover selected retained EACS run: %w", err))
+		}
 		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks)
 		if err != nil {
 			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, err)

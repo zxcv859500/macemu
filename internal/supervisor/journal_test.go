@@ -335,6 +335,23 @@ func TestJournalRecordsEACSOverlayRetentionWithoutPromotionEvidence(t *testing.T
 	if err := validateFinalRunResult(passed); err == nil || !strings.Contains(err.Error(), "EACS-retained overlay") {
 		t.Fatalf("EACS-retained PASSED result error=%v; want rejection", err)
 	}
+	guestExit := 0
+	jobResult := &job.JobResultDocument{
+		SchemaVersion: job.JobResultSchemaVersion, RunID: "run-eacs-retained-001", JobID: "job-0123456789abcdef0123456789abcdef",
+		RequestID: "request-001", JobSpecDigest: "sha256:" + strings.Repeat("a", 64),
+		Profile: job.Profile{Name: "native-cli", Version: 1}, SourceSHA256: strings.Repeat("b", 64),
+		Outcome: job.OutcomePassed, GuestJobOutcome: job.GuestJobPassed, GuestExitCode: &guestExit,
+		Commands:   []job.JobCommandResult{{Index: 0, Status: job.CommandExited, ExitCode: &guestExit}},
+		Assertions: []job.JobAssertionResult{}, ExpectedArtifacts: []job.Artifact{},
+		CleanupReasonCodes: []string{}, InfrastructureReasons: []string{}, Warnings: []string{},
+	}
+	recoveredEvidence := evidence
+	recoveredEvidence.JobResult = jobResult
+	interrupted, err := buildFinalRunResult("run-eacs-retained-001", completed.Add(-time.Second), completed, time.Second,
+		OutcomeHostInterrupted, "host finalization recovery preserved a completed job and retained EACS overlay", StateStopping, recoveredEvidence)
+	if err != nil || interrupted.JobResult == nil || interrupted.Cleanup.EACSOverlayRetained != true {
+		t.Fatalf("recovered retained EACS result with durable job evidence=%+v err=%v", interrupted, err)
+	}
 	promoted := result
 	promoted.Cleanup.RunDisksRetained = true
 	if err := validateFinalRunResult(promoted); err == nil {

@@ -223,6 +223,10 @@ func TestJobShutdownWaitCoversDefaultAndConfiguredStopWindows(t *testing.T) {
 	if got, want := jobShutdownWait(config), 114*time.Second; got != want {
 		t.Fatalf("configured job shutdown wait=%s, want %s", got, want)
 	}
+	config.VMappleDisks = &supervisor.VMappleDiskConfig{RetainForEACS: true}
+	if got, want := jobShutdownWait(config), 22*time.Minute+114*time.Second; got != want {
+		t.Fatalf("retained EACS job shutdown wait=%s, want %s", got, want)
+	}
 }
 
 func TestFinalizeAndWaitRunRetriesWhileQEMUIsStopping(t *testing.T) {

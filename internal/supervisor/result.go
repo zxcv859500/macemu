@@ -302,7 +302,7 @@ func validateFinalRunResult(result FinalRunResult) error {
 	}
 	if result.Cleanup.EACSOverlayRetained {
 		stop := result.Cleanup.StopResult
-		if result.Cleanup.RunDisksRetained || result.Outcome == OutcomePassed || result.JobResult != nil ||
+		if result.Cleanup.RunDisksRetained || result.Outcome == OutcomePassed ||
 			result.Cleanup.QEMUProcessExited == nil || !*result.Cleanup.QEMUProcessExited ||
 			result.Cleanup.ProcessCleanupVerified == nil || !*result.Cleanup.ProcessCleanupVerified ||
 			stop != nil && !stop.ProcessExited {

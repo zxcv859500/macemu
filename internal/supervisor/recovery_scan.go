@@ -8,6 +8,48 @@ import (
 	"path/filepath"
 )
 
+// RecoverEACSRunForResume safely finalizes one explicitly selected retained
+// EACS run before a caller validates it as a resume source. It holds the
+// run-root lock and recovers only after verifying recorded QEMU identity.
+func RecoverEACSRunForResume(ctx context.Context, root, runID string) (recovered RecoveredRun, retErr error) {
+	if ctx == nil || !filepath.IsAbs(root) || filepath.Clean(root) != root || !validRunID(runID) {
+		return RecoveredRun{}, errors.New("supervisor recovery: invalid retained EACS recovery inputs")
+	}
+	lock, err := acquireActiveRunRootLock(root)
+	if err != nil {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: lock retained EACS run root: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
+
+	runDir := filepath.Join(root, runID)
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: retained EACS run directory: %w", err)
+	}
+	config, err := ReadRetainedEACSConfig(filepath.Join(runDir, "daemon.json"))
+	if err != nil {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: read retained EACS config: %w", err)
+	}
+	if config.RunID != runID || filepath.Dir(config.QEMU.QMPPath) != runDir || config.VMappleDisks == nil ||
+		!config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS {
+		return RecoveredRun{}, errors.New("supervisor recovery: selected run is not a retained EACS qualification run")
+	}
+	snapshot, err := ReadJournal(filepath.Join(runDir, "journal"), runID)
+	if err != nil {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: read retained EACS journal: %w", err)
+	}
+	if snapshot.Finalization == "complete" {
+		return snapshot, nil
+	}
+	if snapshot.Finalization != "in_progress" && snapshot.Finalization != "uncommitted_result" {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: retained EACS finalization is %q", snapshot.Finalization)
+	}
+	recovered, err = recoverExistingRun(ctx, config)
+	if err != nil {
+		return RecoveredRun{}, fmt.Errorf("supervisor recovery: finalize selected retained EACS run: %w", err)
+	}
+	return recovered, nil
+}
+
 type startupRunRecovery struct {
 	run          RecoveredRun
 	wasFinalized bool

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/storage"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
 const (
@@ -24,21 +25,22 @@ const (
 // CompactionReport records whether an exited retained root was compacted into
 // compressed QCOW2 clusters without flattening its immutable backing disk.
 type CompactionReport struct {
-	SchemaVersion           int    `json:"schema_version"`
-	Status                  string `json:"status"`
-	CompressionType         string `json:"compression_type"`
-	OriginalAllocatedBytes  uint64 `json:"original_allocated_bytes"`
-	CompactedAllocatedBytes uint64 `json:"compacted_allocated_bytes"`
-	CompressedLogicalBytes  uint64 `json:"compressed_logical_bytes"`
-	CompressedClusters      uint64 `json:"compressed_clusters"`
-	BytesReclaimed          uint64 `json:"bytes_reclaimed"`
-	AvailableBytesAtStart   uint64 `json:"available_bytes_at_start"`
-	RequiredScratchBytes    uint64 `json:"required_scratch_bytes"`
-	BackingPreserved        bool   `json:"backing_preserved"`
-	ContentComparePassed    bool   `json:"content_compare_passed"`
-	Qcow2CheckPassed        bool   `json:"qcow2_check_passed"`
-	ReportPath              string `json:"report_path"`
-	FailureCategory         string `json:"failure_category,omitempty"`
+	SchemaVersion             int    `json:"schema_version"`
+	Status                    string `json:"status"`
+	CompressionType           string `json:"compression_type"`
+	OriginalAllocatedBytes    uint64 `json:"original_allocated_bytes"`
+	CompactedAllocatedBytes   uint64 `json:"compacted_allocated_bytes"`
+	CompressedLogicalBytes    uint64 `json:"compressed_logical_bytes"`
+	CompressedClusters        uint64 `json:"compressed_clusters"`
+	BytesReclaimed            uint64 `json:"bytes_reclaimed"`
+	AvailableBytesAtStart     uint64 `json:"available_bytes_at_start"`
+	RequiredScratchBytes      uint64 `json:"required_scratch_bytes"`
+	BackingPreserved          bool   `json:"backing_preserved"`
+	ComparisonBackingIsolated bool   `json:"comparison_backing_isolated"`
+	ContentComparePassed      bool   `json:"content_compare_passed"`
+	Qcow2CheckPassed          bool   `json:"qcow2_check_passed"`
+	ReportPath                string `json:"report_path"`
+	FailureCategory           string `json:"failure_category,omitempty"`
 }
 
 type qcow2MapExtent struct {
@@ -136,6 +138,17 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	operation, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	comparisonBacking := backing
+	comparisonMirror, err := o.openCompactionComparisonBacking()
+	if err != nil {
+		return finish("failed", fmt.Errorf("open isolated compaction comparison backing: %w", err))
+	}
+	if comparisonMirror != nil {
+		comparisonBacking = comparisonMirror.uri
+		report.ComparisonBackingIsolated = true
+		defer comparisonMirror.Close()
+	}
+
 	info, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "info", "--output=json", o.Path)
 	if err != nil {
 		return finish("failed", fmt.Errorf("inspect retained root before compaction: %w", err))
@@ -157,7 +170,7 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	convertArgs := []string{
 		"convert", "-f", "qcow2", "-O", "qcow2", "-c",
 		"-o", "cluster_size=4096,compression_type=zstd",
-		"-b", backing, "-F", o.BaseFormat, o.Path, target,
+		"-b", comparisonBacking, "-F", o.BaseFormat, o.Path, target,
 	}
 	if _, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath, convertArgs...); err != nil {
 		return finish("failed", fmt.Errorf("compress retained QCOW2 root: %w", err))
@@ -169,7 +182,7 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	if err != nil {
 		return finish("failed", fmt.Errorf("inspect compacted root: %w", err))
 	}
-	if err := validateOverlayInfo(targetInfo, target, backing, o.BaseFormat, o.VirtualBytes); err != nil {
+	if err := validateOverlayInfo(targetInfo, target, comparisonBacking, o.BaseFormat, o.VirtualBytes); err != nil {
 		return finish("failed", fmt.Errorf("validate compacted root: %w", err))
 	}
 	report.BackingPreserved = true
@@ -206,6 +219,22 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 		return finish("failed", fmt.Errorf("compare original and compacted root: %w", err))
 	}
 	report.ContentComparePassed = true
+	if comparisonBacking != backing {
+		if _, err := runQEMUImg(operation, qemuImg, o.runDir, libraryPath,
+			"rebase", "-u", "-f", "qcow2", "-F", o.BaseFormat, "-b", backing, target); err != nil {
+			return finish("failed", fmt.Errorf("restore compacted root backing identity: %w", err))
+		}
+		if err := comparisonMirror.Close(); err != nil {
+			return finish("failed", fmt.Errorf("close isolated compaction comparison backing: %w", err))
+		}
+		targetInfo, err = runQEMUImg(operation, qemuImg, o.runDir, libraryPath, "info", "--output=json", target)
+		if err != nil {
+			return finish("failed", fmt.Errorf("inspect compacted root with original backing: %w", err))
+		}
+		if err := validateOverlayInfo(targetInfo, target, backing, o.BaseFormat, o.VirtualBytes); err != nil {
+			return finish("failed", fmt.Errorf("validate restored compacted backing identity: %w", err))
+		}
+	}
 	compactedAllocated, err := storage.AllocatedBytes(target)
 	if err != nil {
 		return finish("failed", fmt.Errorf("measure compacted root allocation: %w", err))
@@ -251,6 +280,75 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 	}
 	report.BytesReclaimed = originalAllocated - compactedAllocated
 	return finish("compacted", nil)
+}
+
+type compactionComparisonBacking struct {
+	proxy  *stripenbd.NBDProxy
+	server *stripenbd.Server
+	dir    string
+	uri    string
+}
+
+func (mirror *compactionComparisonBacking) Close() error {
+	if mirror == nil {
+		return nil
+	}
+	var result error
+	if mirror.server != nil {
+		result = errors.Join(result, mirror.server.Close())
+	}
+	if mirror.proxy != nil {
+		result = errors.Join(result, mirror.proxy.Close())
+	}
+	if mirror.dir != "" {
+		if err := os.Remove(mirror.dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+// openCompactionComparisonBacking provides a second NBD export for the
+// immutable range-backed disk. qemu-img compare opens both QCOW2 roots at once;
+// using their identical backing URI can serialize both readers through one
+// profiler proxy and stall. The mirror connects to the same raw source export,
+// so comparison reads use independent NBD connections without materializing
+// the source or changing its identity.
+func (o Overlay) openCompactionComparisonBacking() (*compactionComparisonBacking, error) {
+	var endpoint *stripedBaseEndpoint
+	if o.stripedBackingBase != nil && o.stripedBackingBase.rangeMap != nil {
+		endpoint = o.stripedBackingBase
+	} else if o.stripedBase != nil && o.stripedBase.rangeMap != nil {
+		endpoint = o.stripedBase
+	}
+	if endpoint == nil {
+		return nil, nil
+	}
+	if endpoint.rangeMap.rawDir == "" || filepath.Clean(endpoint.rangeMap.rawDir) != endpoint.rangeMap.rawDir {
+		return nil, errors.New("qcow2 overlay: range-backed base lacks a private raw export")
+	}
+	rawSocket := filepath.Join(endpoint.rangeMap.rawDir, "b.sock")
+	proxy, err := stripenbd.ConnectNBDProxy(rawSocket)
+	if err != nil {
+		return nil, err
+	}
+	if proxy.Size() != uint64(o.VirtualBytes) {
+		return nil, errors.Join(errors.New("qcow2 overlay: comparison backing size differs from the pinned root"), proxy.Close())
+	}
+	dir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		return nil, errors.Join(err, proxy.Close())
+	}
+	socket := filepath.Join(dir, "b.sock")
+	server, err := stripenbd.StartReadOnly(socket, proxy)
+	if err != nil {
+		return nil, errors.Join(err, proxy.Close(), os.Remove(dir))
+	}
+	uri, err := stripenbd.UnixSocketURI(socket)
+	if err != nil {
+		return nil, errors.Join(err, server.Close(), proxy.Close(), os.Remove(dir))
+	}
+	return &compactionComparisonBacking{proxy: proxy, server: server, dir: dir, uri: uri}, nil
 }
 
 func decodeSingleJSON(data []byte, target any) error {
