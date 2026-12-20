@@ -8,8 +8,71 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 )
+
+func TestReclaimRangeBackedSourcePageCacheStaysWithinVerifiedTuple(t *testing.T) {
+	storeDir := t.TempDir()
+	if err := os.Chmod(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	imageID := "cache-reclaim-fixture"
+	imageDir := filepath.Join(storeDir, imageID)
+	if err := os.Mkdir(imageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := imagemanifest.Manifest{
+		SchemaVersion: imagemanifest.SchemaVersion,
+		ImageID:       imageID,
+		Status:        "unverified",
+		Guest:         imagemanifest.Guest{OS: "macos", Version: "14.6.1", Arch: "arm64"},
+		Root:          imagemanifest.Root{Path: "disk.raw", Format: "raw"},
+		Aux:           imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram"},
+		Machine:       imagemanifest.Machine{CompatibleBackendIDs: []string{}},
+		Capabilities:  imagemanifest.Capabilities{NativeToolchain: "unknown", GUISession: "unknown"},
+	}
+	encoded, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(imageDir, ".macemu-source-pages")
+	if err := os.Mkdir(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheSentinel := filepath.Join(cacheDir, "leave-unknown-file-alone")
+	if err := os.WriteFile(cacheSentinel, []byte("not a validated source page"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imageSentinel := filepath.Join(imageDir, "index.idx")
+	if err := os.WriteFile(imageSentinel, []byte("private index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherImageDir := filepath.Join(storeDir, "other-image")
+	if err := os.Mkdir(otherImageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	otherSentinel := filepath.Join(otherImageDir, ".macemu-source-pages")
+	if err := os.WriteFile(otherSentinel, []byte("other tuple"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ReclaimRangeBackedSourcePageCache(storeDir, imageID, 1)
+	if err != nil || result.FilesRemoved != 0 || result.BytesRemoved != 0 {
+		t.Fatalf("empty tuple cache reclamation=%+v, %v", result, err)
+	}
+	for _, path := range []string{cacheSentinel, imageSentinel, otherSentinel} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("tuple cache reclamation touched %q: %v", path, err)
+		}
+	}
+	if _, err := ReclaimRangeBackedSourcePageCache(storeDir, "../outside", 1); err == nil {
+		t.Fatal("cache reclamation accepted a path-escaping image ID")
+	}
+}
 
 func TestRangeMapEndpointClosePersistsPrivateReadStatistics(t *testing.T) {
 	dir := t.TempDir()

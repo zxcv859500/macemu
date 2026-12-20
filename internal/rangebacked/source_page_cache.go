@@ -48,6 +48,14 @@ type sourcePageCacheStats struct {
 	MaxBytes    uint64
 }
 
+// SourcePageCacheReclamation reports reconstructable cache data removed under
+// storage pressure. BytesRemoved is the logical file size; callers must
+// re-probe filesystem capacity to measure actual reclaimed allocation.
+type SourcePageCacheReclamation struct {
+	FilesRemoved int    `json:"files_removed"`
+	BytesRemoved uint64 `json:"bytes_removed"`
+}
+
 // persistentSourcePageCache keeps only fully validated compressed-source
 // ranges. Its files are content-identity keyed, digest checked on every load,
 // private to the host, and bounded by one LRU shared across source readers.
@@ -108,6 +116,177 @@ func openPersistentSourcePageCache(dir string, maxBytes uint64) (*persistentSour
 	}
 	persistentSourcePageCacheRegistry.caches[dir] = cache
 	return cache, nil
+}
+
+// ReclaimPersistentSourcePageCache removes the least-recently-used validated
+// source pages until at least bytesNeeded logical bytes have been removed or
+// no validated pages remain. It touches only private, correctly named .mcrange
+// files whose header and payload digest verify. The caller must hold the
+// serialized run-admission lock and ensure no VM run is active; every removed
+// page is reconstructable from its pinned source range.
+func ReclaimPersistentSourcePageCache(dir string, bytesNeeded uint64) (SourcePageCacheReclamation, error) {
+	var result SourcePageCacheReclamation
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return result, errors.New("range-backed disk: source page-cache path must be absolute and clean")
+	}
+	if bytesNeeded == 0 {
+		return result, nil
+	}
+	parentInfo, err := os.Lstat(filepath.Dir(dir))
+	if err != nil || parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() || parentInfo.Mode().Perm()&0o077 != 0 {
+		return result, errors.New("range-backed disk: source page-cache parent must be a private real directory")
+	}
+	dirInfo, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return result, nil
+	}
+	if err != nil {
+		return result, fmt.Errorf("range-backed disk: inspect source page-cache directory: %w", err)
+	}
+	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() || dirInfo.Mode().Perm()&0o077 != 0 || dirInfo.Mode().Perm()&0o200 == 0 {
+		return result, errors.New("range-backed disk: source page-cache directory must be private and not a symlink")
+	}
+
+	// The registry lock prevents a cache instance from being opened while the
+	// disk-only path scans it. The run-admission lock held by the caller excludes
+	// a separate supervisor from reading or writing the same shared cache.
+	persistentSourcePageCacheRegistry.Lock()
+	defer persistentSourcePageCacheRegistry.Unlock()
+	if cache := persistentSourcePageCacheRegistry.caches[dir]; cache != nil {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		reclaimed, reclaimErr := cache.reclaimOldestLocked(bytesNeeded)
+		if reclaimed.FilesRemoved > 0 {
+			reclaimErr = errors.Join(reclaimErr, syncDirectory(dir))
+		}
+		return reclaimed, reclaimErr
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return result, fmt.Errorf("range-backed disk: read source page-cache directory: %w", err)
+	}
+	type candidate struct {
+		key     string
+		info    os.FileInfo
+		modTime time.Time
+	}
+	candidates := make([]candidate, 0, len(entries))
+	for _, entry := range entries {
+		key, ok := sourcePageCacheFilenameKey(entry.Name())
+		if !ok {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		info, valid, validateErr := validatePersistentSourcePage(path, key)
+		if validateErr != nil {
+			return result, fmt.Errorf("range-backed disk: validate source page %q: %w", entry.Name(), validateErr)
+		}
+		if valid {
+			candidates = append(candidates, candidate{key: key, info: info, modTime: info.ModTime()})
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].modTime.Equal(candidates[j].modTime) {
+			return candidates[i].key < candidates[j].key
+		}
+		return candidates[i].modTime.Before(candidates[j].modTime)
+	})
+	for _, item := range candidates {
+		if result.BytesRemoved >= bytesNeeded {
+			break
+		}
+		name := item.key + ".mcrange"
+		path := filepath.Join(dir, name)
+		current, valid, validateErr := validatePersistentSourcePage(path, item.key)
+		if validateErr != nil {
+			return result, fmt.Errorf("range-backed disk: revalidate source page %q: %w", name, validateErr)
+		}
+		if !valid || !os.SameFile(item.info, current) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return result, fmt.Errorf("range-backed disk: remove source page %q: %w", name, err)
+		}
+		result.FilesRemoved++
+		result.BytesRemoved += uint64(current.Size())
+	}
+	if result.FilesRemoved > 0 {
+		if err := syncDirectory(dir); err != nil {
+			return result, fmt.Errorf("range-backed disk: sync source page-cache directory after reclamation: %w", err)
+		}
+	}
+	return result, nil
+}
+
+func (cache *persistentSourcePageCache) reclaimOldestLocked(bytesNeeded uint64) (SourcePageCacheReclamation, error) {
+	var result SourcePageCacheReclamation
+	for item := cache.lru.Back(); item != nil && result.BytesRemoved < bytesNeeded; {
+		previous := item.Prev()
+		entry := item.Value.(*sourcePageCacheEntry)
+		path := filepath.Join(cache.dir, entry.key+".mcrange")
+		info, valid, err := validatePersistentSourcePage(path, entry.key)
+		if err != nil {
+			return result, fmt.Errorf("validate source page %q: %w", filepath.Base(path), err)
+		}
+		if valid && info.Size() >= 0 && uint64(info.Size()) == entry.size {
+			if err := cache.removeLocked(item); err != nil {
+				return result, fmt.Errorf("remove source page %q: %w", filepath.Base(path), err)
+			}
+			cache.stats.Evictions++
+			result.FilesRemoved++
+			result.BytesRemoved += uint64(info.Size())
+		}
+		item = previous
+	}
+	cache.stats.Bytes = cache.used
+	return result, nil
+}
+
+func validatePersistentSourcePage(path, key string) (os.FileInfo, bool, error) {
+	if _, valid := sourcePageCacheFilenameKey(key + ".mcrange"); !valid {
+		return nil, false, nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+		info.Size() < sourcePageCacheHeaderBytes+1 || uint64(info.Size()) > sourcePageCacheHeaderBytes+maxExtentBytes {
+		return info, false, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	openedInfo, statErr := file.Stat()
+	if statErr != nil || !os.SameFile(info, openedInfo) {
+		_ = file.Close()
+		if statErr != nil {
+			return nil, false, statErr
+		}
+		return info, false, nil
+	}
+	header := make([]byte, sourcePageCacheHeaderBytes)
+	if _, err := io.ReadFull(file, header); err != nil {
+		_ = file.Close()
+		return info, false, nil
+	}
+	dataBytes := binary.LittleEndian.Uint64(header[16:24])
+	if string(header[:8]) != sourcePageCacheMagic || dataBytes == 0 || int64(dataBytes) != info.Size()-sourcePageCacheHeaderBytes {
+		_ = file.Close()
+		return info, false, nil
+	}
+	digest := sha256.New()
+	readBytes, copyErr := io.CopyN(digest, file, int64(dataBytes))
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil || readBytes != int64(dataBytes) || string(header[24:56]) != string(digest.Sum(nil)) {
+		return info, false, nil
+	}
+	return info, true, nil
 }
 
 func (cache *persistentSourcePageCache) loadEntries() error {

@@ -91,10 +91,11 @@ type ResourcePreflight struct {
 }
 
 type StoragePreflight struct {
-	Status               string            `json:"status"`
-	Estimate             *storage.Estimate `json:"estimate,omitempty"`
-	ReasonCode           string            `json:"reason_code,omitempty"`
-	GarbageCollectedRuns []string          `json:"garbage_collected_runs,omitempty"`
+	Status                             string            `json:"status"`
+	Estimate                           *storage.Estimate `json:"estimate,omitempty"`
+	ReasonCode                         string            `json:"reason_code,omitempty"`
+	GarbageCollectedRuns               []string          `json:"garbage_collected_runs,omitempty"`
+	SourcePageCacheLogicalBytesEvicted uint64            `json:"source_page_cache_logical_bytes_evicted,omitempty"`
 }
 
 type BuildArtifacts struct {

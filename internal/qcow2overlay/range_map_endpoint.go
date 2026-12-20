@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -30,6 +31,20 @@ type rangeMapEndpoint struct {
 
 const rangeMapSourceReadTimeout = 2 * time.Minute
 const rangeMapPersistentSourceCacheBytes = uint64(1 << 30)
+
+// ReclaimRangeBackedSourcePageCache releases only reproducible compressed
+// source pages from the selected immutable image tuple. Callers must hold the
+// serialized run-admission lock and invoke this only before a VM starts.
+func ReclaimRangeBackedSourcePageCache(imageStoreDir, imageID string, bytesNeeded uint64) (rangebacked.SourcePageCacheReclamation, error) {
+	if !filepath.IsAbs(imageStoreDir) || filepath.Clean(imageStoreDir) != imageStoreDir || !validIdentifier(imageID) {
+		return rangebacked.SourcePageCacheReclamation{}, errors.New("QCOW2 overlay: invalid image-store identity for source cache reclamation")
+	}
+	if _, err := imagemanifest.LoadPrivate(imageStoreDir, imageID); err != nil {
+		return rangebacked.SourcePageCacheReclamation{}, fmt.Errorf("QCOW2 overlay: verify image tuple before source cache reclamation: %w", err)
+	}
+	cacheDir := filepath.Join(imageStoreDir, imageID, ".macemu-source-pages")
+	return rangebacked.ReclaimPersistentSourcePageCache(cacheDir, bytesNeeded)
+}
 
 func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, sourceCacheDir, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||

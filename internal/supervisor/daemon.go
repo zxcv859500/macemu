@@ -291,7 +291,29 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	}
 	storageMonitor, storageEstimate, err = probeStorage()
 	var autoGarbageCollectedRuns []string
+	var sourcePageCacheBytesEvicted uint64
+	sourcePageCacheEvictionAttempted := false
 	for errors.Is(err, storage.ErrInsufficientSpace) {
+		// The run-root active lock is held from admission through this preflight.
+		// Reclaim reconstructable source pages before deleting retained failure
+		// diagnostics, and never evict cache data after a VM has started.
+		if !sourcePageCacheEvictionAttempted && config.VMappleDisks != nil {
+			sourcePageCacheEvictionAttempted = true
+			reclaimed, reclaimErr := reclaimSourcePageCacheUnderRunLock(
+				activeLock, runRoot, config.VMappleDisks, storageEstimate.MissingFreeBytes,
+			)
+			if reclaimErr != nil {
+				err = errors.Join(err, fmt.Errorf("automatic source-page cache reclamation failed: %w", reclaimErr))
+				break
+			}
+			sourcePageCacheBytesEvicted += reclaimed.BytesRemoved
+			if reclaimed.FilesRemoved > 0 {
+				storageMonitor, storageEstimate, err = probeStorage()
+				if !errors.Is(err, storage.ErrInsufficientSpace) {
+					break
+				}
+			}
+		}
 		collected, gcErr := garbageCollectOldestEligibleRunLocked(runRoot, 3)
 		if gcErr != nil {
 			err = errors.Join(err, fmt.Errorf("automatic storage cleanup failed: %w", gcErr))
@@ -313,7 +335,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...)}, ReasonCode: code,
+			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted}, ReasonCode: code,
 		}
 		if storageEstimate.PlannedPeakBytes != 0 || storageEstimate.AvailableFreeBytes != 0 {
 			preflight.Storage.Estimate = sanitizedStorageEstimate(storageEstimate)
@@ -343,7 +365,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 			RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...)},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted},
 	}
 	if err := runevidence.WriteHostPreflight(runDir, preflight); err != nil {
 		return fmt.Errorf("supervisor daemon: write host preflight evidence: %w", err)

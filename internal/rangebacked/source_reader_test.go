@@ -247,6 +247,177 @@ func TestPersistentSourcePageCacheEvictsToConfiguredBound(t *testing.T) {
 	}
 }
 
+func TestReclaimPersistentSourcePageCacheRemovesOldestValidatedEntriesOnly(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(root, "source-pages")
+	cache, err := openPersistentSourcePageCache(cacheDir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+	data := [][]byte{bytes.Repeat([]byte("a"), 32), bytes.Repeat([]byte("b"), 48), bytes.Repeat([]byte("c"), 64)}
+	for index := range keys {
+		if err := cache.write(keys[index], uint64(index+1), data[index]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldest := time.Unix(1_700_000_000, 0)
+	for index, key := range keys {
+		path := filepath.Join(cacheDir, key+".mcrange")
+		stamp := oldest.Add(time.Duration(index) * time.Minute)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A plausible cache filename is not sufficient: the payload digest must
+	// verify before its bytes may be reclaimed.
+	invalidKey := strings.Repeat("d", 64)
+	if err := cache.write(invalidKey, 4, bytes.Repeat([]byte("d"), 40)); err != nil {
+		t.Fatal(err)
+	}
+	invalidPath := filepath.Join(cacheDir, invalidKey+".mcrange")
+	invalid, err := os.OpenFile(invalidPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invalid.WriteAt([]byte("bad"), sourcePageCacheHeaderBytes+3); err != nil {
+		_ = invalid.Close()
+		t.Fatal(err)
+	}
+	if err := invalid.Close(); err != nil {
+		t.Fatal(err)
+	}
+	invalidStamp := oldest.Add(-time.Hour)
+	if err := os.Chtimes(invalidPath, invalidStamp, invalidStamp); err != nil {
+		t.Fatal(err)
+	}
+	unknownPath := filepath.Join(cacheDir, "keep-me.txt")
+	if err := os.WriteFile(unknownPath, []byte("unrelated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	siblingDir := filepath.Join(root, "other")
+	if err := os.Mkdir(siblingDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	siblingPath := filepath.Join(siblingDir, keys[0]+".mcrange")
+	if err := os.WriteFile(siblingPath, []byte("unrelated cache-shaped file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new supervisor process starts with no in-memory cache registry, so
+	// exercise the on-disk scan path used at preflight.
+	persistentSourcePageCacheRegistry.Lock()
+	delete(persistentSourcePageCacheRegistry.caches, cacheDir)
+	persistentSourcePageCacheRegistry.Unlock()
+
+	wantBytes := uint64(sourcePageCacheHeaderBytes + len(data[0]) + sourcePageCacheHeaderBytes + len(data[1]))
+	result, err := ReclaimPersistentSourcePageCache(cacheDir, wantBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FilesRemoved != 2 || result.BytesRemoved != wantBytes {
+		t.Fatalf("reclamation=%+v, want two oldest pages and %d logical bytes", result, wantBytes)
+	}
+	for _, key := range keys[:2] {
+		if _, err := os.Lstat(filepath.Join(cacheDir, key+".mcrange")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("oldest cache page %q still exists: %v", key[:4], err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(cacheDir, keys[2]+".mcrange"), invalidPath, unknownPath, siblingPath,
+	} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("reclamation touched a file outside the validated oldest-page set %q: %v", path, err)
+		}
+	}
+}
+
+func TestReclaimedPersistentPageMissRefetchesPinnedBytes(t *testing.T) {
+	const sourceSize = 8192
+	source := patternedBytes(sourceSize, 92)
+	requests := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		if request.Header.Get("If-Match") != `"fixture-v1"` {
+			http.Error(writer, "missing pinned ETag", http.StatusPreconditionFailed)
+			return
+		}
+		var start, end uint64
+		if _, err := fmt.Sscanf(request.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || start > end || end >= sourceSize {
+			http.Error(writer, "invalid range", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, sourceSize))
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(source[start : end+1])
+	}))
+	defer server.Close()
+
+	cacheRoot := t.TempDir()
+	if err := os.Chmod(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(cacheRoot, "source-pages")
+	manifest := fixtureManifest(server.URL, sourceSize, []Extent{{
+		LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: 0, SHA256: digest(source[:4096]),
+	}})
+	openReader := func() (*Device, *HTTPSourceReaderAt) {
+		t.Helper()
+		device, err := New(manifest, Options{
+			CacheBytes: 4096, RequestTimeout: time.Second,
+			SourcePageCacheDir: cacheDir, SourcePageCacheBytes: 8192,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := device.OpenHTTPSourceReaderAt("ipsw", 4096, 4096)
+		if err != nil {
+			_ = device.Close()
+			t.Fatal(err)
+		}
+		return device, reader
+	}
+	read := func(reader *HTTPSourceReaderAt) {
+		t.Helper()
+		got := make([]byte, 64)
+		if n, err := reader.ReadAt(got, 128); err != nil || n != len(got) || !bytes.Equal(got, source[128:192]) {
+			t.Fatalf("range read=(%d,%v), bytes match=%t", n, err, bytes.Equal(got, source[128:192]))
+		}
+	}
+	first, firstReader := openReader()
+	read(firstReader)
+	if requests.Load() != 1 {
+		t.Fatalf("initial HTTP requests=%d, want 1", requests.Load())
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ReclaimPersistentSourcePageCache(cacheDir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FilesRemoved != 1 || result.BytesRemoved != sourcePageCacheHeaderBytes+4096 {
+		t.Fatalf("reclamation=%+v, want one validated 4 KiB source page", result)
+	}
+	second, secondReader := openReader()
+	defer second.Close()
+	read(secondReader)
+	if requests.Load() != 2 {
+		t.Fatalf("HTTP requests after evicted-page read=%d, want safe pinned-range refetch", requests.Load())
+	}
+	stats := second.SnapshotStats()
+	if stats.PersistentPageCacheMisses != 1 || stats.PersistentPageCacheWrites != 1 ||
+		stats.PersistentPageCacheBytes != sourcePageCacheHeaderBytes+4096 {
+		t.Fatalf("post-reclamation cache stats=%+v", stats)
+	}
+}
+
 func TestHTTPSourceReaderAtRejectsMissingStrongETag(t *testing.T) {
 	manifest := Manifest{
 		SchemaVersion: manifestVersion,
