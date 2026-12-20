@@ -32,9 +32,18 @@ if [[ ! -f "$public_key_file" || ! -r "$public_key_file" ]]; then
 	fail 'public key file is missing or unreadable'
 fi
 
-key_count="$(/usr/bin/awk 'NF && $1 !~ /^#/ { count++ } END { print count + 0 }' "$public_key_file")"
-if [[ "$key_count" != '1' ]] || ! /usr/bin/ssh-keygen -l -f "$public_key_file" >/dev/null; then
-	fail 'public key file must contain exactly one valid SSH public key'
+# This runs before the first account exists. On a pristine restore,
+# ssh-keygen -l may fail while resolving uid 0 through OpenDirectory even
+# though the staged key is valid. Validate the key envelope without NSS.
+if ! /usr/bin/awk '
+	NF && $1 !~ /^#/ {
+		count++
+		if (count > 1 || NF < 2 || $1 !~ /^(ssh-|ecdsa-|sk-)/) exit 1
+		print $2
+	}
+	END { if (count != 1) exit 1 }
+' "$public_key_file" | /usr/bin/base64 -D >/dev/null 2>&1; then
+	fail 'public key file must contain exactly one SSH key with valid base64 data'
 fi
 
 local_node='/Local/Default'
@@ -110,7 +119,9 @@ ramdisk_script="$script_dir/bootstrap-macos-toolchain-ramdisk.sh"
 if [[ ! -x "$ramdisk_script" ]]; then
 	fail 'toolchain RAM disk bootstrap script is missing or not executable'
 fi
-"$ramdisk_script" "$username"
+if [[ "${MACEMU_SKIP_TOOLCHAIN_RAMDISK:-false}" != 'true' ]]; then
+	"$ramdisk_script" "$username"
+fi
 
 remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
 if [[ "$remote_login" == *Off* ]]; then
