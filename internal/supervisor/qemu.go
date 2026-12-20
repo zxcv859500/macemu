@@ -477,6 +477,23 @@ func (p *Process) WriteSerial(ctx context.Context, input []byte) (int, error) {
 	return p.serial.write(ctx, input)
 }
 
+// InterruptSerial sends exactly one ETX byte to stop the foreground serial
+// command without broadening the accepted input for WriteSerial.
+func (p *Process) InterruptSerial(ctx context.Context) (int, error) {
+	if ctx == nil {
+		return 0, errors.New("supervisor: nil context")
+	}
+	p.stopMu.Lock()
+	defer p.stopMu.Unlock()
+	if p.stopped || p.exited() {
+		return 0, errors.New("supervisor: cannot interrupt serial input on a stopped or exited QEMU process")
+	}
+	if p.serial == nil {
+		return 0, errors.New("supervisor: serial input is unavailable for this run")
+	}
+	return p.serial.interrupt(ctx)
+}
+
 // Status queries QEMU; process creation alone is not a readiness claim.
 func (p *Process) Status(ctx context.Context) (Status, error) {
 	if ctx == nil {

@@ -194,6 +194,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	controlOperation := parsed.operation
 	if parsed.operation == "input" {
 		controlOperation = "serial_write"
+	} else if parsed.operation == "interrupt" {
+		controlOperation = "serial_interrupt"
 	}
 	control, controlErr := supervisor.Control(ctx, config.ControlSocketPath, supervisor.ControlRequest{
 		Version: supervisor.ControlProtocolVersion, RunID: config.RunID, Operation: controlOperation,
@@ -224,7 +226,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 		}
 		return encodeResponse(stdout, response, 4)
 	}
-	if parsed.operation == "input" {
+	if parsed.operation == "input" || parsed.operation == "interrupt" {
 		return encodeResponse(stdout, response, 0)
 	}
 
@@ -390,11 +392,11 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "start", "status", "resume", "stop", "screendump", "input":
+	case "start", "status", "resume", "stop", "screendump", "input", "interrupt":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -528,6 +530,8 @@ func parseArgs(args []string) (controlArgs, error) {
 		}
 	} else if parsed.serialInputSet {
 		return parsed, errors.New("--text is supported only by vm input")
+	} else if parsed.operation == "interrupt" && (parsed.runID == "" || parsed.config != "") {
+		return parsed, errors.New("vm interrupt requires --run and does not accept --config")
 	}
 	if parsed.provisioningManifest != "" && parsed.operation != "start" {
 		return parsed, errors.New("--provisioning-manifest is supported only by vm start")

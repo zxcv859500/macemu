@@ -105,6 +105,7 @@ func TestControlJobRequestValidation(t *testing.T) {
 		{name: "serial input on status", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "status", SerialInput: "unexpected"}},
 		{name: "serial escape byte", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_write", SerialInput: "\x1b[2J"}},
 		{name: "empty serial input", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_write"}},
+		{name: "serial interrupt payload", request: ControlRequest{Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_interrupt", SerialInput: "x"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, err := json.Marshal(test.request)
@@ -168,6 +169,16 @@ func TestControlServerWritesBoundedSerialInput(t *testing.T) {
 	got := make([]byte, len(input))
 	if _, err := io.ReadFull(guest, got); err != nil || string(got) != input {
 		t.Fatalf("guest serial input=%q error=%v, want %q", got, err, input)
+	}
+	response, err = Control(context.Background(), server.SocketPath(), ControlRequest{
+		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "serial_interrupt",
+	})
+	if err != nil || response.OperationStatus != "succeeded" || response.SerialBytesSent != 1 || !response.ProcessRunning {
+		t.Fatalf("serial interrupt response=%+v error=%v", response, err)
+	}
+	interrupt := []byte{0}
+	if _, err := io.ReadFull(guest, interrupt); err != nil || interrupt[0] != 0x03 {
+		t.Fatalf("guest interrupt byte=%#x error=%v, want ETX", interrupt[0], err)
 	}
 }
 

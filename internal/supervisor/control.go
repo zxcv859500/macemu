@@ -400,6 +400,20 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 		response.ProcessRunning = !s.process.exited()
 		response.SerialBytesSent = sent
 		return response
+	case "serial_interrupt":
+		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		defer cancel()
+		sent, err := s.process.InterruptSerial(ctx)
+		if err != nil {
+			response.OperationStatus = "failed"
+			response.Error = err.Error()
+			response.ProcessRunning = !s.process.exited()
+			return response
+		}
+		response.OperationStatus = "succeeded"
+		response.ProcessRunning = !s.process.exited()
+		response.SerialBytesSent = sent
+		return response
 	default:
 		response.OperationStatus = "failed"
 		response.Error = "unsupported control operation"
@@ -454,6 +468,11 @@ func validateControlRequest(request ControlRequest) error {
 			return errors.New("control request serial_write accepts serial input only")
 		}
 		return validateSerialInput(request.SerialInput)
+	case "serial_interrupt":
+		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
+			return errors.New("control request serial_interrupt accepts no payload")
+		}
+		return nil
 	case "job_run":
 		if request.Job == nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
 			return errors.New("control request job_run requires job inputs only")

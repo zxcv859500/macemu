@@ -155,6 +155,19 @@ func (c *serialCapture) write(ctx context.Context, data []byte) (int, error) {
 	if err := validateSerialInput(string(data)); err != nil {
 		return 0, err
 	}
+	return c.writeBytes(ctx, data)
+}
+
+// interrupt sends the single terminal interrupt byte. It is intentionally a
+// separate operation so general serial input can remain printable-only.
+func (c *serialCapture) interrupt(ctx context.Context) (int, error) {
+	return c.writeBytes(ctx, []byte{0x03})
+}
+
+func (c *serialCapture) writeBytes(ctx context.Context, data []byte) (int, error) {
+	if ctx == nil {
+		return 0, errors.New("serial input: nil context")
+	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
