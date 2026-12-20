@@ -238,6 +238,16 @@ def main() -> int:
 		args.run_id,
 		args.run_root,
 		serial_log,
+		(REPO_ROOT / "scripts/com.macemu.sshd.plist").read_bytes(),
+		macemu_dir / "com.macemu.sshd.plist",
+		"644",
+		"standalone_sshd_plist",
+	)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
 		(public_key + "\n").encode("utf-8"),
 		macemu_dir / "root-authorized-key.pub",
 		"644",

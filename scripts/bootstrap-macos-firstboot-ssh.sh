@@ -17,6 +17,9 @@ public_key_file="$1"
 completion_marker="$2"
 launch_daemon='/Library/LaunchDaemons/com.macemu.firstboot-ssh.plist'
 log_file='/Library/MacEmu/firstboot-ssh.log'
+direct_sshd_plist='/Library/MacEmu/com.macemu.sshd.plist'
+direct_sshd_daemon='/Library/LaunchDaemons/com.macemu.sshd.plist'
+direct_sshd_log='/Library/MacEmu/sshd-direct.log'
 
 exec > >(/usr/bin/tee -a "$log_file" /dev/console) 2>&1
 printf 'first-boot SSH bootstrap started at %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -100,8 +103,9 @@ while (( attempt < 15 )); do
 		if ! /bin/launchctl print system/com.openssh.sshd >/dev/null 2>&1; then
 			/bin/launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist || true
 		fi
-		if /bin/launchctl kickstart -k system/com.openssh.sshd &&
-			/bin/launchctl print system/com.openssh.sshd >/dev/null; then
+		# sshd is socket activated. Leave it waiting for a TCP connection instead
+		# of forcing a launch without the listener's accepted socket descriptors.
+		if /bin/launchctl print system/com.openssh.sshd >/dev/null; then
 			sshd_ready=true
 			break
 		fi
@@ -131,10 +135,22 @@ if [[ "$remote_login" != *On* ]]; then
 	fail 'Remote Login did not report On'
 fi
 
-# A successful launchctl kickstart and Remote Login setting do not prove that
-# sshd is accepting connections. Require the guest TCP listener to return its
-# SSH protocol banner before recording firstboot completion; otherwise the
-# KeepAlive job retries and leaves serial diagnostics for the next attempt.
+# QEMU user networking uses 10.0.2.2 as its guest gateway. Restricted mode
+# still filters guest egress in QEMU; installing the route only restores the
+# guest's route table when en0 is up without a default route.
+if /sbin/ifconfig en0 2>/dev/null | /usr/bin/grep -Eq 'inet 10\.0\.2\.[0-9]+' &&
+	! /sbin/route -n get default >/dev/null 2>&1; then
+	if /sbin/route -n add default 10.0.2.2; then
+		printf 'default route=10.0.2.2 added for restricted QEMU user network\n'
+	else
+		printf 'default route=missing; route add to 10.0.2.2 failed\n'
+	fi
+fi
+
+# A loaded launchd service and Remote Login setting do not prove that sshd is
+# accepting connections. Require the guest TCP listener to return its SSH
+# protocol banner before recording firstboot completion; otherwise diagnose
+# the system socket service and try a regular long-running LaunchDaemon.
 sshd_banner=''
 attempt=0
 while (( attempt < 30 )); do
@@ -149,6 +165,8 @@ done
 if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	printf 'OpenSSH banner probe failed; launchd service state follows\n'
 	/bin/launchctl print system/com.openssh.sshd 2>&1 | /usr/bin/sed -n '1,80p' || true
+	printf 'OpenSSH launchd disable overrides:\n'
+	/bin/launchctl print-disabled system 2>&1 | /usr/bin/grep -F 'com.openssh.sshd' || true
 	printf 'OpenSSH processes:\n'
 	/usr/bin/pgrep -alf sshd 2>&1 || true
 	printf 'TCP/22 listeners:\n'
@@ -157,9 +175,48 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	/sbin/ifconfig en0 2>&1 | /usr/bin/sed -n '1,24p' || true
 	printf 'default route:\n'
 	/sbin/route -n get default 2>&1 | /usr/bin/sed -n '1,16p' || true
+	printf 'IPv4 route table:\n'
+	/usr/sbin/netstat -rn -f inet 2>&1 | /usr/bin/sed -n '1,24p' || true
 	printf 'Recent sshd system log:\n'
-	/usr/bin/log show --last 2m --style compact --predicate 'process == "sshd"' 2>&1 | /usr/bin/tail -n 20 || true
-	fail 'OpenSSH did not return an SSH protocol banner'
+	/usr/bin/log show --last 2m --style compact --predicate 'process == "sshd" OR process == "sshd-keygen-wrapper"' 2>&1 | /usr/bin/tail -n 30 || true
+
+	# The stock macOS sshd is socket activated. A manual kickstart can exit
+	# before a client socket is attached, so use a conventional long-running
+	# LaunchDaemon only when the system listener still has no TCP banner.
+	if [[ -f "$direct_sshd_plist" ]]; then
+		if ! /bin/launchctl print system/com.macemu.sshd >/dev/null 2>&1; then
+			/bin/cp "$direct_sshd_plist" "$direct_sshd_daemon"
+			/usr/sbin/chown 0:0 "$direct_sshd_daemon"
+			/bin/chmod 0644 "$direct_sshd_daemon"
+			: > "$direct_sshd_log"
+			/usr/sbin/chown 0:0 "$direct_sshd_log"
+			/bin/chmod 0600 "$direct_sshd_log"
+			if ! /usr/sbin/sshd -t; then
+				printf 'standalone sshd configuration validation failed\n'
+			else
+				/bin/launchctl bootstrap system "$direct_sshd_daemon" || true
+			fi
+		fi
+		attempt=0
+		while (( attempt < 30 )); do
+			attempt=$((attempt + 1))
+			sshd_banner="$(/usr/bin/nc -n -w 3 127.0.0.1 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
+			if [[ "$sshd_banner" == SSH-2.0-* ]]; then
+				break
+			fi
+			printf 'standalone OpenSSH has not returned a protocol banner; retry %d/30\n' "$attempt"
+			/bin/sleep 2
+		done
+		if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+			printf 'Standalone OpenSSH launchd state:\n'
+			/bin/launchctl print system/com.macemu.sshd 2>&1 | /usr/bin/sed -n '1,80p' || true
+			printf 'Standalone OpenSSH log:\n'
+			/usr/bin/tail -n 80 "$direct_sshd_log" 2>&1 || true
+		fi
+	fi
+	if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+		fail 'OpenSSH did not return an SSH protocol banner from the system or standalone daemon'
+	fi
 fi
 
 /bin/mkdir -p "$(/usr/bin/dirname "$completion_marker")"
