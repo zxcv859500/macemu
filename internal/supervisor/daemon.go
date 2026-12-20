@@ -1320,6 +1320,17 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		outcome := pending.outcome
 		reasonCode := pending.reasonCode
 		reason := pending.reason
+		if evidence.JobResult != nil {
+			if digestErr := applyRunInputDigestEvidence(config, &evidence); digestErr != nil {
+				evidence.Limitations = appendUniqueString(evidence.Limitations, "Run input digest verification failed: "+digestErr.Error())
+				if outcome == OutcomePassed {
+					outcome = OutcomeInfrastructureError
+					reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"
+					reason = "guest job passed; resolved run input digest evidence is incomplete"
+					evidence.InfrastructureError = stringPointer("run input digest verification: " + digestErr.Error())
+				}
+			}
+		}
 		if len(cleanup.Errors) != 0 && (outcome == OutcomePassed || outcome == OutcomeFailed) {
 			outcome = OutcomeInfrastructureError
 			reasonCode = "RUN_ACCEPTANCE_EVIDENCE_INCOMPLETE"

@@ -16,8 +16,87 @@ import (
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runevidence"
+	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
+
+func TestApplyRunInputDigestEvidenceBindsRecordsToRunAndImage(t *testing.T) {
+	const runID = "run-input-digests-001"
+	runDir := t.TempDir()
+	imageStore := filepath.Join(t.TempDir(), "images")
+	if err := os.Mkdir(imageStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := validOSReadyManifest()
+	manifestPath, err := imagemanifest.SavePrivate(imageStore, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDigest := sha256.Sum256(manifestBytes)
+	manifestSHA256 := hex.EncodeToString(manifestDigest[:])
+	backendSHA256 := strings.Repeat("a", 64)
+	rootSHA256, auxSHA256 := *manifest.Root.SHA256, *manifest.Aux.SHA256
+	runtime := runtimeconfig.Runtime{
+		SchemaVersion: runtimeconfig.SchemaVersion, BackendID: "backend-ready-001", ImageID: manifest.ImageID,
+		Resources: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 1024}, Graphics: "none",
+		Network:   runtimeconfig.Network{GuestEgress: "deny", SSHBind: "127.0.0.1"},
+		Storage:   runtimeconfig.Storage{ResetPolicy: "fresh-root-and-aux", CopyMode: "qualified-backend-default"},
+		Readiness: runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version},
+		Timeouts:  runtimeconfig.Timeouts{Boot: 600, Readiness: 600, Idle: 300, Shutdown: 30},
+	}
+	runtimeBytes, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDigest := sha256.Sum256(runtimeBytes)
+	if err := runevidence.WriteBuildManifest(runDir, runevidence.NewBuildManifest(runID, runevidence.BuildArtifacts{
+		BackendID: runtime.BackendID, BackendProfileSHA256: backendSHA256,
+		QEMUProgramSHA256: strings.Repeat("b", 64), QEMUImgSHA256: strings.Repeat("c", 64),
+		QEMUDataDirSHA256: strings.Repeat("d", 64), FirmwareSHA256: strings.Repeat("e", 64),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	resolved := runevidence.NewRuntimeResolved(runID, runtime, hex.EncodeToString(runtimeDigest[:]), backendSHA256,
+		manifestSHA256, rootSHA256, auxSHA256, 4096, runtime.Readiness.Profile, runtime.Readiness.Version,
+		int64(runtime.Timeouts.Boot), int64(runtime.Timeouts.Readiness), int64(runtime.Timeouts.Idle))
+	if err := runevidence.WriteRuntimeResolved(runDir, resolved); err != nil {
+		t.Fatal(err)
+	}
+	jobDigest := "sha256:" + strings.Repeat("f", 64)
+	evidence := RunResultEvidence{JobResult: &job.JobResultDocument{JobSpecDigest: jobDigest}}
+	config := DaemonConfig{
+		RunID: runID, QEMU: Config{QMPPath: filepath.Join(runDir, "qmp.sock")},
+		VMappleDisks: &VMappleDiskConfig{ImageStoreDir: imageStore, ImageID: manifest.ImageID, BackendID: runtime.BackendID},
+	}
+	if err := applyRunInputDigestEvidence(config, &evidence); err != nil {
+		t.Fatalf("applyRunInputDigestEvidence: %v", err)
+	}
+	for name, value := range map[string]*string{
+		"backend": evidence.BackendManifestSHA256, "image": evidence.ImageManifestSHA256,
+		"runtime": evidence.RuntimeSHA256, "profile": evidence.ProfileSHA256,
+	} {
+		if value == nil || *value == "" {
+			t.Errorf("%s digest=%v; want populated digest", name, value)
+		}
+	}
+	if *evidence.BackendManifestSHA256 != "sha256:"+backendSHA256 ||
+		*evidence.ImageManifestSHA256 != "sha256:"+manifestSHA256 ||
+		*evidence.RuntimeSHA256 != "sha256:"+hex.EncodeToString(runtimeDigest[:]) || *evidence.ProfileSHA256 != jobDigest {
+		t.Fatalf("resolved result digests backend=%v image=%v runtime=%v profile=%v", evidence.BackendManifestSHA256,
+			evidence.ImageManifestSHA256, evidence.RuntimeSHA256, evidence.ProfileSHA256)
+	}
+
+	wrongRun := config
+	wrongRun.RunID = "run-different-inputs-002"
+	if err := applyRunInputDigestEvidence(wrongRun, &RunResultEvidence{JobResult: evidence.JobResult}); err == nil {
+		t.Fatal("input digest loader accepted records from a different run")
+	}
+}
 
 func TestCanRetainRunDisksForPromotionRequiresPassingEvidenceAndCleanExit(t *testing.T) {
 	baseConfig := DaemonConfig{

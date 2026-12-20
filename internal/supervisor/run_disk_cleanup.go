@@ -2,8 +2,11 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,10 +16,106 @@ import (
 	"github.com/zxcv859500/macemu/internal/job"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/readiness"
+	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const runBaseIntegrityTimeout = 10 * time.Minute
+
+const maxRunInputEvidenceBytes = 1 << 20
+
+// applyRunInputDigestEvidence binds a final job result to the private input
+// records written by runconfig.Resolve. It checks those records against this
+// run's daemon config and the current immutable image manifest before copying
+// their digests into the run-level result.
+func applyRunInputDigestEvidence(config DaemonConfig, evidence *RunResultEvidence) error {
+	if evidence == nil || config.VMappleDisks == nil {
+		return errors.New("resolved managed image inputs are unavailable")
+	}
+	runDir := filepath.Clean(filepath.Dir(config.QEMU.QMPPath))
+	buildBytes, err := readPrivateRunInputEvidence(runDir, "build-manifest.json")
+	if err != nil {
+		return fmt.Errorf("read build manifest: %w", err)
+	}
+	build, err := runevidence.ParseBuildManifest(buildBytes)
+	if err != nil {
+		return fmt.Errorf("parse build manifest: %w", err)
+	}
+	runtimeBytes, err := readPrivateRunInputEvidence(runDir, "runtime-resolved.json")
+	if err != nil {
+		return fmt.Errorf("read resolved runtime: %w", err)
+	}
+	runtimeEvidence, err := runevidence.ParseRuntimeResolved(runtimeBytes)
+	if err != nil {
+		return fmt.Errorf("parse resolved runtime: %w", err)
+	}
+	disks := config.VMappleDisks
+	if build.Status != "resolved" || runtimeEvidence.Status != "resolved" ||
+		build.RunID != config.RunID || runtimeEvidence.RunID != config.RunID ||
+		build.BackendID != disks.BackendID || runtimeEvidence.BackendID != disks.BackendID ||
+		build.BackendProfileSHA256 != runtimeEvidence.BackendProfileSHA256 || runtimeEvidence.ImageID != disks.ImageID {
+		return errors.New("resolved build/runtime records do not match this run's backend and image tuple")
+	}
+	imageDir := filepath.Join(disks.ImageStoreDir, disks.ImageID)
+	manifestBytes, err := readPrivateRunInputEvidence(imageDir, "manifest.json")
+	if err != nil {
+		return fmt.Errorf("read immutable image manifest: %w", err)
+	}
+	manifest, err := imagemanifest.Decode(manifestBytes)
+	if err != nil {
+		return fmt.Errorf("parse immutable image manifest: %w", err)
+	}
+	manifestDigest := sha256.Sum256(manifestBytes)
+	if manifest.ImageID != disks.ImageID || hex.EncodeToString(manifestDigest[:]) != runtimeEvidence.ImageManifestSHA256 ||
+		manifest.Root.SHA256 == nil || *manifest.Root.SHA256 != runtimeEvidence.ImageRootSHA256 ||
+		manifest.Aux.SHA256 == nil || *manifest.Aux.SHA256 != runtimeEvidence.ImageAuxSHA256 {
+		return errors.New("resolved runtime image digests do not match the immutable image manifest")
+	}
+	evidence.BackendManifestSHA256 = stringPointer("sha256:" + build.BackendProfileSHA256)
+	evidence.ImageManifestSHA256 = stringPointer("sha256:" + runtimeEvidence.ImageManifestSHA256)
+	evidence.RuntimeSHA256 = stringPointer("sha256:" + runtimeEvidence.RuntimeSHA256)
+	if evidence.JobResult != nil {
+		if !validPrefixedSHA256(&evidence.JobResult.JobSpecDigest) {
+			return errors.New("job specification digest is invalid")
+		}
+		evidence.ProfileSHA256 = stringPointer(evidence.JobResult.JobSpecDigest)
+	}
+	return nil
+}
+
+func readPrivateRunInputEvidence(directory, name string) ([]byte, error) {
+	if err := requirePrivateDirectory(directory); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(directory, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > maxRunInputEvidenceBytes {
+		return nil, errors.New("record must be a private regular file within the size limit")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := file.Stat()
+	if statErr == nil && (!os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() != info.Size()) {
+		statErr = errors.New("record changed while opening")
+	}
+	var data []byte
+	if statErr == nil {
+		data, statErr = io.ReadAll(io.LimitReader(file, maxRunInputEvidenceBytes+1))
+		if statErr == nil && len(data) > maxRunInputEvidenceBytes {
+			statErr = errors.New("record exceeds the size limit")
+		}
+	}
+	closeErr := file.Close()
+	if err := errors.Join(statErr, closeErr); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
 
 // canRetainRunDisksForPromotion admits a run disk pair only after a passed
 // native-smoke job and an observed guest-initiated, successful QEMU exit.
