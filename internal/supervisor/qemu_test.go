@@ -450,8 +450,11 @@ func TestStopReportsQMPQuitAsForced(t *testing.T) {
 func TestStopEscalatesToOwnedProcessGroupKill(t *testing.T) {
 	p := newHelperProcess(t, "ignore-quit")
 	result := p.Stop(context.Background())
-	if result.Method != "process-kill" || !result.Forced || result.GuestShutdown || result.ExitCode != -1 {
-		t.Fatalf("Stop result=%+v, want forced KILL without guest shutdown", result)
+	if result.Method != "process-kill" || !result.Forced || result.GuestShutdown || result.ExitCode != -1 || result.ExitSignal != int(syscall.SIGKILL) {
+		t.Fatalf("Stop result=%+v, want forced KILL signal without guest shutdown", result)
+	}
+	if !strings.Contains(result.Reason, "signal 9") {
+		t.Fatalf("Stop reason=%q, want the signal number in the termination detail", result.Reason)
 	}
 }
 

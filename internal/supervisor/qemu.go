@@ -70,6 +70,7 @@ type StopResult struct {
 	PID                  int    `json:"pid"`
 	ProcessGroup         int    `json:"process_group"`
 	ExitCode             int    `json:"exit_code"`
+	ExitSignal           int    `json:"exit_signal,omitempty"`
 	ProcessExited        bool   `json:"process_exited"`
 	GuestShutdown        bool   `json:"guest_shutdown"`
 	Forced               bool   `json:"forced"`
@@ -740,6 +741,9 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	}
 	if state := p.cmd.ProcessState; state != nil {
 		result.ExitCode = state.ExitCode()
+		if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			result.ExitSignal = int(status.Signal())
+		}
 	}
 	p.eventMu.Lock()
 	result.GuestShutdown = p.guestShutdown
@@ -750,6 +754,10 @@ func (p *Process) Stop(ctx context.Context) StopResult {
 	}
 	if result.ProcessExited && result.ExitCode != 0 {
 		result.Reason = joinReason(result.Reason, fmt.Sprintf("QEMU process exited with status %d", result.ExitCode))
+	}
+	if result.ProcessExited && result.ExitSignal != 0 {
+		signal := syscall.Signal(result.ExitSignal)
+		result.Reason = joinReason(result.Reason, fmt.Sprintf("QEMU process exited after signal %d (%s)", result.ExitSignal, signal))
 	}
 	if result.ProcessExited && p.descendantRecorderDone != nil {
 		<-p.descendantRecorderDone
