@@ -102,17 +102,17 @@ func ProbeNativeSmoke(ctx context.Context, request Request) (NativeSmokeResult, 
 func nativeSmokeScript(nonce string) string {
 	// nonce is generated locally as lowercase hex; it is the only dynamic value
 	// interpolated into this fixed shell program.
-	dir := "/private/tmp/macemu-native-smoke-v1-" + nonce
+	dir := "/Volumes/MacEmuBuild/macemu-native-smoke-v1-" + nonce
 	source := dir + "/native-smoke-v1.swift"
 	return "set -eu\n" +
 		"export LC_ALL=C\n" +
 		"umask 077\n" +
+		"if [ ! -d '/Volumes/MacEmuBuild' ] || [ ! -w '/Volumes/MacEmuBuild' ]; then printf '%s\\n' 'native-smoke RAM volume is unavailable or not writable' >&2; exit 1; fi\n" +
 		"run_dir='" + dir + "'\n" +
 		"source='" + source + "'\n" +
 		"/bin/mkdir \"$run_dir\"\n" +
 		"trap '/bin/rm -rf \"$run_dir\"; if [ -n \"${compiler_tmp_dir:-}\" ]; then /bin/rm -rf \"$compiler_tmp_dir\"; fi' 0\n" +
-		"compiler_tmp_root='/private/tmp'\n" +
-		"if [ -d '/Volumes/MacEmuBuild' ] && [ -w '/Volumes/MacEmuBuild' ]; then compiler_tmp_root='/Volumes/MacEmuBuild'; fi\n" +
+		"compiler_tmp_root='/Volumes/MacEmuBuild'\n" +
 		"compiler_tmp_dir=$(/usr/bin/mktemp -d \"$compiler_tmp_root/.macemu-native-smoke-tmp.XXXXXX\")\n" +
 		"executable=\"$compiler_tmp_dir/native-smoke-v1\"\n" +
 		"export TMPDIR=\"$compiler_tmp_dir\"\n" +

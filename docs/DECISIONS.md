@@ -3839,3 +3839,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** `go test ./internal/guestprobe` passes, including a fake SSH command that exits 23 and verifies the exit status survives cleanup. Linux `cmd/macemu` build and `git diff --check` pass.
 - **Next:** resume `run-20261220T080632Z-45ccc07dc5a083d0` with strict range backing and verify account setup, RAM-volume preparation, toolchain streaming, Swift compile/run, `VALIDATION_READY`, graceful shutdown, restart, and revalidation.
 - **Affected contracts:** SPEC R-001/R-005; M2 account/SSH; MV-005 toolchain provisioning; storage P0–P9.
+
+## D-370 · Keep native-smoke scratch on the 2 GiB APFS RAM volume
+
+- **Date/status:** 2026-12-20; generated-script regression, guestprobe package, and Linux CLI build pass; live Cloud verification pending.
+- **Evidence:** the stream-only managed profile provisions CLT and SDK files under `/Volumes/MacEmuBuild`, a 2 GiB APFS RAM volume. `nativeSmokeScript` previously put source/executable work under `/private/tmp`; only compiler temporary files conditionally used the RAM volume. Earlier early-boot observations found `/private/tmp` absent, and persistent overlay allocation remains a measured target.
+- **Decision:** require the staged writable `/Volumes/MacEmuBuild` volume and place the whole native-smoke work directory and compiler `TMPDIR` there. Fail explicitly when the bounded scratch volume is missing.
+- **Implementation:** `internal/guestprobe/native_smoke.go` places the generated source/executable and compiler temporary tree on the RAM volume and removes the `/private/tmp` fallback. A regression checks the exact workspace, compiler temp root, and missing-volume guard.
+- **Verification:** `go test ./internal/guestprobe`, Linux `cmd/macemu` build, and `git diff --check` pass. The current managed run started before this change; no new native compile/run evidence exists yet.
+- **Next:** verify account/RAM-volume bootstrap and CLT/SDK streaming on the active run; use the new script on the next prewarm/qualification run to establish actual Swift compile/run and `VALIDATION_READY`, then test shutdown/restart/revalidation.
+- **Affected contracts:** SPEC R-001/R-005; M3 native build/run; storage P0–P9; 2 GiB bounded guest scratch.

@@ -195,6 +195,11 @@ func TestProbeNativeSmokeReturnsStructuredCapabilityFailures(t *testing.T) {
 
 func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testing.T) {
 	script := nativeSmokeScript(strings.Repeat("a", 24))
+	if strings.Contains(script, "/private/tmp") || !strings.Contains(script, "run_dir='/Volumes/MacEmuBuild/macemu-native-smoke-v1-") ||
+		!strings.Contains(script, "compiler_tmp_root='/Volumes/MacEmuBuild'") ||
+		!strings.Contains(script, "native-smoke RAM volume is unavailable or not writable") {
+		t.Fatalf("native smoke workspace must require the bounded APFS RAM volume, script=%q", script)
+	}
 	for _, required := range []string{
 		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
 		"selected_toolchain='" + readiness.NativeSmokeV1ToolchainID + "'",
