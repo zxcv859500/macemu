@@ -147,6 +147,18 @@ while (( attempt < 30 )); do
 	/bin/sleep 2
 done
 if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+	printf 'OpenSSH banner probe failed; launchd service state follows\n'
+	/bin/launchctl print system/com.openssh.sshd 2>&1 | /usr/bin/sed -n '1,80p' || true
+	printf 'OpenSSH processes:\n'
+	/usr/bin/pgrep -alf sshd 2>&1 || true
+	printf 'TCP/22 listeners:\n'
+	/usr/sbin/lsof -nP -iTCP:22 -sTCP:LISTEN 2>&1 || true
+	printf 'en0 configuration:\n'
+	/sbin/ifconfig en0 2>&1 | /usr/bin/sed -n '1,24p' || true
+	printf 'default route:\n'
+	/sbin/route -n get default 2>&1 | /usr/bin/sed -n '1,16p' || true
+	printf 'Recent sshd system log:\n'
+	/usr/bin/log show --last 2m --style compact --predicate 'process == "sshd"' 2>&1 | /usr/bin/tail -n 20 || true
 	fail 'OpenSSH did not return an SSH protocol banner'
 fi
 
