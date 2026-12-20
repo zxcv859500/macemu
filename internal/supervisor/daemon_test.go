@@ -1194,9 +1194,14 @@ func fakePromotionAuthOperations() (
 
 func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *testing.T) {
 	rotateAuth, rotateBaseline := fakePromotionAuthOperations()
+	shutdownRequests := make(chan guestprobe.Request, 1)
 	ops := daemonGuestJobOps{
 		rotateAuth:     rotateAuth,
 		rotateBaseline: rotateBaseline,
+		requestShutdown: func(_ context.Context, request guestprobe.Request) error {
+			shutdownRequests <- request
+			return nil
+		},
 		deploy: func(_ context.Context, request ControlJobRequest, _ string, _ guestprobe.Credentials, _ int) (guestprobe.RunnerDeployment, error) {
 			return guestprobe.RunnerDeployment{
 				ProtocolVersion: 1, Nonce: strings.Repeat("a", 64),
@@ -1224,6 +1229,15 @@ func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *t
 	fixture := startDaemonJobRunIntegrationWithNativeResultQEMUAndRetention(t, &ops, nativeResult, StateValidationReady, "graceful-delay", true)
 	submitDaemonJobRunIntegration(t, fixture)
 	waitDaemonJobRunIntegration(t, fixture, "run disk retention")
+	select {
+	case request := <-shutdownRequests:
+		if fixture.config.PromotionBootstrap == nil || request.Credentials.IdentityFile != fixture.config.PromotionBootstrap.IdentityFile ||
+			request.Port != fixture.config.Network.SSHHostPort || request.ExpectedOSBuild != validTestOSReadyEvidence().GuestOSBuild {
+			t.Fatalf("guest shutdown request=%+v, want authenticated replacement identity and validated guest endpoint", request)
+		}
+	default:
+		t.Fatal("job completion did not request authenticated guest shutdown")
+	}
 
 	completed, err := ReadJournal(filepath.Join(fixture.runDir, "journal"), fixture.config.RunID)
 	if err != nil || completed.Result == nil {

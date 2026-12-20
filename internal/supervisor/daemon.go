@@ -760,6 +760,28 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		if validationCancel != nil {
 			validationCancel()
 		}
+		var jobCredentials *guestprobe.Credentials
+		if jobService != nil {
+			jobService.mu.Lock()
+			if jobService.authReady {
+				credentials := jobService.jobCredentials
+				jobCredentials = &credentials
+			}
+			jobService.mu.Unlock()
+		}
+		shutdownRequest, shutdownRequestErr := guestShutdownRequestForRun(config, readyEvidence, baselineHandoff, jobCredentials)
+		if shutdownRequestErr == nil {
+			requestShutdown := guestprobe.RequestShutdown
+			if jobOps != nil && jobOps.requestShutdown != nil {
+				requestShutdown = jobOps.requestShutdown
+			}
+			requestCtx, requestCancel := context.WithTimeout(context.Background(), shutdownRequest.Timeout)
+			shutdownRequestErr = requestShutdown(requestCtx, shutdownRequest)
+			requestCancel()
+		}
+		if shutdownRequestErr != nil {
+			fmt.Fprintf(os.Stderr, "supervisor daemon: authenticated guest shutdown request failed: %v\n", shutdownRequestErr)
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), qemuStopBound(config.QEMU))
 		defer cancel()
 		shutdownErr := process.Stop(shutdownCtx)

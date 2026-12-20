@@ -22,14 +22,15 @@ const guestJobCancelMargin = 8 * time.Second
 const guestJobSourceArchiveAllocationSlackBytes = uint64(1 << 20)
 
 type daemonGuestJobOps struct {
-	rotateAuth     func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
-	rotateBaseline func(context.Context, guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error)
-	deploy         func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
-	transfer       func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
-	execute        func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
-	secrets        func(DaemonConfig, []string) (map[string][]byte, error)
-	collect        func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
-	cleanup        func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
+	rotateAuth      func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
+	rotateBaseline  func(context.Context, guestprobe.BaselineAuthRotationRequest) (guestprobe.BaselineAuthRotationEvidence, error)
+	requestShutdown func(context.Context, guestprobe.Request) error
+	deploy          func(context.Context, ControlJobRequest, string, guestprobe.Credentials, int) (guestprobe.RunnerDeployment, error)
+	transfer        func(context.Context, ControlJobRequest, guestprobe.RunnerDeployment, string, guestprobe.Credentials, int, job.DispatchTicket, job.Spec) error
+	execute         func(context.Context, string, guestprobe.GuestCommandSession, *job.Store, job.DispatchTicket, job.Spec, map[string][]byte) (job.CommandExecutionSummary, error)
+	secrets         func(DaemonConfig, []string) (map[string][]byte, error)
+	collect         func(context.Context, string, guestprobe.GuestCommandSession, job.DispatchTicket, job.Spec, string, *storage.Monitor) (job.CollectionResult, error)
+	cleanup         func(context.Context, guestprobe.GuestCommandSession, job.DispatchTicket) error
 }
 
 type daemonGuestJobService struct {
