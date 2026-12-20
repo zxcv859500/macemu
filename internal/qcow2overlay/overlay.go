@@ -1298,10 +1298,15 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		return Overlay{}, fmt.Errorf("qcow2 overlay: reopen retained EACS parent: %w", err)
 	}
 	var child *stripedOverlayEndpoint
+	var childFilePath string
 	auxPath := filepath.Join(request.RunDir, "aux.img.trimmed")
 	cleanup := func() error {
 		var cleanupErr error
-		cleanupErr = errors.Join(cleanupErr, child.close(), child.removeFiles(), parent.stripedOverlay.close(), parent.stripedBackingBase.close(), parent.stripedBase.close())
+		cleanupErr = errors.Join(cleanupErr, child.close(), child.removeFiles())
+		if childFilePath != "" {
+			cleanupErr = errors.Join(cleanupErr, removePartial(childFilePath))
+		}
+		cleanupErr = errors.Join(cleanupErr, parent.stripedOverlay.close(), parent.stripedBackingBase.close(), parent.stripedBase.close())
 		if err := removePartial(auxPath); err != nil {
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove partial forked AUX: %w", err))
 		}
@@ -1326,7 +1331,8 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 	if request.RetainedAUXPath != "" && filepath.Clean(request.RetainedAUXPath) != filepath.Clean(parent.AuxPath) {
 		return Overlay{}, errors.New("qcow2 overlay: forked AUX source must be the selected retained EACS run")
 	}
-	for _, path := range []string{auxPath, filepath.Join(request.RunDir, "root-overlay.shards.json")} {
+	childRootPath := filepath.Join(request.RunDir, "root-overlay.qcow2")
+	for _, path := range []string{auxPath, childRootPath, filepath.Join(request.RunDir, "root-overlay.shards.json")} {
 		if _, err := os.Lstat(path); err == nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: fork disk path already exists: %s", filepath.Base(path))
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -1342,7 +1348,43 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		return Overlay{}, fmt.Errorf("qcow2 overlay: load fork base manifest: %w", err)
 	}
 	if manifest.Root.StorageDescriptorPath == nil {
-		return Overlay{}, errors.New("qcow2 overlay: EACS fork requires a striped immutable QCOW2 base")
+		if manifest.Root.RangeBackedManifestPath == nil || !request.RangeBackedBaseStrict || request.RangeBackedBaseManifestPath == "" || parent.BaseFormat != "raw" {
+			return Overlay{}, errors.New("qcow2 overlay: EACS fork without striped storage requires the tuple-pinned strict range-backed base")
+		}
+		childFilePath = childRootPath
+		createArgs := []string{
+			"create", "-f", "qcow2", "-F", "qcow2", "-b", parentBacking,
+			"-o", "cluster_size=4096,compression_type=zstd", childFilePath, strconv.FormatInt(parent.VirtualBytes, 10),
+		}
+		if _, err := runQEMUImg(commandCtx, request.QEMUImg, request.RunDir, request.LibraryPath, createArgs...); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: create disposable range-backed EACS child: %w", err)
+		}
+		if err := makePrivateRegularFile(childFilePath); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: secure disposable range-backed EACS child: %w", err)
+		}
+		infoOutput, err := runQEMUImg(commandCtx, request.QEMUImg, request.RunDir, request.LibraryPath,
+			"info", "--output=json", "-f", "qcow2", childFilePath)
+		if err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: inspect disposable range-backed EACS child: %w", err)
+		}
+		if err := validateOverlayInfo(infoOutput, childFilePath, parentBacking, "qcow2", parent.VirtualBytes); err != nil {
+			return Overlay{}, err
+		}
+		if err := syncDirectory(request.RunDir); err != nil {
+			return Overlay{}, fmt.Errorf("qcow2 overlay: sync range-backed EACS child run directory: %w", err)
+		}
+		result := Overlay{
+			ImageID: parent.ImageID, ECIDDecimal: parent.ECIDDecimal, Path: childFilePath, AuxPath: auxPath,
+			RestoreConfigPath: parent.RestoreConfigPath, BasePath: parent.BasePath, BaseNBDURI: parent.BaseNBDURI,
+			BaseFormat: parent.BaseFormat, BaseSHA256: parent.BaseSHA256, VirtualBytes: parent.VirtualBytes,
+			runDir: request.RunDir, stripedBase: parent.stripedBase, stripedBackingBase: parent.stripedBackingBase,
+			stripedParent: parent.stripedOverlay, forkedChild: true,
+		}
+		childFilePath = ""
+		parent.stripedBase = nil
+		parent.stripedBackingBase = nil
+		parent.stripedOverlay = nil
+		return result, nil
 	}
 	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
 	baseDescriptorPath := filepath.Join(imageDir, filepath.FromSlash(*manifest.Root.StorageDescriptorPath))

@@ -1249,6 +1249,104 @@ func TestPrepareBuildsRangeBackedOverlayAcrossRunAndImageFilesystems(t *testing.
 	if err != nil || allocated == 0 || allocated > request.RootGrowthLimitBytes {
 		t.Fatalf("multi-filesystem overlay allocation=%d err=%v, want (0,%d]", allocated, err, request.RootGrowthLimitBytes)
 	}
+
+	parentRunDir, err := os.MkdirTemp(filepath.Dir(runDir), "macemu-range-backed-parent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(parentRunDir)
+	parentRoot := filepath.Join(parentRunDir, "root-overlay.qcow2")
+	if _, err := runQEMUImg(ctx, qemuImg, parentRunDir, libraryPath,
+		"create", "-f", "qcow2", "-F", "raw", "-b", overlay.BaseNBDURI,
+		"-o", "cluster_size=4096,compression_type=zstd", parentRoot, fmt.Sprint(len(rootBytes))); err != nil {
+		t.Fatalf("create retained single-file parent over strict range-backed root: %v", err)
+	}
+	if err := makePrivateRegularFile(parentRoot); err != nil {
+		t.Fatal(err)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0x5a 8192 4096", parentRoot)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + parentRunDir, "TMPDIR=" + parentRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("write retained range-backed parent: %v: %s", err, output)
+	}
+	if _, err := runQEMUImg(ctx, qemuImg, parentRunDir, libraryPath,
+		"snapshot", "-c", eacsSnapshotName, "-f", "qcow2", parentRoot); err != nil {
+		t.Fatalf("preserve range-backed parent's pre-EACS snapshot: %v", err)
+	}
+	parentAux := filepath.Join(parentRunDir, "aux.img.trimmed")
+	if err := copyRetainedAux(ctx, auxPath, parentAux, nil); err != nil {
+		t.Fatalf("copy retained range-backed AUX: %v", err)
+	}
+	if err := VerifyRetainedRun(parentRunDir); err != nil {
+		t.Fatalf("verify retained range-backed single-file parent: %v", err)
+	}
+	parentAuxDigest := fileDigest(t, parentAux)
+	parentAllocatedBefore, err := RetainedRootAllocatedBytes(parentRunDir)
+	if err != nil {
+		t.Fatalf("measure retained range-backed parent allocation: %v", err)
+	}
+	childRunDir, err := os.MkdirTemp(filepath.Dir(runDir), "macemu-range-backed-child-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(childRunDir)
+	child, err := ForkRetained(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		RunDir: childRunDir, ForkRetainedRunDir: parentRunDir, QEMUImg: qemuImg, LibraryPath: libraryPath,
+		RootGrowthLimitBytes: request.RootGrowthLimitBytes, RangeBackedBaseManifestPath: mapPath, RangeBackedBaseStrict: true,
+	})
+	if err != nil {
+		t.Fatalf("fork retained single-file EACS root over strict range-backed base: %v", err)
+	}
+	childCleanup := true
+	defer func() {
+		if childCleanup {
+			if err := child.RemoveAfterQEMUExit(); err != nil {
+				t.Errorf("remove strict range-backed EACS child after failed test: %v", err)
+			}
+		}
+	}()
+	if child.Path != filepath.Join(childRunDir, "root-overlay.qcow2") || child.NBDURI != "" || child.stripedOverlay != nil || !child.forkedChild {
+		t.Fatalf("strict range-backed child=%+v; want a bounded single-file writable QCOW2 child", child)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x5a 8192 4096",
+		"-c", "write -P 0x66 12288 4096", "-c", "read -P 0x66 12288 4096", child.Path)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + childRunDir, "TMPDIR=" + childRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("read retained parent and write strict range-backed child: %v: %s", err, output)
+	}
+	childAllocated, err := child.WritableAllocatedBytes()
+	if err != nil || childAllocated == 0 || childAllocated > request.RootGrowthLimitBytes {
+		t.Fatalf("strict range-backed child allocation=%d err=%v, want (0,%d]", childAllocated, err, request.RootGrowthLimitBytes)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0x5a 8192 4096", "-c", "read -P 0x37 12288 4096", parentRoot)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + parentRunDir, "TMPDIR=" + parentRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("verify range-backed child writes did not reach retained parent: %v: %s", err, output)
+	}
+	parentAllocatedAfter, err := RetainedRootAllocatedBytes(parentRunDir)
+	if err != nil || parentAllocatedAfter != parentAllocatedBefore {
+		t.Fatalf("range-backed parent allocation before=%d after=%d err=%v; child writes must not grow it", parentAllocatedBefore, parentAllocatedAfter, err)
+	}
+	if digest := fileDigest(t, parentAux); digest != parentAuxDigest {
+		t.Fatalf("strict range-backed child changed retained AUX: %s != %s", digest, parentAuxDigest)
+	}
+	if err := child.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove strict range-backed EACS child: %v", err)
+	}
+	childCleanup = false
+	if err := VerifyRetainedRun(parentRunDir); err != nil {
+		t.Fatalf("verify strict range-backed parent after child cleanup: %v", err)
+	}
 }
 
 func TestTransferRetainedEACSReusesRootAndMovesState(t *testing.T) {
