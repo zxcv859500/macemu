@@ -264,7 +264,7 @@ func osProbeScript(nonce string) string {
 		"build=$(/usr/bin/sw_vers -buildVersion)\n" +
 		"arch=$(/usr/bin/uname -m)\n" +
 		"boot=$(/usr/sbin/sysctl -n kern.boottime)\n" +
-		"probe_path=/private/tmp/macemu-os-ready-" + nonce + "\n" +
+		"probe_path=/Library/MacEmu/macemu-os-ready-" + nonce + "\n" +
 		"trap '/bin/rm -f \"$probe_path\"' 0\n" +
 		"printf '%s' '" + nonce + "' > \"$probe_path\"\n" +
 		"readback=$(/bin/cat \"$probe_path\")\n" +

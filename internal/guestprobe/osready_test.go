@@ -43,10 +43,13 @@ func TestCommandArgsPinSSHIdentityAndDisableAmbientAuthentication(t *testing.T) 
 		}
 	}
 	script := args[len(args)-1]
-	for _, required := range []string{"sw_vers -productVersion", "sw_vers -buildVersion", "uname -m", "sysctl -n kern.boottime", "/private/tmp/macemu-os-ready-0123456789abcdef"} {
+	for _, required := range []string{"sw_vers -productVersion", "sw_vers -buildVersion", "uname -m", "sysctl -n kern.boottime", "/Library/MacEmu/macemu-os-ready-0123456789abcdef"} {
 		if !strings.Contains(script, required) {
 			t.Errorf("fixed remote probe script is missing %q: %q", required, script)
 		}
+	}
+	if strings.Contains(script, "/private/tmp") {
+		t.Fatalf("remote probe depends on /private/tmp, which is absent during early guest boot: %q", script)
 	}
 	if !strings.Contains(script, "[ \"$readback\" = '0123456789abcdef0123456789abcdef' ]") ||
 		!strings.Contains(script, "trap '/bin/rm -f \"$probe_path\"' 0") {
