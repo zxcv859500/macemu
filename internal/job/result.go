@@ -15,6 +15,7 @@ const JobResultSchemaVersion = 1
 type JobCommandResult struct {
 	Index              int            `json:"index"`
 	Status             string         `json:"status"`
+	RunnerErrorCode    string         `json:"runner_error_code,omitempty"`
 	TimeoutSeconds     int            `json:"timeout_seconds"`
 	ExitCode           *int           `json:"exit_code"`
 	TerminationSignal  *string        `json:"termination_signal"`
@@ -232,6 +233,9 @@ func (s *Store) CompleteOutcome(ticket DispatchTicket, spec Spec, input OutcomeI
 }
 
 func convertCommandResult(command CommandRecord) (JobCommandResult, error) {
+	if command.RunnerErrorCode != "" && !validReasonCode(command.RunnerErrorCode) {
+		return JobCommandResult{}, errors.New("runner error code is invalid")
+	}
 	startedAt, err := optionalRFC3339(command.StartedAtUTC)
 	if err != nil {
 		return JobCommandResult{}, errors.New("start timestamp is invalid")
@@ -277,12 +281,24 @@ func convertCommandResult(command CommandRecord) (JobCommandResult, error) {
 		signal = stringPointer(command.TerminationSignal)
 	}
 	return JobCommandResult{
-		Index: command.Index, Status: command.Status, TimeoutSeconds: command.TimeoutSeconds,
+		Index: command.Index, Status: command.Status, RunnerErrorCode: command.RunnerErrorCode, TimeoutSeconds: command.TimeoutSeconds,
 		ExitCode: cloneInt(command.ExitCode), TerminationSignal: signal,
 		StartedAtUTC: startedAt, EndedAtUTC: endedAt, DurationNanos: command.DurationNanos,
 		Stdout: cloneCommandOutput(command.Stdout), Stderr: cloneCommandOutput(command.Stderr),
 		TransportError: command.TransportError, OutputCaptureError: command.OutputCaptureError,
 	}, nil
+}
+
+func validReasonCode(value string) bool {
+	if len(value) == 0 || len(value) > 96 {
+		return false
+	}
+	for _, char := range value {
+		if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func validateCommandOutput(output CommandOutput) error {

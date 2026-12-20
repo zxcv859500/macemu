@@ -138,7 +138,8 @@ func TestStoreCompleteOutcomePersistsUnknownThenReconcilesLateEvidence(t *testin
 			InfrastructureReasons: []string{ExecutionReasonTransportError},
 			Commands: []CommandRecord{
 				{Index: 0, Status: CommandUnknown, TimeoutSeconds: spec.Commands[0].TimeoutSeconds,
-					StartedAtUTC: acceptedAt.Add(time.Second).Format(time.RFC3339Nano), EndedAtUTC: acceptedAt.Add(2 * time.Second).Format(time.RFC3339Nano), DurationNanos: int64(time.Second)},
+					RunnerErrorCode: "GUEST_COMMAND_CHANNEL_CLOSED",
+					StartedAtUTC:    acceptedAt.Add(time.Second).Format(time.RFC3339Nano), EndedAtUTC: acceptedAt.Add(2 * time.Second).Format(time.RFC3339Nano), DurationNanos: int64(time.Second)},
 				{Index: 1, Status: CommandNotStarted, TimeoutSeconds: spec.Commands[1].TimeoutSeconds},
 			},
 		},
@@ -148,7 +149,7 @@ func TestStoreCompleteOutcomePersistsUnknownThenReconcilesLateEvidence(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unknown.State != StateResultUnknown || unknownDocument.Outcome != OutcomeResultUnknown || unknown.ResultSHA256 == "" ||
+	if unknown.State != StateResultUnknown || unknownDocument.Outcome != OutcomeResultUnknown || unknownDocument.Commands[0].RunnerErrorCode != "GUEST_COMMAND_CHANNEL_CLOSED" || unknown.ResultSHA256 == "" ||
 		!bytes.Contains(unknown.Result, []byte(`"outcome":"RESULT_UNKNOWN"`)) {
 		t.Fatalf("unknown result not durably preserved: state=%s result=%s", unknown.State, unknown.Result)
 	}
