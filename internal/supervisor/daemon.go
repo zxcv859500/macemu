@@ -266,24 +266,42 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	}
 	var storageMonitor *storage.Monitor
 	var storageEstimate storage.Estimate
+	var storageDirectories []string
+	var storageDirectoriesErr error
 	if config.VMappleDisks != nil {
-		storageDirectories, directoriesErr := qcow2overlay.StorageDirectoriesWithRangeMap(
+		storageDirectories, storageDirectoriesErr = qcow2overlay.StorageDirectoriesWithRangeMap(
 			config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID, runDir,
 			config.VMappleDisks.RangeBackedBaseManifestPath,
 		)
-		if directoriesErr == nil && storageBudgetErr != nil {
-			directoriesErr = storageBudgetErr
+		if storageDirectoriesErr == nil && storageBudgetErr != nil {
+			storageDirectoriesErr = storageBudgetErr
 		}
-		if directoriesErr == nil && config.VMappleDisks.Qualification {
-			storageBudget, directoriesErr = vmappleRootAllocationAccountingBudget(storageBudget, storageDirectories)
+		if storageDirectoriesErr == nil && config.VMappleDisks.Qualification {
+			storageBudget, storageDirectoriesErr = vmappleRootAllocationAccountingBudget(storageBudget, storageDirectories)
 		}
-		if directoriesErr != nil {
-			err = directoriesErr
-		} else {
-			storageMonitor, storageEstimate, err = storage.NewMonitorOnFilesystems(storageDirectories, storageBudget)
+	}
+	probeStorage := func() (*storage.Monitor, storage.Estimate, error) {
+		if config.VMappleDisks != nil {
+			if storageDirectoriesErr != nil {
+				return nil, storage.Estimate{}, storageDirectoriesErr
+			}
+			return storage.NewMonitorOnFilesystems(storageDirectories, storageBudget)
 		}
-	} else {
-		storageMonitor, storageEstimate, err = storage.NewMonitor(config.Storage.Directory, storageBudget)
+		return storage.NewMonitor(config.Storage.Directory, storageBudget)
+	}
+	storageMonitor, storageEstimate, err = probeStorage()
+	var autoGarbageCollectedRuns []string
+	for errors.Is(err, storage.ErrInsufficientSpace) {
+		collected, gcErr := garbageCollectOldestEligibleRunLocked(runRoot, 3)
+		if gcErr != nil {
+			err = errors.Join(err, fmt.Errorf("automatic storage cleanup failed: %w", gcErr))
+			break
+		}
+		if len(collected.Deleted) == 0 {
+			break
+		}
+		autoGarbageCollectedRuns = append(autoGarbageCollectedRuns, collected.Deleted...)
+		storageMonitor, storageEstimate, err = probeStorage()
 	}
 	if err != nil {
 		code := storageReasonCode(err)
@@ -295,7 +313,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code}, ReasonCode: code,
+			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...)}, ReasonCode: code,
 		}
 		if storageEstimate.PlannedPeakBytes != 0 || storageEstimate.AvailableFreeBytes != 0 {
 			preflight.Storage.Estimate = sanitizedStorageEstimate(storageEstimate)
@@ -325,7 +343,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 			RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate)},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...)},
 	}
 	if err := runevidence.WriteHostPreflight(runDir, preflight); err != nil {
 		return fmt.Errorf("supervisor daemon: write host preflight evidence: %w", err)

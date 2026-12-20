@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -45,6 +46,58 @@ const maxGarbageCollectionConfigBytes = 1 << 20
 // deleteRunID is always a dry run. Deletion is limited to one explicitly named,
 // finalized run; immutable image and backend stores are never candidates.
 func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error) {
+	return garbageCollect(runRoot, deleteRunID, true)
+}
+
+// garbageCollectOldestEligibleRunLocked removes one old, finalized failed run
+// while its caller holds the run-root active lock. Three newest eligible runs
+// are retained for recent failure diagnostics.
+func garbageCollectOldestEligibleRunLocked(runRoot string, keepNewest int) (GarbageCollectionResult, error) {
+	result, err := garbageCollect(runRoot, "", false)
+	if err != nil {
+		return result, err
+	}
+	if keepNewest < 0 {
+		return result, errors.New("gc: recent-run retention count cannot be negative")
+	}
+	eligible := make([]GarbageCollectionRun, 0, len(result.Runs))
+	for _, run := range result.Runs {
+		if run.Status == "eligible" {
+			eligible = append(eligible, run)
+		}
+	}
+	if len(eligible) <= keepNewest {
+		return result, nil
+	}
+	type candidate struct {
+		run     GarbageCollectionRun
+		modTime time.Time
+	}
+	candidates := make([]candidate, 0, len(eligible))
+	for _, run := range eligible {
+		info, statErr := os.Lstat(filepath.Join(runRoot, run.RunID))
+		if statErr != nil {
+			return result, fmt.Errorf("gc: inspect eligible run %q for automatic cleanup: %w", run.RunID, statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			return result, fmt.Errorf("gc: eligible run %q changed during automatic cleanup", run.RunID)
+		}
+		candidates = append(candidates, candidate{run: run, modTime: info.ModTime()})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].modTime.Equal(candidates[j].modTime) {
+			return candidates[i].run.RunID < candidates[j].run.RunID
+		}
+		return candidates[i].modTime.Before(candidates[j].modTime)
+	})
+	deleted, err := garbageCollect(runRoot, candidates[0].run.RunID, false)
+	if err != nil {
+		return result, err
+	}
+	return deleted, nil
+}
+
+func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageCollectionResult, error) {
 	result := GarbageCollectionResult{DryRun: deleteRunID == "", Runs: []GarbageCollectionRun{}, Deleted: []string{}}
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot {
 		return result, errors.New("gc: run root must be absolute and clean")
@@ -68,11 +121,13 @@ func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error
 		}
 		return result, errors.New("gc: run root changed while opening")
 	}
-	lock, err := acquireActiveRunRootLock(runRoot)
-	if err != nil {
-		return result, fmt.Errorf("gc: run root is active or cannot be locked: %w", err)
+	if acquireLock {
+		lock, err := acquireActiveRunRootLock(runRoot)
+		if err != nil {
+			return result, fmt.Errorf("gc: run root is active or cannot be locked: %w", err)
+		}
+		defer lock.Close()
 	}
-	defer lock.Close()
 
 	rootDirectory, err := root.Open(".")
 	if err != nil {

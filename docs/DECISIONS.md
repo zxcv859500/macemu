@@ -3719,3 +3719,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** the process-group KILL regression asserts `SIGKILL` and signal detail; `go test ./internal/supervisor -count=1`, Linux CLI/supervisor builds, Darwin/arm64 supervisor test-binary compilation, and `git diff --check` passed with Go 1.26.5.
 - **Open evidence:** signal attribution is not an OOM diagnosis by itself. The next resumed Cloud run records a cgroup `memory.events` baseline and samples deltas alongside QEMU RSS and guest progress. M2/OS_READY, native execution, graceful shutdown/restart, and the complete 3–5 GiB working set remain open.
 - **Affected contracts:** SPEC R-001/R-005; M2 SSH and Cloud boot diagnosis; Cloud resource evidence and graceful shutdown reporting.
+
+
+## D-358 · Reclaim finalized failed runs under storage pressure
+
+- **Date/status:** 2026-12-20; implemented and verified. Automatic Cloud cleanup has not fired because the active run passed its storage preflight.
+- **Decision:** when storage preflight reports insufficient space, the supervisor removes eligible finalized runs oldest first, one per capacity recheck, until the planned peak fits or only the three newest eligible failures remain. The active and incomplete run, runs with OS_READY/VALIDATION_READY or passed evidence, retained EACS overlays, path-referenced runs, and shared overlay shards remain protected. The image store, backend, and files outside the private run root are never candidates.
+- **Evidence:** removed run IDs are recorded in the active run's private `host-preflight.json` whether reclamation is sufficient or storage remains blocked. The evidence parser rejects malformed or duplicate run IDs.
+- **Verification:** the full supervisor and run-evidence suites passed. Focused regressions verify oldest-first deletion, retention of the three newest eligible runs, and cleanup evidence round-trip. Linux CLI/supervisor builds, Darwin/arm64 supervisor test-binary compilation, formatting, and diff checks passed.
+- **Current run:** strict-range provisioning run `run-20261220T035917Z-ee149bf8e9eb78f1` remains active in normal boot. It reached `Early boot complete` and attached `en0`; pinned SSH attempts continue to reset before the banner. At 04:16:59 UTC the image-store files plus root overlay allocated about 3.01 GiB; cgroup memory was 8.49 GB of 17.18 GB, swap was zero, and sampled OOM/OOM-kill deltas were zero. No OS_READY or native validation is yet recorded.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1 storage reclamation and accounting; M2 authenticated SSH; M3 native validation; graceful shutdown/restart.

@@ -91,9 +91,10 @@ type ResourcePreflight struct {
 }
 
 type StoragePreflight struct {
-	Status     string            `json:"status"`
-	Estimate   *storage.Estimate `json:"estimate,omitempty"`
-	ReasonCode string            `json:"reason_code,omitempty"`
+	Status               string            `json:"status"`
+	Estimate             *storage.Estimate `json:"estimate,omitempty"`
+	ReasonCode           string            `json:"reason_code,omitempty"`
+	GarbageCollectedRuns []string          `json:"garbage_collected_runs,omitempty"`
 }
 
 type BuildArtifacts struct {
@@ -279,6 +280,16 @@ func (r HostPreflight) Validate() error {
 	}
 	if r.Storage.Status == "passed" && r.Storage.Estimate == nil {
 		return errors.New("run evidence: passed storage preflight is missing its estimate")
+	}
+	seenGarbageCollectedRuns := make(map[string]struct{}, len(r.Storage.GarbageCollectedRuns))
+	for _, runID := range r.Storage.GarbageCollectedRuns {
+		if !runIDPattern.MatchString(runID) {
+			return errors.New("run evidence: storage preflight contains an invalid garbage-collected run ID")
+		}
+		if _, duplicate := seenGarbageCollectedRuns[runID]; duplicate {
+			return errors.New("run evidence: storage preflight repeats a garbage-collected run ID")
+		}
+		seenGarbageCollectedRuns[runID] = struct{}{}
 	}
 	if r.Storage.Estimate != nil {
 		for _, file := range r.Storage.Estimate.SparseFiles {

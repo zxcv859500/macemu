@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
@@ -33,6 +34,52 @@ func TestGarbageCollectDefaultsToDryRunAndProtectsIncompleteRuns(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, runID)); err != nil {
 			t.Fatalf("dry-run removed %s: %v", runID, err)
 		}
+	}
+}
+
+func TestAutomaticGarbageCollectionDeletesOldestFailedRunAndKeepsRecentThree(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	for index, runID := range []string{"run-auto-gc-01", "run-auto-gc-02", "run-auto-gc-03", "run-auto-gc-04", "run-auto-gc-05"} {
+		runDir := writeGarbageCollectionRun(t, root, runID, true, nil)
+		stamp := base.Add(time.Duration(index) * time.Minute)
+		if err := os.Chtimes(runDir, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := garbageCollectOldestEligibleRunLocked(root, 3)
+	if err != nil {
+		t.Fatalf("automatic collection: %v", err)
+	}
+	if result.DryRun || len(result.Deleted) != 1 || result.Deleted[0] != "run-auto-gc-01" {
+		t.Fatalf("automatic collection result = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, "run-auto-gc-01")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oldest failed run still exists: %v", err)
+	}
+	for _, runID := range []string{"run-auto-gc-02", "run-auto-gc-03", "run-auto-gc-04", "run-auto-gc-05"} {
+		if _, err := os.Stat(filepath.Join(root, runID)); err != nil {
+			t.Fatalf("recent failed run %q was removed: %v", runID, err)
+		}
+	}
+
+	result, err = garbageCollectOldestEligibleRunLocked(root, 3)
+	if err != nil {
+		t.Fatalf("automatic collection with retention floor: %v", err)
+	}
+	if result.DryRun || len(result.Deleted) != 1 || result.Deleted[0] != "run-auto-gc-02" {
+		t.Fatalf("automatic collection did not continue to the three-run retention floor: %+v", result)
+	}
+	result, err = garbageCollectOldestEligibleRunLocked(root, 3)
+	if err != nil {
+		t.Fatalf("automatic collection at retention floor: %v", err)
+	}
+	if !result.DryRun || len(result.Deleted) != 0 {
+		t.Fatalf("automatic collection deleted within recent-run retention floor: %+v", result)
 	}
 }
 

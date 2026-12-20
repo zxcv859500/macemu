@@ -165,3 +165,30 @@ func TestHostPreflightRequiresMeasuredValuesAndOmitsPrivateSparsePaths(t *testin
 		t.Fatal("host preflight accepted an absolute private path")
 	}
 }
+
+func TestHostPreflightRecordsAutomaticStorageCleanup(t *testing.T) {
+	record := UnavailableHostPreflight("run-evidence-gc-001", time.Now().UTC())
+	effective, available := 4, uint64(16<<30)
+	record.Status = "passed"
+	record.HostOS, record.HostArch = "linux", "amd64"
+	record.Resources = ResourcePreflight{
+		Status: "passed", Requested: runtimeconfig.Resources{VCPUs: 1, GuestMemoryMiB: 4096},
+		EffectiveVCPUs: &effective, AvailableMemoryBytes: &available, MeasurementSource: "linux-cgroup-v2",
+	}
+	record.Storage = StoragePreflight{Status: "passed", Estimate: &storage.Estimate{}, GarbageCollectedRuns: []string{"run-auto-gc-001"}}
+	if err := record.Validate(); err != nil {
+		t.Fatalf("preflight with automatic GC evidence: %v", err)
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseHostPreflight(encoded)
+	if err != nil || len(parsed.Storage.GarbageCollectedRuns) != 1 || parsed.Storage.GarbageCollectedRuns[0] != "run-auto-gc-001" {
+		t.Fatalf("round-trip automatic GC evidence = %+v, %v", parsed.Storage.GarbageCollectedRuns, err)
+	}
+	record.Storage.GarbageCollectedRuns = []string{"run-auto-gc-001", "run-auto-gc-001"}
+	if err := record.Validate(); err == nil {
+		t.Fatal("preflight accepted duplicate automatic GC run IDs")
+	}
+}
