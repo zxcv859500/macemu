@@ -65,10 +65,10 @@ func DurableJobAcknowledger(store *job.Store, ticket job.DispatchTicket) Acknowl
 // runner. It never joins job values into the SSH remote command.
 func RunGuestCommand(ctx context.Context, session GuestCommandSession, request job.CommandRequest, stdout, stderr io.Writer, acknowledge AcknowledgeGuestCommand) (job.CommandTermination, error) {
 	if ctx == nil || stdout == nil || stderr == nil || acknowledge == nil {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", errors.New("context, output writers, and durable acknowledgment callback are required"))
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_CALL_INVALID", errors.New("context, output writers, and durable acknowledgment callback are required"))
 	}
 	if err := validateGuestCommandSession(session); err != nil {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", err)
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_SESSION_INVALID", err)
 	}
 	protocolRequest := guestprotocol.Request{
 		Version: guestprotocol.Version, RunID: request.RunID, JobID: request.JobID,
@@ -99,16 +99,16 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_SECRET_DELIVERY_INVALID", errors.New("job secret values have no declared references"))
 	}
 	if err := protocolRequest.Validate(); err != nil {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", err)
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_REQUEST_INVALID", err)
 	}
 	commandTimeout := time.Duration(request.TimeoutSeconds) * time.Second
 	operationTimeout := commandTimeout + guestCommandCancelGrace + 5*time.Second
 	if session.Timeout < operationTimeout {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", errors.New("SSH session timeout must include the guest command deadline and cancellation grace"))
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_SESSION_TIMEOUT_INVALID", errors.New("SSH session timeout must include the guest command deadline and cancellation grace"))
 	}
 	encodedRequest, err := json.Marshal(protocolRequest)
 	if err != nil || len(encodedRequest) == 0 || len(encodedRequest) > guestprotocol.MaxRequestBytes {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", errors.New("guest command request is not bounded JSON"))
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_REQUEST_INVALID", errors.New("guest command request is not bounded JSON"))
 	}
 
 	commandContext, cancel := context.WithTimeout(ctx, operationTimeout)
@@ -545,7 +545,7 @@ type SSHGuestCommandRunner struct {
 
 func (runner *SSHGuestCommandRunner) RunCommand(ctx context.Context, request job.CommandRequest, stdout, stderr io.Writer) (job.CommandTermination, error) {
 	if runner == nil {
-		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_INVALID", errors.New("runner is nil"))
+		return job.CommandTermination{Kind: job.TerminationUnknown}, probeError("GUEST_COMMAND_CALL_INVALID", errors.New("runner is nil"))
 	}
 	return RunGuestCommand(ctx, runner.Session, request, stdout, stderr, runner.Acknowledge)
 }

@@ -49,6 +49,28 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 	}
 }
 
+func TestRunGuestCommandClassifiesLocalPreflightFailures(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit func(*guestCommandTestFixture)
+		want string
+	}{
+		{name: "invalid session", edit: func(fixture *guestCommandTestFixture) { fixture.session.Port = 22 }, want: "GUEST_COMMAND_SESSION_INVALID"},
+		{name: "invalid request", edit: func(fixture *guestCommandTestFixture) { fixture.request.Argv = nil }, want: "GUEST_COMMAND_REQUEST_INVALID"},
+		{name: "session timeout", edit: func(fixture *guestCommandTestFixture) { fixture.session.Timeout = time.Second }, want: "GUEST_COMMAND_SESSION_TIMEOUT_INVALID"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := guestCommandFixture(t, "valid")
+			test.edit(&fixture)
+			_, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error { return nil })
+			var probeErr *ProbeError
+			if !errors.As(err, &probeErr) || probeErr.Code != test.want {
+				t.Fatalf("preflight error=%v, want %s", err, test.want)
+			}
+		})
+	}
+}
+
 func TestGuestCommandTerminationPreservesStartFailureCategory(t *testing.T) {
 	for _, code := range []string{
 		"GUEST_COMMAND_NOT_FOUND",
