@@ -894,7 +894,7 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	if forked.Path != "" || forked.NBDURI == "" || forked.stripedParent == nil || forked.stripedOverlay == nil || forked.TransferredEACS {
 		t.Fatalf("fork result=%+v; want an independent writable striped child and live retained parent", forked)
 	}
-	if err := forked.RetainAfterQEMUExit(); err == nil || !strings.Contains(err.Error(), "live parent service") {
+	if err := forked.RetainAfterQEMUExit(); err == nil || !strings.Contains(err.Error(), "live parent backing") {
 		t.Fatalf("fork child retention error=%v; want fail-closed ephemeral-parent rejection", err)
 	}
 	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", "-c", "write -P 0x5a 4096 4096", "-c", "read -P 0x5a 4096 4096", forked.NBDURI)
@@ -989,6 +989,99 @@ func TestPrepareBuildsWritableOverlayOnStripedNBD(t *testing.T) {
 	allocated, err = expanded.WritableAllocatedBytes()
 	if err != nil || allocated <= overlayCapacityBytes || allocated > 32<<20 {
 		t.Fatalf("expanded root allocation=%d err=%v, want >%d and <=%d", allocated, err, overlayCapacityBytes, 32<<20)
+	}
+	fileParentRunDir := filepath.Join(filepath.Dir(runDir), "run-file-parent")
+	if err := os.Mkdir(fileParentRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileParentRoot := filepath.Join(fileParentRunDir, "root-overlay.qcow2")
+	if _, err := runQEMUImg(ctx, qemuImg, fileParentRunDir, libraryPath,
+		"create", "-f", "qcow2", "-F", "qcow2", "-b", expanded.BaseNBDURI,
+		"-o", "cluster_size=4096,compression_type=zstd", fileParentRoot, fmt.Sprint(rootVirtualBytes)); err != nil {
+		t.Fatalf("create retained single-file parent over verified base: %v", err)
+	}
+	if err := os.Chmod(fileParentRoot, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 4096 4096", fileParentRoot)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + fileParentRunDir, "TMPDIR=" + fileParentRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("write retained single-file parent: %v: %s", err, output)
+	}
+	if _, err := runQEMUImg(ctx, qemuImg, fileParentRunDir, libraryPath,
+		"snapshot", "-c", eacsSnapshotName, "-f", "qcow2", fileParentRoot); err != nil {
+		t.Fatalf("preserve single-file parent's pre-EACS snapshot: %v", err)
+	}
+	fileParentAux := filepath.Join(fileParentRunDir, "aux.img.trimmed")
+	if err := copyRetainedAux(ctx, filepath.Join(imageDir, "aux.img.trimmed"), fileParentAux, nil); err != nil {
+		t.Fatalf("copy retained single-file AUX: %v", err)
+	}
+	if err := VerifyRetainedRun(fileParentRunDir); err != nil {
+		t.Fatalf("verify retained single-file parent: %v", err)
+	}
+	fileParentAuxDigest := fileDigest(t, fileParentAux)
+	fileParentAllocatedBefore, err := RetainedRootAllocatedBytes(fileParentRunDir)
+	if err != nil {
+		t.Fatalf("measure retained single-file parent: %v", err)
+	}
+	fileChildRunDir := filepath.Join(filepath.Dir(runDir), "run-file-child")
+	if err := os.Mkdir(fileChildRunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileForked, err := ForkRetained(ctx, Request{
+		ImageStoreDir: storeDir, ImageID: imageID, BackendID: "ambrosia-vmapple-tcg", Qualification: true,
+		ProfileGuestDiskAccess: true, RunDir: fileChildRunDir, ForkRetainedRunDir: fileParentRunDir,
+		QEMUImg: qemuImg, LibraryPath: libraryPath, RootGrowthLimitBytes: overlayCapacityBytes,
+	})
+	if err != nil {
+		t.Fatalf("fork retained single-file EACS root: %v", err)
+	}
+	fileForkCleanup := true
+	defer func() {
+		if fileForkCleanup {
+			if err := fileForked.RemoveAfterQEMUExit(); err != nil {
+				t.Errorf("remove forked single-file EACS child: %v", err)
+			}
+		}
+	}()
+	if fileForked.Path != "" || fileForked.NBDURI == "" || fileForked.stripedParent != nil || !fileForked.forkedChild {
+		t.Fatalf("single-file fork result=%+v; want an independent striped child backed by the retained file", fileForked)
+	}
+	if err := fileForked.RetainAfterQEMUExit(); err == nil || !strings.Contains(err.Error(), "live parent backing") {
+		t.Fatalf("single-file fork retention error=%v, want fail-closed disposable-child rejection", err)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", "-c", "write -P 0x5a 8192 4096", "-c", "read -P 0x5a 8192 4096", fileForked.NBDURI)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + fileChildRunDir, "TMPDIR=" + fileChildRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("read retained file parent and write disposable striped child: %v: %s", err, output)
+	}
+	command = exec.Command(qemuIO, "-f", "qcow2", "-c", "read -P 0xa5 4096 4096", fileParentRoot)
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + fileParentRunDir, "TMPDIR=" + fileParentRunDir, "LC_ALL=C"}
+	if libraryPath != "" {
+		command.Env = append(command.Env, "LD_LIBRARY_PATH="+libraryPath)
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("verify disposable child write did not reach retained file parent: %v: %s", err, output)
+	}
+	fileParentAllocatedAfter, err := RetainedRootAllocatedBytes(fileParentRunDir)
+	if err != nil || fileParentAllocatedAfter != fileParentAllocatedBefore {
+		t.Fatalf("single-file parent allocation before=%d after=%d err=%v; child writes must not grow it", fileParentAllocatedBefore, fileParentAllocatedAfter, err)
+	}
+	if digest := fileDigest(t, fileParentAux); digest != fileParentAuxDigest {
+		t.Fatalf("single-file parent AUX digest changed: %s != %s", digest, fileParentAuxDigest)
+	}
+	if err := fileForked.RemoveAfterQEMUExit(); err != nil {
+		t.Fatalf("remove disposable single-file EACS child: %v", err)
+	}
+	fileForkCleanup = false
+	if err := VerifyRetainedRun(fileParentRunDir); err != nil {
+		t.Fatalf("verify single-file parent after child cleanup: %v", err)
 	}
 	if err := createdOverlay.RemoveAfterQEMUExit(); err != nil {
 		t.Fatalf("remove test EACS overlay: %v", err)

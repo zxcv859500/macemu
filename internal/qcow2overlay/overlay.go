@@ -106,6 +106,7 @@ type Overlay struct {
 	stripedBackingBase *stripedBaseEndpoint
 	stripedOverlay     *stripedOverlayEndpoint
 	stripedParent      *stripedOverlayEndpoint
+	forkedChild        bool
 }
 
 type stripedBaseEndpoint struct {
@@ -1313,9 +1314,14 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		}
 	}()
 	validParentFormat := parent.BaseFormat == "qcow2" || (request.RangeBackedBaseManifestPath != "" && parent.BaseFormat == "raw")
-	if parent.stripedOverlay == nil || parent.stripedBase == nil || parent.NBDURI == "" || parent.BaseNBDURI == "" ||
+	parentBacking := parent.NBDURI
+	if parentBacking == "" {
+		parentBacking = parent.Path
+	}
+	if parent.stripedBase == nil || parentBacking == "" || parent.BaseNBDURI == "" ||
+		(parent.stripedOverlay == nil && parent.Path == "") || (parent.stripedOverlay != nil && parent.NBDURI == "") ||
 		parent.VirtualBytes <= 0 || !validParentFormat {
-		return Overlay{}, errors.New("qcow2 overlay: retained EACS parent is not a QCOW2 disk backed by the verified striped base")
+		return Overlay{}, errors.New("qcow2 overlay: retained EACS parent is not a QCOW2 disk backed by the verified base")
 	}
 	if request.RetainedAUXPath != "" && filepath.Clean(request.RetainedAUXPath) != filepath.Clean(parent.AuxPath) {
 		return Overlay{}, errors.New("qcow2 overlay: forked AUX source must be the selected retained EACS run")
@@ -1360,7 +1366,7 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		}
 	}
 	createArgs := []string{
-		"create", "-f", "qcow2", "-F", "qcow2", "-b", parent.NBDURI,
+		"create", "-f", "qcow2", "-F", "qcow2", "-b", parentBacking,
 		"-o", "cluster_size=4096,compression_type=zstd", child.uri, strconv.FormatInt(parent.VirtualBytes, 10),
 	}
 	if _, err := runQEMUImg(commandCtx, request.QEMUImg, request.RunDir, request.LibraryPath, createArgs...); err != nil {
@@ -1371,7 +1377,7 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: inspect disposable EACS child: %w", err)
 	}
-	if err := validateOverlayInfo(infoOutput, child.uri, parent.NBDURI, "qcow2", parent.VirtualBytes); err != nil {
+	if err := validateOverlayInfo(infoOutput, child.uri, parentBacking, "qcow2", parent.VirtualBytes); err != nil {
 		return Overlay{}, err
 	}
 	if err := syncDirectory(request.RunDir); err != nil {
@@ -1382,7 +1388,7 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 		RestoreConfigPath: parent.RestoreConfigPath, BasePath: parent.BasePath, BaseNBDURI: parent.BaseNBDURI,
 		BaseFormat: parent.BaseFormat, BaseSHA256: parent.BaseSHA256, VirtualBytes: parent.VirtualBytes,
 		runDir: request.RunDir, stripedBase: parent.stripedBase, stripedBackingBase: parent.stripedBackingBase,
-		stripedOverlay: child, stripedParent: parent.stripedOverlay,
+		stripedOverlay: child, stripedParent: parent.stripedOverlay, forkedChild: true,
 	}
 	child = nil
 	parent.stripedBase = nil
@@ -1874,8 +1880,8 @@ func (o Overlay) RetainAfterQEMUExit() error {
 	if o.runDir == "" || o.AuxPath != filepath.Join(o.runDir, "aux.img.trimmed") {
 		return errors.New("qcow2 overlay: invalid EACS retention handle")
 	}
-	if o.stripedParent != nil {
-		return errors.New("qcow2 overlay: a disposable EACS child cannot be retained without its live parent service")
+	if o.forkedChild || o.stripedParent != nil {
+		return errors.New("qcow2 overlay: a disposable EACS child cannot be retained without its live parent backing")
 	}
 	if err := requirePrivateDirectory(o.runDir); err != nil {
 		return err
