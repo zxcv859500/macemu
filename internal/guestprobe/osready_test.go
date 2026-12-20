@@ -43,7 +43,7 @@ func TestCommandArgsPinSSHIdentityAndDisableAmbientAuthentication(t *testing.T) 
 		}
 	}
 	script := args[len(args)-1]
-	for _, required := range []string{"sw_vers -productVersion", "sw_vers -buildVersion", "uname -m", "sysctl -n kern.boottime", "/Library/MacEmu/macemu-os-ready-0123456789abcdef"} {
+	for _, required := range []string{"sw_vers -productVersion", "sw_vers -buildVersion", "uname -m", "sysctl -n kern.boottime", "$HOME/.macemu-os-ready-0123456789abcdef"} {
 		if !strings.Contains(script, required) {
 			t.Errorf("fixed remote probe script is missing %q: %q", required, script)
 		}

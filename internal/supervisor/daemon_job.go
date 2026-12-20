@@ -828,6 +828,16 @@ func (service *daemonGuestJobService) credentialsForJob(ctx context.Context, tim
 		Username: config.Username, IdentityFile: config.IdentityFile,
 		KnownHostsFile: config.KnownHostsFile, HostKeyAlias: config.HostKeyAlias,
 	}
+	if service.config.VMappleDisks != nil && service.config.VMappleDisks.RetainForEACS {
+		// Retained qualification runs are resumable snapshots. Rotating the
+		// bootstrap identity inside a user job would leave the persisted guest
+		// locked out of the private run-local credential needed to resume it.
+		service.mu.Lock()
+		service.jobCredentials = bootstrap
+		service.authReady = true
+		service.mu.Unlock()
+		return bootstrap, nil
+	}
 	if rotateAuth == nil {
 		service.mu.Lock()
 		service.jobCredentials = bootstrap

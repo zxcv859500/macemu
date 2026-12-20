@@ -131,6 +131,30 @@ func TestDaemonGuestJobUsesPerRunIdentityAndDeletesItAtFinalization(t *testing.T
 	}
 }
 
+func TestRetainedEACSJobKeepsBootstrapIdentityForResume(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	fixture.service.config.VMappleDisks = &VMappleDiskConfig{Qualification: true, RetainForEACS: true}
+	var rotationCalls atomic.Int32
+	fixture.service.ops.rotateAuth = func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error) {
+		rotationCalls.Add(1)
+		return guestprobe.Credentials{}, nil, errors.New("retained EACS run must not rotate its resumable identity")
+	}
+
+	credentials, err := fixture.service.credentialsForJob(context.Background(), time.Second)
+	if err != nil {
+		t.Fatalf("get retained-run credentials: %v", err)
+	}
+	if credentials.Username != fixture.config.GuestReadiness.Username ||
+		credentials.IdentityFile != fixture.config.GuestReadiness.IdentityFile ||
+		credentials.KnownHostsFile != fixture.config.GuestReadiness.KnownHostsFile ||
+		credentials.HostKeyAlias != fixture.config.GuestReadiness.HostKeyAlias {
+		t.Fatalf("retained job credentials=%+v, want unchanged bootstrap identity", credentials)
+	}
+	if rotationCalls.Load() != 0 {
+		t.Fatalf("auth rotation called %d times for retained EACS run", rotationCalls.Load())
+	}
+}
+
 func TestDaemonGuestJobServiceRejectsNewJobBeforeReadinessWithoutDispatchIntent(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	readyErr := errors.New("ordinary user jobs require VALIDATION_READY; run is BOOTING")
