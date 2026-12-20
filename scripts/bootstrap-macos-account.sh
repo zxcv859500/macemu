@@ -134,11 +134,21 @@ fi
 
 remote_login='deferred'
 if [[ "${MACEMU_SKIP_REMOTE_LOGIN:-false}" != 'true' ]]; then
-	remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
-	if [[ "$remote_login" == *Off* ]]; then
-		/usr/sbin/systemsetup -setremotelogin on
-		remote_login="$(/usr/sbin/systemsetup -getremotelogin)"
-	fi
+	# SSH can become ready before SystemConfiguration accepts Remote Login
+	# changes during first boot. Match the bounded retry used by the firstboot
+	# service so this root bootstrap can finish while that service is settling.
+	remote_login=''
+	attempt=0
+	while (( attempt < 30 )); do
+		attempt=$((attempt + 1))
+		/usr/sbin/systemsetup -setremotelogin on || true
+		remote_login="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"
+		if [[ "$remote_login" == *On* ]]; then
+			break
+		fi
+		printf 'SystemConfiguration is not ready for Remote Login; retry %d/30\n' "$attempt"
+		/bin/sleep 2
+	done
 	if [[ "$remote_login" != *On* ]]; then
 		fail 'Remote Login did not report On'
 	fi

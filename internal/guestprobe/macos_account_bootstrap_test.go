@@ -123,6 +123,28 @@ func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) 
 	}
 }
 
+func TestMacOSAccountBootstrapRetriesRemoteLoginDuringFirstBoot(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "scripts", "bootstrap-macos-account.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		"while (( attempt < 30 ));",
+		"/usr/sbin/systemsetup -setremotelogin on || true",
+		"systemsetup -getremotelogin 2>&1 || true",
+		"SystemConfiguration is not ready for Remote Login; retry %d/30",
+		"/bin/sleep 2",
+	} {
+		if !strings.Contains(string(script), expected) {
+			t.Errorf("account bootstrap script does not retry transient Remote Login setup with %q", expected)
+		}
+	}
+}
+
 func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing.T) {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
