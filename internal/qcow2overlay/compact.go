@@ -520,12 +520,10 @@ func (mirror *compactionComparisonBacking) Close() error {
 	return result
 }
 
-// openCompactionComparisonBacking provides a second NBD export for the
-// immutable range-backed disk. qemu-img compare opens both QCOW2 roots at once;
-// using their identical backing URI can serialize both readers through one
-// profiler proxy and stall. The mirror connects to the same raw source export,
-// so comparison reads use independent NBD connections without materializing
-// the source or changing its identity.
+// openCompactionComparisonBacking provides an independent NBD export for the
+// immutable range-backed disk. The decoded source and compacted-root readers
+// must not serialize through one profiler proxy. The mirror connects to the
+// same raw source export without materializing it or changing its identity.
 func (o Overlay) openCompactionComparisonBacking() (*compactionComparisonBacking, error) {
 	var endpoint *stripedBaseEndpoint
 	if o.stripedBackingBase != nil && o.stripedBackingBase.rangeMap != nil {

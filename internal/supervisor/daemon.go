@@ -796,6 +796,17 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			baseContext, baseCancel := context.WithTimeout(context.Background(), runBaseIntegrityTimeout)
 			var verified bool
 			var diskCleanupErr error
+			if config.VMappleDisks != nil && config.VMappleDisks.RetainForEACS {
+				// EACS keeps the writable root/AUX pair, so it bypasses the usual
+				// cleanup helper that verifies the immutable base tuple. Record the
+				// same verification before retention clears the overlay handle.
+				verifyErr := verifyRunBaseIntegrity(baseContext, config, *overlay)
+				verified = verifyErr == nil
+				baseIntegrityVerified = &verified
+				if verifyErr != nil {
+					diskCleanupErr = errors.Join(diskCleanupErr, fmt.Errorf("run base integrity: %w", verifyErr))
+				}
+			}
 			if handled, retained, retentionErr := retainEACSOverlayAfterQEMUExit(config, shutdownErr, &overlay); handled {
 				eacsOverlayRetained = retained
 				diskCleanupErr = errors.Join(diskCleanupErr, retentionErr)
