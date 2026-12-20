@@ -240,10 +240,11 @@ func TestDaemonGuestJobServiceKeepsActiveRetryIdempotentBeforeReadiness(t *testi
 func TestDaemonGuestJobServiceAccountsAndReleasesSourceArchiveStorage(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	knownZero := storage.Bound{Known: true}
+	fixture.service.config.Storage.Budget.JobSourceArchiveBytes = knownZero
 	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
 		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
-		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: storage.Bound{Bytes: 1 << 20, Known: true},
+		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
 		JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero, RetainedFreeSpaceBytes: knownZero,
 	})
 	if err != nil {

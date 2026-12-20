@@ -19,6 +19,7 @@ import (
 
 const guestJobDeploymentTimeout = 30 * time.Second
 const guestJobCancelMargin = 8 * time.Second
+const guestJobSourceArchiveAllocationSlackBytes = uint64(1 << 20)
 
 type daemonGuestJobOps struct {
 	rotateAuth     func(context.Context, guestprobe.AuthRotationRequest) (guestprobe.Credentials, func() error, error)
@@ -439,6 +440,9 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 			return controlJobResponseForRecord(submission.Record), nil
 		}
 	}
+	if err := service.reserveJobSourceArchiveStorage(request.SourceArchivePath); err != nil {
+		return ControlJobResponse{}, fmt.Errorf("reserve measured guest-job source archive storage: %w", err)
+	}
 	if service.ready != nil {
 		if err := service.ready(); err != nil {
 			return ControlJobResponse{}, err
@@ -466,6 +470,38 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 		return ControlJobResponse{}, err
 	}
 	return controlJobResponseForRecord(record), nil
+}
+
+func (service *daemonGuestJobService) reserveJobSourceArchiveStorage(sourcePath string) error {
+	if service.storageMonitor == nil {
+		return nil
+	}
+	bound := service.config.Storage.Budget.JobSourceArchiveBytes
+	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath {
+		return errors.New("source archive path must be absolute and clean")
+	}
+	info, err := os.Lstat(sourcePath)
+	if err != nil {
+		return fmt.Errorf("inspect source archive: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return errors.New("source archive must be a regular non-symlink file")
+	}
+	if err := job.ValidateArchiveSize(info.Size(), job.DefaultPolicy()); err != nil {
+		return err
+	}
+	requested := uint64(info.Size())
+	if requested > ^uint64(0)-guestJobSourceArchiveAllocationSlackBytes {
+		return errors.New("source archive storage reservation overflows uint64")
+	}
+	requested += guestJobSourceArchiveAllocationSlackBytes
+	if bound.Known && requested <= bound.Bytes {
+		return nil
+	}
+	if _, err := service.storageMonitor.SetUnstartedLimit(storage.ComponentJobSourceArchive, requested); err != nil {
+		return fmt.Errorf("reserve %d bytes against current filesystem capacity: %w", requested, err)
+	}
+	return nil
 }
 
 func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket, resolvedSecrets map[string][]byte) {
