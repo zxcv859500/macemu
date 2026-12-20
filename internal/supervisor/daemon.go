@@ -422,8 +422,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		qemuConfig.Args = preparedArgs
 	}
+	var provisioningProxy *provisioningProxyServer
 	if config.Network.Mode == NetworkModeProvisioning {
-		proxyServer, proxyPort, proxyErr := startProvisioningProxy(ctx, config.Network.ProvisioningHosts)
+		var proxyPort int
+		var proxyErr error
+		provisioningProxy, proxyPort, proxyErr = startProvisioningProxy(ctx, config.Network.ProvisioningHosts)
 		if proxyErr != nil {
 			startErr := fmt.Errorf("supervisor daemon: start provisioning proxy: %w", proxyErr)
 			evidence := phaseRecorder.evidence(RunCleanupEvidence{})
@@ -436,7 +439,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			return errors.Join(startErr, journalErr)
 		}
 		defer func() {
-			if closeErr := proxyServer.Close(); closeErr != nil {
+			if closeErr := provisioningProxy.Close(); closeErr != nil {
 				retErr = errors.Join(retErr, closeErr)
 			}
 		}()
@@ -611,6 +614,18 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 		if err := evidence.ValidatePassed(); err != nil {
 			return fmt.Errorf("supervisor daemon: native readiness assertions failed: %w", err)
+		}
+		switch config.Network.Mode {
+		case NetworkModeOfflineValidation:
+			evidence.GuestEgressDisabled = true
+		case NetworkModeProvisioning:
+			if provisioningProxy == nil {
+				return errors.New("supervisor daemon: provisioning proxy is unavailable; cannot prove guest egress is disabled")
+			}
+			if err := provisioningProxy.Close(); err != nil {
+				return fmt.Errorf("supervisor daemon: disable guest egress before job readiness: %w", err)
+			}
+			evidence.GuestEgressDisabled = true
 		}
 		if err := journal.TransitionWithValidationReady("fixed native-smoke v1 assertions passed and its executable was collected", evidence); err != nil {
 			return fmt.Errorf("supervisor daemon: journal VALIDATION_READY: %w", err)
@@ -885,6 +900,11 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		stopMu.Lock()
 		defer stopMu.Unlock()
 		return validateJobReadiness()
+	}
+	jobService.networkIsolationReady = func() bool {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		return JobNetworkIsIsolated(config.Network, nativeReadiness)
 	}
 	jobService.storageMonitor = storageMonitor
 	defer func() {

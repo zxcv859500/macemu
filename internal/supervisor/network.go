@@ -25,6 +25,16 @@ type NetworkConfig struct {
 	ProvisioningHosts []string `json:"provisioning_hosts,omitempty"`
 }
 
+// JobNetworkIsIsolated reports whether a job can run without guest internet
+// access. Provisioning runs qualify only after the supervisor has stopped the
+// bounded egress proxy and durably recorded that fact with native readiness.
+func JobNetworkIsIsolated(network NetworkConfig, evidence *NativeReadinessEvidence) bool {
+	if network.Mode == NetworkModeOfflineValidation {
+		return true
+	}
+	return network.Mode == NetworkModeProvisioning && evidence != nil && evidence.GuestEgressDisabled
+}
+
 func validateNetworkConfig(config NetworkConfig) error {
 	switch config.Mode {
 	case NetworkModeDisabled:

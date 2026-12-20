@@ -32,29 +32,30 @@ type daemonGuestJobOps struct {
 }
 
 type daemonGuestJobService struct {
-	ctx                context.Context
-	config             DaemonConfig
-	runDir             string
-	storageMonitor     *storage.Monitor
-	admit              func() error
-	ready              func() error
-	start              func() error
-	finish             func(*job.JobResultDocument, error) error
-	deadlineObserver   func(string, time.Time, time.Duration)
-	ops                daemonGuestJobOps
-	mu                 sync.Mutex
-	store              *job.Store
-	jobCredentials     guestprobe.Credentials
-	authReady          bool
-	authAttempted      bool
-	authCleanup        func() error
-	promotionEvidence  *guestprobe.BaselineAuthRotationEvidence
-	promotionRetained  bool
-	promotionAuditOnce sync.Once
-	promotionAuditErr  error
-	activeID           string
-	cancel             context.CancelFunc
-	done               chan struct{}
+	ctx                   context.Context
+	config                DaemonConfig
+	runDir                string
+	storageMonitor        *storage.Monitor
+	admit                 func() error
+	ready                 func() error
+	networkIsolationReady func() bool
+	start                 func() error
+	finish                func(*job.JobResultDocument, error) error
+	deadlineObserver      func(string, time.Time, time.Duration)
+	ops                   daemonGuestJobOps
+	mu                    sync.Mutex
+	store                 *job.Store
+	jobCredentials        guestprobe.Credentials
+	authReady             bool
+	authAttempted         bool
+	authCleanup           func() error
+	promotionEvidence     *guestprobe.BaselineAuthRotationEvidence
+	promotionRetained     bool
+	promotionAuditOnce    sync.Once
+	promotionAuditErr     error
+	activeID              string
+	cancel                context.CancelFunc
+	done                  chan struct{}
 }
 
 func newDaemonGuestJobService(ctx context.Context, config DaemonConfig, start func() error, finish func(*job.JobResultDocument, error) error) *daemonGuestJobService {
@@ -372,8 +373,10 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 			return ControlJobResponse{}, err
 		}
 	}
-	if service.config.GuestReadiness == nil || service.config.ValidationReadiness == nil || service.config.Network.Mode != NetworkModeOfflineValidation {
-		return ControlJobResponse{}, errors.New("job execution requires the configured native-smoke validation profile and loopback SSH")
+	if service.config.GuestReadiness == nil || service.config.ValidationReadiness == nil ||
+		!JobNetworkIsIsolated(service.config.Network, nil) &&
+			(service.networkIsolationReady == nil || !service.networkIsolationReady()) {
+		return ControlJobResponse{}, errors.New("job execution requires the configured native-smoke validation profile, loopback SSH, and disabled guest egress")
 	}
 	spec, err := job.Decode(request.SpecJSON)
 	if err != nil {

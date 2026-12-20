@@ -221,7 +221,9 @@ func TestJournalRequiresPassingEvidenceForValidationReady(t *testing.T) {
 	if err := journal.TransitionWithValidationReady("mutated evidence", invalid); err == nil {
 		t.Fatal("VALIDATION_READY accepted assertions inconsistent with observation")
 	}
-	if err := journal.TransitionWithValidationReady("all fixed assertions passed", validTestNativeReadinessEvidence()); err != nil {
+	validationEvidence := validTestNativeReadinessEvidence()
+	validationEvidence.GuestEgressDisabled = true
+	if err := journal.TransitionWithValidationReady("all fixed assertions passed", validationEvidence); err != nil {
 		t.Fatalf("TransitionWithValidationReady: %v", err)
 	}
 	if err := journal.Close(); err != nil {
@@ -229,7 +231,8 @@ func TestJournalRequiresPassingEvidenceForValidationReady(t *testing.T) {
 	}
 	writeTestNativeReadinessArtifact(t, filepath.Dir(filepath.Dir(journal.RunDir())))
 	recovered, err := ReadJournal(root, "run-validation-evidence-001")
-	if err != nil || recovered.State != StateValidationReady || recovered.ValidationReady == nil || !recovered.ValidationReady.Evaluation.Passed {
+	if err != nil || recovered.State != StateValidationReady || recovered.ValidationReady == nil ||
+		!recovered.ValidationReady.Evaluation.Passed || !recovered.ValidationReady.GuestEgressDisabled {
 		t.Fatalf("recovered=%+v error=%v, want durable VALIDATION_READY proof", recovered, err)
 	}
 	artifactDir := filepath.Dir(filepath.Dir(journal.RunDir()))

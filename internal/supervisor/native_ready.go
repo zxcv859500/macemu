@@ -34,6 +34,7 @@ type NativeReadinessEvidence struct {
 	ExecutableArtifact  string                `json:"executable_artifact,omitempty"`
 	ExecutableSizeBytes int64                 `json:"executable_size_bytes,omitempty"`
 	ExecutableSHA256    string                `json:"executable_sha256,omitempty"`
+	GuestEgressDisabled bool                  `json:"guest_egress_disabled,omitempty"`
 }
 
 func (e NativeReadinessEvidence) Validate() error {

@@ -56,6 +56,30 @@ func TestNetworkQEMUArgs(t *testing.T) {
 	}
 }
 
+func TestJobNetworkIsIsolated(t *testing.T) {
+	passed := validTestNativeReadinessEvidence()
+	passed.GuestEgressDisabled = true
+	cases := []struct {
+		name     string
+		network  NetworkConfig
+		evidence *NativeReadinessEvidence
+		want     bool
+	}{
+		{name: "offline validation", network: NetworkConfig{Mode: NetworkModeOfflineValidation}, want: true},
+		{name: "provisioning remains blocked", network: NetworkConfig{Mode: NetworkModeProvisioning}, want: false},
+		{name: "provisioning requires evidence", network: NetworkConfig{Mode: NetworkModeProvisioning}, evidence: &passed, want: true},
+		{name: "provisioning evidence without isolation", network: NetworkConfig{Mode: NetworkModeProvisioning}, evidence: func() *NativeReadinessEvidence { e := validTestNativeReadinessEvidence(); return &e }(), want: false},
+		{name: "disabled network is not a job SSH network", network: NetworkConfig{Mode: NetworkModeDisabled}, evidence: &passed, want: false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := JobNetworkIsIsolated(test.network, test.evidence); got != test.want {
+				t.Fatalf("JobNetworkIsIsolated(%+v, %+v)=%t, want %t", test.network, test.evidence, got, test.want)
+			}
+		})
+	}
+}
+
 func TestNetworkConfigRejectsInvalidPolicy(t *testing.T) {
 	cases := []struct {
 		name   string

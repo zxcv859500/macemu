@@ -289,8 +289,9 @@ func runJobAndWait(ctx context.Context, parsed jobCLIArgs, config supervisor.Dae
 		applyRecoveredRun(&response, recovered)
 		return encodeResponse(stdout, response, 3)
 	}
-	if config.GuestReadiness == nil || config.ValidationReadiness == nil || config.Network.Mode != supervisor.NetworkModeOfflineValidation {
-		response.Error = "job execution requires the configured native-smoke validation profile and loopback SSH"
+	if config.GuestReadiness == nil || config.ValidationReadiness == nil ||
+		!supervisor.JobNetworkIsIsolated(config.Network, recovered.ValidationReady) {
+		response.Error = "job execution requires the configured native-smoke validation profile, loopback SSH, and disabled guest egress"
 		applyRecoveredRun(&response, recovered)
 		return encodeResponse(stdout, response, 3)
 	}

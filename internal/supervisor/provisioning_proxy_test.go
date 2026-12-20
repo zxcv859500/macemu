@@ -48,6 +48,32 @@ func TestStartProvisioningProxyUsesLoopbackAndStops(t *testing.T) {
 	}
 }
 
+func TestProvisioningProxyCloseStopsActiveGuestConnection(t *testing.T) {
+	ctx := context.Background()
+	server, port, err := startProvisioningProxy(ctx, []string{"packages.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
+	connection, err := net.DialTimeout("tcp4", address, time.Second)
+	if err != nil {
+		_ = server.Close()
+		t.Fatalf("connect to provisioning proxy: %v", err)
+	}
+	defer connection.Close()
+	if _, err := connection.Write([]byte("CONNECT packages.example:443 HTTP/1.1\r\n")); err != nil {
+		_ = server.Close()
+		t.Fatalf("send partial CONNECT request: %v", err)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatalf("stop provisioning proxy with active guest connection: %v", err)
+	}
+	_ = connection.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := connection.Read(make([]byte, 1)); err == nil {
+		t.Fatal("active guest connection remained open after proxy shutdown")
+	}
+}
+
 func TestStartProvisioningProxyRejectsCompletedContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

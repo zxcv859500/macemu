@@ -826,6 +826,21 @@ func newDaemonGuestJobServiceFixture(t *testing.T, waitForCancel bool) daemonGue
 	return fixture
 }
 
+func TestDaemonGuestJobServiceRequiresDisabledProvisioningEgress(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, false)
+	fixture.service.config.Network = NetworkConfig{Mode: NetworkModeProvisioning, SSHHostPort: 12022, ProvisioningHosts: []string{"swcdn.apple.com"}}
+	fixture.service.networkIsolationReady = func() bool { return false }
+	if _, err := fixture.service.submit(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "disabled guest egress") {
+		t.Fatalf("job without disabled egress err=%v, want isolation rejection", err)
+	}
+	fixture.service.networkIsolationReady = func() bool { return true }
+	request := fixture.request
+	request.SpecJSON = []byte("{}")
+	if _, err := fixture.service.submit(context.Background(), request); err == nil || strings.Contains(err.Error(), "disabled guest egress") {
+		t.Fatalf("job with egress disabled did not pass the network gate: err=%v", err)
+	}
+}
+
 func daemonGuestJobTestSpec() job.Spec {
 	archive := []byte("source archive fixture")
 	digest := sha256.Sum256(archive)
