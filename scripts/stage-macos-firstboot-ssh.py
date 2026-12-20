@@ -248,6 +248,16 @@ def main() -> int:
 		args.run_id,
 		args.run_root,
 		serial_log,
+		(REPO_ROOT / "scripts/macos-sshd_config").read_bytes(),
+		macemu_dir / "sshd_config",
+		"600",
+		"standalone_sshd_config",
+	)
+	stage_bytes(
+		args.cli,
+		args.run_id,
+		args.run_root,
+		serial_log,
 		(public_key + "\n").encode("utf-8"),
 		macemu_dir / "root-authorized-key.pub",
 		"644",

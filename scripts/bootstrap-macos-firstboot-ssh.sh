@@ -20,6 +20,7 @@ log_file='/Library/MacEmu/firstboot-ssh.log'
 direct_sshd_plist='/Library/MacEmu/com.macemu.sshd.plist'
 direct_sshd_daemon='/Library/LaunchDaemons/com.macemu.sshd.plist'
 direct_sshd_log='/Library/MacEmu/sshd-direct.log'
+direct_sshd_config='/Library/MacEmu/sshd_config'
 
 exec > >(/usr/bin/tee -a "$log_file" /dev/console) 2>&1
 printf 'first-boot SSH bootstrap started at %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -203,7 +204,9 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 			: > "$direct_sshd_log"
 			/usr/sbin/chown 0:0 "$direct_sshd_log"
 			/bin/chmod 0600 "$direct_sshd_log"
-			if ! /usr/sbin/sshd -t; then
+			if [[ ! -r "$direct_sshd_config" ]]; then
+				printf 'standalone sshd configuration file is missing\n'
+			elif ! /usr/sbin/sshd -t -f "$direct_sshd_config"; then
 				printf 'standalone sshd configuration validation failed\n'
 			else
 				/bin/launchctl bootstrap system "$direct_sshd_daemon" || true

@@ -3776,3 +3776,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Implementation:** `scripts/bootstrap-macos-firstboot-ssh.sh` now polls for `en0` and adds only the `10.0.2.2` default route, shortens both banner loops, and removes the pre-fallback `log show`. The staged LaunchDaemon and banner gate are unchanged.
 - **Verification:** `bash -n scripts/bootstrap-macos-firstboot-ssh.sh` and `git diff --check` pass. The previous D-361 helper was Cloud-staged, but these D-363 changes have not yet been staged; no authenticated SSH or OS_READY is claimed.
 - **Affected contracts:** SPEC R-001/R-005; M2 first account, authenticated SSH and OS_READY; P2 restricted networking and boot resource measurement.
+
+
+## D-364 · Supply an explicit guest sshd configuration
+
+- **Date/status:** 2026-12-20; static checks pass; guest staging and authenticated SSH pending.
+- **Evidence:** D-363 Cloud run `run-20261220T055528Z-792fd6e0b87f2fce` reached the standalone fallback after the stock system socket service produced no banner. Account UID 501, root key, and Remote Login On were confirmed. Guest output from `/usr/sbin/sshd -t` was `/etc/ssh/sshd_config: No such file or directory`; the fallback did not start. The guest had `en0=10.0.2.15`; route state differed between helper phases and remains under observation.
+- **Decision:** run the standalone sshd with an explicit private config staged into the Data volume, rather than depending on a default config absent from the restored image. Permit public-key authentication for `root` and `macemu`, disable password/keyboard-interactive authentication, and enable SFTP for later authenticated transport. Continue to require an observed SSH banner and a host-key-pinned authenticated command before claiming OS_READY.
+- **Implementation:** add `scripts/macos-sshd_config`; stage it as mode 0600; pass `-f /Library/MacEmu/sshd_config` from `com.macemu.sshd.plist`; validate the same path with `sshd -t -f` before launch. This does not relax QEMU's `restrict=on` network policy.
+- **Verification:** `bash -n`, Python compilation, plist parsing, `git diff --check`, and host `sshd -t` with an ephemeral ED25519 key pass. Guest config load, listener startup, and authentication remain unverified.
+- **Affected contracts:** SPEC R-001/R-005; M2 authenticated SSH and OS_READY; P2 restricted guest access.

@@ -1,0 +1,16 @@
+Port 22
+AddressFamily inet
+ListenAddress 0.0.0.0
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin prohibit-password
+AllowUsers root macemu
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+StrictModes yes
+AuthorizedKeysFile .ssh/authorized_keys
+UsePAM yes
+UseDNS no
+LogLevel VERBOSE
+Subsystem sftp internal-sftp
