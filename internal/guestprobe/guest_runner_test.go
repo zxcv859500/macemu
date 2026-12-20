@@ -25,7 +25,7 @@ func TestDeployGuestRunnerUsesPinnedSFTPAndNonceHandshake(t *testing.T) {
 	if err := os.WriteFile(sftpPath, []byte(sftpScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sshScript := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" > \"$PWD/runner-ssh-args\"\nlast=''\nfor arg do last=$arg; done\nnonce=${last##*--handshake }\nprintf '{\"protocol_version\":1,\"nonce\":\"%s\"}\\n' \"$nonce\"\n"
+	sshScript := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" >> \"$PWD/runner-ssh-args\"\nlast=''\nfor arg do last=$arg; done\nprintf '%s\\n' \"$last\" >> \"$PWD/runner-ssh-commands\"\ncase \"$last\" in\n  *'/usr/bin/codesign --force --sign - --timestamp=none '*) exit 0 ;;\n  *' --handshake '*) nonce=${last##*--handshake }; printf '{\"protocol_version\":1,\"nonce\":\"%s\"}\\n' \"$nonce\" ;;\n  *) exit 79 ;;\nesac\n"
 	if err := os.WriteFile(request.SSHProgram, []byte(sshScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +80,15 @@ func TestDeployGuestRunnerUsesPinnedSFTPAndNonceHandshake(t *testing.T) {
 			t.Errorf("SSH handshake lacks %q: %q", required, sshArgs)
 		}
 	}
+	sshCommands, err := os.ReadFile(filepath.Join(request.RunDir, "runner-ssh-commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := strings.Split(strings.TrimSpace(string(sshCommands)), "\n")
+	if len(commands) != 2 || commands[0] != "/usr/bin/codesign --force --sign - --timestamp=none "+deployment.RemoteRunnerPath+" && /usr/bin/codesign --verify --strict "+deployment.RemoteRunnerPath ||
+		commands[1] != "exec "+deployment.RemoteRunnerPath+" --handshake "+deployment.Nonce {
+		t.Fatalf("runner signing and handshake command order=%q", commands)
+	}
 }
 
 func TestSFTPQuoteEscapesPathsAndRejectsControlCharacters(t *testing.T) {
@@ -113,7 +122,7 @@ func TestDeployGuestRunnerRejectsBadBinaryAndHandshake(t *testing.T) {
 		request := newProbeFixture(t, "")
 		binaryPath, digest := runnerBinaryFixture(t, request.RunDir)
 		sftpPath := writeSFTPShim(t, request, ":\n")
-		sshScript := "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$PWD/runner-ssh-args\"\nprintf '{\"protocol_version\":1,\"nonce\":\"" + strings.Repeat("0", 64) + "\"}\\n'\n"
+		sshScript := "#!/bin/sh\nlast=''\nfor arg do last=$arg; done\ncase \"$last\" in *'/usr/bin/codesign --force --sign - --timestamp=none '*) exit 0 ;; esac\nprintf '{\"protocol_version\":1,\"nonce\":\"" + strings.Repeat("0", 64) + "\"}\\n'\n"
 		if err := os.WriteFile(request.SSHProgram, []byte(sshScript), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -192,6 +201,22 @@ func TestClassifyRunnerDeploymentFailureDistinguishesGuestPaths(t *testing.T) {
 			got := classifyRunnerDeploymentFailure(context.Background(), context.Background(), test.phase, errors.New(test.message))
 			if got == nil || got.Code != test.want {
 				t.Fatalf("deployment failure=%v, want code %s", got, test.want)
+			}
+		})
+	}
+}
+
+func TestClassifyGuestRunnerSigningFailure(t *testing.T) {
+	for _, test := range []struct {
+		name, message, want string
+	}{
+		{name: "codesign unavailable", message: "guest runner ad hoc signing command failed: exit status 127: /usr/bin/codesign: command not found", want: "GUEST_RUNNER_SIGNING_UNAVAILABLE"},
+		{name: "signing rejected", message: "guest runner ad hoc signing command failed: exit status 1: code object is not signed at all", want: "GUEST_RUNNER_SIGNING_FAILED"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := classifyGuestRunnerSigningFailure(context.Background(), context.Background(), errors.New(test.message))
+			if got == nil || got.Code != test.want {
+				t.Fatalf("signing failure=%v, want code %s", got, test.want)
 			}
 		})
 	}

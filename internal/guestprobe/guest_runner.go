@@ -105,6 +105,14 @@ func DeployGuestRunner(ctx context.Context, request RunnerDeploymentRequest) (Ru
 		}
 		return RunnerDeployment{}, probeError("GUEST_RUNNER_DEPLOY_FAILED", errors.New("could not remove the private staged runner copy"))
 	}
+	if err := signGuestRunner(deployCtx, request, transportRequest, remoteRunner); err != nil {
+		if ctx.Err() == nil && deployCtx.Err() == nil {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = cleanupGuestRunner(cleanupCtx, request, transportRequest, remoteDirectory, remoteRunner)
+			cleanupCancel()
+		}
+		return RunnerDeployment{}, classifyGuestRunnerSigningFailure(ctx, deployCtx, err)
+	}
 	if err := verifyGuestRunnerHandshake(deployCtx, request, transportRequest, remoteRunner, nonce); err != nil {
 		if ctx.Err() == nil && deployCtx.Err() == nil {
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -304,6 +312,28 @@ func sftpQuote(value string) (string, error) {
 	return "\"" + value + "\"", nil
 }
 
+// signGuestRunner adds a local ad hoc code signature after the pinned binary
+// has been transferred and digest-checked. macOS AMFI rejects unsigned Mach-O
+// executables even when they are launched from a user-writable data directory.
+func signGuestRunner(ctx context.Context, deployment RunnerDeploymentRequest, target Request, remoteRunner string) error {
+	remoteCommand := "/usr/bin/codesign --force --sign - --timestamp=none " + remoteRunner +
+		" && /usr/bin/codesign --verify --strict " + remoteRunner
+	stdout := &boundedBuffer{limit: maximumOutputSize}
+	stderr := &boundedBuffer{limit: maximumOutputSize}
+	cmd := exec.CommandContext(ctx, deployment.SSHProgram, sshCommandArgs(target, remoteCommand)...)
+	cmd.Dir = deployment.RunDir
+	cmd.Env = []string{"HOME=" + deployment.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("guest runner ad hoc signing command failed: %w: %s", err, stderr.String())
+	}
+	if stdout.Overflow || stderr.Overflow {
+		return errors.New("guest runner signing output exceeded its limit")
+	}
+	return nil
+}
+
 func verifyGuestRunnerHandshake(ctx context.Context, deployment RunnerDeploymentRequest, target Request, remoteRunner, nonce string) error {
 	remoteCommand := "exec " + remoteRunner + " --handshake " + nonce
 	stdout := &boundedBuffer{limit: maximumOutputSize}
@@ -353,6 +383,26 @@ func classifyRunnerDeploymentFailure(parent, operation context.Context, phase st
 		return probeError("GUEST_RUNNER_UNAVAILABLE", errors.New("the guest runner or SSH inputs could not be opened"))
 	default:
 		return probeError("GUEST_RUNNER_DEPLOY_FAILED", fmt.Errorf("%s operation failed", phase))
+	}
+}
+
+func classifyGuestRunnerSigningFailure(parent, operation context.Context, err error) *ProbeError {
+	message := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(parent.Err(), context.Canceled):
+		return probeError("GUEST_RUNNER_DEPLOY_CANCELLED", context.Canceled)
+	case errors.Is(operation.Err(), context.DeadlineExceeded):
+		return probeError("GUEST_RUNNER_DEPLOY_TIMEOUT", context.DeadlineExceeded)
+	case strings.Contains(message, "host key verification failed"), strings.Contains(message, "remote host identification has changed"):
+		return probeError("SSH_HOST_KEY_REJECTED", errors.New("OpenSSH rejected the enrolled guest host key"))
+	case strings.Contains(message, "permission denied") && strings.Contains(message, "publickey"):
+		return probeError("SSH_AUTHENTICATION_FAILED", errors.New("public-key authentication was rejected"))
+	case strings.Contains(message, "connection refused"), strings.Contains(message, "connection timed out"), strings.Contains(message, "no route to host"):
+		return probeError("SSH_UNAVAILABLE", errors.New("loopback SSH forwarding is not reachable"))
+	case strings.Contains(message, "codesign: no such file"), strings.Contains(message, "codesign: command not found"):
+		return probeError("GUEST_RUNNER_SIGNING_UNAVAILABLE", errors.New("guest macOS does not provide the required codesign tool"))
+	default:
+		return probeError("GUEST_RUNNER_SIGNING_FAILED", errors.New("guest macOS could not ad hoc sign and verify the runner"))
 	}
 }
 
