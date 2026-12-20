@@ -45,28 +45,29 @@ const (
 // Inputs names non-secret configuration for one run. SSH private keys remain
 // files resolved from the private reference index.
 type Inputs struct {
-	RuntimePath                   string
-	ProvisioningManifestPath      string
-	ToolchainResourceRoot         string
-	Qualification                 bool
-	RetainForEACS                 bool
-	ResumeEACSRunID               string
-	ForkEACSRunID                 string
-	RangeBackedBaseManifestPath   string
-	RangeBackedBaseStrict         bool
-	EACSAuxSeedRunID              string
-	QualificationDisplay          string
-	QualificationWriteBudgetBytes uint64
-	BootstrapHosts                []string
-	QualificationCredentialRef    string
-	QualificationHostKeyRef       string
-	GuestRunnerProgram            string
-	BackendProfilePath            string
-	ImageStoreDir                 string
-	RunRoot                       string
-	SecretRoot                    string
-	SecretIndexPath               string
-	SupervisorProgram             string
+	RuntimePath                         string
+	ProvisioningManifestPath            string
+	ToolchainResourceRoot               string
+	Qualification                       bool
+	RetainForEACS                       bool
+	ResumeEACSRunID                     string
+	ForkEACSRunID                       string
+	RangeBackedBaseManifestPath         string
+	RangeBackedBaseStrict               bool
+	EACSAuxSeedRunID                    string
+	QualificationDisplay                string
+	QualificationWriteBudgetBytes       uint64
+	QualificationJobArtifactBudgetBytes uint64
+	BootstrapHosts                      []string
+	QualificationCredentialRef          string
+	QualificationHostKeyRef             string
+	GuestRunnerProgram                  string
+	BackendProfilePath                  string
+	ImageStoreDir                       string
+	RunRoot                             string
+	SecretRoot                          string
+	SecretIndexPath                     string
+	SupervisorProgram                   string
 }
 
 func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, error) {
@@ -319,11 +320,12 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
-		QualificationDisplay:          inputs.QualificationDisplay,
-		QualificationWriteBudgetBytes: qualificationBudget,
-		RangeBackedBaseManifestPath:   inputs.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:         inputs.RangeBackedBaseStrict,
-		RunID:                         runID, RunRoot: inputs.RunRoot,
+		QualificationDisplay:                inputs.QualificationDisplay,
+		QualificationWriteBudgetBytes:       qualificationBudget,
+		QualificationJobArtifactBudgetBytes: inputs.QualificationJobArtifactBudgetBytes,
+		RangeBackedBaseManifestPath:         inputs.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:               inputs.RangeBackedBaseStrict,
+		RunID:                               runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,
 		SecretRoot:      optionalCleanPath(inputs.SecretRoot, !needsGuestReadiness),

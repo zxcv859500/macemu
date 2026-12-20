@@ -65,11 +65,12 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime                       runtimeconfig.Runtime
-	Qualification                 bool
-	QualificationProvisioning     bool
-	QualificationDisplay          string
-	QualificationWriteBudgetBytes uint64
+	Runtime                             runtimeconfig.Runtime
+	Qualification                       bool
+	QualificationProvisioning           bool
+	QualificationDisplay                string
+	QualificationWriteBudgetBytes       uint64
+	QualificationJobArtifactBudgetBytes uint64
 	// RangeBackedBaseManifestPath identifies a prevalidated guest-LBA map.
 	// Strict mode lets the resolver validate the map and tuple metadata without
 	// reading the full striped root container.
@@ -282,6 +283,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		if networkMode == supervisor.NetworkModeDisabled && len(request.ProvisioningHosts) != 0 {
 			return Resolution{}, errors.New("run config: disabled qualification networking does not accept bootstrap hosts")
 		}
+	}
+	if request.QualificationJobArtifactBudgetBytes != 0 && !request.Qualification {
+		return Resolution{}, errors.New("run config: qualification job-artifact budget requires qualification mode")
+	}
+	maxQualificationJobArtifactBytes := uint64(job.DefaultPolicy().MaxArtifactLimitMiB) << 20
+	if request.QualificationJobArtifactBudgetBytes > maxQualificationJobArtifactBytes {
+		return Resolution{}, fmt.Errorf("run config: qualification job-artifact budget exceeds the %d-byte job policy cap", maxQualificationJobArtifactBytes)
 	}
 	if networkMode == "" {
 		networkMode = supervisor.NetworkModeOfflineValidation
@@ -503,7 +511,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			return Resolution{}, errors.New("run config: qualification writable-growth budget exceeds root virtual size")
 		}
 		runWritableGrowthBytes = request.QualificationWriteBudgetBytes
-		jobArtifactBytes = 0
+		jobArtifactBytes = request.QualificationJobArtifactBudgetBytes
 	}
 	retainedFreeSpaceBytes := minimumRetainedFreeSpaceBytes
 	if request.Qualification {

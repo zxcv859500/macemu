@@ -55,24 +55,25 @@ type cliResponse struct {
 }
 
 type controlArgs struct {
-	operation                     string
-	config                        string
-	runID                         string
-	provisioningManifest          string
-	qualification                 bool
-	retainForEACS                 bool
-	resumeEACSRunID               string
-	forkEACSRunID                 string
-	rangeBackedBaseMap            string
-	rangeBackedBaseStrict         bool
-	seedEACSAuxRunID              string
-	qualificationDisplay          string
-	qualificationWriteBudgetBytes uint64
-	bootstrapHosts                []string
-	qualificationCredentialRef    string
-	qualificationHostKeyRef       string
-	serialInput                   string
-	serialInputSet                bool
+	operation                           string
+	config                              string
+	runID                               string
+	provisioningManifest                string
+	qualification                       bool
+	retainForEACS                       bool
+	resumeEACSRunID                     string
+	forkEACSRunID                       string
+	rangeBackedBaseMap                  string
+	rangeBackedBaseStrict               bool
+	seedEACSAuxRunID                    string
+	qualificationDisplay                string
+	qualificationWriteBudgetBytes       uint64
+	qualificationJobArtifactBudgetBytes uint64
+	bootstrapHosts                      []string
+	qualificationCredentialRef          string
+	qualificationHostKeyRef             string
+	serialInput                         string
+	serialInputSet                      bool
 }
 
 func main() {
@@ -339,19 +340,20 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	result, err := vmstart.Start(ctx, vmstart.Inputs{
 		RuntimePath: parsed.config, ProvisioningManifestPath: parsed.provisioningManifest,
 		Qualification: parsed.qualification, QualificationDisplay: parsed.qualificationDisplay,
-		RetainForEACS:                 parsed.retainForEACS,
-		ResumeEACSRunID:               parsed.resumeEACSRunID,
-		ForkEACSRunID:                 parsed.forkEACSRunID,
-		RangeBackedBaseManifestPath:   parsed.rangeBackedBaseMap,
-		RangeBackedBaseStrict:         parsed.rangeBackedBaseStrict,
-		EACSAuxSeedRunID:              parsed.seedEACSAuxRunID,
-		QualificationWriteBudgetBytes: parsed.qualificationWriteBudgetBytes,
-		BootstrapHosts:                append([]string(nil), parsed.bootstrapHosts...),
-		QualificationCredentialRef:    parsed.qualificationCredentialRef,
-		QualificationHostKeyRef:       parsed.qualificationHostKeyRef,
-		GuestRunnerProgram:            os.Getenv("MACEMU_GUEST_RUNNER"),
-		BackendProfilePath:            os.Getenv("MACEMU_BACKEND_PROFILE"),
-		ImageStoreDir:                 os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
+		RetainForEACS:                       parsed.retainForEACS,
+		ResumeEACSRunID:                     parsed.resumeEACSRunID,
+		ForkEACSRunID:                       parsed.forkEACSRunID,
+		RangeBackedBaseManifestPath:         parsed.rangeBackedBaseMap,
+		RangeBackedBaseStrict:               parsed.rangeBackedBaseStrict,
+		EACSAuxSeedRunID:                    parsed.seedEACSAuxRunID,
+		QualificationWriteBudgetBytes:       parsed.qualificationWriteBudgetBytes,
+		QualificationJobArtifactBudgetBytes: parsed.qualificationJobArtifactBudgetBytes,
+		BootstrapHosts:                      append([]string(nil), parsed.bootstrapHosts...),
+		QualificationCredentialRef:          parsed.qualificationCredentialRef,
+		QualificationHostKeyRef:             parsed.qualificationHostKeyRef,
+		GuestRunnerProgram:                  os.Getenv("MACEMU_GUEST_RUNNER"),
+		BackendProfilePath:                  os.Getenv("MACEMU_BACKEND_PROFILE"),
+		ImageStoreDir:                       os.Getenv("MACEMU_IMAGE_STORE"), RunRoot: os.Getenv("MACEMU_RUN_ROOT"),
 		SecretRoot: os.Getenv("MACEMU_SECRET_ROOT"), SecretIndexPath: os.Getenv("MACEMU_SECRET_INDEX"),
 		SupervisorProgram:     os.Getenv("MACEMU_SUPERVISOR_PROGRAM"),
 		ToolchainResourceRoot: os.Getenv("MACEMU_TOOLCHAIN_RESOURCE_ROOT"),
@@ -392,7 +394,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -493,6 +495,16 @@ func parseArgs(args []string) (controlArgs, error) {
 				return parsed, errors.New("--qualification-write-budget-bytes must be a positive base-10 byte count")
 			}
 			parsed.qualificationWriteBudgetBytes = budget
+		case "--qualification-job-artifact-budget-bytes":
+			if parsed.qualificationJobArtifactBudgetBytes != 0 || i+1 >= len(args) {
+				return parsed, errors.New("--qualification-job-artifact-budget-bytes must be provided exactly once with a positive byte count")
+			}
+			i++
+			budget, err := strconv.ParseUint(args[i], 10, 64)
+			if err != nil || budget == 0 {
+				return parsed, errors.New("--qualification-job-artifact-budget-bytes must be a positive base-10 byte count")
+			}
+			parsed.qualificationJobArtifactBudgetBytes = budget
 		case "--bootstrap-host":
 			if i+1 >= len(args) {
 				return parsed, errors.New("--bootstrap-host requires an exact hostname")
@@ -577,6 +589,9 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.qualificationWriteBudgetBytes != 0 && !parsed.qualification {
 		return parsed, errors.New("--qualification-write-budget-bytes requires --qualification")
+	}
+	if parsed.qualificationJobArtifactBudgetBytes != 0 && !parsed.qualification {
+		return parsed, errors.New("--qualification-job-artifact-budget-bytes requires --qualification")
 	}
 	if len(parsed.bootstrapHosts) != 0 && (!parsed.qualification || parsed.operation != "start") {
 		return parsed, errors.New("--bootstrap-host requires vm start --qualification")

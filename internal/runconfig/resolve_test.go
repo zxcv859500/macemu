@@ -314,6 +314,41 @@ func TestResolveQualificationStartsUnverifiedTupleWithoutSSHAndCapsDiskGrowth(t 
 	}
 }
 
+func TestResolveQualificationReservesExplicitJobArtifactCapacity(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.QualificationJobArtifactBudgetBytes = 1 << 20
+	fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+	fixture.request.SSHHostPort = 0
+	fixture.request.GuestSSH = guestprobe.Credentials{}
+	fixture.request.SecretRoot = ""
+	fixture.request.SecretIndexPath = ""
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.DaemonConfig.Storage.Budget.JobArtifactBytes; got.Bytes != 1<<20 || !got.Known {
+		t.Fatalf("qualification job-artifact reservation=%+v, want a known 1 MiB bound", got)
+	}
+}
+
+func TestResolveRejectsOutOfScopeQualificationJobArtifactBudget(t *testing.T) {
+	fixture := newResolveFixture(t, "qualified")
+	fixture.request.QualificationJobArtifactBudgetBytes = 1 << 20
+	if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "requires qualification mode") {
+		t.Fatalf("non-qualification job-artifact budget error=%v", err)
+	}
+
+	fixture = newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.QualificationJobArtifactBudgetBytes = uint64(job.DefaultPolicy().MaxArtifactLimitMiB+1) << 20
+	if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "job policy cap") {
+		t.Fatalf("oversized qualification job-artifact budget error=%v", err)
+	}
+}
+
 func TestResolveStrictRangeMapDoesNotReadStripedRoot(t *testing.T) {
 	fixture := newResolveFixture(t, "unverified")
 	imageDir := filepath.Join(fixture.request.ImageStoreDir, fixture.request.Runtime.ImageID)

@@ -1116,6 +1116,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.qualificationWriteBudgetBytes != 7516192768 {
 		t.Fatalf("qualification budget args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-job-artifact-budget-bytes", "1048576", "--json"})
+	if err != nil || args.qualificationJobArtifactBudgetBytes != 1048576 {
+		t.Fatalf("qualification job-artifact budget args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "headless", "--bootstrap-host", "swscan.apple.com", "--bootstrap-host", "osrecovery.apple.com", "--json"})
 	if err != nil || !args.qualification || args.qualificationDisplay != "headless" || !reflect.DeepEqual(args.bootstrapHosts, []string{"swscan.apple.com", "osrecovery.apple.com"}) {
 		t.Fatalf("headless bootstrap args=%+v, err=%v", args, err)
@@ -1157,6 +1161,9 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification-write-budget-bytes", "7516192768", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "0", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-write-budget-bytes", "1", "--qualification-write-budget-bytes", "2", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification-job-artifact-budget-bytes", "1048576", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-job-artifact-budget-bytes", "0", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-job-artifact-budget-bytes", "1", "--qualification-job-artifact-budget-bytes", "2", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--bootstrap-host", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--provisioning-manifest", "/private/provisioning.json", "--qualification-ssh-credential-ref", "secret://macemu/candidate", "--json"},
