@@ -44,13 +44,15 @@ func TestControlRequestJSONIsStrictAndDuplicateFree(t *testing.T) {
 func TestControlServerDispatchesNativeValidationStart(t *testing.T) {
 	process := newHelperProcess(t, "graceful")
 	socket := filepath.Join(filepath.Dir(process.conf.QMPPath), "control.sock")
-	started := make(chan struct{}, 1)
+	started := make(chan *NativeReadinessEvidence, 1)
+	evidence := validTestNativeReadinessEvidence()
+	writeTestNativeReadinessArtifact(t, filepath.Dir(process.conf.QMPPath))
 	server, err := NewControlServerWithHandlers(context.Background(), "run-control-001", socket, process, nil, ControlJobHandlers{
-		NativeValidationStart: func(ctx context.Context) error {
+		NativeValidationStart: func(ctx context.Context, observed *NativeReadinessEvidence) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			started <- struct{}{}
+			started <- observed
 			return nil
 		},
 	})
@@ -66,12 +68,16 @@ func TestControlServerDispatchesNativeValidationStart(t *testing.T) {
 	})
 	response, err := Control(context.Background(), socket, ControlRequest{
 		Version: controlProtocolVersion, RunID: "run-control-001", Operation: "native_validation_start",
+		NativeReadiness: &evidence,
 	})
 	if err != nil || response.OperationStatus != "succeeded" || !response.ProcessRunning {
 		t.Fatalf("native validation start response=%+v error=%v", response, err)
 	}
 	select {
-	case <-started:
+	case observed := <-started:
+		if observed == nil || observed.ExecutableSHA256 != evidence.ExecutableSHA256 {
+			t.Fatalf("native validation evidence=%+v; want passed evidence %q", observed, evidence.ExecutableSHA256)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("native validation start handler was not invoked")
 	}

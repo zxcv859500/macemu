@@ -110,6 +110,7 @@ type ProvisioningStage struct {
 	FirstBootAccountBootstrap *guestprobe.MacOSAccountBootstrapResult       `json:"first_boot_account_bootstrap,omitempty"`
 	NativeToolchainStream     *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
 	NativeSmokePrewarm        *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
+	NativeReadiness           *supervisor.NativeReadinessEvidence           `json:"-"`
 }
 
 type nativeSmokePrewarmEvidence struct {
@@ -440,6 +441,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			if resolution.DaemonConfig.ValidationReadiness != nil {
 				response, signalErr := supervisor.Control(ctx, resolution.DaemonConfig.ControlSocketPath, supervisor.ControlRequest{
 					Version: supervisor.ControlProtocolVersion, RunID: runID, Operation: "native_validation_start",
+					NativeReadiness: stage.NativeReadiness,
 				})
 				if signalErr != nil || response.OperationStatus != "succeeded" {
 					if signalErr == nil {
@@ -953,16 +955,10 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
 			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", prewarmErr)
 		}
-		stage.NativeSmokePrewarm = prewarm
-		if err := writeNativeSmokePrewarmRecord(runDir, config.RunID, *stage.NativeSmokePrewarm); err != nil {
+		if err := attachNativeSmokePrewarm(runDir, config.RunID, stage, prewarm); err != nil {
 			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
-			return stage, fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
-		}
-		if !prewarm.Evaluation.Passed {
-			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
-			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
-			return stage, errors.New("Cloud guest native-smoke prewarm did not pass the fixed profile assertions")
+			return stage, err
 		}
 	}
 	return stage, nil
@@ -1023,19 +1019,15 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 	if err != nil {
 		return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err)
 	}
-	stage.NativeSmokePrewarm = prewarm
-	if err := writeNativeSmokePrewarmRecord(runDir, config.RunID, *prewarm); err != nil {
-		return stage, fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
-	}
-	if !prewarm.Passed {
-		return stage, errors.New("Cloud guest native-smoke prewarm did not pass the fixed profile assertions")
+	if err := attachNativeSmokePrewarm(runDir, config.RunID, stage, prewarm); err != nil {
+		return stage, err
 	}
 	return stage, nil
 }
 
-func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, expected supervisor.OSReadyEvidence) (*nativeSmokePrewarmEvidence, error) {
+func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, expected supervisor.OSReadyEvidence) (guestprobe.NativeSmokeResult, error) {
 	if config.GuestReadiness == nil || config.ValidationReadiness == nil {
-		return nil, errors.New("native-smoke prewarm requires guest and validation readiness configuration")
+		return guestprobe.NativeSmokeResult{}, errors.New("native-smoke prewarm requires guest and validation readiness configuration")
 	}
 	runDir := filepath.Dir(config.QEMU.QMPPath)
 	credentials := guestprobe.Credentials{
@@ -1051,15 +1043,31 @@ func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, 
 		ExpectedArchitecture: expected.GuestArchitecture, Timeout: nativeSmokeProvisioningTimeout,
 	})
 	if err != nil {
-		return nil, err
+		return guestprobe.NativeSmokeResult{}, err
 	}
-	return &nativeSmokePrewarmEvidence{
+	return prewarm, nil
+}
+
+func attachNativeSmokePrewarm(runDir, runID string, stage *ProvisioningStage, prewarm guestprobe.NativeSmokeResult) error {
+	stage.NativeSmokePrewarm = &nativeSmokePrewarmEvidence{
 		SourceSHA256: prewarm.Observation.SourceSHA256, CompilerToolchainID: prewarm.Observation.CompilerToolchainID,
 		CompilerVersion: prewarm.Observation.CompilerVersion, SDKIdentity: prewarm.Observation.SDKIdentity,
 		SDKPath: prewarm.Observation.SDKPath, CompileTarget: prewarm.Observation.CompileTarget,
 		ExecutableSHA256: prewarm.Observation.ExecutableSHA256, Passed: prewarm.Evaluation.Passed,
 		Evaluation: prewarm.Evaluation,
-	}, nil
+	}
+	if err := writeNativeSmokePrewarmRecord(runDir, runID, *stage.NativeSmokePrewarm); err != nil {
+		return fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
+	}
+	if !prewarm.Evaluation.Passed {
+		return errors.New("Cloud guest native-smoke prewarm did not pass the fixed profile assertions")
+	}
+	evidence, err := supervisor.NativeReadinessEvidenceFromProbe(runDir, prewarm)
+	if err != nil {
+		return fmt.Errorf("persist native-smoke executable evidence: %w", err)
+	}
+	stage.NativeReadiness = &evidence
+	return nil
 }
 
 func provisioningStorageReservationBytes(manifest provisioning.Manifest) (uint64, error) {

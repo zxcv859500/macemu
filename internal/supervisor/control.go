@@ -26,13 +26,14 @@ const maxControlConnections = 16
 
 // ControlRequest is one versioned, run-scoped local management request.
 type ControlRequest struct {
-	Version         int                     `json:"version"`
-	RunID           string                  `json:"run_id"`
-	Operation       string                  `json:"operation"`
-	SerialInput     string                  `json:"serial_input,omitempty"`
-	Job             *ControlJobRequest      `json:"job,omitempty"`
-	JobID           string                  `json:"job_id,omitempty"`
-	StorageProgress *ControlStorageProgress `json:"storage_progress,omitempty"`
+	Version         int                      `json:"version"`
+	RunID           string                   `json:"run_id"`
+	Operation       string                   `json:"operation"`
+	SerialInput     string                   `json:"serial_input,omitempty"`
+	Job             *ControlJobRequest       `json:"job,omitempty"`
+	JobID           string                   `json:"job_id,omitempty"`
+	StorageProgress *ControlStorageProgress  `json:"storage_progress,omitempty"`
+	NativeReadiness *NativeReadinessEvidence `json:"native_readiness,omitempty"`
 }
 
 // ControlStorageProgress reports the conservative allocation high-water owned by a bounded
@@ -330,7 +331,7 @@ func (s *ControlServer) dispatch(request ControlRequest) ControlResponse {
 			response.Error = "native validation cannot be started for this run"
 			return response
 		}
-		if err := s.jobs.NativeValidationStart(s.ctx); err != nil {
+		if err := s.jobs.NativeValidationStart(s.ctx, request.NativeReadiness); err != nil {
 			response.OperationStatus = "failed"
 			response.Error = err.Error()
 			return response
@@ -462,6 +463,9 @@ func validateControlRequest(request ControlRequest) error {
 	if !validRunID(request.RunID) {
 		return errors.New("control request has invalid run_id")
 	}
+	if request.Operation != "native_validation_start" && request.NativeReadiness != nil {
+		return errors.New("control request native readiness is valid only for native_validation_start")
+	}
 	switch request.Operation {
 	case "serial_write":
 		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil {
@@ -491,7 +495,12 @@ func validateControlRequest(request ControlRequest) error {
 		}
 	case "native_validation_start":
 		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {
-			return errors.New("control request native_validation_start accepts no payload")
+			return errors.New("control request native_validation_start accepts native readiness evidence only")
+		}
+		if request.NativeReadiness != nil {
+			if err := request.NativeReadiness.ValidatePassed(); err != nil {
+				return fmt.Errorf("control request native readiness evidence is invalid: %w", err)
+			}
 		}
 	case "finalize":
 		if request.Job != nil || request.JobID != "" || request.StorageProgress != nil || request.SerialInput != "" {

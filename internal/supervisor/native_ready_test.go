@@ -163,7 +163,7 @@ func TestWaitForNativeReadinessRunsFixedGuestProbeAndCollectsFailures(t *testing
 		if err != nil || !result.Evaluation.Passed || result.Observation.GuestOSBuild != "23G93" || string(result.Executable) != string(binary) {
 			t.Fatalf("result=%+v error=%v", result, err)
 		}
-		evidence, err := nativeReadinessEvidenceFromProbe(filepath.Dir(config.QEMU.QMPPath), result)
+		evidence, err := NativeReadinessEvidenceFromProbe(filepath.Dir(config.QEMU.QMPPath), result)
 		if err != nil || evidence.ValidatePassed() != nil {
 			t.Fatalf("evidence=%+v err=%v", evidence, err)
 		}

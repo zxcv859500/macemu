@@ -523,6 +523,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var validationCancel context.CancelFunc
 	var guestIdentity RunGuestIdentity
 	nativeValidationStart := make(chan struct{})
+	provisionedNativeReadiness := make(chan *NativeReadinessEvidence, 1)
 	var nativeValidationStarted bool
 	readyForJob := make(chan time.Time, 1)
 	idleTimeoutTriggered := make(chan struct{}, 1)
@@ -618,7 +619,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		signalReadyForJob()
 		return nil
 	}
-	startProvisionedNativeValidation := func(context.Context) error {
+	startProvisionedNativeValidation := func(_ context.Context, evidence *NativeReadinessEvidence) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
 		if config.Network.Mode != NetworkModeProvisioning || config.ValidationReadiness == nil {
@@ -628,11 +629,20 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			return errors.New("supervisor daemon: native validation requires a live OS_READY guest")
 		}
 		if nativeValidationStarted {
-			return nil
+			return errors.New("supervisor daemon: provisioned native validation was already started")
 		}
 		if journal.State() != StateOSReady {
 			return fmt.Errorf("supervisor daemon: cannot release native validation from %s", journal.State())
 		}
+		if evidence != nil {
+			if err := evidence.ValidatePassed(); err != nil {
+				return fmt.Errorf("supervisor daemon: invalid provisioned native readiness evidence: %w", err)
+			}
+			if err := verifyNativeReadinessArtifact(filepath.Dir(config.QEMU.QMPPath), *evidence); err != nil {
+				return fmt.Errorf("supervisor daemon: verify provisioned native readiness artifact: %w", err)
+			}
+		}
+		provisionedNativeReadiness <- cloneNativeReadinessEvidence(evidence)
 		nativeValidationStarted = true
 		close(nativeValidationStart)
 		return nil
@@ -925,12 +935,30 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				if err != nil {
 					probeErr = err
 				} else {
-					result, nativeErr := readNativeReadiness(validationCtx, config, evidence, nativeSmokeRetryInterval)
+					var supplied *NativeReadinessEvidence
+					var result guestprobe.NativeSmokeResult
+					var nativeErr error
+					if config.Network.Mode == NetworkModeProvisioning {
+						select {
+						case supplied = <-provisionedNativeReadiness:
+						case <-validationCtx.Done():
+							nativeErr = nativeReadinessContextError(validationCtx.Err())
+						}
+					}
+					if nativeErr == nil && supplied == nil {
+						result, nativeErr = readNativeReadiness(validationCtx, config, evidence, nativeSmokeRetryInterval)
+					}
 					validationDone()
 					if nativeErr != nil {
 						probeErr = nativeErr
+					} else if supplied != nil {
+						if err := retainNativeReadiness(*supplied); err != nil {
+							probeErr = err
+						} else if err := recordValidationReady(*supplied); err != nil {
+							probeErr = err
+						}
 					} else {
-						nativeEvidence, evidenceErr := nativeReadinessEvidenceFromProbe(filepath.Dir(config.QEMU.QMPPath), result)
+						nativeEvidence, evidenceErr := NativeReadinessEvidenceFromProbe(filepath.Dir(config.QEMU.QMPPath), result)
 						if evidenceErr != nil {
 							probeErr = &guestprobe.ProbeError{Code: "NATIVE_SMOKE_FAILED", Err: evidenceErr}
 						} else if err := retainNativeReadiness(nativeEvidence); err != nil {

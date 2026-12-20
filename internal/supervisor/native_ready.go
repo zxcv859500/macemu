@@ -106,7 +106,10 @@ func applyNativeReadinessRunEvidence(target *RunResultEvidence, value *NativeRea
 	}
 }
 
-func nativeReadinessEvidenceFromProbe(runDir string, result guestprobe.NativeSmokeResult) (NativeReadinessEvidence, error) {
+// NativeReadinessEvidenceFromProbe persists the bounded executable from a
+// successful guest probe and returns evidence the supervisor can verify and
+// durably record through its private control socket.
+func NativeReadinessEvidenceFromProbe(runDir string, result guestprobe.NativeSmokeResult) (NativeReadinessEvidence, error) {
 	evidence := NativeReadinessEvidence{Observation: result.Observation, Evaluation: result.Evaluation}
 	if len(result.Executable) > 0 {
 		digest, size, err := persistNativeExecutable(runDir, result.Executable)

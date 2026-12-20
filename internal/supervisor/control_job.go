@@ -34,7 +34,7 @@ type ControlJobHandlers struct {
 	Cancel                func(context.Context, string) (ControlJobResponse, error)
 	Finalize              func(context.Context) error
 	StorageProgress       func(context.Context, ControlStorageProgress) error
-	NativeValidationStart func(context.Context) error
+	NativeValidationStart func(context.Context, *NativeReadinessEvidence) error
 }
 
 func (request ControlJobRequest) validate() error {
