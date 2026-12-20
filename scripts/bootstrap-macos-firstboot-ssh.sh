@@ -194,23 +194,26 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	/usr/sbin/netstat -rn -f inet 2>&1 | /usr/bin/sed -n '1,24p' || true
 
 	# The stock macOS sshd is socket activated. A manual kickstart can exit
-	# before a client socket is attached, so use a conventional long-running
-	# LaunchDaemon only when the system listener still has no TCP banner.
+	# before a client socket is attached, so refresh the conventional foreground
+	# LaunchDaemon from the staged plist, including after a previous failed run.
 	if [[ -f "$direct_sshd_plist" ]]; then
-		if ! /bin/launchctl print system/com.macemu.sshd >/dev/null 2>&1; then
-			/bin/cp "$direct_sshd_plist" "$direct_sshd_daemon"
-			/usr/sbin/chown 0:0 "$direct_sshd_daemon"
-			/bin/chmod 0644 "$direct_sshd_daemon"
-			: > "$direct_sshd_log"
-			/usr/sbin/chown 0:0 "$direct_sshd_log"
-			/bin/chmod 0600 "$direct_sshd_log"
-			if [[ ! -r "$direct_sshd_config" ]]; then
-				printf 'standalone sshd configuration file is missing\n'
-			elif ! /usr/sbin/sshd -t -f "$direct_sshd_config"; then
-				printf 'standalone sshd configuration validation failed\n'
-			else
-				/bin/launchctl bootstrap system "$direct_sshd_daemon" || true
-			fi
+		if /bin/launchctl print system/com.macemu.sshd >/dev/null 2>&1; then
+			/bin/launchctl bootout system/com.macemu.sshd || true
+		fi
+		/bin/cp "$direct_sshd_plist" "$direct_sshd_daemon"
+		/usr/sbin/chown 0:0 "$direct_sshd_daemon"
+		/bin/chmod 0644 "$direct_sshd_daemon"
+		: > "$direct_sshd_log"
+		/usr/sbin/chown 0:0 "$direct_sshd_log"
+		/bin/chmod 0600 "$direct_sshd_log"
+		/usr/sbin/chown 0:0 "$direct_sshd_config"
+		/bin/chmod 0600 "$direct_sshd_config"
+		if ! /usr/bin/plutil -lint "$direct_sshd_daemon"; then
+			printf 'standalone sshd LaunchDaemon plist validation failed\n'
+		elif ! /usr/sbin/sshd -t -f "$direct_sshd_config"; then
+			printf 'standalone sshd configuration validation failed\n'
+		else
+			/bin/launchctl bootstrap system "$direct_sshd_daemon" || true
 		fi
 		attempt=0
 		while (( attempt < 15 )); do

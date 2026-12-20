@@ -3786,3 +3786,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Implementation:** add `scripts/macos-sshd_config`; stage it as mode 0600; pass `-f /Library/MacEmu/sshd_config` from `com.macemu.sshd.plist`; validate the same path with `sshd -t -f` before launch. This does not relax QEMU's `restrict=on` network policy.
 - **Verification:** `bash -n`, Python compilation, plist parsing, `git diff --check`, and host `sshd -t` with an ephemeral ED25519 key pass. Guest config load, listener startup, and authentication remain unverified.
 - **Affected contracts:** SPEC R-001/R-005; M2 authenticated SSH and OS_READY; P2 restricted guest access.
+
+
+## D-365 · Replace stale firstboot sshd LaunchDaemons
+
+- **Date/status:** 2026-12-20; helper change and local checks complete; Cloud re-staging pending.
+- **Evidence:** run `run-20261220T060804Z-d41c3bc4fbf96ee6` confirmed the D-364 helper reached direct fallback. `launchctl print system/com.macemu.sshd` showed the loaded job still had arguments `/usr/sbin/sshd -D -e`, `state=spawn scheduled`, nine runs, and last exit 1. Its direct log repeated `/etc/ssh/sshd_config: No such file or directory`, even though the dedicated config had been staged to `/Library/MacEmu/sshd_config`. The helper's conditional install skipped copying the new plist because `launchctl print` succeeded for the stale label.
+- **Decision:** refresh the direct SSH LaunchDaemon on every fallback attempt. Unload any existing label, replace the installed plist with the staged config-aware version, set private ownership/modes, validate the plist/config, and bootstrap the refreshed service.
+- **Implementation:** `scripts/bootstrap-macos-firstboot-ssh.sh` now executes that refresh sequence before retrying the loopback banner probe. This keeps root/macemu authentication public-key-only and does not relax QEMU `restrict=on`.
+- **Verification:** Bash syntax, Python compilation, plist parsing, and `git diff --check` pass. The exact guest change has not yet been staged; no listener, SSH authentication, or OS_READY evidence is claimed.
+- **Affected contracts:** SPEC R-001/R-005; M2 authenticated SSH/OS_READY; P2 restricted access.
