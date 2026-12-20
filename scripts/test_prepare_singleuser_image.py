@@ -54,19 +54,25 @@ class SingleUserImageTests(unittest.TestCase):
             config = fixture_cpio()
             private_write(source / "config.cpio", config, 0o400)
             private_write(source / "disk.raw", b"immutable-root-fixture", 0o400)
+            private_write(source / "restore.idx", b"immutable-index-fixture", 0o600)
             manifest = {
                 "image_id": "source-image",
                 "restore_config": {"path": "config.cpio", "sha256": hashlib.sha256(config).hexdigest()},
             }
             private_write(source / "manifest.json", json.dumps(manifest).encode(), 0o600)
 
-            boot_args, linked = singleuser.copy_tuple(source, destination, "source-image", "singleuser-image")
+            boot_args, linked, copied = singleuser.copy_tuple(source, destination, "source-image", "singleuser-image")
 
             result = json.loads((destination / "manifest.json").read_text())
             self.assertEqual(result["image_id"], "singleuser-image")
             self.assertEqual(boot_args, "serial=3 -v -s")
             self.assertEqual(linked, 1)
+            self.assertEqual(copied, 1)
             self.assertEqual(os.stat(source / "disk.raw").st_ino, os.stat(destination / "disk.raw").st_ino)
+            self.assertNotEqual(os.stat(source / "restore.idx").st_ino, os.stat(destination / "restore.idx").st_ino)
+            self.assertEqual((destination / "restore.idx").read_bytes(), b"immutable-index-fixture")
+            self.assertEqual(stat.S_IMODE((destination / "restore.idx").stat().st_mode), 0o400)
+            self.assertEqual(stat.S_IMODE((source / "restore.idx").stat().st_mode), 0o600)
             rewritten = (destination / "config.cpio").read_bytes()
             self.assertEqual(result["restore_config"]["sha256"], hashlib.sha256(rewritten).hexdigest())
 

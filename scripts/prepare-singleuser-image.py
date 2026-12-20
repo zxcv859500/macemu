@@ -123,7 +123,25 @@ def single_user_config(config_cpio: bytes) -> tuple[bytes, str]:
     raise ValueError("restore configuration has no config.plist")
 
 
-def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: str) -> tuple[str, int]:
+def copy_private_readonly(source: Path, destination: Path) -> None:
+    """Copy to an immutable file, verifying both streams with bounded memory."""
+    source_digest = hashlib.sha256()
+    with source.open("rb") as input_stream, destination.open("xb") as output_stream:
+        while chunk := input_stream.read(1 << 20):
+            source_digest.update(chunk)
+            output_stream.write(chunk)
+        output_stream.flush()
+        os.fsync(output_stream.fileno())
+    destination_digest = hashlib.sha256()
+    with destination.open("rb") as input_stream:
+        while chunk := input_stream.read(1 << 20):
+            destination_digest.update(chunk)
+    if destination_digest.digest() != source_digest.digest():
+        raise OSError(f"copied image artifact failed SHA-256 verification: {source.name}")
+    os.chmod(destination, 0o400)
+
+
+def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: str) -> tuple[str, int, int]:
     source_manifest = source / "manifest.json"
     source_info = source_manifest.lstat()
     if not stat.S_ISREG(source_info.st_mode) or stat.S_ISLNK(source_info.st_mode) or source_info.st_mode & 0o077:
@@ -144,6 +162,7 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
     updated_config, boot_args = single_user_config(source_config_bytes)
 
     hardlinked = 0
+    copied_readonly = 0
     for base, directories, files in os.walk(source, followlinks=False):
         relative_dir = Path(base).relative_to(source)
         target_dir = temporary / relative_dir
@@ -160,17 +179,16 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
             if relative_file.as_posix() in ("manifest.json", config_relative):
                 continue
             info = source_file.lstat()
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or stat.S_ISLNK(info.st_mode)
-                or info.st_mode & 0o077
-                or info.st_mode & 0o222
-            ):
-                raise ValueError("source image tuple contains a writable or non-private regular file")
+            if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_mode & 0o077:
+                raise ValueError("source image tuple contains a non-private regular file")
             target_file = temporary / relative_file
             target_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.link(source_file, target_file, follow_symlinks=False)
-            hardlinked += 1
+            if info.st_mode & 0o222:
+                copy_private_readonly(source_file, target_file)
+                copied_readonly += 1
+            else:
+                os.link(source_file, target_file, follow_symlinks=False)
+                hardlinked += 1
 
     target_config = safe_manifest_path(temporary, config_relative)
     target_config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -188,7 +206,7 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
         output.flush()
         os.fsync(output.fileno())
     os.chmod(manifest_path, 0o600)
-    return boot_args, hardlinked
+    return boot_args, hardlinked, copied_readonly
 
 
 def main() -> int:
@@ -213,7 +231,7 @@ def main() -> int:
         temporary = Path(tempfile.mkdtemp(prefix=f".{args.destination_image_id}.building-", dir=image_store))
         os.chmod(temporary, 0o700)
         try:
-            boot_args, hardlinked = copy_tuple(source, temporary, args.source_image_id, args.destination_image_id)
+            boot_args, hardlinked, copied_readonly = copy_tuple(source, temporary, args.source_image_id, args.destination_image_id)
             os.rename(temporary, destination)
             directory_fd = os.open(image_store, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -223,7 +241,7 @@ def main() -> int:
         except BaseException:
             shutil.rmtree(temporary, ignore_errors=True)
             raise
-        print(json.dumps({"image_id": args.destination_image_id, "boot_args": boot_args, "hardlinked_files": hardlinked}, separators=(",", ":")))
+        print(json.dumps({"image_id": args.destination_image_id, "boot_args": boot_args, "hardlinked_files": hardlinked, "copied_readonly_files": copied_readonly}, separators=(",", ":")))
         return 0
     except (OSError, ValueError, plistlib.InvalidFileException, json.JSONDecodeError) as exc:
         print(f"prepare single-user image: {exc}", file=sys.stderr)
