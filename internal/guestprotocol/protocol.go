@@ -440,7 +440,7 @@ func validEnvKey(s string) bool {
 }
 
 func reservedEnvKey(s string) bool {
-	return s == "PATH" || s == "HOME" || s == "TMPDIR" || s == "SSH_AUTH_SOCK" || strings.HasPrefix(s, "DYLD_") || strings.HasPrefix(s, "MACEMU_")
+	return s == "PATH" || s == "HOME" || s == "SSH_AUTH_SOCK" || strings.HasPrefix(s, "DYLD_") || strings.HasPrefix(s, "MACEMU_")
 }
 
 func writeAll(w io.Writer, data []byte) error {

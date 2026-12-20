@@ -408,6 +408,14 @@ func runnerRoot(t *testing.T, script string) string {
 	return root
 }
 
+func TestProtocolAllowsPrivateBuildTMPDIROverride(t *testing.T) {
+	request := validRequest()
+	request.Environment = map[string]string{"TMPDIR": "/Volumes/MacEmuBuild/macemu-job-tmp"}
+	if err := request.Validate(); err != nil {
+		t.Fatalf("Validate rejected the caller's bounded build TMPDIR: %v", err)
+	}
+}
+
 func validRequest() Request {
 	return Request{Version: Version, RunID: "run-1", JobID: "job-1", RequestID: "request-1", Nonce: strings.Repeat("a", 64), SpecDigest: "sha256:" + strings.Repeat("b", 64), Index: 0, Argv: []string{"./tool"}, WorkingDirectory: "project", Environment: map[string]string{"LANG": "en_US.UTF-8"}, SecretRefs: []string{}, SecretEnvironment: map[string]string{}, TimeoutSeconds: 5}
 }
