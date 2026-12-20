@@ -97,6 +97,7 @@ type CommandOutput struct {
 type CommandRecord struct {
 	Index              int            `json:"index"`
 	Status             string         `json:"status"`
+	RunnerErrorCode    string         `json:"runner_error_code,omitempty"`
 	TimeoutSeconds     int            `json:"timeout_seconds"`
 	ExitCode           *int           `json:"exit_code"`
 	TerminationSignal  string         `json:"termination_signal"`
@@ -237,6 +238,12 @@ func ExecuteCommandSequence(ctx context.Context, runDir string, spec Spec, ticke
 		stdoutRedactor := newSecretRedactor(stdout, request.SecretValues)
 		stderrRedactor := newSecretRedactor(stderr, request.SecretValues)
 		termination, runnerErr := runner.RunCommand(commandContext, request, stdoutRedactor, stderrRedactor)
+		if runnerErr != nil {
+			var codedError interface{ ReasonCode() string }
+			if errors.As(runnerErr, &codedError) {
+				summary.Commands[index].RunnerErrorCode = codedError.ReasonCode()
+			}
+		}
 		stdoutRedactErr := stdoutRedactor.Flush()
 		stderrRedactErr := stderrRedactor.Flush()
 		wipeSecretValues(request.SecretValues)

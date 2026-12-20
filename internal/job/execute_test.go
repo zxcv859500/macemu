@@ -134,13 +134,13 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 	t.Run("lost response", func(t *testing.T) {
 		spec := executionTestSpec(t)
 		runner := guestRunnerFunc(func(_ context.Context, _ CommandRequest, _, _ io.Writer) (CommandTermination, error) {
-			return CommandTermination{Kind: TerminationUnknown}, errors.New("ssh disconnected")
+			return CommandTermination{Kind: TerminationUnknown}, executionTestReasonError{code: "GUEST_COMMAND_CHANNEL_CLOSED"}
 		})
 		summary, err := ExecuteCommandSequence(context.Background(), privateTempDir(t), spec, executionTestTicket(t, spec), map[string][]byte{}, runner, DefaultPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if summary.State != ExecutionResultUnknown || summary.GuestExitCode != nil || summary.Commands[0].Status != CommandUnknown || !containsReason(summary.InfrastructureReasons, ExecutionReasonTransportError) {
+		if summary.State != ExecutionResultUnknown || summary.GuestExitCode != nil || summary.Commands[0].Status != CommandUnknown || summary.Commands[0].RunnerErrorCode != "GUEST_COMMAND_CHANNEL_CLOSED" || !containsReason(summary.InfrastructureReasons, ExecutionReasonTransportError) {
 			t.Fatalf("unknown completion summary=%+v", summary)
 		}
 	})
@@ -159,6 +159,11 @@ func TestExecuteCommandSequenceSeparatesSignalAndUnknownResults(t *testing.T) {
 		}
 	})
 }
+
+type executionTestReasonError struct{ code string }
+
+func (err executionTestReasonError) Error() string      { return "private transport diagnostic" }
+func (err executionTestReasonError) ReasonCode() string { return err.code }
 
 func TestExecuteCommandSequenceRejectsInvalidRunnerTermination(t *testing.T) {
 	spec := executionTestSpec(t)

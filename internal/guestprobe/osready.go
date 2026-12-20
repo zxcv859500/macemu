@@ -81,6 +81,15 @@ func (e *ProbeError) Error() string {
 
 func (e *ProbeError) Unwrap() error { return e.Err }
 
+// ReasonCode exposes only the stable diagnostic identifier to job records.
+// The wrapped error remains private because it may contain transport details.
+func (e *ProbeError) ReasonCode() string {
+	if e == nil {
+		return ""
+	}
+	return e.Code
+}
+
 // Probe verifies the guest through a pinned known_hosts file and an explicit
 // public-key identity. It never consults user SSH config or an SSH agent.
 func Probe(ctx context.Context, request Request) (Observation, error) {
