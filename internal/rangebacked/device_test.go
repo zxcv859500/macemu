@@ -1,6 +1,7 @@
 package rangebacked
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -80,6 +81,122 @@ func TestReadAtUsesVerifiedRangeAndCachesExtent(t *testing.T) {
 	}
 	if _, err := device.WriteAt([]byte{1}, 0); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("write error=%v, want read-only", err)
+	}
+}
+
+func TestReadAtSharesCacheForRepeatedVerifiedBackingRange(t *testing.T) {
+	localDir := t.TempDir()
+	if err := os.Chmod(localDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := patternedBytes(4096, 73)
+	if err := os.WriteFile(filepath.Join(localDir, "shared.raw"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digestValue := digest(data)
+	device, err := New(Manifest{
+		SchemaVersion: 1,
+		SizeBytes:     2 * 4096,
+		BlockBytes:    4096,
+		LocalRoots:    []LocalRoot{{ID: "restore", Path: localDir}},
+		Extents: []Extent{
+			{LogicalOffset: 0, Length: 4096, LocalPath: "shared.raw", LocalRootID: "restore", SHA256: digestValue},
+			{LogicalOffset: 4096, Length: 4096, LocalPath: "shared.raw", LocalRootID: "restore", SHA256: digestValue},
+		},
+	}, Options{CacheBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := make([]byte, 4096)
+	second := make([]byte, 4096)
+	if n, err := device.ReadAt(first, 0); err != nil || n != len(first) {
+		t.Fatalf("first duplicate read=(%d,%v)", n, err)
+	}
+	if n, err := device.ReadAt(second, 4096); err != nil || n != len(second) {
+		t.Fatalf("second duplicate read=(%d,%v)", n, err)
+	}
+	if !bytes.Equal(first, data) || !bytes.Equal(second, data) {
+		t.Fatal("shared cache returned bytes that differ from the digest-pinned payload")
+	}
+	stats := device.SnapshotStats()
+	if stats.CacheMisses != 1 || stats.CacheHits != 1 || stats.CacheBytes != 4096 ||
+		stats.ExtentBytesLoaded != 4096 || stats.ExtentBytesVerified != 4096 {
+		t.Fatalf("duplicate payload cache stats=%+v", stats)
+	}
+}
+
+func TestConcurrentLogicalAliasesShareOneVerifiedFetch(t *testing.T) {
+	data := patternedBytes(4096, 17)
+	var requests atomic.Int32
+	var startedOnce sync.Once
+	var releaseOnce sync.Once
+	started := make(chan struct{})
+	release := make(chan struct{})
+	releaseRequests := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseRequests()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		startedOnce.Do(func() { close(started) })
+		<-release
+		if request.Header.Get("Range") != "bytes=0-4095" || request.Header.Get("If-Match") != `"fixture-v1"` {
+			http.Error(writer, "unexpected range request", http.StatusBadRequest)
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", "bytes 0-4095/4096")
+		writer.Header().Set("Content-Length", "4096")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(data)
+	}))
+	defer server.Close()
+	extentDigest := digest(data)
+	device, err := New(fixtureManifest(server.URL, uint64(len(data)), []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: 0, SHA256: extentDigest},
+		{LogicalOffset: 4096, Length: 4096, SourceID: "ipsw", SourceOffset: 0, SHA256: extentDigest},
+	}), Options{CacheBytes: 4096, RequestTimeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	results := make(chan readResult, 2)
+	for _, offset := range []int64{0, 4096} {
+		go func(offset int64) {
+			buffer := make([]byte, 4096)
+			_, err := device.ReadAt(buffer, offset)
+			results <- readResult{data: buffer, err: err}
+		}(offset)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("aliased source range request did not start")
+	}
+	deadline := time.Now().Add(time.Second)
+	for device.SnapshotStats().ReadRequests < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	releaseRequests()
+	for range 2 {
+		result := <-results
+		if result.err != nil || !bytes.Equal(result.data, data) {
+			t.Fatalf("aliased logical read error=%v bytes_match=%v", result.err, bytes.Equal(result.data, data))
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("identical source aliases sent %d range requests, want one", requests.Load())
+	}
+	stats := device.SnapshotStats()
+	if stats.CacheMisses != 1 || stats.RangeRequests != 1 || stats.ExtentBytesLoaded != 4096 || stats.CacheBytes != 4096 {
+		t.Fatalf("aliased source cache stats=%+v", stats)
+	}
+	if _, err := device.ReadAt(make([]byte, 4096), 4096); err != nil {
+		t.Fatal(err)
+	}
+	if stats := device.SnapshotStats(); stats.CacheHits == 0 || stats.CacheBytes != 4096 {
+		t.Fatalf("cached alias reread stats=%+v", stats)
 	}
 }
 
@@ -220,6 +337,9 @@ func TestRejectsInvalidRangeMetadataAndIntegrityMismatch(t *testing.T) {
 
 func TestConcurrentReadsShareOneRangeFetchAndLRUEvicts(t *testing.T) {
 	data := patternedBytes(8192, 99)
+	for index := 4096; index < len(data); index++ {
+		data[index] ^= 0xff
+	}
 	var reads atomic.Int32
 	started := make(chan struct{})
 	release := make(chan struct{})

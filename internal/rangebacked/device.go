@@ -196,8 +196,18 @@ type Stats struct {
 }
 
 type cacheItem struct {
-	index int
-	data  []byte
+	key  extentContentKey
+	data []byte
+}
+
+type extentContentKey struct {
+	sourceID     string
+	sourceOffset uint64
+	localRootID  string
+	localPath    string
+	localOffset  uint64
+	length       uint64
+	digest       [sha256.Size]byte
 }
 
 type flight struct {
@@ -222,9 +232,9 @@ type Device struct {
 	client                   *http.Client
 
 	mu            sync.Mutex
-	cache         map[int]*list.Element
+	cache         map[extentContentKey]*list.Element
 	lru           list.List
-	inflight      map[int]*flight
+	inflight      map[extentContentKey]*flight
 	fetchSlots    chan struct{}
 	readSlots     chan struct{}
 	used          uint64
@@ -322,8 +332,8 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		sources:                  sources,
 		allowed:                  allowed,
 		client:                   &clientCopy,
-		cache:                    make(map[int]*list.Element),
-		inflight:                 make(map[int]*flight),
+		cache:                    make(map[extentContentKey]*list.Element),
+		inflight:                 make(map[extentContentKey]*flight),
 		fetchSlots:               make(chan struct{}, options.MaxConcurrentFetches),
 		readSlots:                make(chan struct{}, options.MaxConcurrentReads),
 		deflated:                 make(map[string]*indexeddeflate.ReaderAt),
@@ -816,7 +826,7 @@ func (d *Device) ReadAt(buffer []byte, offset int64) (int, error) {
 }
 
 // ReadAtContext reads guest bytes from verified ranges or explicit zero
-// extents. Concurrent requests to one extent share one fetch and digest check.
+// extents. Repeated backing ranges with matching digests share one cache entry.
 func (d *Device) ReadAtContext(ctx context.Context, buffer []byte, offset int64) (int, error) {
 	if ctx == nil || offset < 0 {
 		return 0, ErrOutOfBounds
@@ -888,15 +898,25 @@ func (d *Device) findExtent(offset uint64) int {
 }
 
 func (d *Device) extentData(ctx context.Context, index int) ([]byte, error) {
+	extent := d.manifest.Extents[index]
+	digest, err := decodeDigest(extent.SHA256)
+	if err != nil {
+		return nil, ErrInvalidManifest
+	}
+	key := extentContentKey{
+		sourceID: extent.SourceID, sourceOffset: extent.SourceOffset,
+		localRootID: extent.LocalRootID, localPath: extent.LocalPath, localOffset: extent.LocalOffset,
+		length: extent.Length, digest: digest,
+	}
 	d.mu.Lock()
-	if item := d.cache[index]; item != nil {
+	if item := d.cache[key]; item != nil {
 		d.lru.MoveToFront(item)
 		data := item.Value.(*cacheItem).data
 		d.cacheHits.Add(1)
 		d.mu.Unlock()
 		return data, nil
 	}
-	if pending := d.inflight[index]; pending != nil {
+	if pending := d.inflight[key]; pending != nil {
 		d.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -906,13 +926,11 @@ func (d *Device) extentData(ctx context.Context, index int) ([]byte, error) {
 		}
 	}
 	pending := &flight{done: make(chan struct{})}
-	d.inflight[index] = pending
+	d.inflight[key] = pending
 	d.cacheMisses.Add(1)
 	d.mu.Unlock()
 
-	extent := d.manifest.Extents[index]
 	var data []byte
-	var err error
 	select {
 	case d.fetchSlots <- struct{}{}:
 		data, err = d.loadExtent(ctx, extent)
@@ -922,12 +940,12 @@ func (d *Device) extentData(ctx context.Context, index int) ([]byte, error) {
 	}
 
 	d.mu.Lock()
-	delete(d.inflight, index)
+	delete(d.inflight, key)
 	if err == nil {
 		pending.data = data
 		d.evictFor(uint64(len(data)))
-		item := d.lru.PushFront(&cacheItem{index: index, data: data})
-		d.cache[index] = item
+		item := d.lru.PushFront(&cacheItem{key: key, data: data})
+		d.cache[key] = item
 		d.used += uint64(len(data))
 	}
 	pending.err = err
@@ -943,7 +961,7 @@ func (d *Device) evictFor(incoming uint64) {
 			return
 		}
 		item := oldest.Value.(*cacheItem)
-		delete(d.cache, item.index)
+		delete(d.cache, item.key)
 		d.used -= uint64(len(item.data))
 		d.lru.Remove(oldest)
 	}
