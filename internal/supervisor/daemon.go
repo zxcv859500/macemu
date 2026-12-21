@@ -1174,14 +1174,16 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 					break
 				}
 			}
+			stopMu.Lock()
+			var overlayGrowthErr error
 			if overlay != nil && !process.exited() {
-				if err := reportVMappleWritableGrowth(storageMonitor, overlay, resumedRootAllocation); err != nil {
-					if errors.Is(err, storage.ErrComponentLimitExceeded) || !process.exited() {
-						storageCapacityError = err
-						active = false
-						break
-					}
-				}
+				overlayGrowthErr = reportVMappleWritableGrowth(storageMonitor, overlay, resumedRootAllocation)
+			}
+			stopMu.Unlock()
+			if overlayGrowthErr != nil && (errors.Is(overlayGrowthErr, storage.ErrComponentLimitExceeded) || !process.exited()) {
+				storageCapacityError = overlayGrowthErr
+				active = false
+				break
 			}
 			availableBytes, probeErr := uint64(0), error(nil)
 			if config.VMappleDisks != nil {
