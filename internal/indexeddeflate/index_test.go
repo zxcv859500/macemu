@@ -31,6 +31,20 @@ func TestDefaultStrideFitsObservedCryptexIndex(t *testing.T) {
 	}
 }
 
+func TestReaderAtCacheLimitAllowsMeasuredWorkingSetBound(t *testing.T) {
+	index := Index{
+		Stride: MinStride, CompressedSize: 1, UncompressedSize: 1,
+		Checkpoints: []Checkpoint{{UncompressedOffset: 0, CompressedOffset: 0}},
+	}
+	_, err := NewReaderAtWithCache(bytes.NewReader([]byte{0}), index, MaxCacheBytes)
+	if err != nil {
+		t.Fatalf("create reader at maximum cache limit: %v", err)
+	}
+	if _, err := NewReaderAtWithCache(bytes.NewReader([]byte{0}), index, MaxCacheBytes+1); err == nil {
+		t.Fatal("reader accepted a cache above the maximum limit")
+	}
+}
+
 func TestBuildIndexRejectsOversizedEstimateBeforeReading(t *testing.T) {
 	reader := &readCounter{}
 	oversizedBytes := (uint64(MaxIndexBytes/(windowBytes+32)) + 1) * DefaultStride
