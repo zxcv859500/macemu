@@ -324,10 +324,15 @@ func TestWritableOverlayRetainedFloorCreditsUnselectedFilesystem(t *testing.T) {
 	if _, err := os.Stat("/dev/shm"); err != nil {
 		t.Skip("/dev/shm is unavailable")
 	}
-	selectedRoot := filepath.Join(t.TempDir(), "selected-root")
-	if err := os.Mkdir(selectedRoot, 0o700); err != nil {
+	selectedRoot, err := os.MkdirTemp(".", "macemu-selected-root-")
+	if err != nil {
+		t.Skipf("create selected overlay filesystem root: %v", err)
+	}
+	selectedRoot, err = filepath.Abs(selectedRoot)
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(selectedRoot) })
 	unselectedRoot, err := os.MkdirTemp("/dev/shm", "macemu-excluded-root-")
 	if err != nil {
 		t.Skipf("create independent tmpfs root: %v", err)

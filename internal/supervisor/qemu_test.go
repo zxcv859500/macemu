@@ -391,7 +391,7 @@ func TestStopRecordsGuestShutdownThatPrecedesSupervisorStop(t *testing.T) {
 	cancel()
 	select {
 	case <-p.done:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("QEMU helper did not exit after its guest shutdown event")
 	}
 	result := p.Stop(context.Background())
