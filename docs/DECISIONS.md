@@ -4124,3 +4124,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary:** a 1 MiB default is a measured performance retune, not storage-goal completion. The complete SPEC, pristine account bootstrap, full restore peak, and P0–P9 remain open.
 - **Private evidence:** `../macemu-private/evidence/d397-index-512k/README.md` and `../macemu-private/runs/run-20261221T210042Z-e1e43e4b6b60837a/`.
 - **Affected contracts:** SPEC R-001/R-005; P4/P5/P6/P8; bounded indexed reads and Cloud-only boot.
+
+## D-399 · Verify source-data omission during live restore
+
+- **Date/status:** 2026-12-22; recovered Cloud attempt-10 evidence from 2026-12-19 confirms the real range-backed restore completed with `--omit-source-data`. This verifies the restore-time P6 path; it is not a boot/native result.
+- **Restore and output:** the pinned `reims-restore` binary (SHA-256 `c6dfdfe31b3a604100739b0e5c702e1ec72549b4594ec9492eecd0d0390b6f2a`) ran for 1h26m34s against the official 14,790,601,661-byte IPSW and exited 0. Its 64 GiB sidecar contains 96,387 source extents, sets `source_data_materialized_locally=false`, and keeps unmapped data local. The sparse raw root is 64 GiB logical / 1,156,317,184 bytes allocated; sparse AUX is 32 MiB logical / 32,768 bytes allocated. The sidecar is 32,334,931 bytes. The full IPSW was not saved.
+- **Peak resources:** restore telemetry reported 2,380,328,960 allocated output bytes. Free space went from 1,618,145,280 to 715,202,560 bytes with a 536,870,912-byte floor (178,331,648 bytes above floor at completion). Sampled cgroup memory reached 17,179,426,816 bytes of 17,179,869,184 (442,368 bytes remaining); OOM and OOM-kill counts did not increase. Source omission therefore reduces disk allocation, but restore RAM and free-space headroom remain optimization targets.
+- **Network boundary:** environment-wide RX increased by 36,011,686,250 bytes during the attempt, but that is not process-attributed and cannot be called exact IPSW traffic. Keep the full restore-specific Range transfer total open until per-process accounting covers the whole run.
+- **Boundary and next:** the restore is proven; first account, OS_READY, authenticated SSH, native execution, graceful shutdown/restart, and full SPEC remain open. Continue with the preserved sparse result, improve restore telemetry/resource headroom, and qualify runtime from the known-successful D-392 EACS state.
+- **Private evidence:** `../macemu-private/evidence/mv001-restore-omit-source-data-p6-2026-12-19-10.md` and `../macemu-private/evidence/mv001-sparse-restore-2026-12-19-10/`.
+- **Affected contracts:** SPEC R-001/R-005; MV-001; P0/P2/P5/P6/P8; sparse source mapping, restore-time storage, and Cloud-only execution.
