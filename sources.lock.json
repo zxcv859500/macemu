@@ -18178,17 +18178,17 @@
     "decision": "D-393",
     "work_item": "MV-005/MV-007",
     "provider": "codex_cloud_linux",
-    "status": "implementation_and_focused_host_verification_passed_cloud_cache_reuse_pending",
-    "based_on_commit": "28afb65",
+    "status": "account_path_alignment_implemented_but_stale_pch_metadata_rejected_in_live_prewarm",
+    "based_on_commit": "2796957",
     "related_spec": [
       "R-001",
       "R-005"
     ],
-    "root_cause": "Swift PCH files embed the absolute module-cache path; root prewarm and the UID 501 job used different paths.",
-    "implementation": "Use the exact account-owned /Users/macemu cache path for root prewarm and guest jobs; chown the root to macemu after successful compile; remove stale root and abandoned shared-cache trees.",
-    "existing_cache_reused_bytes": 28930048,
-    "verification": "go test ./internal/guestprobe ./internal/readiness -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check.",
-    "cloud_evidence_status": "pending; run-20261221T145028Z-f65cf164e80cb8c4 was cleanly cancelled before native validation; run-20261221T151407Z-e1d70b9a80e4c3c8 was started with the previous supervisor build and is an unqualified early-stop attempt.",
+    "root_cause": "Swift PCH files embed the absolute module-cache path. Although root prewarm and the UID 501 job were changed to use /Users/macemu, an existing PCH in that directory still embedded the older /var/root path and was rejected.",
+    "implementation": "Use the exact account-owned /Users/macemu cache path for root prewarm and guest jobs; chown the root to macemu after successful compile; remove stale root and abandoned shared-cache trees. D-395 adds a targeted one-time retry for stale PCH path metadata.",
+    "stale_account_cache_allocated_bytes": 28930048,
+    "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/vmstart ./internal/supervisor -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check.",
+    "cloud_evidence_status": "run-20261221T155913Z-63f08b329d64cbc7 reached authenticated OS_READY, but Swift compile exited 1 on stale /var/root PCH metadata and missing SwiftShims; see D-395. Guest shutdown and QEMU exit were clean, EACS was retained, and the run did not pass native validation.",
     "artifact_sha256": {
       "internal/guestprobe/native_smoke.go": "809ba8923e0e38727bbb1b24c55bd90afbcbcce0dade029bc4f6a30c03da251c",
       "internal/guestprobe/native_smoke_test.go": "3e905c8b828fc930bc8da1f9301436cf52c158c5fddbd527b61e6b13aefff573"
@@ -18198,8 +18198,8 @@
     "decision": "D-394",
     "work_item": "MV-006/MV-007",
     "provider": "codex_cloud_linux",
-    "status": "implementation_and_focused_host_verification_passed_cloud_validation_pending",
-    "based_on_commit": "28afb65",
+    "status": "implementation_verified_real_guest_shutdown_observed_direct_vm_stop_and_restart_pending",
+    "based_on_commit": "2796957",
     "related_spec": [
       "R-001",
       "R-005"
@@ -18207,10 +18207,49 @@
     "implementation": "Use a 12-minute control client and server deadline for stop operations; keep ordinary control requests at 60 seconds.",
     "reason": "The synchronous stop control operation could outlive its 60-second socket deadline while the guest had a 600-second graceful shutdown budget.",
     "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/supervisor ./cmd/macemu -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check.",
-    "cloud_evidence_status": "pending; the in-progress early-stop run uses the old supervisor binary and cannot validate this deadline.",
+    "cloud_evidence_status": "run-20261221T155913Z-63f08b329d64cbc7 finalized after about 2m54s with QMP SHUTDOWN guest=true, QEMU exit 0, forced=false, and retained EACS; a direct vm stop and restart remain pending.",
     "artifact_sha256": {
       "internal/supervisor/control.go": "a7b0110a8c156e4ed3bda76e18755e00cf0953e056e9f92c84cd31f61f5641a1",
       "internal/supervisor/control_test.go": "92a10425b27a769180ff09d0beb210333acc98680ba2fc7907187b88648fb453"
     }
+  },
+  "mv005_stale_swift_pch_cache_retry_d395": {
+    "decision": "D-395",
+    "work_item": "MV-001/MV-005/MV-007",
+    "provider": "codex_cloud_linux",
+    "status": "targeted_stale_pch_retry_implemented_and_focused_tests_passed_cloud_retry_pending",
+    "based_on_commit": "cc9dc42",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "root_cause": "Run run-20261221T155913Z-63f08b329d64cbc7 reused a PCH compiled at /var/root/Library/Caches/MacEmu/native-smoke-v1 while Swift was invoked with /Users/macemu/Library/Caches/MacEmu/native-smoke-v1; Swift exited 1 and reported missing SwiftShims.",
+    "implementation": "Persist bounded private compile exit/output. Only when stderr contains the exact PCH embedded module-cache-path mismatch, delete the selected toolchain/SDK cache directory, recreate it, clear partial compile outputs, and retry once using the same account-owned path as the UID 501 job.",
+    "storage_and_boot": {
+      "strict_range_misses": 0,
+      "planned_additional_bytes": 738965300,
+      "available_bytes": 3091030016,
+      "retained_margin_bytes": 134217728,
+      "clt_tree_bytes_streamed_to_guest_ram": 819223266,
+      "sdk_tree_bytes_streamed_to_guest_ram": 101074891,
+      "full_ipsw_saved": false
+    },
+    "cloud_evidence_status": "compile exit 1 was caused by stale PCH path metadata, not a new host OOM (cgroup counters remained oom=11/oom_kill=3); run shut down guest-initiated with QEMU exit 0 and forced=false, retained EACS, but did not reach VALIDATION_READY or run a job.",
+    "private_evidence": "../macemu-private/evidence/mv001-native-smoke-cache-path-d395-2026-12-22.md",
+    "private_evidence_sha256": "2c037cb245d26158378e185db1cab2abd4a64695295114f883a5d0b665806e7b",
+    "private_run": "../macemu-private/runs/run-20261221T155913Z-63f08b329d64cbc7/",
+    "artifact_sha256": {
+      "internal/guestprobe/native_smoke.go": "a11dff2ba8409630b7bd58f65612a7c006134ad349c9209d35e00b3736882208",
+      "internal/guestprobe/native_smoke_test.go": "20d9ec192261b854f1fff4f49f8e8c3db3ff8853fca3d780f3cfe2bfb6ae00a7"
+    },
+    "private_run_artifacts": {
+      "native_smoke_prewarm.json": "ec993917fd861ea1c091161326e84a10059d903420a9d02edebd7f27c76a31a7",
+      "qmp.jsonl": "2cb48f0daa9c4f2eea55791568ae8e1d129c23fbbcce04734696212d02658ef2"
+    },
+    "private_build_artifacts": {
+      "macemu-final-d395-retry-next": "c7dfada96614bce30b0cccd5d2096c0f22bcf52adb96c061f8494a4cc0afd2bd",
+      "macemu-supervisor-final-d395-retry-next": "a515f2fb726ddf6da068a196f881f974df4f6d7cb619005f03da8ac4003994d1"
+    },
+    "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/vmstart ./internal/supervisor -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check."
   }
 }

@@ -149,7 +149,19 @@ func nativeSmokeScript(nonce string) string {
 		"if [ \"$compiler_status\" -ne 0 ]; then compile_status=$compiler_status; printf '%s\\n' \"$compiler_error\" >> \"$run_dir/compile.stderr\"\n" +
 		"elif [ \"$sdk_status\" -ne 0 ]; then compile_status=$sdk_status; printf '%s\\n' \"$sdk_error\" >> \"$run_dir/compile.stderr\"\n" +
 		"elif [ \"$module_cache_status\" -ne 0 ]; then compile_status=$module_cache_status; /bin/cat \"$run_dir/module-cache.stderr\" >> \"$run_dir/compile.stderr\"\n" +
-		"elif xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"elif xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else\n" +
+		"  compile_status=$?\n" +
+		"  if /usr/bin/grep -Fq 'PCH was compiled with module cache path' \"$run_dir/compile.stderr\"; then\n" +
+		"    if /bin/rm -rf \"$module_cache_path\" && /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then\n" +
+		"      /bin/cp \"$run_dir/compile.stdout\" \"$run_dir/compile.retry-1.stdout\" 2>/dev/null || true\n" +
+		"      /bin/cp \"$run_dir/compile.stderr\" \"$run_dir/compile.retry-1.stderr\" 2>/dev/null || true\n" +
+		"      /bin/rm -f \"$executable\"\n" +
+		"      : > \"$run_dir/compile.stdout\"\n" +
+		"      : > \"$run_dir/compile.stderr\"\n" +
+		"      if xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"    else compile_status=$?; /bin/cat \"$run_dir/module-cache.stderr\" >> \"$run_dir/compile.stderr\"; fi\n" +
+		"  fi\n" +
+		"fi\n" +
 		"if [ \"$compile_status\" -eq 0 ]; then\n" +
 		"  if /usr/sbin/chown -R macemu:staff \"$module_cache_root\" 2> \"$run_dir/module-cache-owner.stderr\"; then\n" +
 		"    for legacy_cache_path in \"/var/root/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/shared/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"; do\n" +

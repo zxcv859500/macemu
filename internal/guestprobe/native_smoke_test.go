@@ -215,6 +215,11 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/shared/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion,
 		"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion,
 		"xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\"",
+		"if /usr/bin/grep -Fq 'PCH was compiled with module cache path' \"$run_dir/compile.stderr\"; then",
+		"if /bin/rm -rf \"$module_cache_path\" && /bin/mkdir -p \"$module_cache_path\"",
+		"/bin/cp \"$run_dir/compile.stderr\" \"$run_dir/compile.retry-1.stderr\"",
+		"/bin/rm -f \"$executable\"",
+		": > \"$run_dir/compile.stderr\"",
 		"if compiler_version=$(xcrun_toolchain swiftc --version 2>&1); then",
 		"compiler_error=$compiler_version; compiler_version=''",
 		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then",
@@ -228,6 +233,9 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		if !strings.Contains(script, required) {
 			t.Errorf("native smoke script is missing %q", required)
 		}
+	}
+	if got := strings.Count(script, "xcrun_toolchain swiftc -module-cache-path"); got != 2 {
+		t.Fatalf("native smoke must retry exactly once after invalidating a cache with a mismatched embedded path; compile invocations=%d", got)
 	}
 	if strings.Contains(script, "for temporary_file in \"$run_dir\"/.macemu-native-smoke-v1-*") {
 		t.Fatal("native smoke script uses a shell glob that fails under zsh when no temporary file remains")
