@@ -18217,8 +18217,8 @@
     "decision": "D-395",
     "work_item": "MV-001/MV-005/MV-007",
     "provider": "codex_cloud_linux",
-    "status": "targeted_stale_pch_retry_implemented_and_focused_tests_passed_cloud_retry_pending",
-    "based_on_commit": "cc9dc42",
+    "status": "implementation_and_live_native_job_restart_lifecycle_verified_retry_branch_telemetry_not_recorded_full_spec_open",
+    "based_on_commit": "8e67491c463f837fdb5f5002a105da5a1c53d80a",
     "related_spec": [
       "R-001",
       "R-005"
@@ -18234,9 +18234,9 @@
       "sdk_tree_bytes_streamed_to_guest_ram": 101074891,
       "full_ipsw_saved": false
     },
-    "cloud_evidence_status": "compile exit 1 was caused by stale PCH path metadata, not a new host OOM (cgroup counters remained oom=11/oom_kill=3); run shut down guest-initiated with QEMU exit 0 and forced=false, retained EACS, but did not reach VALIDATION_READY or run a job.",
+    "cloud_evidence_status": "run-20261221T172702Z-b06db0bbb260cfa9 resumed retained EACS, reached authenticated macOS 14.6.1/23G93 ARM64 OS_READY, streamed the pinned CLT/SDK trees, passed native-smoke 15/15, ran all three guest-job commands successfully, and collected project/macemu-job (34264 bytes, SHA-256 c5ce12a10b50cfbcc6f648d92851bf40b494824e9d9de3cdfbd0717ccb7400ea). QMP observed guest shutdown; QEMU exited 0 with forced=false and EACS retained. Restart run run-20261221T174804Z-f6d5dc51ef85972f repeated authenticated OS_READY and native-smoke 15/15; direct vm stop confirmed guest_shutdown=true, QEMU exit 0, forced=false, cleanup, and EACS retention. Neither successful prewarm record contains retry_count, so the targeted retry branch is not proven to have executed. A second-run job request was rejected before guest commands because the start had reserved 0 instead of 1048576 artifact bytes; the earlier job already passed. UID 501 was reused; pristine account setup and full restore peak remain open.",
     "private_evidence": "../macemu-private/evidence/mv001-native-smoke-cache-path-d395-2026-12-22.md",
-    "private_evidence_sha256": "2c037cb245d26158378e185db1cab2abd4a64695295114f883a5d0b665806e7b",
+    "private_evidence_sha256": "f184679b5bf2629ed16320d35ad949b58f5d272da4a9e25be8b8385e17fa8578",
     "private_run": "../macemu-private/runs/run-20261221T155913Z-63f08b329d64cbc7/",
     "artifact_sha256": {
       "internal/guestprobe/native_smoke.go": "a11dff2ba8409630b7bd58f65612a7c006134ad349c9209d35e00b3736882208",
@@ -18244,12 +18244,75 @@
     },
     "private_run_artifacts": {
       "native_smoke_prewarm.json": "ec993917fd861ea1c091161326e84a10059d903420a9d02edebd7f27c76a31a7",
-      "qmp.jsonl": "2cb48f0daa9c4f2eea55791568ae8e1d129c23fbbcce04734696212d02658ef2"
+      "qmp.jsonl": "2cb48f0daa9c4f2eea55791568ae8e1d129c23fbbcce04734696212d02658ef2",
+      "live_job_run_native_smoke_prewarm.json": "2952065b998ccb365a5bfde9bbe546549b978d2db3d89c8584267c78cb66f4c2",
+      "live_job_run_native_toolchain_stream.json": "8544cf5e1a29e213360b4ab713afa514d5f93390ea8a3174223bd0a3fab4ff27",
+      "live_job_run_qmp.jsonl": "8d40fb8e57564390968aa8907a63a77f63c1ca0f86973eb8d30baa37a94fbdd",
+      "restart_run_native_smoke_prewarm.json": "6a9dc57805b3a47f0a1a11d0ce2a303e31172a5c1625c22f234eb174fc9dc149",
+      "restart_run_native_toolchain_stream.json": "1e547d36d090563b30d2c8116bfe32e8206a8a5e72ee072929d93467caeac780",
+      "restart_run_qmp.jsonl": "9de4d77e4cf9b9a33d5d3d5915fc37c0d7625c54416050d9bd87499ea053ee31",
+      "restart_run_result.json": "20339a436492abd7471dcda6fff8e75f3eab7c516e461cf7154b14cbb21991f6"
     },
     "private_build_artifacts": {
       "macemu-final-d395-retry-next": "c7dfada96614bce30b0cccd5d2096c0f22bcf52adb96c061f8494a4cc0afd2bd",
       "macemu-supervisor-final-d395-retry-next": "a515f2fb726ddf6da068a196f881f974df4f6d7cb619005f03da8ac4003994d1"
     },
-    "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/vmstart ./internal/supervisor -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check."
+    "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/vmstart ./internal/supervisor -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check. Live Cloud native job/artifact, graceful shutdown, EACS restart, repeat native validation, and direct vm stop passed; retry branch invocation is not instrumented.",
+    "implementation_commit": "8e67491c463f837fdb5f5002a105da5a1c53d80a",
+    "private_success_runs": {
+      "native_job_and_graceful_shutdown": {
+        "run_id": "run-20261221T172702Z-b06db0bbb260cfa9",
+        "result_sha256": "379740a812491d5b96f0126989e50833570c4780fe2c74ca5ea5e31efb54770c",
+        "job_id": "job-bb0e7a8f914507caf56a650e60f6d03a",
+        "job_record_sha256": "e19643599cd2ae354122f373ed248a4c9138bcd76099123463b61df4f1431964",
+        "artifact_manifest_sha256": "b24d07253b79de3440c32099201722b545c8ca1c5e3018d8fbba5280f7c9d8eb",
+        "artifact_path": "project/macemu-job",
+        "artifact_bytes": 34264,
+        "artifact_sha256": "c5ce12a10b50cfbcc6f648d92851bf40b494824e9d9de3cdfbd0717ccb7400ea",
+        "native_executable_sha256": "d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a",
+        "native_assertions_passed": 15,
+        "guest_shutdown": true,
+        "qemu_exit_code": 0,
+        "forced": false,
+        "eacs_retained": true,
+        "base_integrity_verified": true
+      },
+      "restart_native_validation_and_direct_stop": {
+        "run_id": "run-20261221T174804Z-f6d5dc51ef85972f",
+        "result_sha256": "20339a436492abd7471dcda6fff8e75f3eab7c516e461cf7154b14cbb21991f6",
+        "native_executable_sha256": "d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a",
+        "native_assertions_passed": 15,
+        "job_rerun_status": "host_preflight_rejected_before_guest_commands; artifact reservation 0 bytes; spec required 1048576 bytes",
+        "guest_shutdown": true,
+        "qemu_exit_code": 0,
+        "forced": false,
+        "eacs_retained": true
+      }
+    },
+    "live_storage_and_boot": {
+      "full_ipsw_saved": false,
+      "existing_uid_501_account_created": false,
+      "first_run": {
+        "planned_bytes": 273815348,
+        "available_bytes": 2825936896,
+        "retained_margin_bytes": 134217728,
+        "clt_tree_bytes_streamed_to_guest_ram": 819223266,
+        "sdk_tree_bytes_streamed_to_guest_ram": 101074891,
+        "range_requests": 3553,
+        "range_response_bytes": 3725590528,
+        "strict_range_misses": 0,
+        "persistent_page_cache_bytes": 535850952,
+        "persistent_page_cache_max_bytes": 536870912,
+        "persistent_page_cache_corruptions": 0,
+        "persistent_page_cache_write_errors": 0
+      },
+      "restart_run_preflight": {
+        "planned_bytes": 1870460724,
+        "available_bytes": 2868326400,
+        "retained_margin_bytes": 134217728,
+        "strict_range_misses": 0
+      },
+      "working_set_claim": "retained-root samples only; full restore peak and 3–5 GiB full-working-set target remain unproven"
+    }
   }
 }
