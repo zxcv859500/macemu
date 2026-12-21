@@ -18319,13 +18319,13 @@
     "decision": "D-385",
     "work_item": "MV-001/MV-006",
     "provider": "codex_cloud_linux",
-    "status": "offline_compaction_live_cache_reclamation_verified_post_compaction_boot_pending_full_spec_open",
-    "based_on_commit": "ae2c8b4",
+    "status": "offline_compaction_post_compaction_real_boot_native_job_shutdown_and_reclamation_verified_full_spec_open",
+    "based_on_commit": "65cb23e",
     "related_spec": [
       "R-001",
       "R-005"
     ],
-    "cloud_evidence_status": "On retained EACS run run-20261221T174804Z-f6d5dc51ef85972f, locked offline compaction removed 535850952 allocated bytes from 511 regenerable source cache files and reduced root QCOW2 allocation by 38780928 bytes. Backing preservation, qemu-img check, retained root/AUX verification, and a 922759168-byte comparison across 36 root ranges passed. Images plus run allocation decreased 576692224 bytes; /workspace free space increased 576692224 bytes. Strict unmapped range log remained empty; no full IPSW was saved. Boot after this compaction is pending.",
+    "cloud_evidence_status": "After the earlier D-385 compaction, retained EACS boot run run-20261221T182346Z-b9380c87557d5693 passed storage preflight, authenticated macOS 14.6.1/23G93 ARM64 OS_READY, streamed pinned CLT/SDK subsets, passed native-smoke 15/15, passed the three-command guest job and collected its required artifact, and shut down via guest powerdown with QEMU exit 0, forced=false, cleanup verified, and EACS retained. Offline compaction then removed 535850952 allocated source-cache bytes across 511 files, passed a 930312192-byte/36-range root comparison and qemu-img check, and increased /workspace free bytes by 537919488. Strict unmapped reads remained zero; no full IPSW was saved. Full restore peak and remaining SPEC criteria remain open.",
     "storage": {
       "run_id": "run-20261221T174804Z-f6d5dc51ef85972f",
       "source_cache_files_removed": 511,
@@ -18347,7 +18347,9 @@
       "isolated_backing_compare_ranges": 36,
       "strict_unmapped_reads": 0,
       "full_ipsw_saved": false,
-      "post_compaction_boot_pending": true
+      "post_compaction_boot_pending": false,
+      "post_compaction_boot_verified": true,
+      "post_compaction_boot_run_id": "run-20261221T182346Z-b9380c87557d5693"
     },
     "private_evidence": "../macemu-private/evidence/mv001-eacs-cache-reclaim-d385-2026-12-22/README.md",
     "private_evidence_sha256": "17875d56a6bc48961c7c7eab06c56b214f273edc8bcb097621297ae24c54a06f",
@@ -18357,9 +18359,115 @@
       "root_overlay_compaction_json_sha256": "6c18734d7351446fdd35bc583e75f436c2907a5d8976c7e7fafae862fe4ca00e",
       "finalized_result_json_sha256": "20339a436492abd7471dcda6fff8e75f3eab7c516e461cf7154b14cbb21991f6",
       "range_backed_stats_json_sha256": "183090de50d941bc0c1c74165490bbdfef8b7bf382c345e93c288bd539d9d415",
-      "range_map_unmapped_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      "range_map_unmapped_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "post_compaction_validation": {
+        "host_preflight_json_sha256": "07602ae0dc804f067f61754c7f38bb79fb21c4e46bce8609b0749249bc0a3063",
+        "events_jsonl_sha256": "3191e39cf971f51b4d3650bde8f610264f03ca9da12b5c9398228000ad1b3e6d",
+        "final_result_json_sha256": "3258b6e7ce078fbb2c39f15a26b8a02c201061b6e1a8f65348970010b9d6404e",
+        "qmp_jsonl_sha256": "9dcb63f3aa561a52adbbe4c4a34afd213b3fbef42d96351f522eb9a70e8c69fb",
+        "job_json_sha256": "bce022e7346e07600941627a1adf0272d3975555d8c246d79bd627f6c56f03b9",
+        "artifact_manifest_sha256": "4d896e512ab0b5620a6c29be57918684bd1539f7df0a4a3257149ab4de3112f9",
+        "native_toolchain_stream_json_sha256": "13aa0a4a68b67dff9aa24b18788fcd922aa344815b4246154056a01fe294db4a",
+        "range_backed_stats_json_sha256": "922ee2a624db0dbf0a5d4b94dee68e3047e69f3259b4a8122852e2979489a076",
+        "root_overlay_compaction_json_sha256": "af7e14e808f5d51c9e0dfc9185a26a22aff38e5f4d158dba829b38cf5e67fc4a",
+        "range_map_unmapped_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
     },
-    "verification": "macemu vm compact --run run-20261221T174804Z-f6d5dc51ef85972f --reclaim-source-cache --json; CLI response parsed; backing comparison and qemu-img check passed; retained root/AUX integrity passed; private evidence hashes verified.",
-    "next": "Boot the retained EACS guest after compaction and revalidate authenticated SSH/native toolchain; then continue pristine first-account bootstrap, full restore-peak and remaining P0-P9/SPEC evidence."
+    "verification": "Actual Cloud QEMU/TCG retained-EACS boot; authenticated SSH/file I/O; pinned CLT/SDK streamed; native-smoke VALIDATION_READY 15/15; three guest job commands and required artifact passed; QMP guest shutdown and QEMU exit 0 without force; EACS retained; offline vm compact reclaimed source cache; 930312192-byte/36-range backing comparison, qemu-img check, and private evidence hash verification passed.",
+    "next": "Continue the full MacEmu objective: pristine first-account bootstrap, full restore-peak measurement, executor/workspace reconnect recovery, and remaining P0-P9/SPEC work. This retained-root sample does not prove the complete 3-5 GiB restore target.",
+    "post_compaction_validation": {
+      "run_id": "run-20261221T182346Z-b9380c87557d5693",
+      "host_storage_preflight": {
+        "planned_peak_bytes": 2407053108,
+        "available_bytes": 3396059136,
+        "retained_margin_bytes": 134217728,
+        "host_memory_available_bytes": 13968440488,
+        "host_memory_required_bytes": 6845104128
+      },
+      "guest_boot": {
+        "observed_at_utc": "2026-12-21T18:31:59.108161945Z",
+        "authenticated_ssh": true,
+        "file_io_verified": true,
+        "os_version": "14.6.1",
+        "os_build": "23G93",
+        "architecture": "arm64"
+      },
+      "toolchain_stream": {
+        "account_uid": 501,
+        "account_created": false,
+        "clt_tree_bytes": 819223266,
+        "sdk_identity": "15.5",
+        "sdk_tree_bytes": 101074891,
+        "ram_volume_bytes": 2147483648
+      },
+      "native_validation": {
+        "validation_ready_observed_at_utc": "2026-12-21T18:41:33.253644575Z",
+        "passed": true,
+        "assertions_passed": 15,
+        "compile_exit_code": 0,
+        "execution_exit_code": 0,
+        "compile_target": "arm64-apple-macosx14.0",
+        "compiler": "Apple Swift 6.1.2",
+        "sdk": "15.5",
+        "stdout": "MACEMU_NATIVE_SMOKE_V1_OK\n",
+        "executable_size_bytes": 60368,
+        "executable_sha256": "d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a",
+        "d395_retry_branch_proven": false,
+        "native_smoke_prewarm_record_present": false
+      },
+      "guest_job": {
+        "job_id": "job-2da5ce2ebc9f4c237cdfe50d2fe24de8",
+        "outcome": "PASSED",
+        "commands": 3,
+        "all_exit_codes_zero": true,
+        "source_archive_sha256": "b760b3cc25f41f87e9ef1ea59af761e61b1607182523170d633b989622296ced",
+        "artifact_path": "project/macemu-job",
+        "artifact_bytes": 34264,
+        "artifact_sha256": "c5ce12a10b50cfbcc6f648d92851bf40b494824e9d9de3cdfbd0717ccb7400ea"
+      },
+      "shutdown": {
+        "method": "guest-powerdown",
+        "guest_shutdown": true,
+        "qemu_exit_code": 0,
+        "forced": false,
+        "process_cleanup_verified": true,
+        "port_cleanup_verified": true,
+        "base_integrity_verified": true,
+        "eacs_overlay_retained": true
+      },
+      "source_cache_before_offline_compaction": {
+        "persistent_cache_bytes": 535850952,
+        "persistent_cache_max_bytes": 536870912,
+        "corruptions": 0,
+        "write_errors": 0,
+        "range_requests": 3769,
+        "range_response_bytes": 3952082944,
+        "strict_unmapped_reads": 0
+      },
+      "offline_compaction_after_boot": {
+        "source_cache_files_removed": 511,
+        "source_cache_allocated_before_bytes": 537915392,
+        "source_cache_allocated_after_bytes": 0,
+        "source_cache_bytes_removed": 535850952,
+        "root_qcow2_allocated_before_bytes": 422084608,
+        "root_qcow2_allocated_after_bytes": 422080512,
+        "root_qcow2_bytes_reclaimed": 4096,
+        "backing_preserved": true,
+        "root_content_compare_bytes": 930312192,
+        "root_content_compare_ranges": 36,
+        "qemu_img_check_passed": true
+      },
+      "disk_allocation": {
+        "images_plus_run_before_bytes": 2419437568,
+        "images_plus_run_after_bytes": 1881518080,
+        "net_bytes_reclaimed": 537919488,
+        "workspace_free_before_bytes": 2848333824,
+        "workspace_free_after_bytes": 3386253312
+      },
+      "full_ipsw_saved": false,
+      "strict_unmapped_reads": 0
+    },
+    "post_compaction_private_evidence": "../macemu-private/evidence/mv001-eacs-postcompact-boot-d385-2026-12-21/README.md",
+    "post_compaction_private_evidence_sha256": "373143002459dc7c8b5fac8663ea9661f0f0927f6636da39569314cf1b67171a"
   }
 }
