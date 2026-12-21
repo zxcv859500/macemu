@@ -466,6 +466,9 @@ func TestRunDaemonRecoversSiblingOrphanBeforeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	priorConfig, priorConfigPath := launchTestDaemonConfigAtRoot(t, root, "run-prior-orphan-001", "exit")
+	// The race-instrumented helper can take longer than one second to exit
+	// after QMP quit when this test runs late in the full supervisor suite.
+	priorConfig.QEMU.QMPQuitTimeout = 5 * time.Second
 	priorRunDir := filepath.Dir(priorConfig.QEMU.QMPPath)
 	createRecoveryJournal(t, priorRunDir, priorConfig.RunID, StateBooting)
 	if err := WriteDaemonConfig(priorConfigPath, priorConfig); err != nil {
@@ -483,6 +486,7 @@ func TestRunDaemonRecoversSiblingOrphanBeforeAdmission(t *testing.T) {
 		func(string) (uint64, error) { availableCalls++; return 1 << 40, nil },
 		func() (runtimeconfig.HostLimits, error) { return runtimeconfig.HostLimits{}, nil },
 	)
+	runErr := err
 	if err == nil {
 		t.Fatal("new run unexpectedly passed resource admission")
 	}
@@ -491,7 +495,7 @@ func TestRunDaemonRecoversSiblingOrphanBeforeAdmission(t *testing.T) {
 	}
 	prior, err := ReadJournal(filepath.Join(priorRunDir, "journal"), priorConfig.RunID)
 	if err != nil || prior.Finalization != "complete" || prior.Outcome != OutcomeHostInterrupted {
-		t.Fatalf("prior orphan journal=%+v error=%v; want recovered HOST_INTERRUPTED", prior, err)
+		t.Fatalf("RunDaemon error=%v; prior orphan journal=%+v read error=%v; want recovered HOST_INTERRUPTED", runErr, prior, err)
 	}
 	if _, status, err := inspectQEMUProcessIdentity(priorRunDir, priorConfig.QEMU.QMPPath); err != nil || status != qemuProcessGone {
 		t.Fatalf("prior orphan status=%q error=%v; want gone before new-run admission", status, err)

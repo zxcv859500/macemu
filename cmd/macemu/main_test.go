@@ -1189,6 +1189,27 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsRetainedEACSCompaction(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "compact", "--run", "run-compact-001", "--json"})
+	if err != nil || args.operation != "compact" || args.runID != "run-compact-001" || args.reclaimSourcePageCache {
+		t.Fatalf("compact args=%+v, err=%v", args, err)
+	}
+	args, err = parseArgs([]string{"vm", "compact", "--run", "run-compact-001", "--reclaim-source-cache", "--json"})
+	if err != nil || !args.reclaimSourcePageCache {
+		t.Fatalf("cache reclaim args=%+v, err=%v", args, err)
+	}
+	for _, invalid := range [][]string{
+		{"vm", "compact", "--config", "/private/config.json", "--json"},
+		{"vm", "compact", "--run", "run-compact-001", "--qualification", "--json"},
+		{"vm", "compact", "--run", "run-compact-001", "--reclaim-source-cache", "--reclaim-source-cache", "--json"},
+		{"vm", "start", "--config", "/private/config.json", "--reclaim-source-cache", "--json"},
+	} {
+		if _, err := parseArgs(invalid); err == nil {
+			t.Errorf("parseArgs(%q) accepted invalid compact arguments", invalid)
+		}
+	}
+}
+
 func TestParseArgsSupportsVMScreenDump(t *testing.T) {
 	args, err := parseArgs([]string{"vm", "screendump", "--run", "run-screen-001", "--json"})
 	if err != nil {

@@ -25,33 +25,34 @@ const cliSchemaVersion = 1
 var requestGuestShutdown = guestprobe.RequestShutdown
 
 type cliResponse struct {
-	SchemaVersion        int                                 `json:"schema_version"`
-	Operation            string                              `json:"operation"`
-	OperationStatus      string                              `json:"operation_status"`
-	ErrorCode            string                              `json:"error_code,omitempty"`
-	ShutdownRequestError string                              `json:"shutdown_request_error,omitempty"`
-	RunID                string                              `json:"run_id,omitempty"`
-	ProcessRunning       *bool                               `json:"process_running,omitempty"`
-	SupervisorPID        int                                 `json:"supervisor_pid,omitempty"`
-	QEMUStatus           *supervisor.Status                  `json:"qemu_status,omitempty"`
-	StopResult           *supervisor.StopResult              `json:"stop_result,omitempty"`
-	ScreenDumpPath       string                              `json:"screen_dump_path,omitempty"`
-	SerialBytesSent      int                                 `json:"serial_bytes_sent,omitempty"`
-	OSReady              *supervisor.OSReadyEvidence         `json:"os_ready,omitempty"`
-	ValidationReady      *supervisor.NativeReadinessEvidence `json:"validation_ready,omitempty"`
-	RunState             *supervisor.LifecycleState          `json:"run_state,omitempty"`
-	RunOutcome           *supervisor.RunOutcome              `json:"run_outcome,omitempty"`
-	Finalization         string                              `json:"finalization,omitempty"`
-	Result               *supervisor.FinalRunResult          `json:"result,omitempty"`
-	Job                  *supervisor.ControlJobResponse      `json:"job,omitempty"`
-	GarbageCollection    *supervisor.GarbageCollectionResult `json:"garbage_collection,omitempty"`
-	ArtifactExport       *artifactsexport.Result             `json:"artifact_export,omitempty"`
-	Provisioning         *vmstart.ProvisioningStage          `json:"provisioning,omitempty"`
-	QualificationMode    bool                                `json:"qualification_mode,omitempty"`
-	SSHHostPort          int                                 `json:"ssh_host_port,omitempty"`
-	SerialLogPath        string                              `json:"serial_log_path,omitempty"`
-	EvidenceBoundary     string                              `json:"evidence_boundary,omitempty"`
-	Error                string                              `json:"error,omitempty"`
+	SchemaVersion        int                                      `json:"schema_version"`
+	Operation            string                                   `json:"operation"`
+	OperationStatus      string                                   `json:"operation_status"`
+	ErrorCode            string                                   `json:"error_code,omitempty"`
+	ShutdownRequestError string                                   `json:"shutdown_request_error,omitempty"`
+	RunID                string                                   `json:"run_id,omitempty"`
+	ProcessRunning       *bool                                    `json:"process_running,omitempty"`
+	SupervisorPID        int                                      `json:"supervisor_pid,omitempty"`
+	QEMUStatus           *supervisor.Status                       `json:"qemu_status,omitempty"`
+	StopResult           *supervisor.StopResult                   `json:"stop_result,omitempty"`
+	ScreenDumpPath       string                                   `json:"screen_dump_path,omitempty"`
+	SerialBytesSent      int                                      `json:"serial_bytes_sent,omitempty"`
+	OSReady              *supervisor.OSReadyEvidence              `json:"os_ready,omitempty"`
+	ValidationReady      *supervisor.NativeReadinessEvidence      `json:"validation_ready,omitempty"`
+	RunState             *supervisor.LifecycleState               `json:"run_state,omitempty"`
+	RunOutcome           *supervisor.RunOutcome                   `json:"run_outcome,omitempty"`
+	Finalization         string                                   `json:"finalization,omitempty"`
+	Result               *supervisor.FinalRunResult               `json:"result,omitempty"`
+	Job                  *supervisor.ControlJobResponse           `json:"job,omitempty"`
+	GarbageCollection    *supervisor.GarbageCollectionResult      `json:"garbage_collection,omitempty"`
+	RetainedCompaction   *supervisor.RetainedEACSCompactionResult `json:"retained_compaction,omitempty"`
+	ArtifactExport       *artifactsexport.Result                  `json:"artifact_export,omitempty"`
+	Provisioning         *vmstart.ProvisioningStage               `json:"provisioning,omitempty"`
+	QualificationMode    bool                                     `json:"qualification_mode,omitempty"`
+	SSHHostPort          int                                      `json:"ssh_host_port,omitempty"`
+	SerialLogPath        string                                   `json:"serial_log_path,omitempty"`
+	EvidenceBoundary     string                                   `json:"evidence_boundary,omitempty"`
+	Error                string                                   `json:"error,omitempty"`
 }
 
 type controlArgs struct {
@@ -66,6 +67,7 @@ type controlArgs struct {
 	rangeBackedBaseMap                  string
 	rangeBackedBaseStrict               bool
 	rangeBackedSourcePageCacheBytes     uint64
+	reclaimSourcePageCache              bool
 	seedEACSAuxRunID                    string
 	qualificationDisplay                string
 	qualificationWriteBudgetBytes       uint64
@@ -130,6 +132,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	}
 	if parsed.operation == "start" {
 		return runVMStart(ctx, parsed, stdout)
+	}
+	if parsed.operation == "compact" {
+		return runVMCompact(ctx, parsed, stdout)
 	}
 
 	configPath := parsed.config
@@ -254,6 +259,20 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 		return encodeResponse(stdout, response, 4)
 	}
 	applyRecoveredRun(&response, recovered)
+	return encodeResponse(stdout, response, 0)
+}
+
+func runVMCompact(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
+	response := cliResponse{
+		SchemaVersion: cliSchemaVersion, Operation: "compact", OperationStatus: "failed", RunID: parsed.runID,
+	}
+	result, err := supervisor.CompactRetainedEACS(ctx, os.Getenv("MACEMU_RUN_ROOT"), parsed.runID, parsed.reclaimSourcePageCache)
+	response.RetainedCompaction = &result
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, operationErrorCode(ctx, err))
+	}
+	response.OperationStatus = "succeeded"
 	return encodeResponse(stdout, response, 0)
 }
 
@@ -396,11 +415,11 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "start", "status", "resume", "stop", "screendump", "input", "interrupt":
+	case "start", "status", "resume", "stop", "screendump", "input", "interrupt", "compact":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -480,6 +499,11 @@ func parseArgs(args []string) (controlArgs, error) {
 				return parsed, errors.New("--range-backed-source-page-cache-bytes must be a positive base-10 byte count no greater than 17179869184")
 			}
 			parsed.rangeBackedSourcePageCacheBytes = cacheBytes
+		case "--reclaim-source-cache":
+			if parsed.reclaimSourcePageCache {
+				return parsed, errors.New("--reclaim-source-cache may be provided only once")
+			}
+			parsed.reclaimSourcePageCache = true
 		case "--seed-eacs-aux-run":
 			if parsed.seedEACSAuxRunID != "" || i+1 >= len(args) {
 				return parsed, errors.New("--seed-eacs-aux-run must be provided exactly once with a prior run ID")
@@ -541,6 +565,12 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if !jsonRequested {
 		return parsed, errors.New("--json is required")
+	}
+	if parsed.reclaimSourcePageCache && parsed.operation != "compact" {
+		return parsed, errors.New("--reclaim-source-cache is supported only by vm compact")
+	}
+	if parsed.operation == "compact" && (parsed.config != "" || parsed.runID == "") {
+		return parsed, errors.New("vm compact requires --run and does not accept --config")
 	}
 	if parsed.operation == "start" && parsed.runID != "" {
 		return parsed, errors.New("vm start requires --config with a runtime config")
