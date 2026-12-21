@@ -27,6 +27,94 @@ func TestRestoreManifestExtentBudgetCoversUnmappedGaps(t *testing.T) {
 	}
 }
 
+func TestAppendLocalRestoreExtentsPreservesSparseHolesAsZero(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "disk.raw")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const diskBytes = uint64(64 << 20)
+	if err := file.Truncate(int64(diskBytes)); err != nil {
+		t.Fatal(err)
+	}
+	pattern := bytes.Repeat([]byte{0xa7}, int(restoreSourceMapBlockBytes))
+	for _, offset := range []int64{16 << 20, 48 << 20} {
+		if n, err := file.WriteAt(pattern, offset); err != nil || n != len(pattern) {
+			t.Fatalf("seed sparse data at %d=(%d,%v)", offset, n, err)
+		}
+	}
+	ranges, supported, err := sparseDataRanges(file, 0, diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !supported {
+		t.Skip("filesystem does not report sparse file extents")
+	}
+	if len(ranges) == 0 {
+		t.Fatal("filesystem reported no allocated data for seeded blocks")
+	}
+	extents, err := appendLocalRestoreExtents(context.Background(), file, "disk.raw", 0, diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localBytes, zeroBytes, cursor uint64
+	for index, extent := range extents {
+		if extent.LogicalOffset != cursor || extent.Length == 0 {
+			t.Fatalf("extent %d does not continue the disk map: %+v after %d", index, extent, cursor)
+		}
+		if extent.Zero {
+			if extent.Length > restoreZeroExtentBytes || extent.Length%restoreSourceMapBlockBytes != 0 {
+				t.Fatalf("zero extent has invalid size/alignment: %+v", extent)
+			}
+			zeroBytes += extent.Length
+		} else {
+			if extent.LocalPath != "disk.raw" || extent.LocalRootID != restoreSourceMapLocalRootID || extent.LocalOffset != extent.LogicalOffset || extent.SHA256 == "" {
+				t.Fatalf("local extent is not pinned to raw bytes: %+v", extent)
+			}
+			actual, err := digestLocalRange(context.Background(), file, extent.LocalOffset, extent.Length, false)
+			if err != nil || actual != extent.SHA256 {
+				t.Fatalf("local extent digest %q, actual %q, err=%v", extent.SHA256, actual, err)
+			}
+			localBytes += extent.Length
+		}
+		cursor += extent.Length
+	}
+	if cursor != diskBytes || zeroBytes <= diskBytes/2 || localBytes >= diskBytes || localBytes+zeroBytes != diskBytes {
+		t.Fatalf("sparse extent accounting: local=%d zero=%d total=%d extents=%d", localBytes, zeroBytes, cursor, len(extents))
+	}
+}
+
+func TestVerifyLocalZeroRangeChecksAllocatedSparseRuns(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "disk.raw")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const diskBytes = uint64(32 << 20)
+	if err := file.Truncate(int64(diskBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyLocalZeroRange(context.Background(), file, 0, diskBytes); err != nil {
+		t.Fatalf("all-hole file did not verify as zero: %v", err)
+	}
+	if n, err := file.WriteAt([]byte{0x5a}, 12<<20); err != nil || n != 1 {
+		t.Fatalf("seed nonzero byte=(%d,%v)", n, err)
+	}
+	if err := verifyLocalZeroRange(context.Background(), file, 0, diskBytes); err == nil {
+		t.Fatal("sparse zero verification accepted an allocated nonzero byte")
+	}
+}
+
 func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	localDir := t.TempDir()
 	if err := os.Chmod(localDir, 0o700); err != nil {

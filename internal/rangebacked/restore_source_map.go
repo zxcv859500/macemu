@@ -28,6 +28,7 @@ const (
 	restoreManifestMaxBytes      = uint64(64 << 20)
 	restoreManifestMaxExtents    = 300_000
 	restoreLocalExtentBytes      = uint64(8 << 20)
+	restoreZeroExtentBytes       = uint64(64 << 20)
 	restoreSourceMapBlockBytes   = uint64(4096)
 	restoreSourceMapMaxDiskBytes = uint64(256 << 30)
 	restoreSourceMapLocalRootID  = "restore-source"
@@ -423,27 +424,13 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 	}
 	var cursor uint64
 	appendLocal := func(offset, length uint64) error {
-		for length > 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			part := length
-			if part > restoreLocalExtentBytes {
-				part = restoreLocalExtentBytes
-			}
-			digest, err := digestLocalRange(ctx, disk, offset, part, false)
-			if err != nil {
-				return err
-			}
-			manifest.Extents = append(manifest.Extents, Extent{
-				LogicalOffset: offset, Length: part, LocalPath: localName,
-				LocalRootID: restoreSourceMapLocalRootID, LocalOffset: offset, SHA256: digest,
-			})
-			offset += part
-			length -= part
-			if len(manifest.Extents) > restoreManifestMaxExtents {
-				return fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
-			}
+		localExtents, err := appendLocalRestoreExtents(ctx, disk, localName, offset, length)
+		if err != nil {
+			return err
+		}
+		manifest.Extents = append(manifest.Extents, localExtents...)
+		if len(manifest.Extents) > restoreManifestMaxExtents {
+			return fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
 		}
 		return nil
 	}
@@ -464,18 +451,22 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 			}
 		}
 		if extent.ZeroExtent {
-			if _, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, true); err != nil {
+			if err := verifyLocalZeroRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength); err != nil {
 				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes in declared zero extent do not match: %w", err)
 			}
 			manifest.Extents = append(manifest.Extents, Extent{LogicalOffset: extent.LogicalOffset, Length: extent.LogicalLength, Zero: true})
 		} else {
 			source := sourceByID[*extent.SourceID]
-			localDigest, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, !provenance.SourceDataMaterializedLocally)
-			if err != nil {
+			if provenance.SourceDataMaterializedLocally {
+				localDigest, err := digestLocalRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength, false)
+				if err != nil {
+					return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its materialization state: %w", extent.LogicalOffset, err)
+				}
+				if !strings.EqualFold(localDigest, *extent.SHA256) {
+					return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its SHA-256", extent.LogicalOffset)
+				}
+			} else if err := verifyLocalZeroRange(ctx, disk, extent.LogicalOffset, extent.LogicalLength); err != nil {
 				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its materialization state: %w", extent.LogicalOffset, err)
-			}
-			if provenance.SourceDataMaterializedLocally && !strings.EqualFold(localDigest, *extent.SHA256) {
-				return Manifest{}, fmt.Errorf("range-backed disk: retained bytes for source extent at %d do not match its SHA-256", extent.LogicalOffset)
 			}
 			manifest.Extents = append(manifest.Extents, Extent{
 				LogicalOffset: extent.LogicalOffset, Length: extent.LogicalLength,
@@ -493,6 +484,109 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 		}
 	}
 	return manifest, nil
+}
+
+func appendLocalRestoreExtents(ctx context.Context, disk *os.File, localName string, offset, length uint64) ([]Extent, error) {
+	if ctx == nil || disk == nil || !validLocalName(localName) || length == 0 ||
+		offset > uint64(^uint64(0)>>1) || length > uint64(^uint64(0)>>1)-offset {
+		return nil, ErrInvalidManifest
+	}
+	appendHashed := func(extents []Extent, start, size uint64) ([]Extent, error) {
+		for size > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			part := min(size, restoreLocalExtentBytes)
+			digest, err := digestLocalRange(ctx, disk, start, part, false)
+			if err != nil {
+				return nil, err
+			}
+			extents = append(extents, Extent{
+				LogicalOffset: start, Length: part, LocalPath: localName,
+				LocalRootID: restoreSourceMapLocalRootID, LocalOffset: start, SHA256: digest,
+			})
+			if len(extents) > restoreManifestMaxExtents {
+				return nil, fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
+			}
+			start += part
+			size -= part
+		}
+		return extents, nil
+	}
+	appendZero := func(extents []Extent, start, size uint64) ([]Extent, error) {
+		for size > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			part := min(size, restoreZeroExtentBytes)
+			if start%restoreSourceMapBlockBytes != 0 || part%restoreSourceMapBlockBytes != 0 {
+				return nil, ErrInvalidManifest
+			}
+			extents = append(extents, Extent{LogicalOffset: start, Length: part, Zero: true})
+			if len(extents) > restoreManifestMaxExtents {
+				return nil, fmt.Errorf("range-backed disk: converted manifest exceeds %d extents", restoreManifestMaxExtents)
+			}
+			start += part
+			size -= part
+		}
+		return extents, nil
+	}
+	if offset%restoreSourceMapBlockBytes != 0 || length%restoreSourceMapBlockBytes != 0 {
+		return appendHashed(nil, offset, length)
+	}
+
+	dataRanges, supported, err := sparseDataRanges(disk, offset, length)
+	if err != nil {
+		return nil, fmt.Errorf("range-backed disk: inspect sparse restore output at %d: %w", offset, err)
+	}
+	if !supported {
+		return appendHashed(nil, offset, length)
+	}
+	for _, dataRange := range dataRanges {
+		if dataRange.Offset < offset || dataRange.Length == 0 || dataRange.Offset > offset+length ||
+			dataRange.Length > offset+length-dataRange.Offset ||
+			dataRange.Offset%restoreSourceMapBlockBytes != 0 || dataRange.Length%restoreSourceMapBlockBytes != 0 {
+			// Some filesystems report sparse boundaries at a granularity smaller
+			// than the guest block size. Keep the whole range local in that case.
+			return appendHashed(nil, offset, length)
+		}
+	}
+	capacity := 1024
+	if len(dataRanges) < 512 {
+		capacity = len(dataRanges)*2 + 1
+	}
+	extents := make([]Extent, 0, capacity)
+	cursor := offset
+	end := offset + length
+	for _, dataRange := range dataRanges {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if dataRange.Offset < cursor {
+			return nil, ErrInvalidManifest
+		}
+		if dataRange.Offset > cursor {
+			zeroExtents, err := appendZero(extents, cursor, dataRange.Offset-cursor)
+			if err != nil {
+				return nil, err
+			}
+			extents = zeroExtents
+		}
+		var err error
+		extents, err = appendHashed(extents, dataRange.Offset, dataRange.Length)
+		if err != nil {
+			return nil, err
+		}
+		cursor = dataRange.Offset + dataRange.Length
+	}
+	if cursor < end {
+		var err error
+		extents, err = appendZero(extents, cursor, end-cursor)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return extents, nil
 }
 
 func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExtentProvenance, sources map[string]*restoreImageProvenance) (uint64, error) {
@@ -534,6 +628,44 @@ func validateRestoreExtent(provenance restoreSourceProvenance, extent restoreExt
 		return 0, ErrInvalidManifest
 	}
 	return end, nil
+}
+
+func verifyLocalZeroRange(ctx context.Context, file *os.File, offset, length uint64) error {
+	if ctx == nil || file == nil || length == 0 || offset > uint64(^uint64(0)>>1) || length > uint64(^uint64(0)>>1)-offset {
+		return ErrInvalidManifest
+	}
+	ranges, supported, err := sparseDataRanges(file, offset, length)
+	if err != nil {
+		return fmt.Errorf("inspect sparse zero range: %w", err)
+	}
+	if !supported {
+		_, err := digestLocalRange(ctx, file, offset, length, true)
+		return err
+	}
+	buffer := make([]byte, 1<<20)
+	for _, dataRange := range ranges {
+		for remaining, position := dataRange.Length, dataRange.Offset; remaining > 0; {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			count := uint64(len(buffer))
+			if count > remaining {
+				count = remaining
+			}
+			read, err := file.ReadAt(buffer[:int(count)], int64(position))
+			if read != int(count) || err != nil {
+				return fmt.Errorf("read sparse zero range at %d: got %d of %d bytes: %w", position, read, count, errors.Join(err, io.ErrUnexpectedEOF))
+			}
+			for _, value := range buffer[:read] {
+				if value != 0 {
+					return errors.New("sparse range contains nonzero bytes")
+				}
+			}
+			position += count
+			remaining -= count
+		}
+	}
+	return nil
 }
 
 const (
