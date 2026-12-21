@@ -82,6 +82,7 @@ type VMappleDiskConfig struct {
 	QEMUImg                         string `json:"qemu_img"`
 	Qualification                   bool   `json:"qualification,omitempty"`
 	QualificationProvisioning       bool   `json:"qualification_provisioning,omitempty"`
+	QualificationRestoreConfigPath  string `json:"qualification_restore_config_path,omitempty"`
 	RetainForEACS                   bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir                string `json:"eacs_resume_run_dir,omitempty"`
 	EACSForkRunDir                  string `json:"eacs_fork_run_dir,omitempty"`
@@ -303,6 +304,18 @@ func validateDaemonConfig(config DaemonConfig) error {
 		return err
 	}
 	if config.VMappleDisks != nil {
+		if path := config.VMappleDisks.QualificationRestoreConfigPath; path != "" {
+			if !config.VMappleDisks.Qualification || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+				return errors.New("supervisor config: qualification restore config requires a qualification run and an absolute clean path")
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				return fmt.Errorf("supervisor config: inspect qualification restore config: %w", err)
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+				return errors.New("supervisor config: qualification restore config must be a nonempty regular file")
+			}
+		}
 		if len(config.VMappleDisks.QualificationDataDiskPaths) > 0 {
 			if !config.VMappleDisks.Qualification {
 				return errors.New("supervisor config: qualification data-disk paths require candidate qualification")

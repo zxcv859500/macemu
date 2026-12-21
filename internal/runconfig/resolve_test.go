@@ -478,6 +478,10 @@ func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 			fixture := newResolveFixture(t, "unverified")
 			fixture.request.Qualification = true
 			fixture.request.QualificationDisplay = test.display
+			if err := os.WriteFile(filepath.Join(fixture.request.Backend.QEMUDataDir, "reims-config.cpio"), []byte("synthetic reims restore config"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fixture.request.Backend.QEMUDataDirSHA256 = directoryDigest(t, fixture.request.Backend.QEMUDataDir)
 			fixture.request.QualificationVNCPort = test.vncPort
 			fixture.request.QualificationWriteBudgetBytes = 2 << 20
 			fixture.request.NetworkMode = supervisor.NetworkModeDisabled
@@ -490,6 +494,9 @@ func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := strings.Join(resolved.DaemonConfig.QEMU.Args, " ")
+			if got := resolved.DaemonConfig.VMappleDisks.QualificationRestoreConfigPath; got != filepath.Join(fixture.request.Backend.QEMUDataDir, "reims-config.cpio") {
+				t.Errorf("qualification restore config path=%q", got)
+			}
 			for _, want := range test.wantArgs {
 				if !strings.Contains(args, want) {
 					t.Errorf("qualification args=%q, want %q", args, want)
@@ -500,6 +507,29 @@ func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 				t.Errorf("qualification environment=%q, want %q", environment, test.wantEnvSubstr)
 			}
 		})
+	}
+}
+
+func TestResolveREIMSDisplayRequiresPinnedRestoreConfig(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	fixture.request.Qualification = true
+	fixture.request.QualificationDisplay = QualificationDisplayREIMS
+	fixture.request.QualificationWriteBudgetBytes = 2 << 20
+	fixture.request.NetworkMode = supervisor.NetworkModeDisabled
+	fixture.request.SSHHostPort = 0
+	fixture.request.GuestSSH = guestprobe.Credentials{}
+	fixture.request.SecretRoot = ""
+	fixture.request.SecretIndexPath = ""
+	if _, err := Resolve(context.Background(), fixture.request); err == nil || !strings.Contains(err.Error(), "pinned REIMS restore config") {
+		t.Fatalf("Resolve without REIMS restore config error=%v", err)
+	}
+	path := filepath.Join(fixture.request.Backend.QEMUDataDir, "reims-config.cpio")
+	if err := os.WriteFile(path, []byte("synthetic reims restore config"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixture.request.Backend.QEMUDataDirSHA256 = directoryDigest(t, fixture.request.Backend.QEMUDataDir)
+	if _, err := Resolve(context.Background(), fixture.request); err != nil {
+		t.Fatalf("Resolve with pinned REIMS restore config: %v", err)
 	}
 }
 

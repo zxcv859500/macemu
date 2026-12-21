@@ -351,15 +351,27 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		cleanupErr := cleanupPreparedVMappleDisks(overlay, diskConfig.EACSResumeRunDir != "")
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
-	if overlay.RestoreConfigPath != "" {
-		configArgs, configErr := vmapple.RestoreConfigArgs(overlay.RestoreConfigPath)
-		if configErr != nil {
-			cleanupErr := cleanupPreparedVMappleDisks(overlay, diskConfig.EACSResumeRunDir != "")
-			return nil, nil, errors.Join(configErr, cleanupErr)
-		}
-		args = append(args, configArgs...)
+	configArgs, configErr := vmappleRestoreConfigArgs(&overlay, diskConfig)
+	if configErr != nil {
+		cleanupErr := cleanupPreparedVMappleDisks(overlay, diskConfig.EACSResumeRunDir != "")
+		return nil, nil, errors.Join(configErr, cleanupErr)
 	}
+	args = append(args, configArgs...)
 	return &overlay, append(machineArgs, args...), nil
+}
+
+func vmappleRestoreConfigArgs(overlay *qcow2overlay.Overlay, diskConfig *VMappleDiskConfig) ([]string, error) {
+	if overlay == nil || diskConfig == nil {
+		return nil, errors.New("supervisor config: restore-config arguments require an overlay and disk configuration")
+	}
+	restoreConfigPath := overlay.RestoreConfigPath
+	if diskConfig.QualificationRestoreConfigPath != "" {
+		restoreConfigPath = diskConfig.QualificationRestoreConfigPath
+	}
+	if restoreConfigPath == "" {
+		return nil, nil
+	}
+	return vmapple.RestoreConfigArgs(restoreConfigPath)
 }
 
 func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {

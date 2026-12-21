@@ -473,6 +473,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		return Resolution{}, errors.New("run config: qualification VNC port is only valid with the reims-vnc display")
 	}
 	reimsDisplay := request.Qualification && (qualificationDisplay == QualificationDisplayREIMS || qualificationDisplay == QualificationDisplayREIMSVNC)
+	qualificationRestoreConfigPath := ""
+	if reimsDisplay {
+		qualificationRestoreConfigPath = filepath.Join(request.Backend.QEMUDataDir, "reims-config.cpio")
+		if err := verifyQualificationRestoreConfig(qualificationRestoreConfigPath); err != nil {
+			return Resolution{}, err
+		}
+	}
 	graphicsMode := "off"
 	if reimsDisplay {
 		graphicsMode = "on"
@@ -580,6 +587,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			QEMUImg:                         request.Backend.QEMUImg,
 			Qualification:                   request.Qualification,
 			QualificationProvisioning:       request.QualificationProvisioning,
+			QualificationRestoreConfigPath:  qualificationRestoreConfigPath,
 			RetainForPromotion:              request.Runtime.Storage.RetainForPromotion,
 			RangeBackedBaseManifestPath:     rangeMapPath,
 			RangeBackedBaseStrict:           rangeMapStrict,
@@ -676,6 +684,22 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	keepRunDir = true
 	return resolution, nil
+}
+
+// verifyQualificationRestoreConfig checks the private REIMS-specific restore
+// bundle that is covered by the already-verified QEMU data-directory digest.
+func verifyQualificationRestoreConfig(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != "reims-config.cpio" {
+		return errors.New("run config: REIMS restore config path must be an absolute pinned QEMU data asset")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("run config: inspect pinned REIMS restore config: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("run config: pinned REIMS restore config must be a nonempty regular file")
+	}
+	return nil
 }
 
 // verifyQualificationVulkanRuntime requires the CPU Vulkan driver and ICD manifest to live

@@ -54,6 +54,31 @@ func TestPrepareVMappleDisksWithoutOptInIsNoop(t *testing.T) {
 	}
 }
 
+func TestQualificationRestoreConfigOverridesImageConfig(t *testing.T) {
+	imageConfig := "/images/config.cpio"
+	reimsConfig := "/backend/qemu-data/reims-config.cpio"
+	args, err := vmappleRestoreConfigArgs(
+		&qcow2overlay.Overlay{RestoreConfigPath: imageConfig},
+		&VMappleDiskConfig{QualificationRestoreConfigPath: reimsConfig},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-device", "loader,file=" + reimsConfig + ",addr=0x120000000,force-raw=on"}
+	if !bytes.Equal([]byte(strings.Join(args, " ")), []byte(strings.Join(want, " "))) {
+		t.Fatalf("restore config args=%q, want %q", args, want)
+	}
+
+	args, err = vmappleRestoreConfigArgs(
+		&qcow2overlay.Overlay{RestoreConfigPath: imageConfig},
+		&VMappleDiskConfig{},
+	)
+	want = []string{"-device", "loader,file=" + imageConfig + ",addr=0x120000000,force-raw=on"}
+	if err != nil || !bytes.Equal([]byte(strings.Join(args, " ")), []byte(strings.Join(want, " "))) {
+		t.Fatalf("ordinary image restore config args=%q error=%v", args, err)
+	}
+}
+
 func TestRetainEACSOverlayAfterQEMUExitDoesNotFallBackToRemoval(t *testing.T) {
 	overlay := &qcow2overlay.Overlay{}
 	config := DaemonConfig{VMappleDisks: &VMappleDiskConfig{Qualification: true, RetainForEACS: true}}
