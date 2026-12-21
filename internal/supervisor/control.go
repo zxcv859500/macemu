@@ -22,7 +22,15 @@ const ControlProtocolVersion = 1
 const controlProtocolVersion = ControlProtocolVersion
 const maxControlMessageBytes = 2 << 20
 const controlRequestTimeout = 60 * time.Second
+const controlStopRequestTimeout = 12 * time.Minute
 const maxControlConnections = 16
+
+func controlTimeoutForOperation(operation string) time.Duration {
+	if operation == "stop" {
+		return controlStopRequestTimeout
+	}
+	return controlRequestTimeout
+}
 
 // ControlRequest is one versioned, run-scoped local management request.
 type ControlRequest struct {
@@ -215,6 +223,13 @@ func (s *ControlServer) handle(conn *net.UnixConn) {
 		_ = writeControlResponse(conn, ControlResponse{
 			Version: controlProtocolVersion, OperationStatus: "failed", RunID: s.runID,
 			Error: err.Error(),
+		})
+		return
+	}
+	if err := conn.SetDeadline(time.Now().Add(controlTimeoutForOperation(request.Operation))); err != nil {
+		_ = writeControlResponse(conn, ControlResponse{
+			Version: controlProtocolVersion, OperationStatus: "failed", RunID: s.runID,
+			Error: fmt.Sprintf("set control response deadline: %v", err),
 		})
 		return
 	}
@@ -602,7 +617,7 @@ func Control(ctx context.Context, socketPath string, request ControlRequest) (Co
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
-	deadline := time.Now().Add(controlRequestTimeout)
+	deadline := time.Now().Add(controlTimeoutForOperation(request.Operation))
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}

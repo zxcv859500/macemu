@@ -138,7 +138,8 @@ func nativeSmokeScript(nonce string) string {
 		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then\n" +
 		"  if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then sdk_status=1; sdk_error='pinned macOS SDK version mismatch'; fi\n" +
 		"else sdk_status=$?; sdk_error=$sdk_identity; sdk_identity=''; fi\n" +
-		"module_cache_path=\"${HOME:-/Users/macemu}/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
+		"module_cache_root='/Users/macemu/Library/Caches/MacEmu/native-smoke-v1'\n" +
+		"module_cache_path=\"$module_cache_root/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
 		"module_cache_status=0\n" +
 		"if /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then :; else module_cache_status=$?; fi\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
@@ -149,6 +150,13 @@ func nativeSmokeScript(nonce string) string {
 		"elif [ \"$sdk_status\" -ne 0 ]; then compile_status=$sdk_status; printf '%s\\n' \"$sdk_error\" >> \"$run_dir/compile.stderr\"\n" +
 		"elif [ \"$module_cache_status\" -ne 0 ]; then compile_status=$module_cache_status; /bin/cat \"$run_dir/module-cache.stderr\" >> \"$run_dir/compile.stderr\"\n" +
 		"elif xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else compile_status=$?; fi\n" +
+		"if [ \"$compile_status\" -eq 0 ]; then\n" +
+		"  if /usr/sbin/chown -R macemu:staff \"$module_cache_root\" 2> \"$run_dir/module-cache-owner.stderr\"; then\n" +
+		"    for legacy_cache_path in \"/var/root/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/shared/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"; do\n" +
+		"      if [ \"$legacy_cache_path\" != \"$module_cache_path\" ] && [ -d \"$legacy_cache_path\" ]; then /bin/rm -rf \"$legacy_cache_path\" 2>/dev/null || true; fi\n" +
+		"    done\n" +
+		"  else compile_status=$?; /bin/cat \"$run_dir/module-cache-owner.stderr\" >> \"$run_dir/compile.stderr\"; fi\n" +
+		"fi\n" +
 		"/bin/cat \"$run_dir/compile.stdout\" \"$run_dir/compile.stderr\" > \"$run_dir/compile.output\"\n" +
 		"executable_architecture=''\n" +
 		"executable_sha256=''\n" +

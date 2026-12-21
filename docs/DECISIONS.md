@@ -4056,3 +4056,21 @@ This file records consequential implementation choices. Each decision lists its 
 - **Next:** continue Cloud-only restore, pristine first-account bootstrap, full restore-peak measurement, P0-P9, and the complete SPEC. The 768 MiB cap is a qualification choice, not completion of the project.
 - **Private evidence:** `../macemu-private/evidence/m4-range-cache-cap-d391-d392-20261221.md`.
 - **Affected contracts:** SPEC R-001/R-005; P0/P1/P2/P3/P4/P5/P6/P7/P8/P9; strict range-backed storage, cache budget, Cloud native lifecycle, and 3–5 GiB working-set investigation.
+
+## D-393 · Reuse one account-owned Swift module cache for prewarm and jobs
+
+- **Date/status:** 2026-12-21; implementation and focused host verification pass. The Cloud cache-reuse retest is pending.
+- **Failure evidence:** a prior artifact job rejected Swift precompiled headers because they were compiled with module-cache path `/var/root/Library/Caches/MacEmu/native-smoke-v1/<toolchain>` and loaded from `/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/<toolchain>`. Swift records the absolute cache path in PCH metadata; transferring root cache files to the user's path cannot make them compatible.
+- **Decision and implementation:** run native-smoke prewarm as root using the same stable `/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/<toolchain>` path that the UID 501 job uses. After a successful compile, recursively transfer the cache root to `macemu:staff` and remove stale root and abandoned `/shared` trees. Do not copy or rewrite compiler cache files. The retained guest already has a 28,252 KiB account cache from D-390, so the next prewarm can reuse its valid PCH metadata and avoid both a second cache copy and another cold Swift standard-library interface build.
+- **Host verification:** generated-shell regression plus `go test ./internal/guestprobe ./internal/readiness`, Linux CLI build, Linux supervisor build, and `git diff --check` pass.
+- **Cloud status:** `run-20261221T145028Z-f65cf164e80cb8c4` reached authenticated macOS 14.6.1/23G93/arm64 OS_READY, then was deliberately stopped before native validation. QMP recorded guest powerdown, guest shutdown was true, QEMU exited 0 without force, and EACS was retained. `run-20261221T151407Z-e1d70b9a80e4c3c8` started before the updated supervisor binary was ready and is an unqualified early-stop attempt; it is not cache-reuse evidence. A clean qualified run still must pass native validation, the artifact job, and restart validation.
+- **Affected contracts:** SPEC R-001/R-005; MV-005/MV-007; P0-P9 storage/working-set investigation; stable guest compiler cache ownership and absolute path.
+
+## D-394 · Give graceful stop control requests the full shutdown budget
+
+- **Date/status:** 2026-12-21; client/server change, focused tests, and Linux builds pass. Cloud validation is pending.
+- **Problem:** both sides of the private control socket applied a 60-second deadline to the synchronous `stop` operation, while the run configuration allows 600 seconds for macOS shutdown plus QEMU exit handling. The server continued the stop after a client timeout, leaving `vm stop` unable to return the final guest shutdown evidence.
+- **Decision and implementation:** use a 12-minute client and server deadline for `stop`, reset the server connection deadline after parsing the operation, and retain the 60-second limit for status, resume, and ordinary control requests.
+- **Verification:** `go test ./internal/guestprobe ./internal/readiness ./internal/supervisor ./cmd/macemu -count=1`, Linux CLI and supervisor builds, and `git diff --check` pass. A helper regression ensures stop's control timeout exceeds the configured 10-minute graceful budget.
+- **Cloud status:** the early-stop run `run-20261221T151407Z-e1d70b9a80e4c3c8` uses the older supervisor binary; its powerdown is still in progress and cannot verify the new 12-minute server deadline. The next qualified run must verify `vm stop` returns a finalized run with QMP `SHUTDOWN guest=true`, exit 0, and `forced=false`.
+- **Affected contracts:** SPEC R-001/R-005; MV-006/MV-007; graceful guest shutdown, QMP evidence, run finalization, and restart validation.

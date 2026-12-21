@@ -18173,5 +18173,44 @@
       "tmpfs_free_approx_after_bytes": 460000000,
       "preserved_existing_image_shards": true
     }
+  },
+  "mv005_shared_swift_module_cache_d393": {
+    "decision": "D-393",
+    "work_item": "MV-005/MV-007",
+    "provider": "codex_cloud_linux",
+    "status": "implementation_and_focused_host_verification_passed_cloud_cache_reuse_pending",
+    "based_on_commit": "28afb65",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "root_cause": "Swift PCH files embed the absolute module-cache path; root prewarm and the UID 501 job used different paths.",
+    "implementation": "Use the exact account-owned /Users/macemu cache path for root prewarm and guest jobs; chown the root to macemu after successful compile; remove stale root and abandoned shared-cache trees.",
+    "existing_cache_reused_bytes": 28930048,
+    "verification": "go test ./internal/guestprobe ./internal/readiness -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check.",
+    "cloud_evidence_status": "pending; run-20261221T145028Z-f65cf164e80cb8c4 was cleanly cancelled before native validation; run-20261221T151407Z-e1d70b9a80e4c3c8 was started with the previous supervisor build and is an unqualified early-stop attempt.",
+    "artifact_sha256": {
+      "internal/guestprobe/native_smoke.go": "809ba8923e0e38727bbb1b24c55bd90afbcbcce0dade029bc4f6a30c03da251c",
+      "internal/guestprobe/native_smoke_test.go": "3e905c8b828fc930bc8da1f9301436cf52c158c5fddbd527b61e6b13aefff573"
+    }
+  },
+  "mv006_control_stop_timeout_d394": {
+    "decision": "D-394",
+    "work_item": "MV-006/MV-007",
+    "provider": "codex_cloud_linux",
+    "status": "implementation_and_focused_host_verification_passed_cloud_validation_pending",
+    "based_on_commit": "28afb65",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "implementation": "Use a 12-minute control client and server deadline for stop operations; keep ordinary control requests at 60 seconds.",
+    "reason": "The synchronous stop control operation could outlive its 60-second socket deadline while the guest had a 600-second graceful shutdown budget.",
+    "verification": "go test ./internal/guestprobe ./internal/readiness ./internal/supervisor ./cmd/macemu -count=1; CGO-disabled Linux CLI and supervisor builds; git diff --check.",
+    "cloud_evidence_status": "pending; the in-progress early-stop run uses the old supervisor binary and cannot validate this deadline.",
+    "artifact_sha256": {
+      "internal/supervisor/control.go": "a7b0110a8c156e4ed3bda76e18755e00cf0953e056e9f92c84cd31f61f5641a1",
+      "internal/supervisor/control_test.go": "92a10425b27a769180ff09d0beb210333acc98680ba2fc7907187b88648fb453"
+    }
   }
 }

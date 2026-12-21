@@ -594,6 +594,15 @@ func TestControlRejectsUnsupportedClientVersion(t *testing.T) {
 	}
 }
 
+func TestControlStopTimeoutCoversGracefulShutdownBudget(t *testing.T) {
+	if got := controlTimeoutForOperation("stop"); got <= 10*time.Minute {
+		t.Fatalf("stop control timeout=%s, want more than the 10-minute guest shutdown budget", got)
+	}
+	if got := controlTimeoutForOperation("status"); got != controlRequestTimeout {
+		t.Fatalf("status control timeout=%s, want ordinary timeout %s", got, controlRequestTimeout)
+	}
+}
+
 func TestControlServerBoundsRequestSize(t *testing.T) {
 	server, process := newControlServer(t, "qmp-quit")
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: server.SocketPath(), Net: "unix"})
