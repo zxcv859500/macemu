@@ -38,7 +38,7 @@ func TestDeployGuestRunnerUsesPinnedSFTPAndNonceHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	if deployment.ProtocolVersion != 1 || len(deployment.Nonce) != 64 || !strings.HasPrefix(deployment.RemoteDirectory, guestRunnerRemotePrefix) ||
-		strings.HasPrefix(deployment.RemoteDirectory, "/private/tmp/") || deployment.RemoteRunnerPath != deployment.RemoteDirectory+"/macemu-guest-runner" {
+		filepath.Dir(deployment.RemoteDirectory) != "/Users/macemu" || deployment.RemoteRunnerPath != deployment.RemoteDirectory+"/macemu-guest-runner" {
 		t.Fatalf("deployment=%+v", deployment)
 	}
 	if deployment.RunnerSHA256 != hex.EncodeToString(digest[:]) || deployment.IdentityFileSHA256 == "" || deployment.KnownHostsSHA256 == "" {

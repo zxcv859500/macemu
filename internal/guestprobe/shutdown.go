@@ -21,11 +21,13 @@ func RequestShutdown(ctx context.Context, request Request) error {
 	if err := validateRequest(request); err != nil {
 		return probeError("GUEST_SHUTDOWN_INVALID", err)
 	}
+	shutdownRequest := request
+	shutdownRequest.Credentials.Username = "root"
 	shutdownCtx, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
 	stdout := &boundedBuffer{limit: maximumOutputSize}
 	stderr := &boundedBuffer{limit: maximumOutputSize}
-	command := exec.CommandContext(shutdownCtx, request.SSHProgram, sshCommandArgs(request, guestShutdownRemoteCommand)...)
+	command := exec.CommandContext(shutdownCtx, shutdownRequest.SSHProgram, sshCommandArgs(shutdownRequest, guestShutdownRemoteCommand)...)
 	command.Dir = request.RunDir
 	command.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
 	command.Stdout = stdout
