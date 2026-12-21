@@ -1136,6 +1136,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || !args.qualification || args.qualificationDisplay != "headless" || !reflect.DeepEqual(args.bootstrapHosts, []string{"swscan.apple.com", "osrecovery.apple.com"}) {
 		t.Fatalf("headless bootstrap args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-display", "reims-vnc", "--json"})
+	if err != nil || !args.qualification || args.qualificationDisplay != "reims-vnc" {
+		t.Fatalf("REIMS VNC qualification args=%+v, err=%v", args, err)
+	}
 	if _, err := parseArgs([]string{"vm", "start", "--run", "run-001", "--json"}); err == nil {
 		t.Fatal("vm start accepted --run without a runtime config")
 	}

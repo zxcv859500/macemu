@@ -23,6 +23,26 @@ import (
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
+func TestReserveQualificationVNCPortUsesExclusiveLoopbackPort(t *testing.T) {
+	listener, port, err := reserveQualificationVNCPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || !address.IP.IsLoopback() || address.Port != port || port < 5901 || port > 5999 {
+		_ = listener.Close()
+		t.Fatalf("reserved VNC listener=%v port=%d; want an exclusive loopback port in 5901-5999", listener.Addr(), port)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := net.Listen("tcp4", address.String())
+	if err != nil {
+		t.Fatalf("released VNC port %d could not be rebound: %v", port, err)
+	}
+	_ = reopened.Close()
+}
+
 func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) {
 	if nativeSmokeProvisioningTimeout < 60*time.Minute {
 		t.Fatalf("native smoke provisioning timeout=%s; want at least 60 minutes after the measured cold compile took 29m25s", nativeSmokeProvisioningTimeout)

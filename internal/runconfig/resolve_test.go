@@ -390,6 +390,9 @@ func TestResolveStrictRangeMapDoesNotReadStripedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	mapDir := t.TempDir()
+	if err := os.Chmod(mapDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	mapDataName := "root-access.data"
 	if err := os.WriteFile(filepath.Join(mapDir, mapDataName), root, 0o400); err != nil {
 		t.Fatal(err)
@@ -397,7 +400,8 @@ func TestResolveStrictRangeMapDoesNotReadStripedRoot(t *testing.T) {
 	mapManifest := rangebacked.Manifest{
 		SchemaVersion: 1, SizeBytes: uint64(len(root)), BlockBytes: 4096,
 		SourceRootSHA256: fixture.rootHash,
-		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: uint64(len(root)), LocalPath: mapDataName, SHA256: digest(root)}},
+		LocalRoots:       []rangebacked.LocalRoot{{ID: "root", Path: mapDir}},
+		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: uint64(len(root)), LocalRootID: "root", LocalPath: mapDataName, SHA256: digest(root)}},
 	}
 	mapPath := filepath.Join(mapDir, "root-access.map.json")
 	mapBytes, err := json.Marshal(mapManifest)
@@ -463,15 +467,18 @@ func TestResolveQualificationSupportsREIMSDisplayMode(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		display       string
+		vncPort       int
 		wantArgs      []string
 		wantEnvSubstr string
 	}{
-		{name: "REIMS", display: QualificationDisplayREIMS, wantArgs: []string{"vmapple,graphics=on", "-device reims-graphics-pci"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
+		{name: "REIMS headless", display: QualificationDisplayREIMS, wantArgs: []string{"vmapple,graphics=on", "-device reims-graphics-pci"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
+		{name: "REIMS VNC", display: QualificationDisplayREIMSVNC, vncPort: 5902, wantArgs: []string{"vmapple,graphics=on", "-device reims-graphics-pci", "-display vnc=127.0.0.1:2"}, wantEnvSubstr: "REIMS_VGPU_WINDOW=0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newResolveFixture(t, "unverified")
 			fixture.request.Qualification = true
 			fixture.request.QualificationDisplay = test.display
+			fixture.request.QualificationVNCPort = test.vncPort
 			fixture.request.QualificationWriteBudgetBytes = 2 << 20
 			fixture.request.NetworkMode = supervisor.NetworkModeDisabled
 			fixture.request.SSHHostPort = 0

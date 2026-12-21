@@ -41,6 +41,9 @@ const (
 const (
 	QualificationDisplayHeadless = "headless"
 	QualificationDisplayREIMS    = "reims"
+	QualificationDisplayREIMSVNC = "reims-vnc"
+	QualificationVNCMinPort      = 5901
+	QualificationVNCMaxPort      = 5999
 )
 
 // Backend identifies the pinned executables and firmware for a trusted
@@ -69,6 +72,7 @@ type Request struct {
 	Qualification                       bool
 	QualificationProvisioning           bool
 	QualificationDisplay                string
+	QualificationVNCPort                int
 	QualificationWriteBudgetBytes       uint64
 	QualificationJobArtifactBudgetBytes uint64
 	// RangeBackedBaseManifestPath identifies a prevalidated guest-LBA map.
@@ -458,11 +462,19 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if !request.Qualification && request.QualificationDisplay != "" {
 		return Resolution{}, errors.New("run config: qualification display is only valid for an unverified qualification run")
 	}
-	if request.Qualification && qualificationDisplay != QualificationDisplayHeadless && qualificationDisplay != QualificationDisplayREIMS {
+	if request.Qualification && qualificationDisplay != QualificationDisplayHeadless && qualificationDisplay != QualificationDisplayREIMS && qualificationDisplay != QualificationDisplayREIMSVNC {
 		return Resolution{}, fmt.Errorf("run config: unsupported qualification display %q", qualificationDisplay)
 	}
+	if request.Qualification && qualificationDisplay == QualificationDisplayREIMSVNC {
+		if request.QualificationVNCPort < QualificationVNCMinPort || request.QualificationVNCPort > QualificationVNCMaxPort {
+			return Resolution{}, fmt.Errorf("run config: REIMS VNC port must be between %d and %d", QualificationVNCMinPort, QualificationVNCMaxPort)
+		}
+	} else if request.QualificationVNCPort != 0 {
+		return Resolution{}, errors.New("run config: qualification VNC port is only valid with the reims-vnc display")
+	}
+	reimsDisplay := request.Qualification && (qualificationDisplay == QualificationDisplayREIMS || qualificationDisplay == QualificationDisplayREIMSVNC)
 	graphicsMode := "off"
-	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
+	if reimsDisplay {
 		graphicsMode = "on"
 	}
 	tcgAccelerator := "tcg"
@@ -470,6 +482,10 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		// Exercise the parallel TCG path in non-promotable Cloud qualification
 		// runs before using it for ordinary managed guests.
 		tcgAccelerator = "tcg,thread=multi"
+	}
+	displayArg := "none"
+	if request.Qualification && qualificationDisplay == QualificationDisplayREIMSVNC {
+		displayArg = fmt.Sprintf("vnc=127.0.0.1:%d", request.QualificationVNCPort-5900)
 	}
 	qemuArgs := []string{
 		"-L", request.Backend.QEMUDataDir,
@@ -479,11 +495,11 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		"-machine", "vmapple,graphics=" + graphicsMode,
 		"-accel", tcgAccelerator,
 		"-bios", request.Backend.Firmware,
-		"-display", "none",
+		"-display", displayArg,
 		"-monitor", "none",
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpPath),
 	}
-	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
+	if reimsDisplay {
 		if err := verifyQualificationVulkanRuntime(request.Backend.QEMURuntimeLibDir); err != nil {
 			return Resolution{}, err
 		}
@@ -616,7 +632,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		}
 		config.QEMU.Env = []string{libraryPathVariable + "=" + request.Backend.QEMURuntimeLibDir}
 	}
-	if request.Qualification && qualificationDisplay == QualificationDisplayREIMS {
+	if reimsDisplay {
 		vulkanManifest := filepath.Join(request.Backend.QEMURuntimeLibDir, "vulkan", "lvp_icd.json")
 		config.QEMU.Env = append(config.QEMU.Env,
 			"VK_ICD_FILENAMES="+vulkanManifest,

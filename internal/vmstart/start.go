@@ -90,14 +90,15 @@ func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, 
 // Result contains the state observed by vm start. A nil OSReady means the
 // configured target was not reached.
 type Result struct {
-	RunID          string
-	ProcessRunning bool
-	Recovered      *supervisor.RecoveredRun
-	SupervisorPID  int
-	SSHHostPort    int
-	Provisioning   *ProvisioningStage
-	Qualification  bool
-	SerialLogPath  string
+	RunID                string
+	ProcessRunning       bool
+	Recovered            *supervisor.RecoveredRun
+	SupervisorPID        int
+	SSHHostPort          int
+	QualificationVNCPort int
+	Provisioning         *ProvisioningStage
+	Qualification        bool
+	SerialLogPath        string
 }
 
 // ProvisioningStage records host-side downloads and their guest-side verified
@@ -281,6 +282,22 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{}, startError("SSH_PORT_UNAVAILABLE", 3, errors.New("OS did not allocate a valid loopback SSH port"))
 		}
 	}
+	var vncListener net.Listener
+	vncPort := 0
+	if inputs.Qualification && inputs.QualificationDisplay == runconfig.QualificationDisplayREIMSVNC {
+		vncListener, vncPort, err = reserveQualificationVNCPort()
+		if err != nil {
+			if portListener != nil {
+				_ = portListener.Close()
+			}
+			return Result{}, startError("VNC_PORT_UNAVAILABLE", 3, err)
+		}
+		defer func() {
+			if vncListener != nil {
+				_ = vncListener.Close()
+			}
+		}()
+	}
 	runID, err := newRunID()
 	if err != nil {
 		if portListener != nil {
@@ -322,6 +339,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
 		QualificationDisplay:                inputs.QualificationDisplay,
+		QualificationVNCPort:                vncPort,
 		QualificationWriteBudgetBytes:       qualificationBudget,
 		QualificationJobArtifactBudgetBytes: inputs.QualificationJobArtifactBudgetBytes,
 		RangeBackedBaseManifestPath:         inputs.RangeBackedBaseManifestPath,
@@ -401,6 +419,12 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			return Result{RunID: runID}, startError("SSH_PORT_UNAVAILABLE", 3, err)
 		}
 	}
+	if vncListener != nil {
+		if err := vncListener.Close(); err != nil {
+			return Result{RunID: runID}, startError("VNC_PORT_UNAVAILABLE", 3, err)
+		}
+		vncListener = nil
+	}
 	bootAndReadiness := readinessWorkflowTimeout(runtime, provisioningManifest)
 	bootCtx, cancelBoot := context.WithTimeout(ctx, bootAndReadiness)
 	defer cancelBoot()
@@ -408,7 +432,10 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		Program: supervisorProgram, ConfigPath: configPath,
 		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"), StartupTimeout: bootAndReadiness,
 	})
-	result := Result{RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID, SSHHostPort: port}
+	result := Result{
+		RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID,
+		SSHHostPort: port, QualificationVNCPort: vncPort,
+	}
 	result.Qualification = inputs.Qualification
 	if inputs.Qualification {
 		result.SerialLogPath = resolution.DaemonConfig.QEMU.SerialPath
@@ -778,6 +805,22 @@ func newRunID() (string, error) {
 		return "", err
 	}
 	return "run-" + time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
+func reserveQualificationVNCPort() (net.Listener, int, error) {
+	var lastErr error
+	for port := runconfig.QualificationVNCMinPort; port <= runconfig.QualificationVNCMaxPort; port++ {
+		listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			return listener, port, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no VNC loopback port was available")
+	}
+	return nil, 0, fmt.Errorf("reserve loopback VNC port between %d and %d: %w",
+		runconfig.QualificationVNCMinPort, runconfig.QualificationVNCMaxPort, lastErr)
 }
 
 func optionalCleanPath(path string, omit bool) string {
