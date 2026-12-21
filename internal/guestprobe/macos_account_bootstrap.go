@@ -22,7 +22,7 @@ const (
 	macOSAccountBootstrapTimeout = 10 * time.Minute
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "810d38fad587af5207986344c909789cb11084dd4a0aafd4228abf0c00d98464"
+	macOSAccountScriptSHA256     = "f29935064a6177b15a5e70e9d6a31057eea2f80e7ce3e640060017624c9f69b3"
 	macOSRAMDiskScriptSHA256     = "c4a1ff5797a417134fe8d9aa77057b4a45fc40724965d3677f797eddccce0f50"
 )
 

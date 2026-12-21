@@ -61,7 +61,7 @@ account_ready=false
 attempt=0
 while (( attempt < 30 )); do
 	attempt=$((attempt + 1))
-	if MACEMU_SKIP_REMOTE_LOGIN=true MACEMU_SKIP_TOOLCHAIN_RAMDISK=true /bin/bash \
+	if MACEMU_SKIP_REMOTE_LOGIN=true MACEMU_SKIP_TOOLCHAIN_RAMDISK=true MACEMU_SKIP_SSH_BANNER=true /bin/bash \
 		/Library/MacEmu/bootstrap-macos-account.sh macemu 'MacEmu Cloud' "$public_key_file" admin; then
 		account_ready=true
 		break

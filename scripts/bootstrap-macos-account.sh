@@ -139,23 +139,29 @@ if [[ "$remote_login_status" == *On* ]]; then
 fi
 
 # systemsetup is protected by macOS Full Disk Access and may reject even a
-# root SSH session. The supported Cloud path enables its own launchd sshd;
-# verify the actual listener here and the managed account's key in the host.
-sshd_banner=''
-attempt=0
-while (( attempt < 8 )); do
-	attempt=$((attempt + 1))
-	sshd_banner="$(/usr/bin/nc -n -w 1 127.0.0.1 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
-	if [[ "$sshd_banner" == SSH-2.0-* ]]; then
-		break
+# root SSH session. The first-boot coordinator starts its launchd sshd after
+# the account exists; standalone provisioning can verify the listener here.
+if [[ "${MACEMU_SKIP_SSH_BANNER:-false}" != 'true' ]]; then
+	sshd_banner=''
+	attempt=0
+	while (( attempt < 8 )); do
+		attempt=$((attempt + 1))
+		sshd_banner="$(/usr/bin/nc -n -w 1 127.0.0.1 22 </dev/null 2>/dev/null | /usr/bin/head -n 1 || true)"
+		if [[ "$sshd_banner" == SSH-2.0-* ]]; then
+			break
+		fi
+		printf 'OpenSSH has not returned a protocol banner; retry %d/8\n' "$attempt"
+		/bin/sleep 1
+	done
+	if [[ "$sshd_banner" != SSH-2.0-* ]]; then
+		fail 'OpenSSH did not return an SSH protocol banner'
 	fi
-	printf 'OpenSSH has not returned a protocol banner; retry %d/8\n' "$attempt"
-	/bin/sleep 1
-done
-if [[ "$sshd_banner" != SSH-2.0-* ]]; then
-	fail 'OpenSSH did not return an SSH protocol banner'
 fi
 
 printf 'account=%s\nuid=%s\ncreated=%s\naccount_kind=%s\n%s\n' \
 	"$username" "$uid" "$created" "$account_kind" "$remote_login"
-printf 'SSH service: On\n'
+if [[ "${MACEMU_SKIP_SSH_BANNER:-false}" == 'true' ]]; then
+	printf 'SSH service: deferred to first-boot coordinator\n'
+else
+	printf 'SSH service: On\n'
+fi

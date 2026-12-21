@@ -16558,9 +16558,9 @@
     },
     "guest_ram_volume": {
       "script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
-      "script_sha256": "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99",
+      "script_sha256": "c4a1ff5797a417134fe8d9aa77057b4a45fc40724965d3677f797eddccce0f50",
       "account_bootstrap_script": "scripts/bootstrap-macos-account.sh",
-      "account_bootstrap_script_sha256": "37047434a7c0cd7a134abaafac4a829f2535033fd50f298883e2a63e57def78e",
+      "account_bootstrap_script_sha256": "f29935064a6177b15a5e70e9d6a31057eea2f80e7ce3e640060017624c9f69b3",
       "device": "ram://4194304",
       "size_bytes": 2147483648,
       "filesystem": "APFS",
@@ -16622,9 +16622,9 @@
         "mount_point": "/Volumes/MacEmuBuild"
       },
       "account_script": "scripts/bootstrap-macos-account.sh",
-      "account_script_sha256": "6a3dfd79d109368382bdc294b42fe4f74508a3c7dc8fdadf59de75be965f46c9",
+      "account_script_sha256": "f29935064a6177b15a5e70e9d6a31057eea2f80e7ce3e640060017624c9f69b3",
       "ramdisk_script": "scripts/bootstrap-macos-toolchain-ramdisk.sh",
-      "ramdisk_script_sha256": "41ffec3e171d979d3e87b1f9a52aa1c80632f839805a882c55135155824cde99",
+      "ramdisk_script_sha256": "c4a1ff5797a417134fe8d9aa77057b4a45fc40724965d3677f797eddccce0f50",
       "transport": "small gzip tar containing two pinned scripts and one public key -> strict SSH stdin -> guest tar; guest temporary directory is removed on shell exit"
     },
     "implementation": {
