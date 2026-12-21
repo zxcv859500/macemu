@@ -277,6 +277,25 @@ func TestParseImageRestoreArgsAcceptsRangeBackedModeWithoutLocalShards(t *testin
 	}
 }
 
+func TestParseImageRestoreArgsAcceptsReusableDeflateIndexManifest(t *testing.T) {
+	args := imageRestoreTestArgs()
+	args = withoutNthArg(withoutNthArg(args, "--shard-root", 1), "--shard-root", 0)
+	args = withoutArg(args, "--disk-gib")
+	args = append(args[:len(args)-1], "--range-backed", "--reuse-deflate-index-manifest", "/private/images/base/range-map.json", "--json")
+	parsed, err := parseImageRestoreArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.request.RangeBacked || parsed.request.ReusableDeflateIndexManifestPath != "/private/images/base/range-map.json" {
+		t.Fatalf("parsed reusable index request=%+v", parsed.request)
+	}
+	withoutRangeBacked := imageRestoreTestArgs()
+	withoutRangeBacked = append(withoutRangeBacked[:len(withoutRangeBacked)-1], "--reuse-deflate-index-manifest", "/private/images/base/range-map.json", "--json")
+	if _, err := parseImageRestoreArgs(withoutRangeBacked); err == nil || !strings.Contains(err.Error(), "requires --range-backed") {
+		t.Fatalf("reusable index manifest without range-backed mode: %v", err)
+	}
+}
+
 func TestParseImageRestoreArgsRejectsMalformedInput(t *testing.T) {
 	valid := imageRestoreTestArgs()
 	tests := []struct {

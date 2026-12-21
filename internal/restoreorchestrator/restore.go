@@ -35,13 +35,16 @@ type Request struct {
 	IPSWETag       string
 	// RangeBacked uses a sparse raw root plus a verified source-range map instead
 	// of materializing a full QCOW2 restore disk in striped local storage.
-	RangeBacked      bool
-	RestoreOutputDir string
-	ImageStoreDir    string
-	ImageID          string
-	GuestVersion     string
-	GuestBuild       *string
-	ShardRoots       []string
+	RangeBacked bool
+	// ReusableDeflateIndexManifestPath names a private range map whose source
+	// pins and Deflate indexes may be reused by a range-backed restore.
+	ReusableDeflateIndexManifestPath string
+	RestoreOutputDir                 string
+	ImageStoreDir                    string
+	ImageID                          string
+	GuestVersion                     string
+	GuestBuild                       *string
+	ShardRoots                       []string
 	// ShardReserves configures a distinct minimum-free-space floor per fresh
 	// shard root. It is intended for mixed-capacity filesystems such as /run.
 	ShardReserves []stripenbd.ShardReserve
@@ -340,7 +343,12 @@ func runRangeBackedRestore(ctx context.Context, request Request, outputDir strin
 	rawRoot := filepath.Join(outputDir, "disk.img")
 	provenance := filepath.Join(outputDir, "restore-source-map.json")
 	mapPath := filepath.Join(outputDir, "range-map.json")
-	stats, err := rangebacked.ImportRestoreSourceMap(ctx, provenance, rawRoot, mapPath)
+	var stats rangebacked.RestoreSourceMapImportStats
+	if request.ReusableDeflateIndexManifestPath == "" {
+		stats, err = rangebacked.ImportRestoreSourceMap(ctx, provenance, rawRoot, mapPath)
+	} else {
+		stats, err = rangebacked.ImportRestoreSourceMapWithIndexManifest(ctx, provenance, rawRoot, mapPath, request.ReusableDeflateIndexManifestPath)
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("restore orchestrator: build range-backed disk map: %w", err)
 	}
@@ -412,9 +420,14 @@ func validateRequest(request Request) error {
 		return errors.New("restore orchestrator: usage review reference is invalid")
 	}
 	if request.RangeBacked {
+		if request.ReusableDeflateIndexManifestPath != "" && (!filepath.IsAbs(request.ReusableDeflateIndexManifestPath) || filepath.Clean(request.ReusableDeflateIndexManifestPath) != request.ReusableDeflateIndexManifestPath) {
+			return errors.New("restore orchestrator: reusable Deflate index manifest path must be absolute and clean")
+		}
 		if request.ResumeDescriptorPath != "" || request.ReplanResumeReserves || len(request.ShardRoots) != 0 || len(request.ShardReserves) != 0 {
 			return errors.New("restore orchestrator: range-backed restore does not use a resume descriptor or striped shard roots")
 		}
+	} else if request.ReusableDeflateIndexManifestPath != "" {
+		return errors.New("restore orchestrator: reusable Deflate index manifest requires range-backed restore")
 	} else if request.ResumeDescriptorPath == "" {
 		if request.ReplanResumeReserves {
 			return errors.New("restore orchestrator: resume reserve replanning requires a resume descriptor")

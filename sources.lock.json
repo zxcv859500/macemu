@@ -18469,5 +18469,67 @@
     },
     "post_compaction_private_evidence": "../macemu-private/evidence/mv001-eacs-postcompact-boot-d385-2026-12-21/README.md",
     "post_compaction_private_evidence_sha256": "373143002459dc7c8b5fac8663ea9661f0f0927f6636da39569314cf1b67171a"
+  },
+  "mv001_restore_deflate_index_reuse_d396": {
+    "decision": "D-396",
+    "work_item": "MV-001/MV-005",
+    "provider": "codex_cloud_linux",
+    "status": "implementation_and_real_restore_index_reuse_and_source_read_verified_full_restore_and_new_map_boot_open",
+    "based_on_commit": "552e0d74e612cd132e62e903b9221c4712b32748",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "implementation": "Allow restore-source-map and range-backed image restore to reuse an exact-match private Deflate index manifest. Validate archive URL/length/strong ETag, ZIP member name/offset/sizes/CRC, index SHA-256 and index binary; hard-link matching indexes into restore output and rebuild by conditional ranges when hard-linking is unsupported.",
+    "cloud_import": {
+      "logical_disk_bytes": 68719476736,
+      "source_extents": 96387,
+      "source_logical_bytes": 18708951040,
+      "hashed_local_extents": 36767,
+      "hashed_local_bytes": 1156091904,
+      "zero_extents": 740,
+      "zero_logical_bytes": 48854433792,
+      "manifest_bytes": 24341342,
+      "manifest_allocated_bytes": 24342528,
+      "manifest_sha256": "11f0aa29cc52081364f2a068b0ddd726902a046133af13887d788e479b3fcccc",
+      "reused_index_files": 3,
+      "reused_index_logical_bytes": 225018920,
+      "new_index_files": 0,
+      "new_index_bytes": 0,
+      "index_build_range_requests": 0,
+      "index_build_range_bytes": 0,
+      "candidate_and_output_index_inodes_match": true,
+      "full_ipsw_saved": false,
+      "elapsed_seconds": 32
+    },
+    "cloud_indexed_source_read": {
+      "member": "090-91768-091.dmg",
+      "member_offset": 0,
+      "read_bytes": 67108864,
+      "read_sha256": "e13203a3748994f423053b019b7a4f36cf70a0515d11b63e346ff53e838248d1",
+      "expected_extent_sha256": "e13203a3748994f423053b019b7a4f36cf70a0515d11b63e346ff53e838248d1",
+      "range_requests": 27,
+      "range_response_bytes": 27700157,
+      "elapsed_milliseconds": 6385,
+      "index_sha256": "4d8609ff5c62fb5b3dbeb20df06fabbbbc3efb18726f9e2d09fccf6fa20140ee"
+    },
+    "input_sha256": {
+      "restore_source_map": "8ee8ed103603ddd29694338e78054e75a29a36d2bd4a0746eb06f0d00e4875d3",
+      "candidate_range_map": "80cbbfe27c9732013fcccd1349219e97fe0152937bf0793caad87309bf88e283",
+      "import_result": "a90e452bbc171cbb4337b1a284386f0897f345c06be71c4c0a0f008b85ac72d2",
+      "indexed_source_read_result": "e7933e9b0ea11982b59fb2551805dfd1319064be79526e86cace8bbf8955cd52"
+    },
+    "private_evidence": "../macemu-private/evidence/d386-index-reuse-live-20261221/README.md",
+    "private_evidence_sha256": "e3c67b5804f2a196bcdea280d267002edbd2a331ea3f734b2674862226228ed5",
+    "verification": "Pinned Go 1.26.5 full tests and race tests for ./internal/rangebacked ./internal/restoreorchestrator ./cmd/macemu, go vet for those packages, Linux CLI build, Darwin/arm64 test-binary compilation, gofmt, git diff --check. A synthetic ETag mismatch does not reuse its index and rebuilds it.",
+    "artifact_sha256": {
+      "cmd/macemu/images.go": "d2fe6862b150a8fdec8ca8fe65097415ff0fd3aca9575ccc4abe5c51b2bede92",
+      "cmd/macemu/images_test.go": "299938e0f58fc1f1c506852d35053cdb7220707268a2d7e7f3f49f4ae48812da",
+      "cmd/macemu/restore_source_map.go": "42c947a31cb15ac45d365b63e46582a4daad49f06d80cf08bac1f4eb513006e5",
+      "cmd/macemu/restore_source_map_test.go": "1a4e204d1485f70914437858c08e445f85b0d4f11590e299128e43875473f86c",
+      "internal/rangebacked/restore_source_map.go": "bc4ac0cf85d7336f7dc17e95d784203bd1475301c23fd327307dffae5961b1c4",
+      "internal/rangebacked/restore_source_map_test.go": "ee7dc3b0a5864a2059b80fca335357cb4c088a57841957337f345620caa6b84b",
+      "internal/restoreorchestrator/restore.go": "796a36aa5f594ed1377f1ca5d40204736eb34c88eeccac39a88e1c16289a5d2f"
+    }
   }
 }

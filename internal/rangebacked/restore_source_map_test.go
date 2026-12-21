@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -143,7 +144,9 @@ func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var rangeRequests atomic.Uint64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		rangeRequests.Add(1)
 		if request.Method != http.MethodGet || request.Header.Get("If-Match") != `"deflate-map-v1"` {
 			http.Error(writer, "unexpected source request", http.StatusBadRequest)
 			return
@@ -207,6 +210,59 @@ func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	if indexInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("index permissions=%#o", indexInfo.Mode().Perm())
 	}
+	requestsBeforeReuse := rangeRequests.Load()
+	reuseDir := t.TempDir()
+	if err := os.Chmod(reuseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reuseDiskPath := filepath.Join(reuseDir, "disk.raw")
+	if err := os.WriteFile(reuseDiskPath, make([]byte, diskSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reuseMapPath := filepath.Join(reuseDir, "restore-source-map.json")
+	writeRestoreSourceMapFixture(t, reuseMapPath, provenance)
+	reusedManifestPath := filepath.Join(reuseDir, "range-backed.manifest.json")
+	reusedStats, err := importRestoreSourceMapWithIndexManifest(context.Background(), reuseMapPath, reuseDiskPath, reusedManifestPath, manifestPath, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reusedStats.ReusedIndexFiles != 1 || reusedStats.ReusedIndexBytes != uint64(indexInfo.Size()) ||
+		reusedStats.DeflateIndexBytes != 0 || reusedStats.IndexRangeRequests != 0 || reusedStats.IndexRangeBytes != 0 ||
+		rangeRequests.Load() != requestsBeforeReuse {
+		t.Fatalf("reused Deflate index stats=%+v requests=%d→%d", reusedStats, requestsBeforeReuse, rangeRequests.Load())
+	}
+	reusedIndexPath := filepath.Join(reuseDir, filepath.FromSlash(reusedStatsPath(t, reusedManifestPath)))
+	reusedIndexInfo, err := os.Stat(reusedIndexPath)
+	if err != nil || !os.SameFile(indexInfo, reusedIndexInfo) {
+		t.Fatalf("reused index is not a hard link to its verified source: candidate=%v reused=%v err=%v", indexInfo, reusedIndexInfo, err)
+	}
+	mismatchedCache, err := readManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchedCache.Sources[0].ETag = `"different-source-version"`
+	mismatchedCachePath := filepath.Join(localDir, "mismatched-range-backed.manifest.json")
+	if err := writeRestoreManifest(mismatchedCachePath, mismatchedCache, restoreManifestMaxBytes); err != nil {
+		t.Fatal(err)
+	}
+	mismatchDir := t.TempDir()
+	if err := os.Chmod(mismatchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mismatchDiskPath := filepath.Join(mismatchDir, "disk.raw")
+	if err := os.WriteFile(mismatchDiskPath, make([]byte, diskSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mismatchMapPath := filepath.Join(mismatchDir, "restore-source-map.json")
+	writeRestoreSourceMapFixture(t, mismatchMapPath, provenance)
+	mismatchStats, err := importRestoreSourceMapWithIndexManifest(context.Background(), mismatchMapPath, mismatchDiskPath,
+		filepath.Join(mismatchDir, "range-backed.manifest.json"), mismatchedCachePath, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mismatchStats.ReusedIndexFiles != 0 || mismatchStats.DeflateIndexFiles != 1 || mismatchStats.IndexRangeRequests == 0 {
+		t.Fatalf("source-pin-mismatched cache was reused: %+v", mismatchStats)
+	}
 	device, err := LoadManifest(manifestPath, Options{CacheBytes: maxExtentBytes, Client: server.Client()})
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +275,15 @@ func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	if !bytes.Equal(readback, memberBytes[:4096]) {
 		t.Fatal("sparse Deflate source returned incorrect bytes")
 	}
+}
+
+func reusedStatsPath(t *testing.T, manifestPath string) string {
+	t.Helper()
+	manifest, err := readManifest(manifestPath)
+	if err != nil || len(manifest.Sources) != 1 || manifest.Sources[0].Deflate == nil {
+		t.Fatalf("read imported Deflate manifest: sources=%+v err=%v", manifest.Sources, err)
+	}
+	return manifest.Sources[0].Deflate.IndexPath
 }
 
 func TestImportSparseRestoreSourceMapRejectsMaterializedSourceBytes(t *testing.T) {

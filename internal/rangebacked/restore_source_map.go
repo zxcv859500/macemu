@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/indexeddeflate"
@@ -206,8 +207,10 @@ type RestoreSourceMapImportStats struct {
 	LocalExtents       int    `json:"local_extents"`
 	ZeroExtents        int    `json:"zero_extents"`
 	ManifestBytes      uint64 `json:"manifest_bytes"`
-	DeflateIndexBytes  uint64 `json:"deflate_index_bytes"`
-	DeflateIndexFiles  int    `json:"deflate_index_files"`
+	DeflateIndexBytes  uint64 `json:"deflate_index_bytes"` // newly built index bytes
+	DeflateIndexFiles  int    `json:"deflate_index_files"` // newly built index files
+	ReusedIndexBytes   uint64 `json:"reused_index_bytes"`  // logical bytes in reused indexes
+	ReusedIndexFiles   int    `json:"reused_index_files"`
 	IndexRangeRequests uint64 `json:"index_range_requests"`
 	IndexRangeBytes    uint64 `json:"index_range_bytes"`
 }
@@ -217,10 +220,26 @@ type RestoreSourceMapImportStats struct {
 // verifies mapped bytes against the retained image, hashes every local gap,
 // and never modifies or removes the raw disk.
 func ImportRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath string) (RestoreSourceMapImportStats, error) {
-	return importRestoreSourceMap(ctx, sourceMapPath, rawDiskPath, manifestPath, nil)
+	return importRestoreSourceMapWithIndexManifest(ctx, sourceMapPath, rawDiskPath, manifestPath, "", nil)
+}
+
+// ImportRestoreSourceMapWithIndexManifest reuses Deflate indexes from a prior
+// private range-backed manifest when all pinned source
+// and ZIP-member metadata match. Reused indexes are validated and hard-linked
+// into the restore output when the filesystem permits; otherwise they are
+// rebuilt from conditional source ranges.
+func ImportRestoreSourceMapWithIndexManifest(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath, indexManifestPath string) (RestoreSourceMapImportStats, error) {
+	if indexManifestPath == "" || !filepath.IsAbs(indexManifestPath) || filepath.Clean(indexManifestPath) != indexManifestPath {
+		return RestoreSourceMapImportStats{}, errors.New("range-backed disk: reusable Deflate index manifest must be an absolute clean path")
+	}
+	return importRestoreSourceMapWithIndexManifest(ctx, sourceMapPath, rawDiskPath, manifestPath, indexManifestPath, nil)
 }
 
 func importRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath string, client *http.Client) (RestoreSourceMapImportStats, error) {
+	return importRestoreSourceMapWithIndexManifest(ctx, sourceMapPath, rawDiskPath, manifestPath, "", client)
+}
+
+func importRestoreSourceMapWithIndexManifest(ctx context.Context, sourceMapPath, rawDiskPath, manifestPath, indexManifestPath string, client *http.Client) (RestoreSourceMapImportStats, error) {
 	var stats RestoreSourceMapImportStats
 	if ctx == nil {
 		return stats, errors.New("range-backed disk: nil restore source-map import context")
@@ -246,6 +265,14 @@ func importRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, man
 	provenance, err := readRestoreSourceProvenance(sourceMapPath)
 	if err != nil {
 		return stats, err
+	}
+	var reusableIndexes *Manifest
+	if indexManifestPath != "" {
+		candidate, err := readManifest(indexManifestPath)
+		if err != nil {
+			return stats, fmt.Errorf("range-backed disk: read reusable Deflate index manifest: %w", err)
+		}
+		reusableIndexes = &candidate
 	}
 	diskInfo, err := inspectPrivateRegularFile(rawDiskPath, 0)
 	if err != nil {
@@ -282,7 +309,7 @@ func importRestoreSourceMap(ctx context.Context, sourceMapPath, rawDiskPath, man
 			}
 		}
 	}()
-	manifest, err := buildRestoreSourceManifest(ctx, provenance, disk, rawDiskPath, client, &stats, &indexPaths)
+	manifest, err := buildRestoreSourceManifest(ctx, provenance, disk, rawDiskPath, client, reusableIndexes, &stats, &indexPaths)
 	if err != nil {
 		return stats, err
 	}
@@ -356,7 +383,7 @@ func readRestoreSourceProvenance(path string) (restoreSourceProvenance, error) {
 	return provenance, nil
 }
 
-func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourceProvenance, disk *os.File, rawDiskPath string, client *http.Client, stats *RestoreSourceMapImportStats, indexPaths *[]string) (Manifest, error) {
+func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourceProvenance, disk *os.File, rawDiskPath string, client *http.Client, reusableIndexes *Manifest, stats *RestoreSourceMapImportStats, indexPaths *[]string) (Manifest, error) {
 	var manifest Manifest
 	if provenance.DiskSizeBytes == 0 || provenance.BlockBytes != restoreSourceMapBlockBytes ||
 		provenance.DiskSizeBytes > uint64(^uint64(0)>>1) || provenance.DiskSizeBytes%provenance.BlockBytes != 0 {
@@ -397,16 +424,23 @@ func buildRestoreSourceManifest(ctx context.Context, provenance restoreSourcePro
 		if source.ZIPMethod == "stored" {
 			converted.Stored = &StoredMember{Name: source.Stored.Name, DataOffset: source.Stored.DataOffset, SizeBytes: source.Stored.SizeBytes, CRC32: source.Stored.CRC32}
 		} else {
-			deflateMember, indexBytes, requests, rangeBytes, indexPath, err := buildRestoreDeflateIndex(ctx, source, rawDiskPath, client)
+			result, err := buildRestoreDeflateIndex(ctx, source, rawDiskPath, client, reusableIndexes)
 			if err != nil {
 				return Manifest{}, err
 			}
-			*indexPaths = append(*indexPaths, indexPath)
-			stats.DeflateIndexBytes += indexBytes
-			stats.DeflateIndexFiles++
-			stats.IndexRangeRequests += requests
-			stats.IndexRangeBytes += rangeBytes
-			converted.Deflate = deflateMember
+			if result.createdPath != "" {
+				*indexPaths = append(*indexPaths, result.createdPath)
+			}
+			stats.IndexRangeRequests += result.requests
+			stats.IndexRangeBytes += result.rangeBytes
+			if result.reused {
+				stats.ReusedIndexFiles++
+				stats.ReusedIndexBytes += result.bytes
+			} else {
+				stats.DeflateIndexFiles++
+				stats.DeflateIndexBytes += result.bytes
+			}
+			converted.Deflate = result.member
 		}
 		if source.UDIF != nil {
 			converted.UDIF = &UDIFView{Partition: source.UDIF.Partition, SizeBytes: source.UDIF.SizeBytes}
@@ -673,10 +707,26 @@ const (
 	restoreDeflateRangeCacheBytes = uint64(64 << 20)
 )
 
-func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenance, rawDiskPath string, client *http.Client) (*DeflateMember, uint64, uint64, uint64, string, error) {
+type restoreDeflateIndexResult struct {
+	member      *DeflateMember
+	bytes       uint64
+	requests    uint64
+	rangeBytes  uint64
+	createdPath string
+	reused      bool
+}
+
+func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenance, rawDiskPath string, client *http.Client, reusableIndexes *Manifest) (restoreDeflateIndexResult, error) {
+	if reusableIndexes != nil {
+		if result, ok, err := reuseRestoreDeflateIndex(source, rawDiskPath, *reusableIndexes); err != nil {
+			return restoreDeflateIndexResult{}, err
+		} else if ok {
+			return result, nil
+		}
+	}
 	parsed, err := url.Parse(source.URL)
 	if err != nil {
-		return nil, 0, 0, 0, "", ErrInvalidManifest
+		return restoreDeflateIndexResult{}, ErrInvalidManifest
 	}
 	seed := Manifest{
 		SchemaVersion: manifestVersion,
@@ -688,29 +738,29 @@ func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenanc
 	}
 	device, err := New(seed, Options{CacheBytes: 4096, RequestTimeout: 45 * time.Second, Retries: 3, Client: client})
 	if err != nil {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: initialize pinned source for Deflate index: %w", err)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: initialize pinned source for Deflate index: %w", err)
 	}
 	defer device.Close()
 	rangeReader, err := device.OpenHTTPSourceReaderAt(source.ID, restoreDeflateRangePageBytes, restoreDeflateRangeCacheBytes)
 	if err != nil {
-		return nil, 0, 0, 0, "", err
+		return restoreDeflateIndexResult{}, err
 	}
 	member, err := indexeddeflate.FindZIPMember(rangeReader, source.SizeBytes, source.Stored.Name)
 	if err != nil {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: find Deflate ZIP member %q: %w", source.Stored.Name, err)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: find Deflate ZIP member %q: %w", source.Stored.Name, err)
 	}
 	if member.DataOffset != source.Stored.DataOffset || member.CompressedSize != source.Stored.CompressedSizeBytes ||
 		member.UncompressedSize != source.Stored.SizeBytes || member.CRC32 != source.Stored.CRC32 {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: Deflate ZIP member %q changed from restore provenance", source.Stored.Name)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: Deflate ZIP member %q changed from restore provenance", source.Stored.Name)
 	}
 	index, err := indexeddeflate.BuildIndex(&restoreDeflateMemberStream{
 		ctx: ctx, source: rangeReader, start: member.DataOffset, size: member.CompressedSize,
 	}, member.CompressedSize, member.UncompressedSize, indexeddeflate.DefaultStride)
 	if err != nil {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: build indexed Deflate checkpoints for %q: %w", source.Stored.Name, err)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: build indexed Deflate checkpoints for %q: %w", source.Stored.Name, err)
 	}
 	if index.CRC32 != member.CRC32 {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: indexed Deflate CRC-32 mismatch for %q", source.Stored.Name)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: indexed Deflate CRC-32 mismatch for %q", source.Stored.Name)
 	}
 	indexHash := sha256.New()
 	indexNameDigest := sha256.Sum256([]byte(source.ID))
@@ -718,14 +768,14 @@ func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenanc
 	indexPath := filepath.Join(filepath.Dir(rawDiskPath), indexName)
 	file, err := os.OpenFile(indexPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: create private Deflate index: %w", err)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: create private Deflate index: %w", err)
 	}
 	written, writeErr := index.WriteTo(io.MultiWriter(file, indexHash))
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		_ = os.Remove(indexPath)
-		return nil, 0, 0, 0, "", fmt.Errorf("range-backed disk: write private Deflate index: %w", err)
+		return restoreDeflateIndexResult{}, fmt.Errorf("range-backed disk: write private Deflate index: %w", err)
 	}
 	stats := device.SnapshotStats()
 	deflate := &DeflateMember{
@@ -736,7 +786,93 @@ func buildRestoreDeflateIndex(ctx context.Context, source *restoreImageProvenanc
 		RangePageBytes: restoreDeflateRangePageBytes, RangeCacheBytes: restoreDeflateRangeCacheBytes,
 		DecodedCacheBytes: indexeddeflate.DefaultCacheBytes,
 	}
-	return deflate, uint64(written), stats.RangeRequests, stats.RangeBytes, indexPath, nil
+	return restoreDeflateIndexResult{
+		member: deflate, bytes: uint64(written), requests: stats.RangeRequests,
+		rangeBytes: stats.RangeBytes, createdPath: indexPath,
+	}, nil
+}
+
+func reuseRestoreDeflateIndex(source *restoreImageProvenance, rawDiskPath string, candidate Manifest) (restoreDeflateIndexResult, bool, error) {
+	if source == nil || source.ZIPMethod != "deflated" || source.Stored.Name == "" {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	var candidateSource *Source
+	for index := range candidate.Sources {
+		if candidate.Sources[index].ID != source.ID {
+			continue
+		}
+		if candidateSource != nil {
+			return restoreDeflateIndexResult{}, false, nil
+		}
+		candidateSource = &candidate.Sources[index]
+	}
+	if candidateSource == nil || candidateSource.URL != source.URL || candidateSource.SizeBytes != source.SizeBytes ||
+		candidateSource.ETag != source.ETag || candidateSource.Deflate == nil {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	cached := candidateSource.Deflate
+	if cached.Name != source.Stored.Name || cached.DataOffset != source.Stored.DataOffset ||
+		cached.CompressedSize != source.Stored.CompressedSizeBytes || cached.UncompressedSize != source.Stored.SizeBytes ||
+		cached.CRC32 != source.Stored.CRC32 {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	var rootPath string
+	for _, root := range candidate.LocalRoots {
+		if root.ID != cached.IndexRootID {
+			continue
+		}
+		if rootPath != "" {
+			return restoreDeflateIndexResult{}, false, nil
+		}
+		rootPath = root.Path
+	}
+	if rootPath == "" || !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath || !validLocalName(cached.IndexPath) {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	if err := requirePrivateDirectory(rootPath); err != nil {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	index, err := readPrivateDeflateIndex(rootPath, cached.IndexPath, cached.IndexSHA256)
+	if err != nil || index.CRC32 != source.Stored.CRC32 || index.CompressedSize != source.Stored.CompressedSizeBytes ||
+		index.UncompressedSize != source.Stored.SizeBytes {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	sourcePath := filepath.Join(rootPath, filepath.FromSlash(cached.IndexPath))
+	indexInfo, err := inspectLocalExtent(rootPath, cached.IndexPath)
+	if err != nil || indexInfo.Size() <= 0 {
+		return restoreDeflateIndexResult{}, false, nil
+	}
+	indexNameDigest := sha256.Sum256([]byte(source.ID))
+	indexName := fmt.Sprintf("restore-deflate-%x.idx", indexNameDigest[:16])
+	indexPath := filepath.Join(filepath.Dir(rawDiskPath), indexName)
+	if filepath.Clean(sourcePath) != filepath.Clean(indexPath) {
+		if err := os.Link(sourcePath, indexPath); err != nil {
+			if errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EOPNOTSUPP) {
+				return restoreDeflateIndexResult{}, false, nil
+			}
+			return restoreDeflateIndexResult{}, false, fmt.Errorf("range-backed disk: hard-link reusable Deflate index: %w", err)
+		}
+		linkedInfo, err := inspectLocalExtent(filepath.Dir(rawDiskPath), indexName)
+		if err != nil || !os.SameFile(indexInfo, linkedInfo) {
+			_ = os.Remove(indexPath)
+			return restoreDeflateIndexResult{}, false, errors.New("range-backed disk: reusable Deflate index changed while linking")
+		}
+		if _, err := readPrivateDeflateIndex(filepath.Dir(rawDiskPath), indexName, cached.IndexSHA256); err != nil {
+			_ = os.Remove(indexPath)
+			return restoreDeflateIndexResult{}, false, fmt.Errorf("range-backed disk: verify linked Deflate index: %w", err)
+		}
+	}
+	deflate := *cached
+	deflate.IndexRootID = restoreSourceMapLocalRootID
+	deflate.IndexPath = indexName
+	deflate.RangePageBytes = restoreDeflateRangePageBytes
+	deflate.RangeCacheBytes = restoreDeflateRangeCacheBytes
+	deflate.DecodedCacheBytes = indexeddeflate.DefaultCacheBytes
+	result := restoreDeflateIndexResult{member: &deflate, bytes: uint64(indexInfo.Size()), reused: true}
+	if filepath.Clean(sourcePath) != filepath.Clean(indexPath) {
+		result.createdPath = indexPath
+	}
+	return result, true, nil
 }
 
 type restoreDeflateMemberStream struct {

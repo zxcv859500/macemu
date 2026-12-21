@@ -19,14 +19,16 @@ type restoreSourceMapCLIResponse struct {
 	SourceMap     string                                   `json:"source_map,omitempty"`
 	RawDisk       string                                   `json:"raw_disk,omitempty"`
 	Manifest      string                                   `json:"manifest,omitempty"`
+	IndexManifest string                                   `json:"reusable_index_manifest,omitempty"`
 	Import        *rangebacked.RestoreSourceMapImportStats `json:"import,omitempty"`
 	Error         string                                   `json:"error,omitempty"`
 }
 
 type restoreSourceMapCLIArgs struct {
-	sourceMap string
-	rawDisk   string
-	manifest  string
+	sourceMap     string
+	rawDisk       string
+	manifest      string
+	indexManifest string
 }
 
 func runRestoreSourceMapCLI(ctx context.Context, args []string, stdout io.Writer) int {
@@ -47,7 +49,13 @@ func runRestoreSourceMapCLI(ctx context.Context, args []string, stdout io.Writer
 	response.SourceMap = parsed.sourceMap
 	response.RawDisk = parsed.rawDisk
 	response.Manifest = parsed.manifest
-	stats, err := rangebacked.ImportRestoreSourceMap(ctx, parsed.sourceMap, parsed.rawDisk, parsed.manifest)
+	response.IndexManifest = parsed.indexManifest
+	var stats rangebacked.RestoreSourceMapImportStats
+	if parsed.indexManifest == "" {
+		stats, err = rangebacked.ImportRestoreSourceMap(ctx, parsed.sourceMap, parsed.rawDisk, parsed.manifest)
+	} else {
+		stats, err = rangebacked.ImportRestoreSourceMapWithIndexManifest(ctx, parsed.sourceMap, parsed.rawDisk, parsed.manifest, parsed.indexManifest)
+	}
 	if err != nil {
 		return fail(err, 4)
 	}
@@ -60,9 +68,9 @@ func runRestoreSourceMapCLI(ctx context.Context, args []string, stdout io.Writer
 func parseRestoreSourceMapCLIArgs(args []string) (restoreSourceMapCLIArgs, error) {
 	var parsed restoreSourceMapCLIArgs
 	if len(args) == 0 {
-		return parsed, errors.New("usage: macemu restore-source-map --source-map PRIVATE_PATH --raw-disk RAW_PATH --output-manifest PRIVATE_PATH --json")
+		return parsed, errors.New("usage: macemu restore-source-map --source-map PRIVATE_PATH --raw-disk RAW_PATH --output-manifest PRIVATE_PATH [--reuse-deflate-index-manifest PRIVATE_PATH] --json")
 	}
-	seen := make(map[string]struct{}, 4)
+	seen := make(map[string]struct{}, 5)
 	jsonRequested := false
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
@@ -82,6 +90,8 @@ func parseRestoreSourceMapCLIArgs(args []string) (restoreSourceMapCLIArgs, error
 			destination = &parsed.rawDisk
 		case "--output-manifest":
 			destination = &parsed.manifest
+		case "--reuse-deflate-index-manifest":
+			destination = &parsed.indexManifest
 		default:
 			return parsed, fmt.Errorf("unsupported argument %q", flag)
 		}
@@ -106,6 +116,9 @@ func parseRestoreSourceMapCLIArgs(args []string) (restoreSourceMapCLIArgs, error
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\n\r") {
 			return parsed, fmt.Errorf("%s must be an absolute clean path", flag)
 		}
+	}
+	if parsed.indexManifest != "" && (!filepath.IsAbs(parsed.indexManifest) || filepath.Clean(parsed.indexManifest) != parsed.indexManifest || strings.ContainsAny(parsed.indexManifest, "\n\r")) {
+		return parsed, errors.New("--reuse-deflate-index-manifest must be an absolute clean path")
 	}
 	return parsed, nil
 }

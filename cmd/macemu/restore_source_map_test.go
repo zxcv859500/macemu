@@ -32,9 +32,17 @@ func TestParseRestoreSourceMapCLIArgsRejectsDuplicatesAndRelativePaths(t *testin
 	if parsed, err := parseRestoreSourceMapCLIArgs(valid); err != nil || parsed.rawDisk != "/private/disk.raw" {
 		t.Fatalf("parse valid source-map args=%+v, err=%v", parsed, err)
 	}
+	withIndexManifest := append(append([]string(nil), valid[:6]...), "--reuse-deflate-index-manifest", "/private/cache/range-map.json", "--json")
+	if parsed, err := parseRestoreSourceMapCLIArgs(withIndexManifest); err != nil || parsed.indexManifest != "/private/cache/range-map.json" {
+		t.Fatalf("parse reusable index manifest args=%+v, err=%v", parsed, err)
+	}
 	duplicate := append(append([]string(nil), valid...), "--json")
 	if _, err := parseRestoreSourceMapCLIArgs(duplicate); err == nil {
 		t.Fatal("duplicate --json was accepted")
+	}
+	duplicateIndex := append(append([]string(nil), withIndexManifest...), "--reuse-deflate-index-manifest", "/private/other/range-map.json")
+	if _, err := parseRestoreSourceMapCLIArgs(duplicateIndex); err == nil {
+		t.Fatal("duplicate reusable index manifest was accepted")
 	}
 	relative := append([]string(nil), valid...)
 	relative[3] = "disk.raw"
