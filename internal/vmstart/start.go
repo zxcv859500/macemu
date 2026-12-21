@@ -123,7 +123,12 @@ type nativeSmokePrewarmEvidence struct {
 	SDKIdentity         string               `json:"sdk_identity"`
 	SDKPath             string               `json:"sdk_path"`
 	CompileTarget       string               `json:"compile_target"`
+	CompileExitCode     *int                 `json:"compile_exit_code,omitempty"`
+	CompilerOutput      string               `json:"compiler_output,omitempty"`
 	ExecutableSHA256    string               `json:"executable_sha256"`
+	ExecutionExitCode   *int                 `json:"execution_exit_code,omitempty"`
+	ExecutionStdout     string               `json:"execution_stdout,omitempty"`
+	ExecutionStderr     string               `json:"execution_stderr,omitempty"`
 	Passed              bool                 `json:"passed"`
 	Evaluation          readiness.Evaluation `json:"evaluation"`
 }
@@ -1098,13 +1103,21 @@ func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, 
 }
 
 func attachNativeSmokePrewarm(runDir, runID string, stage *ProvisioningStage, prewarm guestprobe.NativeSmokeResult) error {
-	stage.NativeSmokePrewarm = &nativeSmokePrewarmEvidence{
+	prewarmEvidence := &nativeSmokePrewarmEvidence{
 		SourceSHA256: prewarm.Observation.SourceSHA256, CompilerToolchainID: prewarm.Observation.CompilerToolchainID,
 		CompilerVersion: prewarm.Observation.CompilerVersion, SDKIdentity: prewarm.Observation.SDKIdentity,
 		SDKPath: prewarm.Observation.SDKPath, CompileTarget: prewarm.Observation.CompileTarget,
+		CompileExitCode:  prewarm.Observation.Compile.ExitCode,
 		ExecutableSHA256: prewarm.Observation.ExecutableSHA256, Passed: prewarm.Evaluation.Passed,
-		Evaluation: prewarm.Evaluation,
+		ExecutionExitCode: prewarm.Observation.Execution.ExitCode,
+		Evaluation:        prewarm.Evaluation,
 	}
+	if !prewarm.Evaluation.Passed {
+		prewarmEvidence.CompilerOutput = prewarm.Observation.CompilerOutput
+		prewarmEvidence.ExecutionStdout = prewarm.Observation.ExecutionStdout
+		prewarmEvidence.ExecutionStderr = prewarm.Observation.ExecutionStderr
+	}
+	stage.NativeSmokePrewarm = prewarmEvidence
 	if err := writeNativeSmokePrewarmRecord(runDir, runID, *stage.NativeSmokePrewarm); err != nil {
 		return fmt.Errorf("persist Cloud guest native-smoke prewarm evidence: %w", err)
 	}

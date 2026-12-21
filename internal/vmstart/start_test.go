@@ -677,13 +677,16 @@ func TestWriteNativeSmokePrewarmRecordUsesPrivateDurableShape(t *testing.T) {
 	if err := os.Mkdir(privateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	compileExitCode, executionExitCode := 1, -1
 	evidence := nativeSmokePrewarmEvidence{
 		SourceSHA256:        readiness.NativeSmokeV1().SourceSHA256,
 		CompilerToolchainID: readiness.NativeSmokeV1AppleCLTToolchainID,
 		CompilerVersion:     "Apple Swift version 6.1.2", SDKIdentity: readiness.NativeSmokeV1SDKVersion,
 		SDKPath: readiness.NativeSmokeV1SDKPath, CompileTarget: readiness.NativeSmokeV1Target,
-		ExecutableSHA256: strings.Repeat("a", 64), Passed: true,
-		Evaluation: readiness.Evaluation{ProfileID: readiness.NativeSmokeV1ID, ProfileVersion: readiness.NativeSmokeV1Version, Passed: true},
+		CompileExitCode: &compileExitCode, CompilerOutput: "swiftc diagnostic: test failure",
+		ExecutableSHA256: strings.Repeat("a", 64), ExecutionExitCode: &executionExitCode,
+		ExecutionStdout: "", ExecutionStderr: "runtime diagnostic", Passed: false,
+		Evaluation: readiness.Evaluation{ProfileID: readiness.NativeSmokeV1ID, ProfileVersion: readiness.NativeSmokeV1Version, Passed: false},
 	}
 	if err := writeNativeSmokePrewarmRecord(root, "run-prewarm-001", evidence); err != nil {
 		t.Fatalf("write native-smoke prewarm record: %v", err)
@@ -699,7 +702,11 @@ func TestWriteNativeSmokePrewarmRecordUsesPrivateDurableShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != "run-prewarm-001" ||
-		decoded.Evidence.CompilerToolchainID != readiness.NativeSmokeV1AppleCLTToolchainID || !decoded.Evidence.Passed {
+		decoded.Evidence.CompilerToolchainID != readiness.NativeSmokeV1AppleCLTToolchainID || decoded.Evidence.Passed ||
+		decoded.Evidence.CompileExitCode == nil || *decoded.Evidence.CompileExitCode != compileExitCode ||
+		decoded.Evidence.CompilerOutput != "swiftc diagnostic: test failure" ||
+		decoded.Evidence.ExecutionExitCode == nil || *decoded.Evidence.ExecutionExitCode != executionExitCode ||
+		decoded.Evidence.ExecutionStderr != "runtime diagnostic" {
 		t.Fatalf("decoded prewarm record=%+v err=%v", decoded, err)
 	}
 	if err := writeNativeSmokePrewarmRecord(root, "run-prewarm-001", evidence); err == nil {
