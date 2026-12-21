@@ -70,7 +70,8 @@ func vmappleRootGrowthBudget(input storage.Inputs, rootVirtualBytes int64, quali
 	result := storage.Inputs{
 		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
 		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: storage.Bound{Known: true},
-		JobSourceArchiveBytes: zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
+		SourcePageCacheGrowthBytes: input.SourcePageCacheGrowthBytes,
+		JobSourceArchiveBytes:      zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
 		RetainedFreeSpaceBytes: input.RetainedFreeSpaceBytes,
 	}
 	rootBound := uint64(rootVirtualBytes)
@@ -177,6 +178,24 @@ func reportVMappleWritableGrowth(monitor *storage.Monitor, overlay *qcow2overlay
 	return nil
 }
 
+func reportRangeBackedSourcePageCacheGrowth(monitor *storage.Monitor, imageStoreDir string, baselineAllocatedBytes uint64) error {
+	if monitor == nil || !filepath.IsAbs(imageStoreDir) || filepath.Clean(imageStoreDir) != imageStoreDir {
+		return errors.New("supervisor storage: cache-growth measurement requires a monitor and clean image-store path")
+	}
+	currentAllocatedBytes, err := qcow2overlay.RangeBackedSourcePageCacheAllocatedBytes(imageStoreDir)
+	if err != nil {
+		return fmt.Errorf("supervisor storage: measure persistent source-page cache allocation: %w", err)
+	}
+	allocatedGrowthBytes := uint64(0)
+	if currentAllocatedBytes > baselineAllocatedBytes {
+		allocatedGrowthBytes = currentAllocatedBytes - baselineAllocatedBytes
+	}
+	if _, err := monitor.ReportCurrentAllocated(storage.ComponentSourcePageCacheGrowth, allocatedGrowthBytes); err != nil {
+		return fmt.Errorf("supervisor storage: report persistent source-page cache allocation: %w", err)
+	}
+	return nil
+}
+
 func validateVMappleDiskArgs(args []string) error {
 	machine := ""
 	machineCount := 0
@@ -257,19 +276,20 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		}
 	}
 	request := qcow2overlay.Request{
-		ImageStoreDir:               diskConfig.ImageStoreDir,
-		ImageID:                     diskConfig.ImageID,
-		BackendID:                   diskConfig.BackendID,
-		Qualification:               diskConfig.Qualification,
-		ProfileGuestDiskAccess:      diskConfig.Qualification,
-		RangeBackedBaseManifestPath: diskConfig.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:       diskConfig.RangeBackedBaseStrict,
-		RunDir:                      filepath.Dir(config.QEMU.QMPPath),
-		QEMUImg:                     diskConfig.QEMUImg,
-		LibraryPath:                 qemuRuntimeLibraryPath(config.QEMU.Env),
-		RootGrowthLimitBytes:        rootGrowthLimit,
-		RetainedFreeBytes:           config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
-		Progress:                    reportAuxProgress,
+		ImageStoreDir:                   diskConfig.ImageStoreDir,
+		ImageID:                         diskConfig.ImageID,
+		BackendID:                       diskConfig.BackendID,
+		Qualification:                   diskConfig.Qualification,
+		ProfileGuestDiskAccess:          diskConfig.Qualification,
+		RangeBackedBaseManifestPath:     diskConfig.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:           diskConfig.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes: diskConfig.RangeBackedSourcePageCacheBytes,
+		RunDir:                          filepath.Dir(config.QEMU.QMPPath),
+		QEMUImg:                         diskConfig.QEMUImg,
+		LibraryPath:                     qemuRuntimeLibraryPath(config.QEMU.Env),
+		RootGrowthLimitBytes:            rootGrowthLimit,
+		RetainedFreeBytes:               config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
+		Progress:                        reportAuxProgress,
 	}
 	if diskConfig.EACSAuxSeedRunDir != "" {
 		if err := validateEACSAuxSeedSource(config, diskConfig.EACSAuxSeedRunDir); err != nil {

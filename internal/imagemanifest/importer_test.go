@@ -518,6 +518,7 @@ func newImporterStorageMonitor(t *testing.T, storeDir string, baseImageLimit uin
 	knownZero := storage.Bound{Known: true}
 	monitor, _, err := storage.NewMonitor(storeDir, storage.Inputs{
 		BaseImageDataBytes:          storage.Bound{Bytes: baseImageLimit, Known: true},
+		SourcePageCacheGrowthBytes:  storage.Bound{Known: true},
 		DownloadExtractionPeakBytes: knownZero,
 		BuildToolchainBytes:         knownZero,
 		RunRootAuxCopyBytes:         knownZero,

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -75,19 +76,20 @@ type ValidationReadinessConfig struct {
 // VMappleDiskConfig selects one verified private image tuple and the pinned
 // qemu-img utility used to prepare its per-run writable disks.
 type VMappleDiskConfig struct {
-	ImageStoreDir               string `json:"image_store_dir"`
-	ImageID                     string `json:"image_id"`
-	BackendID                   string `json:"backend_id"`
-	QEMUImg                     string `json:"qemu_img"`
-	Qualification               bool   `json:"qualification,omitempty"`
-	QualificationProvisioning   bool   `json:"qualification_provisioning,omitempty"`
-	RetainForEACS               bool   `json:"retain_for_eacs,omitempty"`
-	EACSResumeRunDir            string `json:"eacs_resume_run_dir,omitempty"`
-	EACSForkRunDir              string `json:"eacs_fork_run_dir,omitempty"`
-	EACSAuxSeedRunDir           string `json:"eacs_aux_seed_run_dir,omitempty"`
-	RangeBackedBaseManifestPath string `json:"range_backed_base_manifest_path,omitempty"`
-	RangeBackedBaseStrict       bool   `json:"range_backed_base_strict,omitempty"`
-	RetainForPromotion          bool   `json:"retain_for_promotion,omitempty"`
+	ImageStoreDir                   string `json:"image_store_dir"`
+	ImageID                         string `json:"image_id"`
+	BackendID                       string `json:"backend_id"`
+	QEMUImg                         string `json:"qemu_img"`
+	Qualification                   bool   `json:"qualification,omitempty"`
+	QualificationProvisioning       bool   `json:"qualification_provisioning,omitempty"`
+	RetainForEACS                   bool   `json:"retain_for_eacs,omitempty"`
+	EACSResumeRunDir                string `json:"eacs_resume_run_dir,omitempty"`
+	EACSForkRunDir                  string `json:"eacs_fork_run_dir,omitempty"`
+	EACSAuxSeedRunDir               string `json:"eacs_aux_seed_run_dir,omitempty"`
+	RangeBackedBaseManifestPath     string `json:"range_backed_base_manifest_path,omitempty"`
+	RangeBackedBaseStrict           bool   `json:"range_backed_base_strict,omitempty"`
+	RangeBackedSourcePageCacheBytes uint64 `json:"range_backed_source_page_cache_bytes,omitempty"`
+	RetainForPromotion              bool   `json:"retain_for_promotion,omitempty"`
 	// QualificationDataDiskPaths preserves metadata from Cloud qualification
 	// runs that included an auxiliary raw data device. An EACS resume validates
 	// the source run identity but resolves devices afresh for its new run.
@@ -227,6 +229,12 @@ func readDaemonConfig(path string, allowPreviousRetainedSchema bool) (DaemonConf
 		}
 		config.Version = daemonConfigVersion
 	}
+	// Older private run configs predate the dynamically measured source-page
+	// cache reservation. The daemon recomputes this value from the pinned map
+	// before storage admission, so an absent field is safely normalized here.
+	if !config.Storage.Budget.SourcePageCacheGrowthBytes.Known {
+		config.Storage.Budget.SourcePageCacheGrowthBytes = storage.Bound{Known: true}
+	}
 	if err := validateDaemonConfig(config); err != nil {
 		return DaemonConfig{}, err
 	}
@@ -333,6 +341,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if config.VMappleDisks.RangeBackedBaseStrict && config.VMappleDisks.RangeBackedBaseManifestPath == "" {
 			return errors.New("supervisor config: strict range-backed mode requires a source map")
+		}
+		if config.VMappleDisks.RangeBackedSourcePageCacheBytes > rangebacked.MaxPersistentSourcePageCacheBytes ||
+			(config.VMappleDisks.RangeBackedBaseManifestPath == "" && config.VMappleDisks.RangeBackedSourcePageCacheBytes != 0) {
+			return errors.New("supervisor config: source page-cache limit requires a range map and must not exceed the supported maximum")
 		}
 		if config.VMappleDisks.EACSAuxSeedRunDir != "" {
 			seedDir := config.VMappleDisks.EACSAuxSeedRunDir

@@ -38,6 +38,7 @@ const (
 	ComponentBuildToolchain         Component = "build_toolchain"
 	ComponentRunRootAuxCopy         Component = "run_root_aux_copy"
 	ComponentRunWritableGrowth      Component = "run_writable_growth"
+	ComponentSourcePageCacheGrowth  Component = "source_page_cache_growth"
 	ComponentJobSourceArchive       Component = "job_source_archive"
 	ComponentJobSourceExtracted     Component = "job_source_extracted"
 	ComponentJobArtifacts           Component = "job_artifacts"
@@ -138,7 +139,7 @@ func newMonitorWithDirectories(directories []string, input Inputs, probe func(st
 		base.MissingFreeBytes = base.RequiredFreeBytes - capacity.availableBytes
 		return nil, base, &InsufficientSpaceError{Estimate: base}
 	}
-	phases := make(map[Component]*phaseProgress, 8)
+	phases := make(map[Component]*phaseProgress, 9)
 	for component, bound := range componentBounds(input) {
 		phases[component] = &phaseProgress{limit: bound}
 	}
@@ -180,6 +181,7 @@ func componentBounds(input Inputs) map[Component]uint64 {
 		ComponentBuildToolchain:         input.BuildToolchainBytes.Bytes,
 		ComponentRunRootAuxCopy:         input.RunRootAuxCopyBytes.Bytes,
 		ComponentRunWritableGrowth:      input.RunWritableGrowthBytes.Bytes,
+		ComponentSourcePageCacheGrowth:  input.SourcePageCacheGrowthBytes.Bytes,
 		ComponentJobSourceArchive:       input.JobSourceArchiveBytes.Bytes,
 		ComponentJobSourceExtracted:     input.JobSourceExtractedBytes.Bytes,
 		ComponentJobArtifacts:           input.JobArtifactBytes.Bytes,
@@ -326,6 +328,7 @@ func (m *Monitor) currentEstimate() (Estimate, error) {
 	estimate.BuildToolchainBytes = m.phases[ComponentBuildToolchain].limit
 	estimate.RunRootAuxCopyBytes = m.phases[ComponentRunRootAuxCopy].limit
 	estimate.RunWritableGrowthBytes = m.phases[ComponentRunWritableGrowth].limit
+	estimate.SourcePageCacheGrowthBytes = m.phases[ComponentSourcePageCacheGrowth].limit
 	estimate.JobSourceArchiveBytes = m.phases[ComponentJobSourceArchive].limit
 	estimate.JobSourceExtractedBytes = m.phases[ComponentJobSourceExtracted].limit
 	estimate.JobArtifactBytes = m.phases[ComponentJobArtifacts].limit

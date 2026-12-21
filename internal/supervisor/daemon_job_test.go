@@ -267,7 +267,8 @@ func TestDaemonGuestJobServiceAccountsAndReleasesSourceArchiveStorage(t *testing
 	fixture.service.config.Storage.Budget.JobSourceArchiveBytes = knownZero
 	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero,
 		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
 		JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero, RetainedFreeSpaceBytes: knownZero,
 	})
@@ -330,7 +331,8 @@ func TestDaemonGuestJobServiceBoundsAndCompletesProvisioningDownloadStorage(t *t
 	knownZero := storage.Bound{Known: true}
 	monitor, _, err := storage.NewMonitor(t.TempDir(), storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: storage.Bound{Bytes: 1 << 20, Known: true},
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero, RunWritableGrowthBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero, RunWritableGrowthBytes: knownZero,
 		JobSourceArchiveBytes: knownZero, JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero,
 		RetainedFreeSpaceBytes: knownZero,
 	})
@@ -599,7 +601,8 @@ func TestDaemonGuestJobServicePersistsArtifactCollectionResult(t *testing.T) {
 	knownZero := storage.Bound{Known: true}
 	monitor, _, err := storage.NewMonitor(fixture.service.runDir, storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero,
 		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: storage.Bound{Bytes: 1 << 20, Known: true},
 		JobSourceExtractedBytes: knownZero, JobArtifactBytes: reserved, RetainedFreeSpaceBytes: knownZero,
 	})

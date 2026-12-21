@@ -14,6 +14,7 @@ func monitorInputs() Inputs {
 		BuildToolchainBytes:         known(50),
 		RunRootAuxCopyBytes:         known(0),
 		RunWritableGrowthBytes:      known(0),
+		SourcePageCacheGrowthBytes:  known(0),
 		JobSourceArchiveBytes:       known(0),
 		JobSourceExtractedBytes:     known(0),
 		JobArtifactBytes:            known(0),
@@ -62,6 +63,38 @@ func TestMonitorReservesRemainingUpperBoundsAndReleasesCompletedPhase(t *testing
 	}
 	if _, err := monitor.ReportAllocated(ComponentBuildToolchain, 30); !errors.Is(err, ErrInvalidProgress) {
 		t.Fatalf("report after completion error = %v, want invalid progress", err)
+	}
+}
+
+func TestMonitorKeepsPersistentSourceCacheGrowthReservedForEntireRun(t *testing.T) {
+	input := monitorInputs()
+	input.SourcePageCacheGrowthBytes = known(50)
+	available := uint64(220)
+	probe := func(string) (filesystemCapacity, error) {
+		return filesystemCapacity{availableBytes: available}, nil
+	}
+	monitor, initial, err := newMonitor("run", input, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.SourcePageCacheGrowthBytes != 50 || initial.RequiredFreeBytes != 220 {
+		t.Fatalf("initial cache reservation=%+v, want 50 bytes included in 220-byte requirement", initial)
+	}
+	available = 120
+	updated, err := monitor.ReportAllocated(ComponentBaseImageData, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SourcePageCacheGrowthBytes != 50 || updated.RequiredFreeBytes != 120 {
+		t.Fatalf("active cache reservation=%+v, want cache growth to remain reserved until run ends", updated)
+	}
+	available = 110
+	updated, err = monitor.ReportCurrentAllocated(ComponentSourcePageCacheGrowth, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SourcePageCacheGrowthBytes != 50 || updated.RequiredFreeBytes != 110 {
+		t.Fatalf("measured cache progress=%+v, want 10 allocated bytes to release exactly 10 reserved bytes", updated)
 	}
 }
 
@@ -168,6 +201,7 @@ func TestMonitorInitializesStagedComponentsWithoutDoubleReservingAllocatedBytes(
 		BuildToolchainBytes:         known(0),
 		RunRootAuxCopyBytes:         known(50),
 		RunWritableGrowthBytes:      known(0),
+		SourcePageCacheGrowthBytes:  known(0),
 		JobSourceArchiveBytes:       known(0),
 		JobSourceExtractedBytes:     known(0),
 		JobArtifactBytes:            known(0),

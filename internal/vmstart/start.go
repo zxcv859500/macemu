@@ -54,6 +54,7 @@ type Inputs struct {
 	ForkEACSRunID                       string
 	RangeBackedBaseManifestPath         string
 	RangeBackedBaseStrict               bool
+	RangeBackedSourcePageCacheBytes     uint64
 	EACSAuxSeedRunID                    string
 	QualificationDisplay                string
 	QualificationWriteBudgetBytes       uint64
@@ -325,6 +326,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		QualificationJobArtifactBudgetBytes: inputs.QualificationJobArtifactBudgetBytes,
 		RangeBackedBaseManifestPath:         inputs.RangeBackedBaseManifestPath,
 		RangeBackedBaseStrict:               inputs.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes:     inputs.RangeBackedSourcePageCacheBytes,
 		RunID:                               runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,

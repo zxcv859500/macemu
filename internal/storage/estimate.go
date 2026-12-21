@@ -38,6 +38,7 @@ type Inputs struct {
 	BuildToolchainBytes         Bound                   `json:"build_toolchain_bytes"`
 	RunRootAuxCopyBytes         Bound                   `json:"run_root_aux_copy_bytes"`
 	RunWritableGrowthBytes      Bound                   `json:"run_writable_growth_bytes"`
+	SourcePageCacheGrowthBytes  Bound                   `json:"source_page_cache_growth_bytes"`
 	JobSourceArchiveBytes       Bound                   `json:"job_source_archive_bytes"`
 	JobSourceExtractedBytes     Bound                   `json:"job_source_extracted_bytes"`
 	JobArtifactBytes            Bound                   `json:"job_artifact_bytes"`
@@ -52,6 +53,7 @@ type Estimate struct {
 	BuildToolchainBytes         uint64                  `json:"build_toolchain_bytes"`
 	RunRootAuxCopyBytes         uint64                  `json:"run_root_aux_copy_bytes"`
 	RunWritableGrowthBytes      uint64                  `json:"run_writable_growth_bytes"`
+	SourcePageCacheGrowthBytes  uint64                  `json:"source_page_cache_growth_bytes"`
 	JobSourceArchiveBytes       uint64                  `json:"job_source_archive_bytes"`
 	JobSourceExtractedBytes     uint64                  `json:"job_source_extracted_bytes"`
 	JobArtifactBytes            uint64                  `json:"job_artifact_bytes"`
@@ -91,6 +93,7 @@ func Calculate(input Inputs) (Estimate, error) {
 		{"build/toolchain", input.BuildToolchainBytes},
 		{"run root/aux copies", input.RunRootAuxCopyBytes},
 		{"run writable growth", input.RunWritableGrowthBytes},
+		{"source page-cache growth", input.SourcePageCacheGrowthBytes},
 		{"job source archive", input.JobSourceArchiveBytes},
 		{"job source extraction", input.JobSourceExtractedBytes},
 		{"job artifacts", input.JobArtifactBytes},
@@ -103,6 +106,7 @@ func Calculate(input Inputs) (Estimate, error) {
 		&estimate.BuildToolchainBytes,
 		&estimate.RunRootAuxCopyBytes,
 		&estimate.RunWritableGrowthBytes,
+		&estimate.SourcePageCacheGrowthBytes,
 		&estimate.JobSourceArchiveBytes,
 		&estimate.JobSourceExtractedBytes,
 		&estimate.JobArtifactBytes,

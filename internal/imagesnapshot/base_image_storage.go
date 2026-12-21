@@ -26,6 +26,7 @@ func newBaseImageStorageMonitor(directory string, rootBytes, auxBytes int64) (*s
 	known := func(bytes uint64) storage.Bound { return storage.Bound{Bytes: bytes, Known: true} }
 	monitor, estimate, err := storage.NewMonitor(directory, storage.Inputs{
 		BaseImageDataBytes:          known(copyBytes + baseImageCopyAllocationSlack),
+		SourcePageCacheGrowthBytes:  known(0),
 		DownloadExtractionPeakBytes: known(0),
 		BuildToolchainBytes:         known(0),
 		RunRootAuxCopyBytes:         known(0),

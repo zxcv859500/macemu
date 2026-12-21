@@ -511,6 +511,7 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 		BuildToolchainBytes:         knownZero,
 		RunRootAuxCopyBytes:         knownZero,
 		RunWritableGrowthBytes:      knownZero,
+		SourcePageCacheGrowthBytes:  knownZero,
 		JobSourceArchiveBytes:       knownZero,
 		JobSourceExtractedBytes:     knownZero,
 		JobArtifactBytes:            knownZero,

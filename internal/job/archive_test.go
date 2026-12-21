@@ -365,7 +365,8 @@ func archiveTestStorageMonitor(t *testing.T, directory string, extractedBound ui
 	knownZero := storage.Bound{Known: true}
 	inputs := storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero,
 		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
 		JobSourceExtractedBytes: storage.Bound{Bytes: extractedBound, Known: true},
 		JobArtifactBytes:        knownZero, RetainedFreeSpaceBytes: knownZero,

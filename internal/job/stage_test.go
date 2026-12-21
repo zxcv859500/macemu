@@ -232,7 +232,8 @@ func stageStorageMonitor(t *testing.T, directory string, archiveBound uint64) *s
 	knownZero := storage.Bound{Known: true}
 	monitor, _, err := storage.NewMonitor(directory, storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero,
 		RunWritableGrowthBytes:  knownZero,
 		JobSourceArchiveBytes:   storage.Bound{Bytes: archiveBound, Known: true},
 		JobSourceExtractedBytes: knownZero, JobArtifactBytes: knownZero,

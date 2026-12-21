@@ -18,6 +18,7 @@ func completeInputs() Inputs {
 		BuildToolchainBytes:         known(300),
 		RunRootAuxCopyBytes:         known(400),
 		RunWritableGrowthBytes:      known(500),
+		SourcePageCacheGrowthBytes:  known(250),
 		JobSourceArchiveBytes:       known(600),
 		JobSourceExtractedBytes:     known(700),
 		JobArtifactBytes:            known(800),
@@ -34,10 +35,10 @@ func TestCalculateIncludesEverySPEC53ComponentAndSparseObservations(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if estimate.RequiredFreeBytes != 4500 {
-		t.Fatalf("required free bytes = %d, want 4500", estimate.RequiredFreeBytes)
+	if estimate.RequiredFreeBytes != 4750 {
+		t.Fatalf("required free bytes = %d, want 4750", estimate.RequiredFreeBytes)
 	}
-	if estimate.BaseImageDataBytes != 100 || estimate.DownloadExtractionPeakBytes != 200 || estimate.BuildToolchainBytes != 300 || estimate.RunRootAuxCopyBytes != 400 || estimate.RunWritableGrowthBytes != 500 || estimate.JobSourceArchiveBytes != 600 || estimate.JobSourceExtractedBytes != 700 || estimate.JobArtifactBytes != 800 || estimate.RetainedFreeSpaceBytes != 900 {
+	if estimate.BaseImageDataBytes != 100 || estimate.DownloadExtractionPeakBytes != 200 || estimate.BuildToolchainBytes != 300 || estimate.RunRootAuxCopyBytes != 400 || estimate.RunWritableGrowthBytes != 500 || estimate.SourcePageCacheGrowthBytes != 250 || estimate.JobSourceArchiveBytes != 600 || estimate.JobSourceExtractedBytes != 700 || estimate.JobArtifactBytes != 800 || estimate.RetainedFreeSpaceBytes != 900 {
 		t.Fatalf("component breakdown lost or changed an input: %+v", estimate)
 	}
 	if len(estimate.SparseFiles) != 1 || estimate.SparseFiles[0].LogicalBytes != 32<<30 || estimate.SparseFiles[0].AllocatedBytes != 10<<30 {
@@ -59,6 +60,7 @@ func TestCalculateRejectsEveryUnknownComponent(t *testing.T) {
 		{"build/toolchain", func(i *Inputs) { i.BuildToolchainBytes = Bound{} }},
 		{"run root/aux copies", func(i *Inputs) { i.RunRootAuxCopyBytes = Bound{} }},
 		{"writable growth", func(i *Inputs) { i.RunWritableGrowthBytes = Bound{} }},
+		{"source page-cache growth", func(i *Inputs) { i.SourcePageCacheGrowthBytes = Bound{} }},
 		{"source archive", func(i *Inputs) { i.JobSourceArchiveBytes = Bound{} }},
 		{"source extraction", func(i *Inputs) { i.JobSourceExtractedBytes = Bound{} }},
 		{"artifacts", func(i *Inputs) { i.JobArtifactBytes = Bound{} }},
@@ -76,7 +78,7 @@ func TestCalculateRejectsEveryUnknownComponent(t *testing.T) {
 }
 
 func TestCheckAvailableReturnsStructuredShortfall(t *testing.T) {
-	estimate, err := CheckAvailable(4499, completeInputs())
+	estimate, err := CheckAvailable(4749, completeInputs())
 	if !errors.Is(err, ErrInsufficientSpace) {
 		t.Fatalf("CheckAvailable error = %v, want insufficient space", err)
 	}
@@ -84,10 +86,10 @@ func TestCheckAvailableReturnsStructuredShortfall(t *testing.T) {
 	if !errors.As(err, &shortfall) {
 		t.Fatalf("CheckAvailable error type = %T, want *InsufficientSpaceError", err)
 	}
-	if estimate.RequiredFreeBytes != 4500 || estimate.AvailableFreeBytes != 4499 || estimate.MissingFreeBytes != 1 || shortfall.Estimate.MissingFreeBytes != 1 {
+	if estimate.RequiredFreeBytes != 4750 || estimate.AvailableFreeBytes != 4749 || estimate.MissingFreeBytes != 1 || shortfall.Estimate.MissingFreeBytes != 1 {
 		t.Fatalf("bad structured shortfall: estimate=%+v error=%+v", estimate, shortfall)
 	}
-	if _, err := CheckAvailable(4500, completeInputs()); err != nil {
+	if _, err := CheckAvailable(4750, completeInputs()); err != nil {
 		t.Fatalf("exact capacity should pass: %v", err)
 	}
 }
@@ -102,7 +104,7 @@ func TestCheckRetainedMarginUsesOnlyEmergencyReserve(t *testing.T) {
 	if !errors.As(err, &shortfall) {
 		t.Fatalf("CheckRetainedMargin error type = %T, want *InsufficientSpaceError", err)
 	}
-	if estimate.PlannedPeakBytes != 4500 || estimate.RequiredFreeBytes != 900 || estimate.AvailableFreeBytes != 899 || estimate.MissingFreeBytes != 1 {
+	if estimate.PlannedPeakBytes != 4750 || estimate.RequiredFreeBytes != 900 || estimate.AvailableFreeBytes != 899 || estimate.MissingFreeBytes != 1 {
 		t.Fatalf("bad reserve shortfall: estimate=%+v", estimate)
 	}
 	if _, err := CheckRetainedMargin(900, input); err != nil {
@@ -131,6 +133,7 @@ func TestPreflightMeasuresFilesystemContainingDestination(t *testing.T) {
 		BuildToolchainBytes:         known(0),
 		RunRootAuxCopyBytes:         known(0),
 		RunWritableGrowthBytes:      known(0),
+		SourcePageCacheGrowthBytes:  known(0),
 		JobSourceArchiveBytes:       known(0),
 		JobSourceExtractedBytes:     known(0),
 		JobArtifactBytes:            known(0),

@@ -12,7 +12,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 )
 
-func TestReclaimRangeBackedSourcePageCacheStaysWithinVerifiedTuple(t *testing.T) {
+func TestReclaimRangeBackedSourcePageCacheUsesPrivateSharedCacheRoot(t *testing.T) {
 	storeDir := t.TempDir()
 	if err := os.Chmod(storeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestReclaimRangeBackedSourcePageCacheStaysWithinVerifiedTuple(t *testing.T)
 	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cacheDir := filepath.Join(imageDir, ".macemu-source-pages")
+	cacheDir := filepath.Join(storeDir, ".macemu-source-pages")
 	if err := os.Mkdir(cacheDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +62,11 @@ func TestReclaimRangeBackedSourcePageCacheStaysWithinVerifiedTuple(t *testing.T)
 
 	result, err := ReclaimRangeBackedSourcePageCache(storeDir, imageID, 1)
 	if err != nil || result.FilesRemoved != 0 || result.BytesRemoved != 0 {
-		t.Fatalf("empty tuple cache reclamation=%+v, %v", result, err)
+		t.Fatalf("empty shared cache reclamation=%+v, %v", result, err)
 	}
 	for _, path := range []string{cacheSentinel, imageSentinel, otherSentinel} {
 		if _, err := os.Lstat(path); err != nil {
-			t.Fatalf("tuple cache reclamation touched %q: %v", path, err)
+			t.Fatalf("shared cache reclamation touched unrelated %q: %v", path, err)
 		}
 	}
 	if _, err := ReclaimRangeBackedSourcePageCache(storeDir, "../outside", 1); err == nil {

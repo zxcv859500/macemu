@@ -264,7 +264,8 @@ func artifactTestStorageMonitor(t *testing.T, directory string, artifactBound ui
 	knownZero := storage.Bound{Known: true}
 	inputs := storage.Inputs{
 		BaseImageDataBytes: knownZero, DownloadExtractionPeakBytes: knownZero,
-		BuildToolchainBytes: knownZero, RunRootAuxCopyBytes: knownZero,
+		SourcePageCacheGrowthBytes: knownZero,
+		BuildToolchainBytes:        knownZero, RunRootAuxCopyBytes: knownZero,
 		RunWritableGrowthBytes: knownZero, JobSourceArchiveBytes: knownZero,
 		JobSourceExtractedBytes: knownZero,
 		JobArtifactBytes:        storage.Bound{Bytes: artifactBound, Known: true}, RetainedFreeSpaceBytes: knownZero,

@@ -266,6 +266,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	}
 	var storageMonitor *storage.Monitor
 	var storageEstimate storage.Estimate
+	var sourcePageCacheAllocatedBaseline uint64
 	var storageDirectories []string
 	var storageDirectoriesErr error
 	if config.VMappleDisks != nil {
@@ -284,6 +285,20 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		if config.VMappleDisks != nil {
 			if storageDirectoriesErr != nil {
 				return nil, storage.Estimate{}, storageDirectoriesErr
+			}
+			storageBudget.SourcePageCacheGrowthBytes = storage.Bound{Known: true}
+			sourcePageCacheAllocatedBaseline = 0
+			if config.VMappleDisks.RangeBackedBaseManifestPath != "" {
+				cacheEstimate, err := qcow2overlay.RangeBackedSourcePageCacheGrowthBound(
+					config.VMappleDisks.ImageStoreDir, config.VMappleDisks.ImageID,
+					config.VMappleDisks.RangeBackedBaseManifestPath,
+					config.VMappleDisks.RangeBackedSourcePageCacheBytes,
+				)
+				if err != nil {
+					return nil, storage.Estimate{}, fmt.Errorf("supervisor storage: calculate persistent source-page cache growth: %w", err)
+				}
+				sourcePageCacheAllocatedBaseline = cacheEstimate.CurrentAllocatedBytes
+				storageBudget.SourcePageCacheGrowthBytes = storage.Bound{Bytes: cacheEstimate.GrowthBoundBytes, Known: true}
 			}
 			return storage.NewMonitorOnFilesystems(storageDirectories, storageBudget)
 		}
@@ -1151,6 +1166,13 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		case <-monitorTicker.C:
 			if finalizationGraceC != nil {
 				break
+			}
+			if config.VMappleDisks != nil && config.VMappleDisks.RangeBackedBaseManifestPath != "" && !process.exited() {
+				if err := reportRangeBackedSourcePageCacheGrowth(storageMonitor, config.VMappleDisks.ImageStoreDir, sourcePageCacheAllocatedBaseline); err != nil {
+					storageCapacityError = err
+					active = false
+					break
+				}
 			}
 			if overlay != nil && !process.exited() {
 				if err := reportVMappleWritableGrowth(storageMonitor, overlay, resumedRootAllocation); err != nil {

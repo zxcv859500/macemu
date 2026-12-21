@@ -218,9 +218,10 @@ func TestQEMURuntimeLibraryPathUsesOnlyThePlatformLibraryVariable(t *testing.T) 
 
 func TestVMappleStorageBudgetsCoverStagingAndFullRootGrowth(t *testing.T) {
 	input := storage.Inputs{
-		RunRootAuxCopyBytes:    storage.Bound{Known: true},
-		RunWritableGrowthBytes: storage.Bound{Bytes: 96 << 20, Known: true},
-		RetainedFreeSpaceBytes: storage.Bound{Bytes: 8 << 20, Known: true},
+		RunRootAuxCopyBytes:        storage.Bound{Known: true},
+		RunWritableGrowthBytes:     storage.Bound{Bytes: 96 << 20, Known: true},
+		SourcePageCacheGrowthBytes: storage.Bound{Known: true},
+		RetainedFreeSpaceBytes:     storage.Bound{Bytes: 8 << 20, Known: true},
 	}
 	prepared := vmapplePreparationBudget(input)
 	if prepared.RunRootAuxCopyBytes.Bytes != vmappleAuxReservationBytes || !prepared.RunRootAuxCopyBytes.Known {
@@ -301,8 +302,9 @@ func TestVMappleRetainedForkBudgetPreservesAuxCopyAndSubtractsParentLayer(t *tes
 
 func TestVMappleQualificationKeepsExplicitWritableGrowthCap(t *testing.T) {
 	input := storage.Inputs{
-		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
-		RetainedFreeSpaceBytes: storage.Bound{Bytes: 1 << 30, Known: true},
+		RunWritableGrowthBytes:     storage.Bound{Bytes: 512 << 20, Known: true},
+		SourcePageCacheGrowthBytes: storage.Bound{Known: true},
+		RetainedFreeSpaceBytes:     storage.Bound{Bytes: 1 << 30, Known: true},
 	}
 	budget, err := vmappleRootGrowthBudget(input, 32<<30, true)
 	if err != nil {
@@ -324,7 +326,8 @@ func TestVMappleQualificationAccountingBudgetAllowsPerFilesystemBlockSlack(t *te
 		t.Fatal(err)
 	}
 	input := storage.Inputs{
-		RunWritableGrowthBytes: storage.Bound{Bytes: 512 << 20, Known: true},
+		RunWritableGrowthBytes:     storage.Bound{Bytes: 512 << 20, Known: true},
+		SourcePageCacheGrowthBytes: storage.Bound{Known: true},
 	}
 	budget, err := vmappleRootAllocationAccountingBudget(input, []string{filesystem})
 	if err != nil {
@@ -344,7 +347,7 @@ func TestVMappleQualificationAccountingBudgetRejectsUnboundedOrOverflowingInputs
 	if _, err := vmappleRootAllocationAccountingBudget(storage.Inputs{}, []string{filesystem}); !errors.Is(err, storage.ErrResourceEstimateRequired) {
 		t.Fatalf("unknown root bound error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
 	}
-	input := storage.Inputs{RunWritableGrowthBytes: storage.Bound{Bytes: ^uint64(0), Known: true}}
+	input := storage.Inputs{RunWritableGrowthBytes: storage.Bound{Bytes: ^uint64(0), Known: true}, SourcePageCacheGrowthBytes: storage.Bound{Known: true}}
 	if _, err := vmappleRootAllocationAccountingBudget(input, []string{filesystem}); !errors.Is(err, storage.ErrResourceEstimateRequired) {
 		t.Fatalf("overflow error=%v, want RESOURCE_ESTIMATE_REQUIRED", err)
 	}

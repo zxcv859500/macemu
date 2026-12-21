@@ -23,6 +23,14 @@ const (
 	maxSourcePageCacheBytes    = 16 << 30
 )
 
+// DefaultPersistentSourcePageCacheBytes is the default on-disk cache limit for
+// compressed source ranges used by qualification runs.
+const DefaultPersistentSourcePageCacheBytes = uint64(1 << 30)
+
+// MaxPersistentSourcePageCacheBytes is the largest supported persistent range
+// cache limit. Storage preflight uses the same bound as the cache itself.
+const MaxPersistentSourcePageCacheBytes = uint64(maxSourcePageCacheBytes)
+
 type sourcePageCacheIdentity struct {
 	SourceID  string `json:"source_id"`
 	URL       string `json:"url"`

@@ -30,10 +30,9 @@ type rangeMapEndpoint struct {
 }
 
 const rangeMapSourceReadTimeout = 2 * time.Minute
-const rangeMapPersistentSourceCacheBytes = uint64(1 << 30)
 
-// ReclaimRangeBackedSourcePageCache releases only reproducible compressed
-// source pages from the selected immutable image tuple. Callers must hold the
+// ReclaimRangeBackedSourcePageCache releases reproducible compressed source
+// pages from the image store's shared private cache. Callers must hold the
 // serialized run-admission lock and invoke this only before a VM starts.
 func ReclaimRangeBackedSourcePageCache(imageStoreDir, imageID string, bytesNeeded uint64) (rangebacked.SourcePageCacheReclamation, error) {
 	if !filepath.IsAbs(imageStoreDir) || filepath.Clean(imageStoreDir) != imageStoreDir || !validIdentifier(imageID) {
@@ -42,11 +41,11 @@ func ReclaimRangeBackedSourcePageCache(imageStoreDir, imageID string, bytesNeede
 	if _, err := imagemanifest.LoadPrivate(imageStoreDir, imageID); err != nil {
 		return rangebacked.SourcePageCacheReclamation{}, fmt.Errorf("QCOW2 overlay: verify image tuple before source cache reclamation: %w", err)
 	}
-	cacheDir := filepath.Join(imageStoreDir, imageID, ".macemu-source-pages")
+	cacheDir := filepath.Join(imageStoreDir, ".macemu-source-pages")
 	return rangebacked.ReclaimPersistentSourcePageCache(cacheDir, bytesNeeded)
 }
 
-func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, sourceCacheDir, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
+func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, sourceCacheDir string, sourceCacheBytes uint64, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||
 		!filepath.IsAbs(diagnosticDir) || filepath.Clean(diagnosticDir) != diagnosticDir ||
 		!filepath.IsAbs(sourceCacheDir) || filepath.Clean(sourceCacheDir) != sourceCacheDir ||
@@ -54,9 +53,12 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 		(sourceSocket != "" && (!filepath.IsAbs(sourceSocket) || filepath.Clean(sourceSocket) != sourceSocket)) {
 		return nil, errors.New("QCOW2 overlay: invalid range-backed base identity")
 	}
+	if sourceCacheBytes == 0 {
+		sourceCacheBytes = rangebacked.DefaultPersistentSourcePageCacheBytes
+	}
 	device, err := rangebacked.LoadManifest(manifestPath, rangebacked.Options{
 		CacheBytes: 64 << 20, RequestTimeout: rangeMapSourceReadTimeout,
-		SourcePageCacheDir: sourceCacheDir, SourcePageCacheBytes: rangeMapPersistentSourceCacheBytes,
+		SourcePageCacheDir: sourceCacheDir, SourcePageCacheBytes: sourceCacheBytes,
 		UnmappedLogPath: filepath.Join(diagnosticDir, "range-map-unmapped.jsonl"),
 	})
 	if err != nil {

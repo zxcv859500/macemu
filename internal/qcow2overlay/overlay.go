@@ -81,6 +81,9 @@ type Request struct {
 	// RangeBackedBaseStrict fails reads outside the local map. It also permits
 	// the strict reopen to avoid opening or hashing the original root container.
 	RangeBackedBaseStrict bool
+	// RangeBackedSourcePageCacheBytes bounds reconstructable HTTP source pages.
+	// Zero selects the conservative default cache size.
+	RangeBackedSourcePageCacheBytes uint64
 	// GuestAccessRunDir places guest-LBA profiler output beside the disposable
 	// run rather than modifying the retained source run's evidence directory.
 	GuestAccessRunDir string
@@ -581,7 +584,8 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		}
 		stripedBase, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath,
-			runDir, filepath.Join(storeDir, ".macemu-source-pages"), request.QEMUImg, request.LibraryPath, "", true,
+			runDir, filepath.Join(storeDir, ".macemu-source-pages"), request.RangeBackedSourcePageCacheBytes,
+			request.QEMUImg, request.LibraryPath, "", true,
 		)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: serve strict range-backed root: %w", err)
@@ -993,7 +997,8 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		}
 		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
-			filepath.Join(storeDir, ".macemu-source-pages"), request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
+			filepath.Join(storeDir, ".macemu-source-pages"), request.RangeBackedSourcePageCacheBytes,
+			request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
 		)
 		if err != nil {
 			cleanup()

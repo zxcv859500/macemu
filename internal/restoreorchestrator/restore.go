@@ -472,7 +472,7 @@ func newImportMonitor(directory string, retained uint64) (*storage.Monitor, erro
 	monitor, _, err := storage.NewMonitor(directory, storage.Inputs{
 		BaseImageDataBytes:          storage.Bound{Bytes: localTupleBudget, Known: true},
 		DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
-		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero,
+		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero, SourcePageCacheGrowthBytes: zero,
 		JobSourceArchiveBytes: zero, JobSourceExtractedBytes: zero, JobArtifactBytes: zero,
 		RetainedFreeSpaceBytes: storage.Bound{Bytes: retained, Known: true},
 	})

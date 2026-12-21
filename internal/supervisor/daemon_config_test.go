@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
@@ -22,6 +23,7 @@ func emptyStorageBudget() storage.Inputs {
 		BuildToolchainBytes:         knownZero,
 		RunRootAuxCopyBytes:         knownZero,
 		RunWritableGrowthBytes:      knownZero,
+		SourcePageCacheGrowthBytes:  knownZero,
 		JobSourceArchiveBytes:       knownZero,
 		JobSourceExtractedBytes:     knownZero,
 		JobArtifactBytes:            knownZero,
@@ -77,6 +79,34 @@ func TestDaemonConfigWriteReadRoundTrip(t *testing.T) {
 	}
 	if err := WriteDaemonConfig(path, config); err == nil || !strings.Contains(err.Error(), "file exists") {
 		t.Fatalf("second WriteDaemonConfig error=%v, want exclusive-create error", err)
+	}
+}
+
+func TestDaemonConfigNormalizesMissingSourcePageCacheBudget(t *testing.T) {
+	config, path := testDaemonConfig(t)
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	storageConfig := document["storage"].(map[string]any)
+	delete(storageConfig["budget"].(map[string]any), "source_page_cache_growth_bytes")
+	data, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDaemonConfig(path)
+	if err != nil {
+		t.Fatalf("read prior daemon config without cache budget: %v", err)
+	}
+	if !got.Storage.Budget.SourcePageCacheGrowthBytes.Known || got.Storage.Budget.SourcePageCacheGrowthBytes.Bytes != 0 {
+		t.Fatalf("normalized cache storage bound=%+v, want known zero before map-specific measurement", got.Storage.Budget.SourcePageCacheGrowthBytes)
 	}
 }
 
@@ -172,6 +202,27 @@ func TestDaemonConfigAllowsRestrictedNetworkingForCandidateQualification(t *test
 	config.Network.ProvisioningHosts = nil
 	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "candidate qualification requires disabled or restricted provisioning networking") {
 		t.Fatalf("ValidateDaemonConfig accepted unsupported qualification network: %v", err)
+	}
+}
+
+func TestDaemonConfigValidatesPersistentSourcePageCacheLimit(t *testing.T) {
+	config := testDaemonConfigForGuestReadiness(t)
+	config.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	config.VMappleDisks.RangeBackedBaseManifestPath = filepath.Join(t.TempDir(), "root.map.json")
+	config.VMappleDisks.RangeBackedBaseStrict = true
+	config.VMappleDisks.RangeBackedSourcePageCacheBytes = 2 << 30
+	if err := ValidateDaemonConfig(config); err != nil {
+		t.Fatalf("valid 2 GiB range-map source cache: %v", err)
+	}
+	config.VMappleDisks.RangeBackedSourcePageCacheBytes = rangebacked.MaxPersistentSourcePageCacheBytes + 1
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "source page-cache limit") {
+		t.Fatalf("oversized source cache limit error=%v", err)
+	}
+	config.VMappleDisks.RangeBackedSourcePageCacheBytes = 1 << 30
+	config.VMappleDisks.RangeBackedBaseManifestPath = ""
+	config.VMappleDisks.RangeBackedBaseStrict = false
+	if err := ValidateDaemonConfig(config); err == nil || !strings.Contains(err.Error(), "source page-cache limit") {
+		t.Fatalf("source cache limit without range map error=%v", err)
 	}
 }
 

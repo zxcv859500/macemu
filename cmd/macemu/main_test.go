@@ -1116,6 +1116,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.rangeBackedBaseMap != "/private/map/root-access.map.json" {
 		t.Fatalf("first-boot range-backed qualification args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-source-page-cache-bytes", "2147483648", "--json"})
+	if err != nil || args.rangeBackedSourcePageCacheBytes != 2<<30 {
+		t.Fatalf("2 GiB persistent source-cache args=%+v, err=%v", args, err)
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"})
 	if err != nil || args.seedEACSAuxRunID != "run-eacs-source-001" {
 		t.Fatalf("EACS AUX seed start args=%+v, err=%v", args, err)
@@ -1158,6 +1162,9 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-strict", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-base-strict", "--range-backed-base-strict", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--range-backed-base-map", "relative/map.json", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--range-backed-source-page-cache-bytes", "2147483648", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-source-page-cache-bytes", "17179869185", "--json"},
+		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--range-backed-base-map", "/private/map/root-access.map.json", "--range-backed-source-page-cache-bytes", "2147483648", "--range-backed-source-page-cache-bytes", "1073741824", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--resume-eacs-run", "../outside", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--seed-eacs-aux-run", "run-eacs-source-001", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--retain-for-eacs", "--seed-eacs-aux-run", "../outside", "--json"},
@@ -1481,7 +1488,7 @@ func emptyCLIBudget() storage.Inputs {
 	zero := storage.Bound{Known: true}
 	return storage.Inputs{
 		BaseImageDataBytes: zero, DownloadExtractionPeakBytes: zero, BuildToolchainBytes: zero,
-		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero, JobSourceArchiveBytes: zero,
+		RunRootAuxCopyBytes: zero, RunWritableGrowthBytes: zero, SourcePageCacheGrowthBytes: zero, JobSourceArchiveBytes: zero,
 		JobSourceExtractedBytes: zero, JobArtifactBytes: zero, RetainedFreeSpaceBytes: zero,
 	}
 }
