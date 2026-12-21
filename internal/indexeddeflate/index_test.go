@@ -13,6 +13,35 @@ import (
 	"testing"
 )
 
+type readCounter struct{ calls int }
+
+func (reader *readCounter) Read([]byte) (int, error) {
+	reader.calls++
+	return 0, io.EOF
+}
+
+func TestDefaultStrideFitsObservedCryptexIndex(t *testing.T) {
+	if DefaultStride != 512<<10 {
+		t.Fatalf("default stride is %d bytes, want 512 KiB", DefaultStride)
+	}
+	const observedCryptexBytes = uint64(5_194_645_504)
+	estimatedBytes := (observedCryptexBytes/DefaultStride + 2) * uint64(windowBytes+32)
+	if estimatedBytes > uint64(MaxIndexBytes) {
+		t.Fatalf("observed Cryptex index estimate %d exceeds %d-byte cap", estimatedBytes, MaxIndexBytes)
+	}
+}
+
+func TestBuildIndexRejectsOversizedEstimateBeforeReading(t *testing.T) {
+	reader := &readCounter{}
+	oversizedBytes := (uint64(MaxIndexBytes/(windowBytes+32)) + 1) * DefaultStride
+	if _, err := BuildIndex(reader, 1, oversizedBytes, DefaultStride); err == nil {
+		t.Fatal("BuildIndex accepted an index estimate larger than the configured cap")
+	}
+	if reader.calls != 0 {
+		t.Fatalf("BuildIndex read the source %d times before rejecting its estimate", reader.calls)
+	}
+}
+
 func rawDeflate(t *testing.T, source []byte) []byte {
 	t.Helper()
 	var compressed bytes.Buffer
