@@ -84,12 +84,14 @@ for command in curl sha256sum tar patch grep; do
     exit 2
   fi
 done
-for name in MACEMU_QEMU_IMG MACEMU_QEMU_NBD; do
-  if [[ -z "${!name:-}" || ! -x "${!name}" ]]; then
-    echo "Set ${name} to an executable pinned QEMU tool." >&2
-    exit 2
-  fi
-done
+if [[ "${build_binary_only}" == "0" ]]; then
+  for name in MACEMU_QEMU_IMG MACEMU_QEMU_NBD; do
+    if [[ -z "${!name:-}" || ! -x "${!name}" ]]; then
+      echo "Set ${name} to an executable pinned QEMU tool." >&2
+      exit 2
+    fi
+  done
+fi
 
 if command -v rustup >/dev/null 2>&1; then
   rustup toolchain install nightly-2026-11-03 --profile minimal --component rustfmt
@@ -117,15 +119,17 @@ if ! command -v cargo >/dev/null 2>&1; then
   echo "Install Cargo for nightly-2026-11-03." >&2
   exit 2
 fi
-printf '%s  %s\n' "${qemu_img_sha256}" "${MACEMU_QEMU_IMG}" | sha256sum --check --status
-printf '%s  %s\n' "${qemu_nbd_sha256}" "${MACEMU_QEMU_NBD}" | sha256sum --check --status
-if ! "${MACEMU_QEMU_IMG}" --version | grep -q 'version 11\.1\.50'; then
-  echo "MACEMU_QEMU_IMG must be QEMU 11.1.50." >&2
-  exit 2
-fi
-if ! "${MACEMU_QEMU_NBD}" --version | grep -q '11\.1\.50'; then
-  echo "MACEMU_QEMU_NBD must be QEMU 11.1.50." >&2
-  exit 2
+if [[ "${build_binary_only}" == "0" ]]; then
+  printf '%s  %s\n' "${qemu_img_sha256}" "${MACEMU_QEMU_IMG}" | sha256sum --check --status
+  printf '%s  %s\n' "${qemu_nbd_sha256}" "${MACEMU_QEMU_NBD}" | sha256sum --check --status
+  if ! "${MACEMU_QEMU_IMG}" --version | grep -q 'version 11\.1\.50'; then
+    echo "MACEMU_QEMU_IMG must be QEMU 11.1.50." >&2
+    exit 2
+  fi
+  if ! "${MACEMU_QEMU_NBD}" --version | grep -q '11\.1\.50'; then
+    echo "MACEMU_QEMU_NBD must be QEMU 11.1.50." >&2
+    exit 2
+  fi
 fi
 
 work="$(mktemp -d "${scratch_root%/}/macemu-restore-linux.XXXXXX")"
@@ -165,7 +169,7 @@ if [[ "${build_binary_only}" == "0" ]]; then
   cargo +nightly-2026-11-03 check --manifest-path "${restore_manifest}" --locked --all-targets
   cargo +nightly-2026-11-03 check --manifest-path "${ctl_manifest}" --locked --all-targets
 else
-  echo "Build-only mode skips formatting, tests, and all-target checks." >&2
+  echo "Build-only mode skips QEMU utility checks, formatting, tests, and all-target checks." >&2
 fi
 
 if [[ -n "${restore_binary_output}" ]]; then
