@@ -28,7 +28,7 @@ func TestRequestShutdownUsesPinnedSSHAndRequestsGuestHalt(t *testing.T) {
 		"StrictHostKeyChecking=yes", "HostKeyAlias=" + fixture.Credentials.HostKeyAlias,
 		"UserKnownHostsFile=" + fixture.Credentials.KnownHostsFile,
 		fixture.Credentials.IdentityFile, "root@127.0.0.1",
-		"nohup /sbin/shutdown -h now >/dev/null 2>&1 </dev/null &",
+		"/bin/launchctl reboot halt",
 	} {
 		if !strings.Contains(arguments, want) {
 			t.Errorf("SSH shutdown arguments do not include %q: %q", want, arguments)

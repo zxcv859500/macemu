@@ -7,9 +7,9 @@ import (
 	"os/exec"
 )
 
-// Detach shutdown from SSH so a slow filesystem flush cannot consume the
-// bounded SSH request window. The guest shutdown event remains authoritative.
-const guestShutdownRemoteCommand = "nohup /sbin/shutdown -h now >/dev/null 2>&1 </dev/null &"
+// Ask launchd to halt the guest. launchctl returns after it starts teardown;
+// QMP's guest-initiated shutdown event remains the completion signal.
+const guestShutdownRemoteCommand = "/bin/launchctl reboot halt"
 
 // RequestShutdown asks an authenticated, pinned SSH guest to halt. The caller
 // must still verify the QMP SHUTDOWN guest=true event before treating the VM as
