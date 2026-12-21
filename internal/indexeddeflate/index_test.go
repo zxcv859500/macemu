@@ -21,8 +21,8 @@ func (reader *readCounter) Read([]byte) (int, error) {
 }
 
 func TestDefaultStrideFitsObservedCryptexIndex(t *testing.T) {
-	if DefaultStride != 512<<10 {
-		t.Fatalf("default stride is %d bytes, want 512 KiB", DefaultStride)
+	if DefaultStride != 1<<20 {
+		t.Fatalf("default stride is %d bytes, want 1 MiB", DefaultStride)
 	}
 	const observedCryptexBytes = uint64(5_194_645_504)
 	estimatedBytes := (observedCryptexBytes/DefaultStride + 2) * uint64(windowBytes+32)
