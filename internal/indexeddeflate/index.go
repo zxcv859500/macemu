@@ -16,7 +16,7 @@ const (
 	MaxStride         = 64 << 20
 	MaxRegionBytes    = 64 << 20
 	DefaultCacheBytes = 64 << 20
-	MaxCacheBytes     = 512 << 20
+	MaxCacheBytes     = 768 << 20
 	MaxIndexBytes     = 384 << 20
 	windowBytes       = 32 << 10
 	indexVersion      = 2
