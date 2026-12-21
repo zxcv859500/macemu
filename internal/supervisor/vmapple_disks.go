@@ -481,8 +481,8 @@ func retainEACSOverlayAfterQEMUExit(config DaemonConfig, stop StopResult, overla
 			fmt.Fprintf(os.Stderr, "supervisor daemon: compacted retained EACS root allocated_bytes=%d->%d compressed_logical_bytes=%d compressed_clusters=%d\n",
 				report.OriginalAllocatedBytes, report.CompactedAllocatedBytes, report.CompressedLogicalBytes, report.CompressedClusters)
 		} else {
-			fmt.Fprintf(os.Stderr, "supervisor daemon: retained EACS root compaction status=%s required_scratch_bytes=%d available_bytes=%d\n",
-				report.Status, report.RequiredScratchBytes, report.AvailableBytesAtStart)
+			fmt.Fprintf(os.Stderr, "supervisor daemon: retained EACS root compaction status=%s minimum_free_bytes=%d reserved_bytes=%d available_bytes=%d\n",
+				report.Status, report.RequiredScratchBytes, report.ScratchReservedBytes, report.AvailableBytesAtStart)
 		}
 	}
 	if err := current.RetainAfterQEMUExit(); err != nil {

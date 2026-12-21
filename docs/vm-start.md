@@ -129,6 +129,10 @@ returns an error if process exit cannot be confirmed.
 - The boot deadline begins with QEMU startup and covers QMP and OS readiness.
   The native readiness deadline starts after OS_READY. Resource and storage
   preflight happen before QEMU starts.
-- The current Cloud image store has no qualified guest tuple, so the complete
-  command has not yet been run against a guest. Unit tests use synthetic files,
-  journals, and local QMP shims; they are not macOS boot evidence.
+- The Cloud image store currently contains an unverified, non-promotable
+  candidate tuple. It has reached authenticated OS_READY and native-smoke
+  VALIDATION_READY in live Cloud runs, but those results do not qualify the
+  image. A latest readiness run had no user job and therefore finalized as
+  `BLOCKED`; job/artifact lifecycle and base-integrity evidence remain separate
+  gates. Unit tests still use synthetic files, journals, and local QMP shims;
+  they are not macOS boot evidence.

@@ -100,7 +100,8 @@ func TestCompactForRetentionCompressesQCOW2Overlay(t *testing.T) {
 	}
 	if report.Status != "compacted" || !report.BackingPreserved || !report.ContentComparePassed ||
 		!report.Qcow2CheckPassed || report.CompressedClusters == 0 || report.CompressedLogicalBytes == 0 ||
-		report.CompactedAllocatedBytes >= report.OriginalAllocatedBytes || report.BytesReclaimed == 0 {
+		report.CompactedAllocatedBytes >= report.OriginalAllocatedBytes || report.BytesReclaimed == 0 ||
+		report.RequiredScratchBytes != compactScratchMarginBytes || report.ScratchReservedBytes != compactScratchMarginBytes {
 		t.Fatalf("compaction did not prove safe storage savings: %+v", report)
 	}
 	if _, err := os.Stat(report.ReportPath); err != nil {

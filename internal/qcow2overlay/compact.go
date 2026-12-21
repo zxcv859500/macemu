@@ -37,6 +37,7 @@ type CompactionReport struct {
 	BytesReclaimed            uint64 `json:"bytes_reclaimed"`
 	AvailableBytesAtStart     uint64 `json:"available_bytes_at_start"`
 	RequiredScratchBytes      uint64 `json:"required_scratch_bytes"`
+	ScratchReservedBytes      uint64 `json:"scratch_reserved_bytes"`
 	BackingPreserved          bool   `json:"backing_preserved"`
 	ComparisonBackingIsolated bool   `json:"comparison_backing_isolated"`
 	ContentComparePassed      bool   `json:"content_compare_passed"`
@@ -140,15 +141,27 @@ func (o Overlay) CompactForRetention(ctx context.Context, qemuImg, libraryPath s
 		return finish("failed", fmt.Errorf("measure compaction free space: %w", err))
 	}
 	report.AvailableBytesAtStart = available
+	// The source overlay remains the only full-sized copy. The atomic backup
+	// below is a hard link, not another copy, and qemu-img writes one temporary
+	// output. Require and physically reserve the safety margin, then let the
+	// compressed output use the remaining available capacity. If it cannot fit,
+	// qemu-img fails against the temporary target and the retained source stays
+	// intact; the previous 2x input estimate incorrectly rejected that safe path.
 	required := compactScratchMarginBytes
-	if originalAllocated > (^uint64(0)-required)/2 {
-		return finish("failed", errors.New("qcow2 overlay: compaction scratch estimate overflowed"))
-	}
-	required += originalAllocated * 2
 	report.RequiredScratchBytes = required
 	if available < required {
 		return finish("skipped_insufficient_space", nil)
 	}
+	reservePath, err := reserveCompactionScratch(o.runDir, required)
+	if err != nil {
+		availableAfterReserve, probeErr := storage.AvailableBytes(o.runDir)
+		if probeErr == nil && availableAfterReserve < required {
+			return finish("skipped_insufficient_space", nil)
+		}
+		return finish("failed", fmt.Errorf("reserve compaction safety margin: %w", err))
+	}
+	report.ScratchReservedBytes = required
+	defer os.Remove(reservePath)
 	if timeout <= 0 || timeout > compactTimeoutLimit {
 		timeout = compactTimeoutLimit
 	}
