@@ -162,12 +162,12 @@ func nativeSmokeScript(nonce string) string {
 		"  esac\n" +
 		"  executable_sha256=$(/usr/bin/shasum -a 256 \"$executable\" | /usr/bin/awk '{print $1}')\n" +
 		"  if \"$executable\" \"$run_dir\" > \"$run_dir/execution.stdout\" 2> \"$run_dir/execution.stderr\"; then execution_status=0; else execution_status=$?; fi\n" +
-		"  for temporary_file in \"$run_dir\"/.macemu-native-smoke-v1-*; do\n" +
-		"    [ -e \"$temporary_file\" ] || continue\n" +
+		"  temporary_file=$(/usr/bin/find \"$run_dir\" -maxdepth 1 -type f -name '.macemu-native-smoke-v1-*' -print -quit)\n" +
+		"  if [ -n \"$temporary_file\" ]; then\n" +
 		"    execution_status=1\n" +
 		"    printf '%s' 'native-smoke left a temporary file behind' >> \"$run_dir/execution.stderr\"\n" +
 		"    /bin/rm -f \"$temporary_file\"\n" +
-		"  done\n" +
+		"  fi\n" +
 		"  executable_base64=$(/usr/bin/base64 < \"$executable\" | /usr/bin/tr -d '\\r\\n')\n" +
 		"fi\n" +
 		"emit_b64() { /usr/bin/printf '%s' \"$1\" | /usr/bin/base64 | /usr/bin/tr -d '\\r\\n'; }\n" +

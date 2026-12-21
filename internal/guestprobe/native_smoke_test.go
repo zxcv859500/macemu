@@ -217,10 +217,15 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"compile_status=$sdk_status",
 		"/usr/libexec/PlistBuddy", "pinned macOS SDK version mismatch",
 		"toolchain_id=%s",
+		"temporary_file=$(/usr/bin/find \"$run_dir\" -maxdepth 1 -type f -name '.macemu-native-smoke-v1-*' -print -quit)",
+		"if [ -n \"$temporary_file\" ]; then",
 	} {
 		if !strings.Contains(script, required) {
 			t.Errorf("native smoke script is missing %q", required)
 		}
+	}
+	if strings.Contains(script, "for temporary_file in \"$run_dir\"/.macemu-native-smoke-v1-*") {
+		t.Fatal("native smoke script uses a shell glob that fails under zsh when no temporary file remains")
 	}
 	command := exec.Command("/bin/sh", "-n")
 	command.Stdin = strings.NewReader(script)

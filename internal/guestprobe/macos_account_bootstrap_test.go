@@ -27,6 +27,21 @@ func TestMacOSAccountBootstrapArchiveContainsOnlyPinnedScriptsAndPublicKey(t *te
 	if err != nil {
 		t.Fatalf("validate bootstrap scripts: %v", err)
 	}
+	ramDiskScriptBytes, err := os.ReadFile(ramDiskScript)
+	if err != nil {
+		t.Fatalf("read RAM disk bootstrap script: %v", err)
+	}
+	for _, required := range []string{
+		"/Library/LaunchDaemons/com.macemu.toolchain-ramdisk.plist",
+		"<key>RunAtLoad</key>",
+		"<string>$installed_script</string>",
+		"<key>SuccessfulExit</key>",
+		"/bin/launchctl bootstrap system",
+	} {
+		if !strings.Contains(string(ramDiskScriptBytes), required) {
+			t.Fatalf("RAM disk bootstrap script is missing boot-persistence contract %q", required)
+		}
+	}
 	publicKey := []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture MacEmu\n")
 	var archive bytes.Buffer
 	if err := writeMacOSAccountBootstrapArchive(&archive, accountScript, ramDiskScript, publicKey); err != nil {

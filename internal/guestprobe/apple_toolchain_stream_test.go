@@ -83,6 +83,21 @@ func TestPinnedAppleToolchainStreamerResources(t *testing.T) {
 	}
 }
 
+func TestAppleToolchainRAMVolumeCheckWaitsForBootMount(t *testing.T) {
+	command := appleToolchainRAMVolumeCheckCommand()
+	for _, expected := range []string{
+		"while [ \"$attempt\" -lt 120 ]",
+		"/sbin/mount | /usr/bin/grep -F 'on /Volumes/MacEmuBuild (apfs,'",
+		"/bin/test -w '/Volumes/MacEmuBuild'",
+		"/bin/sleep 1",
+		"/bin/df -Pk '/Volumes/MacEmuBuild'",
+	} {
+		if !strings.Contains(command, expected) {
+			t.Fatalf("RAM volume check is missing boot wait condition %q: %s", expected, command)
+		}
+	}
+}
+
 func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T) {
 	command := appleToolchainExtractCommand(
 		appleToolchainRAMVolume, "Library/Developer/CommandLineTools", ".",
@@ -96,6 +111,9 @@ func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T)
 		"/bin/rm -rf",
 		"/usr/bin/mktemp -d",
 		"trap failure_handler EXIT",
+		"failure_handler() { exit_code=$?;",
+		`if [ "$exit_code" -ne 0 ]`,
+		`exit "$exit_code";`,
 		"MACEMU_APPLE_STREAM_FAILURE step=%s status=%s",
 		"step=extract_tar",
 		"step=check_package_digest",

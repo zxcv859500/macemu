@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	appleToolchainStreamTimeout = 20 * time.Minute
-	appleToolchainRAMVolume     = "/Volumes/MacEmuBuild"
-	appleCLTProfileSHA256       = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
-	appleSDKProfileSHA256       = "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745"
-	appleCLTStreamerSHA256      = "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2"
-	appleSDKStreamerSHA256      = "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b"
-	appleCLTArtifactSHA256      = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
-	appleSDKArtifactSHA256      = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
-	appleCLTTreeSHA256          = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"
-	appleSDKTreeSHA256          = "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b"
+	appleToolchainStreamTimeout             = 20 * time.Minute
+	appleToolchainRAMVolume                 = "/Volumes/MacEmuBuild"
+	appleToolchainRAMVolumeReadyWaitSeconds = 120
+	appleCLTProfileSHA256                   = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
+	appleSDKProfileSHA256                   = "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745"
+	appleCLTStreamerSHA256                  = "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2"
+	appleSDKStreamerSHA256                  = "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b"
+	appleCLTArtifactSHA256                  = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
+	appleSDKArtifactSHA256                  = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
+	appleCLTTreeSHA256                      = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"
+	appleSDKTreeSHA256                      = "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b"
 )
 
 // AppleToolchainStreamRequest identifies the trusted in-repository range
@@ -129,7 +130,7 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	if _, err := secureFileSHA256(request.Credentials.KnownHostsFile); err != nil {
 		return AppleToolchainStreamResult{}, probeError("SSH_HOST_KEY_UNAVAILABLE", errors.New("inspect pinned host keys"))
 	}
-	volumeCheck := "set -eu; /sbin/mount | /usr/bin/grep -F 'on " + appleToolchainRAMVolume + " (apfs,' >/dev/null; /bin/test -d " + appleToolchainRAMVolume + "; /bin/test -w " + appleToolchainRAMVolume + "; /bin/df -Pk " + appleToolchainRAMVolume + " | /usr/bin/awk 'NR == 2 { if ($4 < 1048576) exit 1; found = 1 } END { if (!found) exit 1 }'"
+	volumeCheck := appleToolchainRAMVolumeCheckCommand()
 	checkCtx, cancelCheck := context.WithTimeout(ctx, sshRequest.Timeout)
 	checkErr := runAppleToolchainSSH(checkCtx, sshRequest, volumeCheck, nil)
 	cancelCheck()
@@ -164,6 +165,14 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 		CompilerTreeBytes: 819223266, SDKPackageSHA256: appleSDKArtifactSHA256,
 		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101074891, RAMVolume: appleToolchainRAMVolume,
 	}, nil
+}
+
+func appleToolchainRAMVolumeCheckCommand() string {
+	return fmt.Sprintf(
+		"set -eu; attempt=0; while [ \"$attempt\" -lt %d ]; do if /sbin/mount | /usr/bin/grep -F 'on %s (apfs,' >/dev/null && /bin/test -d '%s' && /bin/test -w '%s' && /bin/df -Pk '%s' | /usr/bin/awk 'NR == 2 { if ($4 < 1048576) exit 1; found = 1 } END { if (!found) exit 1 }'; then exit 0; fi; attempt=$((attempt + 1)); /bin/sleep 1; done; exit 1",
+		appleToolchainRAMVolumeReadyWaitSeconds,
+		appleToolchainRAMVolume, appleToolchainRAMVolume, appleToolchainRAMVolume, appleToolchainRAMVolume,
+	)
 }
 
 func validateAppleStreamerResources(root, scriptRelative, scriptDigest, profileRelative, profileDigest string) (string, string, error) {
@@ -242,7 +251,7 @@ func appleToolchainExtractCommand(destination, treeRoot, archiveRoot, marker, pa
 	// Validate the archive's selected root before replacing an installed tree.
 	// CLT selection starts at usr/, while the SDK selection keeps its SDK folder.
 	command := "set -eu; step=prepare_destination; " +
-		`failure_handler() { status=$?; if [ "$status" -ne 0 ]; then /usr/bin/printf 'MACEMU_APPLE_STREAM_FAILURE step=%s status=%s\n' "$step" "$status" >&2; fi; if [ -n "${stage:-}" ]; then /bin/rm -rf "$stage"; fi; exit "$status"; }; trap failure_handler EXIT` +
+		`failure_handler() { exit_code=$?; if [ "$exit_code" -ne 0 ]; then /usr/bin/printf 'MACEMU_APPLE_STREAM_FAILURE step=%s status=%s\n' "$step" "$exit_code" >&2; fi; if [ -n "${stage:-}" ]; then /bin/rm -rf "$stage"; fi; exit "$exit_code"; }; trap failure_handler EXIT` +
 		"; /bin/mkdir -p " + shellQuote(destination) +
 		"; step=clear_validation_marker; /bin/rm -f " + shellQuote(markerPath) +
 		"; step=create_stage; stage=$(/usr/bin/mktemp -d " + shellQuote(stageTemplate) + ")" +
