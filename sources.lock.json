@@ -18314,5 +18314,52 @@
       },
       "working_set_claim": "retained-root samples only; full restore peak and 3–5 GiB full-working-set target remain unproven"
     }
+  },
+  "mv001_offline_eacs_compaction_reclaim_d385_20261222": {
+    "decision": "D-385",
+    "work_item": "MV-001/MV-006",
+    "provider": "codex_cloud_linux",
+    "status": "offline_compaction_live_cache_reclamation_verified_post_compaction_boot_pending_full_spec_open",
+    "based_on_commit": "ae2c8b4",
+    "related_spec": [
+      "R-001",
+      "R-005"
+    ],
+    "cloud_evidence_status": "On retained EACS run run-20261221T174804Z-f6d5dc51ef85972f, locked offline compaction removed 535850952 allocated bytes from 511 regenerable source cache files and reduced root QCOW2 allocation by 38780928 bytes. Backing preservation, qemu-img check, retained root/AUX verification, and a 922759168-byte comparison across 36 root ranges passed. Images plus run allocation decreased 576692224 bytes; /workspace free space increased 576692224 bytes. Strict unmapped range log remained empty; no full IPSW was saved. Boot after this compaction is pending.",
+    "storage": {
+      "run_id": "run-20261221T174804Z-f6d5dc51ef85972f",
+      "source_cache_files_removed": 511,
+      "source_cache_allocated_before_bytes": 537915392,
+      "source_cache_allocated_after_bytes": 0,
+      "source_cache_allocated_bytes_removed": 535850952,
+      "root_qcow2_allocated_before_bytes": 457007104,
+      "root_qcow2_allocated_after_bytes": 418226176,
+      "root_qcow2_allocated_bytes_reclaimed": 38780928,
+      "images_plus_run_allocated_before_bytes": 2454257664,
+      "images_plus_run_allocated_after_bytes": 1877565440,
+      "images_plus_run_net_bytes_reclaimed": 576692224,
+      "workspace_free_before_bytes": 2820362240,
+      "workspace_free_after_bytes": 3397054464,
+      "backing_preserved": true,
+      "qemu_img_check_passed": true,
+      "retained_root_aux_verified": true,
+      "isolated_backing_compare_bytes": 922759168,
+      "isolated_backing_compare_ranges": 36,
+      "strict_unmapped_reads": 0,
+      "full_ipsw_saved": false,
+      "post_compaction_boot_pending": true
+    },
+    "private_evidence": "../macemu-private/evidence/mv001-eacs-cache-reclaim-d385-2026-12-22/README.md",
+    "private_evidence_sha256": "17875d56a6bc48961c7c7eab06c56b214f273edc8bcb097621297ae24c54a06f",
+    "private_run": "../macemu-private/runs/run-20261221T174804Z-f6d5dc51ef85972f/",
+    "private_run_artifacts": {
+      "compact_cli_response_json_sha256": "ee6723b6455ed69285d18b33785b095dfd9d71c61d293404081f1611e10f0c92",
+      "root_overlay_compaction_json_sha256": "6c18734d7351446fdd35bc583e75f436c2907a5d8976c7e7fafae862fe4ca00e",
+      "finalized_result_json_sha256": "20339a436492abd7471dcda6fff8e75f3eab7c516e461cf7154b14cbb21991f6",
+      "range_backed_stats_json_sha256": "183090de50d941bc0c1c74165490bbdfef8b7bf382c345e93c288bd539d9d415",
+      "range_map_unmapped_jsonl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification": "macemu vm compact --run run-20261221T174804Z-f6d5dc51ef85972f --reclaim-source-cache --json; CLI response parsed; backing comparison and qemu-img check passed; retained root/AUX integrity passed; private evidence hashes verified.",
+    "next": "Boot the retained EACS guest after compaction and revalidate authenticated SSH/native toolchain; then continue pristine first-account bootstrap, full restore-peak and remaining P0-P9/SPEC evidence."
   }
 }
