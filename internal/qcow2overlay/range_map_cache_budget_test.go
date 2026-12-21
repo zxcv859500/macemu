@@ -2,6 +2,7 @@ package qcow2overlay
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,18 @@ import (
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
+
+func TestRangeBackedSourcePageCacheAllocationSkipsEvictedPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evicted.mcrange")
+	allocated, err := allocatedRangeBackedSourcePageCacheFile(path)
+	if err != nil || allocated != 0 {
+		t.Fatalf("evicted page allocation = %d, error=%v; want zero and no error", allocated, err)
+	}
+	_, err = storage.AllocatedBytes(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing page allocation error = %v, want os.ErrNotExist to be preserved", err)
+	}
+}
 
 func TestRangeBackedSourcePageCacheGrowthBoundCreditsExistingCacheAllocation(t *testing.T) {
 	imageStore := t.TempDir()

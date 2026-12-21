@@ -13,7 +13,7 @@ func AllocatedBytes(path string) (uint64, error) {
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return 0, fmt.Errorf("%w: inspect allocated file %q: %v", ErrResourceEstimateRequired, path, err)
+		return 0, fmt.Errorf("%w: inspect allocated file %q: %w", ErrResourceEstimateRequired, path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return 0, fmt.Errorf("%w: allocated path %q must be a regular non-symlink file", ErrResourceEstimateRequired, path)

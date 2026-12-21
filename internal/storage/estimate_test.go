@@ -179,3 +179,11 @@ func TestAllocatedBytesMeasuresRegularFileBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestAllocatedBytesPreservesMissingFileError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "removed-cache-page")
+	_, err := AllocatedBytes(path)
+	if !errors.Is(err, ErrResourceEstimateRequired) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing-file allocation error = %v, want resource-estimate and not-exist sentinels", err)
+	}
+}

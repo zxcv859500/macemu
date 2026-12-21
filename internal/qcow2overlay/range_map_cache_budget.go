@@ -107,7 +107,7 @@ func RangeBackedSourcePageCacheAllocatedBytes(imageStoreDir string) (uint64, err
 		if !strings.HasSuffix(name, ".mcrange") || !validSourceCacheFilename(name) {
 			continue
 		}
-		allocated, err := storage.AllocatedBytes(filepath.Join(cacheDir, name))
+		allocated, err := allocatedRangeBackedSourcePageCacheFile(filepath.Join(cacheDir, name))
 		if err != nil {
 			return 0, fmt.Errorf("qcow2 overlay: measure cached source page allocation: %w", err)
 		}
@@ -117,6 +117,17 @@ func RangeBackedSourcePageCacheAllocatedBytes(imageStoreDir string) (uint64, err
 		currentAllocated += allocated
 	}
 	return currentAllocated, nil
+}
+
+// A page can disappear after ReadDir when an active range reader evicts an LRU
+// entry. Treat that snapshot race as zero allocation; the next monitor tick
+// observes any replacement page written into the cache.
+func allocatedRangeBackedSourcePageCacheFile(path string) (uint64, error) {
+	allocated, err := storage.AllocatedBytes(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	return allocated, err
 }
 
 func validSourceCacheFilename(name string) bool {
