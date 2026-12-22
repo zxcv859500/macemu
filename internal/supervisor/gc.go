@@ -25,9 +25,21 @@ type GarbageCollectionRun struct {
 // GarbageCollectionResult lists eligible and protected runs. DryRun is true
 // unless the caller explicitly selected one finalized run for deletion.
 type GarbageCollectionResult struct {
-	DryRun  bool                   `json:"dry_run"`
-	Runs    []GarbageCollectionRun `json:"runs"`
-	Deleted []string               `json:"deleted"`
+	DryRun  bool                      `json:"dry_run"`
+	Runs    []GarbageCollectionRun    `json:"runs"`
+	Deleted []string                  `json:"deleted"`
+	Archive *GarbageCollectionArchive `json:"archive,omitempty"`
+}
+
+// GarbageCollectionArchive identifies compact failure metadata preserved before
+// explicitly discarding an unreferenced failed EACS run. Large writable root
+// overlays are intentionally excluded.
+type GarbageCollectionArchive struct {
+	Path         string   `json:"path"`
+	SHA256       string   `json:"sha256"`
+	Bytes        int64    `json:"bytes"`
+	Files        []string `json:"files"`
+	OmittedFiles []string `json:"omitted_files"`
 }
 
 type gcRunState struct {
@@ -35,25 +47,52 @@ type gcRunState struct {
 	directory         string
 	info              os.FileInfo
 	encoded           []byte
+	resumeReference   []byte
 	overlayShardPaths []string
 	status            string
 	reason            string
+	failedEACS        bool
+	referenced        bool
 }
 
 const maxGarbageCollectionConfigBytes = 1 << 20
+
+func discardableFailedEACS(journal RecoveredRun) bool {
+	if journal.Result == nil || !journal.Result.Cleanup.EACSOverlayRetained ||
+		journal.OSReady != nil || journal.ValidationReady != nil {
+		return false
+	}
+	switch journal.Outcome {
+	case OutcomeBlocked, OutcomeCancelled, OutcomeFailed, OutcomeInfrastructureError:
+		return true
+	default:
+		return false
+	}
+}
 
 // GarbageCollect performs a reference-checked run-root scan. An empty
 // deleteRunID is always a dry run. Deletion is limited to one explicitly named,
 // finalized run; immutable image and backend stores are never candidates.
 func GarbageCollect(runRoot, deleteRunID string) (GarbageCollectionResult, error) {
-	return garbageCollect(runRoot, deleteRunID, true)
+	return garbageCollect(runRoot, deleteRunID, true, false, "")
+}
+
+// GarbageCollectFailedEACS removes one explicitly selected, finalized EACS run
+// only when it never reached OS_READY or VALIDATION_READY, did not pass, and
+// no other run refers to it. Before deletion, it archives bounded run metadata
+// and diagnostic logs at archivePath. The mutable root overlay is not archived.
+func GarbageCollectFailedEACS(runRoot, deleteRunID, archivePath string) (GarbageCollectionResult, error) {
+	if deleteRunID == "" || archivePath == "" {
+		return GarbageCollectionResult{}, errors.New("gc: failed-EACS deletion requires one run ID and an evidence archive path")
+	}
+	return garbageCollect(runRoot, deleteRunID, true, true, archivePath)
 }
 
 // garbageCollectOldestEligibleRunLocked removes one old, finalized failed run
 // while its caller holds the run-root active lock. Three newest eligible runs
 // are retained for recent failure diagnostics.
 func garbageCollectOldestEligibleRunLocked(runRoot string, keepNewest int) (GarbageCollectionResult, error) {
-	result, err := garbageCollect(runRoot, "", false)
+	result, err := garbageCollect(runRoot, "", false, false, "")
 	if err != nil {
 		return result, err
 	}
@@ -90,14 +129,14 @@ func garbageCollectOldestEligibleRunLocked(runRoot string, keepNewest int) (Garb
 		}
 		return candidates[i].modTime.Before(candidates[j].modTime)
 	})
-	deleted, err := garbageCollect(runRoot, candidates[0].run.RunID, false)
+	deleted, err := garbageCollect(runRoot, candidates[0].run.RunID, false, false, "")
 	if err != nil {
 		return result, err
 	}
 	return deleted, nil
 }
 
-func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageCollectionResult, error) {
+func garbageCollect(runRoot, deleteRunID string, acquireLock, discardFailedEACS bool, archivePath string) (GarbageCollectionResult, error) {
 	result := GarbageCollectionResult{DryRun: deleteRunID == "", Runs: []GarbageCollectionRun{}, Deleted: []string{}}
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot {
 		return result, errors.New("gc: run root must be absolute and clean")
@@ -163,9 +202,14 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageColle
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return result, fmt.Errorf("gc: inspect run config %q: %w", entry.Name(), err)
 		}
+		resumeReference, err := readGarbageCollectionResumeReference(root, entry.Name())
+		if err != nil {
+			return result, fmt.Errorf("gc: inspect run resume reference %q: %w", entry.Name(), err)
+		}
 		state := gcRunState{
 			id: entry.Name(), directory: filepath.Join(runRoot, entry.Name()), info: info,
-			encoded: encoded, status: "not_finalized", reason: "journal is absent, incomplete, invalid, or not finalized",
+			encoded: encoded, resumeReference: resumeReference,
+			status: "not_finalized", reason: "journal is absent, incomplete, invalid, or not finalized",
 		}
 		state.overlayShardPaths, err = readRunOverlayShardPaths(state.directory)
 		if err != nil {
@@ -176,6 +220,10 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageColle
 			if journal.Result != nil && journal.Result.Cleanup.EACSOverlayRetained {
 				state.status = "protected_eacs_retention"
 				state.reason = "finalized run records a retained EACS root/AUX overlay for resumption"
+				state.failedEACS = discardableFailedEACS(journal)
+				if state.failedEACS {
+					state.reason = "failed EACS run with no OS_READY or VALIDATION_READY evidence; discard requires explicit archive and delete"
+				}
 			} else if journal.OSReady != nil || journal.ValidationReady != nil || journal.Outcome == OutcomePassed {
 				state.status = "protected_evidence"
 				state.reason = "retained verified OS_READY or VALIDATION_READY evidence"
@@ -188,17 +236,37 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageColle
 	}
 
 	for index := range runs {
-		if runs[index].status != "eligible" {
+		if runs[index].status != "eligible" && !(discardFailedEACS && runs[index].failedEACS) {
 			continue
 		}
 		target := filepath.Clean(runs[index].directory)
+		managedRunIDs := make(map[string]struct{}, len(runs))
+		for _, run := range runs {
+			managedRunIDs[run.id] = struct{}{}
+		}
+		if resumeMarkerReferencesManagedTarget(runs[index].resumeReference, runs[index].id, managedRunIDs) {
+			runs[index].referenced = true
+			if runs[index].status == "eligible" {
+				runs[index].status = "referenced"
+				runs[index].reason = "EACS resume marker points to another managed run"
+			} else if runs[index].failedEACS {
+				runs[index].reason = "failed EACS run with no OS_READY or VALIDATION_READY evidence; resume marker points to another managed run"
+			}
+		}
 		for otherIndex := range runs {
 			if index == otherIndex {
 				continue
 			}
-			if strings.Contains(string(runs[otherIndex].encoded), target) {
-				runs[index].status = "referenced"
-				runs[index].reason = "another managed run config contains a path beneath this run"
+			if strings.Contains(string(runs[otherIndex].encoded), target) ||
+				jsonContainsExactString(runs[otherIndex].resumeReference, runs[index].id) ||
+				jsonContainsExactString(runs[otherIndex].resumeReference, target) {
+				runs[index].referenced = true
+				if runs[index].status == "eligible" {
+					runs[index].status = "referenced"
+					runs[index].reason = "another managed run config contains a path beneath this run"
+				} else if runs[index].failedEACS {
+					runs[index].reason = "failed EACS run with no OS_READY or VALIDATION_READY evidence; another managed run references it"
+				}
 				break
 			}
 		}
@@ -224,7 +292,22 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageColle
 	if selected < 0 {
 		return result, errors.New("gc: delete target is not a managed run")
 	}
-	if runs[selected].status != "eligible" {
+	if discardFailedEACS {
+		if !runs[selected].failedEACS {
+			return result, fmt.Errorf("gc: refusing failed-EACS discard for %q: run is not an unreferenced failed retained EACS run with no boot evidence", deleteRunID)
+		}
+		if runs[selected].referenced {
+			return result, fmt.Errorf("gc: refusing failed-EACS discard for %q: another managed run references it", deleteRunID)
+		}
+		if pathIsWithin(runRoot, archivePath) {
+			return result, errors.New("gc: failed-EACS evidence archive must be outside the run root")
+		}
+		archive, err := archiveFailedEACSRun(runs[selected].directory, deleteRunID, archivePath)
+		if err != nil {
+			return result, fmt.Errorf("gc: archive failed EACS evidence for %q: %w", deleteRunID, err)
+		}
+		result.Archive = &archive
+	} else if runs[selected].status != "eligible" {
 		return result, fmt.Errorf("gc: refusing to delete %q: %s", deleteRunID, runs[selected].reason)
 	}
 	for index := range runs {
@@ -273,6 +356,52 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock bool) (GarbageColle
 	return result, nil
 }
 
+func resumeMarkerReferencesManagedTarget(data []byte, sourceRunID string, managedRunIDs map[string]struct{}) bool {
+	if len(data) == 0 || sourceRunID == "" {
+		return false
+	}
+	var marker struct {
+		SourceRunID string `json:"source_run_id"`
+		TargetRunID string `json:"target_run_id"`
+	}
+	if err := json.Unmarshal(data, &marker); err != nil || marker.SourceRunID != sourceRunID || !validRunID(marker.TargetRunID) || marker.TargetRunID == sourceRunID {
+		return false
+	}
+	_, exists := managedRunIDs[marker.TargetRunID]
+	return exists
+}
+
+func jsonContainsExactString(data []byte, target string) bool {
+	if len(data) == 0 || target == "" {
+		return false
+	}
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return false
+	}
+	var contains func(any) bool
+	contains = func(current any) bool {
+		switch typed := current.(type) {
+		case string:
+			return typed == target
+		case []any:
+			for _, item := range typed {
+				if contains(item) {
+					return true
+				}
+			}
+		case map[string]any:
+			for _, item := range typed {
+				if contains(item) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return contains(value)
+}
+
 // readGarbageCollectionRunConfig validates the run identity and keeps the
 // original JSON for path-reference scanning. GC does not need to decode the
 // current daemon schema, because old finalized runs may have been written by
@@ -315,6 +444,37 @@ func readGarbageCollectionRunConfig(root *os.Root, name, expectedRunID string) (
 	}
 	if identity.RunID != expectedRunID {
 		return nil, fmt.Errorf("run directory contains config for %q", identity.RunID)
+	}
+	return data, nil
+}
+
+func readGarbageCollectionResumeReference(root *os.Root, runID string) ([]byte, error) {
+	name := filepath.Join(runID, "eacs-resumed-to.json")
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > maxGarbageCollectionConfigBytes {
+		return nil, errors.New("EACS resume reference must be a bounded private regular file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o077 != 0 || !os.SameFile(info, openedInfo) {
+		return nil, errors.New("EACS resume reference changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxGarbageCollectionConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxGarbageCollectionConfigBytes || !json.Valid(data) {
+		return nil, errors.New("EACS resume reference is oversized or invalid JSON")
 	}
 	return data, nil
 }

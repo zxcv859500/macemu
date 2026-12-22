@@ -5,14 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
 type garbageCollectionArgs struct {
-	runID       string
-	delete      bool
-	dryRunGiven bool
+	runID             string
+	delete            bool
+	dryRunGiven       bool
+	discardFailedEACS bool
+	archivePath       string
 }
 
 func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
@@ -33,7 +36,12 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 	if parsed.delete {
 		deleteID = parsed.runID
 	}
-	result, err := supervisor.GarbageCollect(root, deleteID)
+	var result supervisor.GarbageCollectionResult
+	if parsed.discardFailedEACS {
+		result, err = supervisor.GarbageCollectFailedEACS(root, parsed.runID, parsed.archivePath)
+	} else {
+		result, err = supervisor.GarbageCollect(root, deleteID)
+	}
 	response.GarbageCollection = &result
 	if err != nil {
 		if rootErr := validateRunRoot(root); rootErr != nil {
@@ -66,7 +74,7 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	parsed := garbageCollectionArgs{}
 	if len(args) == 0 || args[0] != "gc" {
-		return parsed, errors.New("usage: macemu gc [--dry-run] [--run RUN_ID] [--delete] --json")
+		return parsed, errors.New("usage: macemu gc [--dry-run] [--run RUN_ID] [--delete [--discard-failed-eacs --archive PRIVATE_PATH]] --json")
 	}
 	jsonRequested := false
 	for index := 1; index < len(args); index++ {
@@ -87,6 +95,17 @@ func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 				return parsed, errors.New("--dry-run may be provided only once")
 			}
 			parsed.dryRunGiven = true
+		case "--discard-failed-eacs":
+			if parsed.discardFailedEACS {
+				return parsed, errors.New("--discard-failed-eacs may be provided only once")
+			}
+			parsed.discardFailedEACS = true
+		case "--archive":
+			if parsed.archivePath != "" || index+1 >= len(args) || args[index+1] == "" {
+				return parsed, errors.New("--archive must be provided exactly once with a private path")
+			}
+			index++
+			parsed.archivePath = args[index]
 		case "--json":
 			if jsonRequested {
 				return parsed, errors.New("--json may be provided only once")
@@ -107,6 +126,12 @@ func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	}
 	if parsed.delete && parsed.dryRunGiven {
 		return parsed, errors.New("--delete cannot be combined with --dry-run")
+	}
+	if parsed.discardFailedEACS && (!parsed.delete || parsed.runID == "" || parsed.archivePath == "") {
+		return parsed, errors.New("--discard-failed-eacs requires --run, --delete, and --archive")
+	}
+	if parsed.archivePath != "" && (!parsed.discardFailedEACS || !filepath.IsAbs(parsed.archivePath) || filepath.Clean(parsed.archivePath) != parsed.archivePath) {
+		return parsed, errors.New("--archive requires --discard-failed-eacs and an absolute clean path")
 	}
 	return parsed, nil
 }

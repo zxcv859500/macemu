@@ -1,8 +1,11 @@
 package supervisor
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -437,6 +440,201 @@ func TestGarbageCollectProtectsRetainedEACSOverlay(t *testing.T) {
 	if _, err := os.Stat(runDir); err != nil {
 		t.Fatalf("retained EACS run was removed: %v", err)
 	}
+}
+
+func TestGarbageCollectFailedEACSArchivesLogsAndDeletesOnlyExplicitUnreferencedRun(t *testing.T) {
+	root := privateRunRoot(t)
+	runID := "run-gc-failed-eacs"
+	qemuExited := true
+	processCleanupVerified := true
+	runDir := writeGarbageCollectionRunWithEvidence(t, root, runID, true, nil, RunResultEvidence{
+		Cleanup: RunCleanupEvidence{
+			QEMUProcessExited:      &qemuExited,
+			ProcessCleanupVerified: &processCleanupVerified,
+			EACSOverlayRetained:    true,
+			Errors:                 []string{},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(runDir, "serial.log"), []byte("bounded failure log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "root-overlay.qcow2"), make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archiveDir := filepath.Join(t.TempDir(), "evidence")
+	if err := os.Mkdir(archiveDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(archiveDir, runID+".tar.gz")
+
+	if _, err := GarbageCollect(root, runID); err == nil {
+		t.Fatal("ordinary GC discarded a retained EACS run")
+	}
+	result, err := GarbageCollectFailedEACS(root, runID, archivePath)
+	if err != nil {
+		t.Fatalf("explicit failed-EACS discard: %v", err)
+	}
+	if result.DryRun || len(result.Deleted) != 1 || result.Deleted[0] != runID || result.Archive == nil {
+		t.Fatalf("discard result=%+v", result)
+	}
+	if result.Archive.Path != archivePath || result.Archive.Bytes <= 0 || result.Archive.SHA256 == "" ||
+		!containsString(result.Archive.Files, "serial.log") || !containsString(result.Archive.OmittedFiles, "root-overlay.qcow2") {
+		t.Fatalf("archive report=%+v", result.Archive)
+	}
+	if _, err := os.Lstat(runDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed EACS run still exists: %v", err)
+	}
+	archiveInfo, err := os.Lstat(archivePath)
+	if err != nil || archiveInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("private archive stat=%v err=%v", archiveInfo, err)
+	}
+	archiveFile, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(archiveFile)
+	if err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	names := map[string]bool{}
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[header.Name] = true
+	}
+	_ = gz.Close()
+	_ = archiveFile.Close()
+	if !names["serial.log"] || !names[filepath.ToSlash(filepath.Join("journal", runID, "result.json"))] || names["root-overlay.qcow2"] {
+		t.Fatalf("archive entries=%v", names)
+	}
+}
+
+func TestGarbageCollectFailedEACSRejectsReferencedAndBootReadyRuns(t *testing.T) {
+	t.Run("referenced", func(t *testing.T) {
+		root := privateRunRoot(t)
+		targetID := "run-gc-eacs-target"
+		qemuExited := true
+		processCleanupVerified := true
+		targetDir := writeGarbageCollectionRunWithEvidence(t, root, targetID, true, nil, RunResultEvidence{
+			Cleanup: RunCleanupEvidence{
+				QEMUProcessExited:      &qemuExited,
+				ProcessCleanupVerified: &processCleanupVerified,
+				EACSOverlayRetained:    true,
+				Errors:                 []string{},
+			},
+		})
+		writeGarbageCollectionRun(t, root, "run-gc-eacs-reference", false, []string{"--parent", targetDir})
+		archivePath := filepath.Join(t.TempDir(), "archive.tar.gz")
+		if _, err := GarbageCollectFailedEACS(root, targetID, archivePath); err == nil {
+			t.Fatal("discarded EACS run referenced by another managed run")
+		}
+		if _, err := os.Stat(targetDir); err != nil {
+			t.Fatalf("referenced EACS run was removed: %v", err)
+		}
+		if _, err := os.Lstat(archivePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("archive created before reference rejection: %v", err)
+		}
+	})
+	t.Run("source resume marker points at managed target", func(t *testing.T) {
+		root := privateRunRoot(t)
+		targetID := "run-gc-eacs-resume-source"
+		qemuExited := true
+		processCleanupVerified := true
+		targetDir := writeGarbageCollectionRunWithEvidence(t, root, targetID, true, nil, RunResultEvidence{
+			Cleanup: RunCleanupEvidence{
+				QEMUProcessExited:      &qemuExited,
+				ProcessCleanupVerified: &processCleanupVerified,
+				EACSOverlayRetained:    true,
+				Errors:                 []string{},
+			},
+		})
+		childID := "run-gc-eacs-resume-child"
+		writeGarbageCollectionRun(t, root, childID, false, nil)
+		marker, err := json.Marshal(map[string]string{
+			"source_run_id": targetID,
+			"target_run_id": childID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(targetDir, "eacs-resumed-to.json"), marker, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		archivePath := filepath.Join(t.TempDir(), "archive.tar.gz")
+		if _, err := GarbageCollectFailedEACS(root, targetID, archivePath); err == nil {
+			t.Fatal("discarded EACS source while its resume target is managed")
+		}
+		if _, err := os.Stat(targetDir); err != nil {
+			t.Fatalf("resume source run was removed: %v", err)
+		}
+		if _, err := os.Lstat(archivePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("archive created before resume-reference rejection: %v", err)
+		}
+	})
+
+	t.Run("OS_READY evidence", func(t *testing.T) {
+		root := privateRunRoot(t)
+		runID := "run-gc-eacs-ready"
+		runDir := filepath.Join(root, runID)
+		if err := os.Mkdir(runDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		config, _ := testDaemonConfig(t)
+		config.RunID = runID
+		config.ControlSocketPath = filepath.Join(runDir, "control.sock")
+		config.Storage.Directory = runDir
+		config.QEMU.QMPPath = filepath.Join(runDir, "qmp.sock")
+		config.QEMU.Stdout = filepath.Join(runDir, "stdout.log")
+		config.QEMU.Stderr = filepath.Join(runDir, "stderr.log")
+		config.QEMU.QMPLogPath = filepath.Join(runDir, "qmp.jsonl")
+		if err := WriteDaemonConfig(filepath.Join(runDir, "daemon.json"), config); err != nil {
+			t.Fatal(err)
+		}
+		journal, err := NewJournal(filepath.Join(runDir, "journal"), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range []LifecycleState{StatePreflight, StatePreparing, StateBooting} {
+			if err := journal.Transition(state, "failed EACS GC readiness fixture"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := journal.TransitionWithOSReady("guest became ready", validTestOSReadyEvidence()); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Transition(StateStopping, "finish readiness fixture"); err != nil {
+			t.Fatal(err)
+		}
+		qemuExited := true
+		processCleanupVerified := true
+		if err := journal.FinishWithEvidence(OutcomeBlocked, "no guest job", RunResultEvidence{
+			Cleanup: RunCleanupEvidence{
+				QEMUProcessExited:      &qemuExited,
+				ProcessCleanupVerified: &processCleanupVerified,
+				EACSOverlayRetained:    true,
+				Errors:                 []string{},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		archivePath := filepath.Join(t.TempDir(), "archive.tar.gz")
+		if _, err := GarbageCollectFailedEACS(root, runID, archivePath); err == nil {
+			t.Fatal("discarded EACS run with OS_READY evidence")
+		}
+		if _, err := os.Stat(runDir); err != nil {
+			t.Fatalf("OS_READY run was removed: %v", err)
+		}
+	})
 }
 
 func TestGarbageCollectRejectsSymlinkedRootAndUnfinishedDelete(t *testing.T) {
