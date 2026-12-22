@@ -23,6 +23,26 @@ import (
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
+func TestResolveBuildCacheRoot(t *testing.T) {
+	tests := []struct {
+		name     string
+		explicit string
+		runRoot  string
+		want     string
+	}{
+		{name: "explicit root", explicit: "/private/build-root", runRoot: "/private/runs", want: "/private/build-root"},
+		{name: "private sibling layout", runRoot: "/private/macemu/runs", want: "/private/macemu"},
+		{name: "nonstandard run root", runRoot: "/private/custom-runs", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveBuildCacheRoot(test.explicit, test.runRoot); got != test.want {
+				t.Fatalf("resolveBuildCacheRoot(%q, %q)=%q, want %q", test.explicit, test.runRoot, got, test.want)
+			}
+		})
+	}
+}
+
 func TestReserveQualificationVNCPortUsesExclusiveLoopbackPort(t *testing.T) {
 	listener, port, err := reserveQualificationVNCPort()
 	if err != nil {

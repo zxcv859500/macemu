@@ -71,7 +71,7 @@ func qemuEnvironment(explicit []string, privateDir string) ([]string, error) {
 // strict range-backed source reads. QEMU continues to receive
 // qemuEnvironment's restricted environment, so Cloud credentials and proxy
 // settings are not passed into the guest device process.
-func daemonEnvironment(privateDir string, networkMode string, strictRangeBackedSource bool) ([]string, error) {
+func daemonEnvironment(privateDir string, networkMode string, strictRangeBackedSource bool, buildCacheRoot string) ([]string, error) {
 	env, err := qemuEnvironment(nil, privateDir)
 	if err != nil {
 		return nil, err
@@ -87,6 +87,12 @@ func daemonEnvironment(privateDir string, networkMode string, strictRangeBackedS
 				values[key] = value
 			}
 		}
+	}
+	if buildCacheRoot != "" {
+		if !filepath.IsAbs(buildCacheRoot) || filepath.Clean(buildCacheRoot) != buildCacheRoot {
+			return nil, fmt.Errorf("supervisor: MACEMU_BUILD_CACHE_ROOT must be an absolute clean path")
+		}
+		values["MACEMU_BUILD_CACHE_ROOT"] = buildCacheRoot
 	}
 
 	keys := make([]string, 0, len(values))

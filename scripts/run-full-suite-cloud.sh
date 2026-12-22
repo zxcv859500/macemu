@@ -61,8 +61,24 @@ fi
 # for Cloud environments with different tmpfs mount points.
 export TMPDIR="${scratch_root}"
 export GOTMPDIR="${scratch_root}"
-export GOCACHE="${MACEMU_CLOUD_GOCACHE:-${scratch_root}/macemu-go-cache}"
-export GOMODCACHE="${MACEMU_CLOUD_GOMODCACHE:-${scratch_root}/macemu-go-modcache}"
+if [[ -n "${MACEMU_BUILD_CACHE_ROOT:-}" ]]; then
+  build_cache_root="${MACEMU_BUILD_CACHE_ROOT}"
+  if [[ "${build_cache_root}" != /* || "${build_cache_root}" == *$'\n'* || "${build_cache_root}" == *$'\r'* || ! -d "${build_cache_root}" || -L "${build_cache_root}" || ! -w "${build_cache_root}" ]]; then
+    echo "MACEMU_BUILD_CACHE_ROOT must name an existing writable private directory." >&2
+    exit 2
+  fi
+  build_cache_root="$(cd "${build_cache_root}" && pwd -P)"
+  build_cache_mode="$(stat -c '%a' -- "${build_cache_root}")"
+  if (( (8#${build_cache_mode} & 077) != 0 )); then
+    echo "MACEMU_BUILD_CACHE_ROOT must not be accessible by group or other users." >&2
+    exit 2
+  fi
+  export GOCACHE="${MACEMU_CLOUD_GOCACHE:-${build_cache_root}/build-cache/go}"
+  export GOMODCACHE="${MACEMU_CLOUD_GOMODCACHE:-${build_cache_root}/build-cache/golang-modcache}"
+else
+  export GOCACHE="${MACEMU_CLOUD_GOCACHE:-${scratch_root}/macemu-go-cache}"
+  export GOMODCACHE="${MACEMU_CLOUD_GOMODCACHE:-${scratch_root}/macemu-go-modcache}"
+fi
 export GOTOOLCHAIN=local
 mkdir -p "${GOCACHE}" "${GOMODCACHE}"
 

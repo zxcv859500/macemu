@@ -96,6 +96,10 @@ type StoragePreflight struct {
 	ReasonCode                         string            `json:"reason_code,omitempty"`
 	GarbageCollectedRuns               []string          `json:"garbage_collected_runs,omitempty"`
 	SourcePageCacheLogicalBytesEvicted uint64            `json:"source_page_cache_logical_bytes_evicted,omitempty"`
+	BuildCacheBytesEvicted             uint64            `json:"build_cache_bytes_evicted,omitempty"`
+	BuildCachePathsEvicted             []string          `json:"build_cache_paths_evicted,omitempty"`
+	BuildCacheGCFailures               []string          `json:"build_cache_gc_failures,omitempty"`
+	BuildCacheGCSkipped                string            `json:"build_cache_gc_skipped,omitempty"`
 }
 
 type BuildArtifacts struct {

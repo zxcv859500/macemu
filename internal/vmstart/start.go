@@ -70,6 +70,18 @@ type Inputs struct {
 	SecretRoot                          string
 	SecretIndexPath                     string
 	SupervisorProgram                   string
+	BuildCacheRoot                      string
+}
+
+func resolveBuildCacheRoot(explicit, runRoot string) string {
+	if explicit != "" {
+		return explicit
+	}
+	cleanRunRoot := filepath.Clean(runRoot)
+	if filepath.Base(cleanRunRoot) == "runs" && cleanRunRoot != "." && cleanRunRoot != string(filepath.Separator) {
+		return filepath.Dir(cleanRunRoot)
+	}
+	return ""
 }
 
 func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, error) {
@@ -438,6 +450,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	launch, err := supervisor.Launch(bootCtx, supervisor.LaunchConfig{
 		Program: supervisorProgram, ConfigPath: configPath,
 		LogPath: filepath.Join(filepath.Dir(configPath), "supervisor.log"), StartupTimeout: bootAndReadiness,
+		BuildCacheRoot: resolveBuildCacheRoot(inputs.BuildCacheRoot, inputs.RunRoot),
 	})
 	result := Result{
 		RunID: runID, ProcessRunning: err == nil, SupervisorPID: launch.PID,

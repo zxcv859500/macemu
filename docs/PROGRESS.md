@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-23 · D-428 · Reclaim regenerable caches before a run is admitted
+
+Added supervisor preflight cleanup for regenerable build caches. It is attempted only after the run's measured storage check fails and after reclaiming reconstructable source-page cache. The cache root is an explicit `MACEMU_BUILD_CACHE_ROOT` or the sibling of the standard `.../runs` root. Cleanup requires a private real directory on a filesystem monitored by that run, serializes collectors with a root lock, rejects symlinked, nested-mount, or hard-linked cache paths, skips while Go/Cargo/Rust compiler processes are active, and ignores exited zombies. It removes only seven Go/Cargo cache directories (`registry`/`git` under Cargo homes, plus Go caches and the restore target), preserving Cargo configuration and credential files; immutable images, runs, evidence, sources, `rustup-home`, and private binaries are excluded. Host preflight evidence now records physical bytes and cache paths reclaimed, skips, and partial failures.
+
+The Cloud Go suite and restore-validation scripts route their persistent build caches into the configured private root; without that variable, they retain their prior temporary behavior. Focused Go 1.26.5 tests passed for supervisor, vmstart, and the CLI. Shell syntax and bad-permission root rejection passed. A direct Cloud API probe first exposed zombie process false positives, then succeeded after the scanner ignored zombies: it removed only a synthetic `build-cache/go` tree and measured 24,576 allocated bytes reclaimed. The restore executable remained byte-identical. A low-space managed VM admission has not yet been used to exercise the automatic supervisor loop. Private evidence: `../macemu-private/evidence/d428-auto-build-cache-gc/README.md`.
+
 ## 2026-12-23 · D-427 · Reclaim regenerable build caches in Cloud
 
 Removed only known MacEmu-owned, regenerable Go and Rust cache directories after confirming no active Go, Cargo, QEMU, or MacEmu process. The workspace overlay's available bytes increased from 2,468,409,344 to 7,296,335,872, a measured 4,827,926,528-byte recovery. The exact component sizes and preserved inputs are recorded in the private D-427 README.

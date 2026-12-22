@@ -55,6 +55,24 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   echo "Run this verification on Linux x86_64." >&2
   exit 2
 fi
+build_cache_root=""
+if [[ -n "${MACEMU_BUILD_CACHE_ROOT:-}" ]]; then
+  build_cache_root="${MACEMU_BUILD_CACHE_ROOT}"
+  if [[ "${build_cache_root}" != /* || "${build_cache_root}" == *$'\n'* || "${build_cache_root}" == *$'\r'* || ! -d "${build_cache_root}" || -L "${build_cache_root}" || ! -w "${build_cache_root}" ]]; then
+    echo "MACEMU_BUILD_CACHE_ROOT must name an existing writable private directory." >&2
+    exit 2
+  fi
+  build_cache_root="$(cd "${build_cache_root}" && pwd -P)"
+  build_cache_mode="$(stat -c '%a' -- "${build_cache_root}")"
+  if (( (8#${build_cache_mode} & 077) != 0 )); then
+    echo "MACEMU_BUILD_CACHE_ROOT must not be accessible by group or other users." >&2
+    exit 2
+  fi
+  if [[ -z "${CARGO_HOME:-}" ]]; then
+    export CARGO_HOME="${build_cache_root}/build/reims-restore/cargo-home"
+  fi
+  mkdir -p "${CARGO_HOME}"
+fi
 if [[ ! -d "${scratch_root}" || ! -w "${scratch_root}" ]]; then
   echo "Scratch directory must exist and be writable: ${scratch_root}" >&2
   exit 2
@@ -153,7 +171,10 @@ for index in "${!patch_names[@]}"; do
   patch --batch --forward -p1 -d "${source}" < "${patch_file}"
 done
 
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${work}/cargo-target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${build_cache_root:+${build_cache_root}/build/reims-restore/target}}"
+if [[ -z "${CARGO_TARGET_DIR}" ]]; then
+  export CARGO_TARGET_DIR="${work}/cargo-target"
+fi
 export TMPDIR="${scratch_root}"
 restore_manifest="${source}/crates/reims-restore/Cargo.toml"
 ctl_manifest="${source}/crates/reims-ctl/Cargo.toml"

@@ -308,6 +308,8 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	var autoGarbageCollectedRuns []string
 	var sourcePageCacheBytesEvicted uint64
 	sourcePageCacheEvictionAttempted := false
+	var buildCacheGCResult BuildCacheGarbageCollectionResult
+	buildCacheGCAttempted := false
 	for errors.Is(err, storage.ErrInsufficientSpace) {
 		// The run-root active lock is held from admission through this preflight.
 		// Reclaim reconstructable source pages before deleting retained failure
@@ -323,6 +325,22 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			}
 			sourcePageCacheBytesEvicted += reclaimed.BytesRemoved
 			if reclaimed.FilesRemoved > 0 {
+				storageMonitor, storageEstimate, err = probeStorage()
+				if !errors.Is(err, storage.ErrInsufficientSpace) {
+					break
+				}
+			}
+		}
+		if !buildCacheGCAttempted {
+			buildCacheGCAttempted = true
+			cacheRoot := os.Getenv("MACEMU_BUILD_CACHE_ROOT")
+			cacheResult, reclaimErr := ReclaimRegenerableBuildCaches(cacheRoot, storageDirectoriesForGC(config.Storage.Directory, storageDirectories))
+			buildCacheGCResult = cacheResult
+			if reclaimErr != nil {
+				err = errors.Join(err, fmt.Errorf("automatic build-cache reclamation failed: %w", reclaimErr))
+				break
+			}
+			if cacheResult.BytesRemoved > 0 {
 				storageMonitor, storageEstimate, err = probeStorage()
 				if !errors.Is(err, storage.ErrInsufficientSpace) {
 					break
@@ -350,7 +368,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted}, ReasonCode: code,
+			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped}, ReasonCode: code,
 		}
 		if storageEstimate.PlannedPeakBytes != 0 || storageEstimate.AvailableFreeBytes != 0 {
 			preflight.Storage.Estimate = sanitizedStorageEstimate(storageEstimate)
@@ -380,7 +398,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 			RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped},
 	}
 	if err := runevidence.WriteHostPreflight(runDir, preflight); err != nil {
 		return fmt.Errorf("supervisor daemon: write host preflight evidence: %w", err)

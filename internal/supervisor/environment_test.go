@@ -41,7 +41,7 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioningOrStrictRangeReads(t
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-be-inherited")
 	t.Setenv("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock")
 
-	provisioning, err := daemonEnvironment(runDir, NetworkModeProvisioning, false)
+	provisioning, err := daemonEnvironment(runDir, NetworkModeProvisioning, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioningOrStrictRangeReads(t
 		t.Fatalf("QEMU environment inherited a host proxy setting: %q", qemu)
 	}
 
-	offline, err := daemonEnvironment(runDir, NetworkModeDisabled, false)
+	offline, err := daemonEnvironment(runDir, NetworkModeDisabled, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioningOrStrictRangeReads(t
 		t.Fatalf("offline daemon environment inherited a host proxy setting: %q", offline)
 	}
 
-	rangeBacked, err := daemonEnvironment(runDir, NetworkModeDisabled, true)
+	rangeBacked, err := daemonEnvironment(runDir, NetworkModeDisabled, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,5 +81,31 @@ func TestDaemonEnvironmentPassesHostProxyOnlyForProvisioningOrStrictRangeReads(t
 	}
 	if strings.Contains(rangeEnv, "AWS_SECRET_ACCESS_KEY") || strings.Contains(rangeEnv, "SSH_AUTH_SOCK") {
 		t.Fatalf("strict range-backed daemon environment inherited an unrelated host secret: %q", rangeBacked)
+	}
+}
+
+func TestDaemonEnvironmentPassesBuildCacheRootOnlyToSupervisor(t *testing.T) {
+	runDir := t.TempDir()
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot := filepath.Join(t.TempDir(), "private-cache-root")
+	daemon, err := daemonEnvironment(runDir, NetworkModeDisabled, false, cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(daemon, "\n"), "MACEMU_BUILD_CACHE_ROOT="+cacheRoot) {
+		t.Fatalf("supervisor environment=%q; want configured cache root", daemon)
+	}
+	qemu, err := qemuEnvironment(nil, runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(qemu, "\n"), "MACEMU_BUILD_CACHE_ROOT") {
+		t.Fatalf("QEMU received host-only build-cache path: %q", qemu)
+	}
+	t.Setenv("MACEMU_BUILD_CACHE_ROOT", "relative-cache")
+	if _, err := daemonEnvironment(runDir, NetworkModeDisabled, false, "relative-cache"); err == nil {
+		t.Fatal("relative build-cache root was accepted")
 	}
 }

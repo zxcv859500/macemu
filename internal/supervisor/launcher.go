@@ -25,6 +25,7 @@ type LaunchConfig struct {
 	LogPath        string
 	StartupTimeout time.Duration
 	CleanupTimeout time.Duration
+	BuildCacheRoot string
 }
 
 // LaunchResult reports the supervisor PID after its private control socket
@@ -92,7 +93,7 @@ func Launch(ctx context.Context, config LaunchConfig) (LaunchResult, error) {
 		return LaunchResult{}, fmt.Errorf("supervisor launcher: open null stdin: %w", err)
 	}
 	strictRangeBackedSource := daemonConfig.VMappleDisks != nil && daemonConfig.VMappleDisks.RangeBackedBaseStrict
-	daemonEnv, err := daemonEnvironment(runDir, daemonConfig.Network.Mode, strictRangeBackedSource)
+	daemonEnv, err := daemonEnvironment(runDir, daemonConfig.Network.Mode, strictRangeBackedSource, config.BuildCacheRoot)
 	if err != nil {
 		_ = devNull.Close()
 		_ = logFile.Close()
