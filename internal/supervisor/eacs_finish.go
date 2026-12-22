@@ -1002,5 +1002,5 @@ func validateEACSFinishStage(root string) error {
 }
 
 func isEACSRequestLeft(output string) bool {
-	return strings.Contains(output, "so the VM is ready for that boot")
+	return strings.Contains(output, "VM is ready for that boot")
 }

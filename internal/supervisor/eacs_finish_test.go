@@ -171,6 +171,17 @@ func TestHasEACSQEMUImgSnapshot(t *testing.T) {
 	}
 }
 
+func TestIsEACSRequestLeftRecognizesFirstDataVolumeRetry(t *testing.T) {
+	actualHelperError := "Error: macOS's first boot made its Data volume but left the request for it on Preboot; " +
+		"the VM is ready for that boot, so boot it once more, until macOS has made its Data volume and reset, then finish again"
+	if !isEACSRequestLeft(actualHelperError) {
+		t.Fatal("first-Data-volume retry request was not recognized")
+	}
+	if isEACSRequestLeft("ready_for_setup_assistant") {
+		t.Fatal("successful EACS completion was classified as requiring another boot")
+	}
+}
+
 func TestReleaseEACSFinishRootRollbackCopy(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {
