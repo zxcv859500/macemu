@@ -368,6 +368,76 @@ func TestBuildIndexSkipsTerminalBlockBoundary(t *testing.T) {
 	}
 }
 
+func TestReStridePreservesRandomReadsAndReducesIndex(t *testing.T) {
+	var compressed bytes.Buffer
+	var plain []byte
+	writer, err := flate.NewWriter(&compressed, flate.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n < 8; n++ {
+		chunk := bytes.Repeat([]byte{byte('A' + n)}, 64<<10)
+		if _, err := writer.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+		plain = append(plain, chunk...)
+		if n < 7 {
+			if err := writer.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	base, err := BuildIndex(bytes.NewReader(compressed.Bytes()), uint64(compressed.Len()), uint64(len(plain)), 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coarse, err := base.ReStride(128 << 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(coarse.Checkpoints) >= len(base.Checkpoints) {
+		t.Fatalf("coarser index retained %d checkpoints; base has %d", len(coarse.Checkpoints), len(base.Checkpoints))
+	}
+	if coarse.Stride != 128<<10 {
+		t.Fatalf("coarse stride is %d, want %d", coarse.Stride, 128<<10)
+	}
+
+	baseReader, err := NewReaderAt(bytes.NewReader(compressed.Bytes()), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coarseReader, err := NewReaderAt(bytes.NewReader(compressed.Bytes()), coarse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int64{0, 1, 65 << 10, 127<<10 + 19, 192<<10 + 7, int64(len(plain) - 509)} {
+		want := make([]byte, 503)
+		got := make([]byte, len(want))
+		if _, err := baseReader.ReadAt(want, offset); err != nil {
+			t.Fatalf("base read at %d: %v", offset, err)
+		}
+		if _, err := coarseReader.ReadAt(got, offset); err != nil {
+			t.Fatalf("coarse read at %d: %v", offset, err)
+		}
+		if !bytes.Equal(got, want) || !bytes.Equal(got, plain[offset:offset+int64(len(got))]) {
+			t.Fatalf("restrided read at %d differs from decoded source", offset)
+		}
+	}
+}
+
+func TestReStrideRejectsDenserIndex(t *testing.T) {
+	index := Index{
+		Stride: 128 << 10, CompressedSize: 1, UncompressedSize: 1,
+		Checkpoints: []Checkpoint{{UncompressedOffset: 0, CompressedOffset: 0}},
+	}
+	if _, err := index.ReStride(64 << 10); err == nil {
+		t.Fatal("re-stride accepted a denser target index")
+	}
+}
+
 func TestBuildIndexRejectsTruncatedAndMismatchedStreams(t *testing.T) {
 	plain := bytes.Repeat([]byte("macemu"), 1<<16)
 	compressed := rawDeflate(t, plain)

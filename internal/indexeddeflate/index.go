@@ -123,6 +123,55 @@ func BuildIndex(r io.Reader, compressedSize, uncompressedSize, stride uint64) (I
 	return index, nil
 }
 
+// ReStride derives a coarser index from existing checkpoints without reading
+// the compressed member again. It is useful when a verified index is already
+// available and a larger random-read window is an acceptable storage tradeoff.
+// The requested stride must be at least the input stride; denser checkpoints
+// can only be created by BuildIndex.
+func (index Index) ReStride(stride uint64) (Index, error) {
+	if err := index.Validate(); err != nil {
+		return Index{}, err
+	}
+	if stride == 0 {
+		stride = DefaultStride
+	}
+	if stride < index.Stride {
+		return Index{}, fmt.Errorf("DEFLATE re-stride must be at least the existing stride of %d bytes", index.Stride)
+	}
+	if stride < MinStride || stride > MaxStride {
+		return Index{}, fmt.Errorf("DEFLATE index stride must be between %d and %d bytes", MinStride, MaxStride)
+	}
+	if stride == index.Stride {
+		return index, nil
+	}
+
+	coarse := Index{
+		CRC32:            index.CRC32,
+		CompressedSize:   index.CompressedSize,
+		UncompressedSize: index.UncompressedSize,
+		Stride:           stride,
+		Checkpoints:      make([]Checkpoint, 0, len(index.Checkpoints)),
+	}
+	nextOffset := stride
+	for n, point := range index.Checkpoints {
+		if point.UncompressedOffset >= index.UncompressedSize {
+			continue
+		}
+		if n != 0 && point.UncompressedOffset < nextOffset {
+			continue
+		}
+		point.Dictionary = append([]byte(nil), point.Dictionary...)
+		coarse.Checkpoints = append(coarse.Checkpoints, point)
+		if n != 0 {
+			nextOffset = point.UncompressedOffset + stride
+		}
+	}
+	if err := coarse.Validate(); err != nil {
+		return Index{}, fmt.Errorf("DEFLATE re-stride produced an invalid index: %w", err)
+	}
+	return coarse, nil
+}
+
 // Validate checks index ordering, bounds, and a conservative serialized-size cap.
 func (index Index) Validate() error {
 	invalid := func(reason string) error {
