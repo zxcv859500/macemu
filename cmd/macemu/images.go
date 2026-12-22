@@ -15,6 +15,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/imagesnapshot"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/restoreorchestrator"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
@@ -74,13 +75,14 @@ type imageImportArgs struct {
 }
 
 type imageImportSummary struct {
-	ImageID      string  `json:"image_id"`
-	Directory    string  `json:"directory"`
-	ManifestPath string  `json:"manifest_path"`
-	Status       string  `json:"status"`
-	GuestVersion string  `json:"guest_version"`
-	GuestBuild   *string `json:"guest_build"`
-	RootFormat   string  `json:"root_format"`
+	ImageID      string                      `json:"image_id"`
+	Directory    string                      `json:"directory"`
+	ManifestPath string                      `json:"manifest_path"`
+	Status       string                      `json:"status"`
+	GuestVersion string                      `json:"guest_version"`
+	GuestBuild   *string                     `json:"guest_build"`
+	RootFormat   string                      `json:"root_format"`
+	LocalPack    *rangebacked.LocalPackStats `json:"local_pack,omitempty"`
 }
 
 type imageImportResponse struct {
@@ -540,7 +542,7 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 	response.Import = &imageImportSummary{
 		ImageID: result.Manifest.ImageID, Directory: result.Directory, ManifestPath: result.ManifestPath,
 		Status: result.Manifest.Status, GuestVersion: result.Manifest.Guest.Version,
-		GuestBuild: result.Manifest.Guest.Build, RootFormat: result.Manifest.Root.Format,
+		GuestBuild: result.Manifest.Guest.Build, RootFormat: result.Manifest.Root.Format, LocalPack: result.LocalPack,
 	}
 	return encodeImageImportResponse(stdout, response, 0)
 }
