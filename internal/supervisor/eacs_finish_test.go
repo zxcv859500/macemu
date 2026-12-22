@@ -171,6 +171,83 @@ func TestHasEACSQEMUImgSnapshot(t *testing.T) {
 	}
 }
 
+func TestReleaseEACSFinishRootRollbackCopy(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(root, "run-eacs-finish-001")
+	stageDir := filepath.Join(runDir, ".eacs-finish-stage-1")
+	for _, dir := range []string{runDir, stageDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backupPath := filepath.Join(stageDir, "root-overlay.before-finish.qcow2")
+	backupData := bytes.Repeat([]byte{0x5a}, 2<<20)
+	if err := os.WriteFile(backupPath, backupData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	activePath := filepath.Join(runDir, "root-overlay.qcow2")
+	if err := os.WriteFile(activePath, []byte("verified replacement root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(stageDir, "finish-eacs.stdout.log")
+	if err := os.WriteFile(logPath, []byte("ready for Setup Assistant\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantReclaimed, err := storage.AllocatedBytes(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, warning := releaseEACSFinishRootRollbackCopy(stageDir, runDir)
+	if warning != "" || reclaimed != wantReclaimed {
+		t.Fatalf("cleanup reclaimed=%d warning=%q, want %d and no warning", reclaimed, warning, wantReclaimed)
+	}
+	if _, err := os.Lstat(backupPath); !os.IsNotExist(err) {
+		t.Fatalf("rollback copy remains or could not be inspected: %v", err)
+	}
+	if data, err := os.ReadFile(activePath); err != nil || string(data) != "verified replacement root" {
+		t.Fatalf("promoted root changed during rollback cleanup: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(logPath); err != nil || string(data) != "ready for Setup Assistant\n" {
+		t.Fatalf("finish evidence was not preserved: %q, %v", data, err)
+	}
+}
+
+func TestReleaseEACSFinishRootRollbackCopyPreservesSharedInode(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(root, "run-eacs-finish-001")
+	stageDir := filepath.Join(runDir, ".eacs-finish-stage-1")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(stageDir, "root-overlay.before-finish.qcow2")
+	if err := os.WriteFile(backupPath, []byte("rollback root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherLink := filepath.Join(root, "preserved-root-link")
+	if err := os.Link(backupPath, otherLink); err != nil {
+		t.Fatal(err)
+	}
+	activePath := filepath.Join(runDir, "root-overlay.qcow2")
+	if err := os.WriteFile(activePath, []byte("replacement root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if reclaimed, warning := releaseEACSFinishRootRollbackCopy(stageDir, runDir); reclaimed != 0 || warning == "" {
+		t.Fatalf("shared rollback cleanup reclaimed=%d warning=%q, want refusal", reclaimed, warning)
+	}
+	if data, err := os.ReadFile(backupPath); err != nil || string(data) != "rollback root" {
+		t.Fatalf("shared rollback copy was removed: %q, %v", data, err)
+	}
+}
+
 func TestSparsifyEACSOutputPreservesBytesAndAllocation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aux.img.trimmed")
 	const size = int64(8 << 20)

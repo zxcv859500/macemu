@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
@@ -51,6 +52,8 @@ type RetainedEACSFinishResult struct {
 	SourcePartitionAllocatedBytes  uint64 `json:"source_partition_allocated_bytes"`
 	SourcePartitionSHA256          string `json:"source_partition_sha256"`
 	AUXBytes                       uint64 `json:"aux_bytes"`
+	RootRollbackCopyReclaimedBytes uint64 `json:"root_rollback_copy_reclaimed_bytes,omitempty"`
+	RootRollbackCleanupWarning     string `json:"root_rollback_cleanup_warning,omitempty"`
 	EvidenceDirectory              string `json:"evidence_directory"`
 }
 
@@ -314,10 +317,67 @@ func FinishRetainedEACS(ctx context.Context, runRoot, runID, restoreProgram stri
 	if needsAdditionalBoot {
 		result.Status = "needs_additional_first_boot"
 	}
+	result.RootRollbackCopyReclaimedBytes, result.RootRollbackCleanupWarning = releaseEACSFinishRootRollbackCopy(stageDir, runDir)
 	if err := writeEACSFinishResult(stageDir, result); err != nil {
 		return result, fmt.Errorf("supervisor maintenance: persist EACS finish evidence: %w", err)
 	}
 	return result, nil
+}
+
+// releaseEACSFinishRootRollbackCopy removes the old root hard link left in
+// the finish evidence directory after the replacement root/AUX pair has been
+// promoted and verified. It only unlinks a private, regular, single-link file
+// directly inside this run's finish stage. The logs and small finish evidence
+// remain available for diagnosis.
+func releaseEACSFinishRootRollbackCopy(stageDir, runDir string) (uint64, string) {
+	if !filepath.IsAbs(stageDir) || filepath.Clean(stageDir) != stageDir || filepath.Dir(stageDir) != runDir ||
+		!strings.HasPrefix(filepath.Base(stageDir), ".eacs-finish-stage-") {
+		return 0, "finish stage is not a direct child of the retained run directory"
+	}
+	for _, directory := range []string{runDir, stageDir} {
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return 0, fmt.Sprintf("finish directory is not private and real: %s", directory)
+		}
+	}
+	backupPath := filepath.Join(stageDir, "root-overlay.before-finish.qcow2")
+	activePath := filepath.Join(runDir, "root-overlay.qcow2")
+	backupInfo, err := os.Lstat(backupPath)
+	if err != nil {
+		return 0, fmt.Sprintf("inspect root rollback copy: %v", err)
+	}
+	activeInfo, err := os.Lstat(activePath)
+	if err != nil {
+		return 0, fmt.Sprintf("inspect promoted root: %v", err)
+	}
+	if backupInfo.Mode()&os.ModeSymlink != 0 || !backupInfo.Mode().IsRegular() || backupInfo.Mode().Perm()&0o077 != 0 ||
+		activeInfo.Mode()&os.ModeSymlink != 0 || !activeInfo.Mode().IsRegular() || activeInfo.Mode().Perm()&0o077 != 0 ||
+		os.SameFile(backupInfo, activeInfo) {
+		return 0, "root rollback copy or promoted root is unsafe"
+	}
+	stat, ok := backupInfo.Sys().(*syscall.Stat_t)
+	if !ok || stat.Nlink != 1 {
+		return 0, "root rollback copy is not a private single-link file"
+	}
+	allocated, err := storage.AllocatedBytes(backupPath)
+	if err != nil {
+		return 0, fmt.Sprintf("measure root rollback copy: %v", err)
+	}
+	currentInfo, err := os.Lstat(backupPath)
+	if err != nil || !os.SameFile(backupInfo, currentInfo) {
+		return 0, "root rollback copy changed during cleanup"
+	}
+	currentStat, ok := currentInfo.Sys().(*syscall.Stat_t)
+	if !ok || currentStat.Nlink != 1 {
+		return 0, "root rollback copy is no longer a private single-link file"
+	}
+	if err := os.Remove(backupPath); err != nil {
+		return 0, fmt.Sprintf("remove verified root rollback copy: %v", err)
+	}
+	if err := syncEACSDirectory(stageDir); err != nil {
+		return allocated, fmt.Sprintf("sync finish evidence directory after root rollback cleanup: %v", err)
+	}
+	return allocated, ""
 }
 
 func validateRetainedEACSFinishEvidence(runDir, runID string, config DaemonConfig, recovered RecoveredRun) error {
