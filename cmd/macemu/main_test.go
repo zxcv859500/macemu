@@ -1214,6 +1214,23 @@ func TestParseArgsSupportsRetainedEACSCompaction(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsRetainedEACSFinish(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "finish-eacs", "--run", "run-eacs-finish-001", "--json"})
+	if err != nil || args.operation != "finish-eacs" || args.runID != "run-eacs-finish-001" {
+		t.Fatalf("finish-eacs args=%+v, err=%v", args, err)
+	}
+	for _, invalid := range [][]string{
+		{"vm", "finish-eacs", "--config", "/private/config.json", "--json"},
+		{"vm", "finish-eacs", "--json"},
+		{"vm", "finish-eacs", "--run", "run-eacs-finish-001", "--qualification", "--json"},
+		{"vm", "start", "--config", "/private/config.json", "--reclaim-source-cache", "--json"},
+	} {
+		if _, err := parseArgs(invalid); err == nil {
+			t.Errorf("parseArgs(%q) accepted invalid EACS finish arguments", invalid)
+		}
+	}
+}
+
 func TestParseArgsSupportsVMScreenDump(t *testing.T) {
 	args, err := parseArgs([]string{"vm", "screendump", "--run", "run-screen-001", "--json"})
 	if err != nil {

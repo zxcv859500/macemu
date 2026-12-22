@@ -46,6 +46,7 @@ type cliResponse struct {
 	Job                  *supervisor.ControlJobResponse           `json:"job,omitempty"`
 	GarbageCollection    *supervisor.GarbageCollectionResult      `json:"garbage_collection,omitempty"`
 	RetainedCompaction   *supervisor.RetainedEACSCompactionResult `json:"retained_compaction,omitempty"`
+	RetainedEACSFinish   *supervisor.RetainedEACSFinishResult     `json:"retained_eacs_finish,omitempty"`
 	ArtifactExport       *artifactsexport.Result                  `json:"artifact_export,omitempty"`
 	Provisioning         *vmstart.ProvisioningStage               `json:"provisioning,omitempty"`
 	QualificationMode    bool                                     `json:"qualification_mode,omitempty"`
@@ -136,6 +137,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	}
 	if parsed.operation == "compact" {
 		return runVMCompact(ctx, parsed, stdout)
+	}
+	if parsed.operation == "finish-eacs" {
+		return runVMFinishEACS(ctx, parsed, stdout)
 	}
 
 	configPath := parsed.config
@@ -269,6 +273,25 @@ func runVMCompact(ctx context.Context, parsed controlArgs, stdout io.Writer) int
 	}
 	result, err := supervisor.CompactRetainedEACS(ctx, os.Getenv("MACEMU_RUN_ROOT"), parsed.runID, parsed.reclaimSourcePageCache)
 	response.RetainedCompaction = &result
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, operationErrorCode(ctx, err))
+	}
+	response.OperationStatus = "succeeded"
+	return encodeResponse(stdout, response, 0)
+}
+
+func runVMFinishEACS(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
+	response := cliResponse{
+		SchemaVersion: cliSchemaVersion, Operation: "finish-eacs", OperationStatus: "failed", RunID: parsed.runID,
+	}
+	restoreProgram := os.Getenv("MACEMU_RESTORE_PROGRAM")
+	if restoreProgram == "" {
+		response.Error = "MACEMU_RESTORE_PROGRAM must name the pinned private reims-restore executable"
+		return encodeResponse(stdout, response, 2)
+	}
+	result, err := supervisor.FinishRetainedEACS(ctx, os.Getenv("MACEMU_RUN_ROOT"), parsed.runID, restoreProgram)
+	response.RetainedEACSFinish = &result
 	if err != nil {
 		response.Error = err.Error()
 		return encodeResponse(stdout, response, operationErrorCode(ctx, err))
@@ -417,11 +440,11 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu deflate-index [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "start", "status", "resume", "stop", "screendump", "input", "interrupt", "compact":
+	case "start", "status", "resume", "stop", "screendump", "input", "interrupt", "compact", "finish-eacs":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -573,6 +596,9 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.operation == "compact" && (parsed.config != "" || parsed.runID == "") {
 		return parsed, errors.New("vm compact requires --run and does not accept --config")
+	}
+	if parsed.operation == "finish-eacs" && (parsed.config != "" || parsed.runID == "") {
+		return parsed, errors.New("vm finish-eacs requires --run and does not accept --config")
 	}
 	if parsed.operation == "start" && parsed.runID != "" {
 		return parsed, errors.New("vm start requires --config with a runtime config")
