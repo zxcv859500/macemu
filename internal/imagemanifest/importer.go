@@ -44,11 +44,14 @@ type ImportRequest struct {
 	// accepted only with ConsumeRestoreOutput so the mapped sparse root and Deflate
 	// indexes can move into the tuple without materializing the remote source ranges.
 	RangeBackedManifestPath string
-	ImageID                 string
-	SourceURI               *string
-	UsageReviewRef          *string
-	GuestVersion            string
-	GuestBuild              *string
+	// ReusablePackedManifestPath optionally names an immutable packed map whose local
+	// frames match the restore map. Matching frames are verified and hard-linked.
+	ReusablePackedManifestPath string
+	ImageID                    string
+	SourceURI                  *string
+	UsageReviewRef             *string
+	GuestVersion               string
+	GuestBuild                 *string
 }
 
 // ImportResult identifies a create-only image tuple. The tuple remains unverified;
@@ -94,6 +97,12 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	}
 	if request.StorageMonitor != nil && filepath.Clean(request.StorageMonitor.Directory()) != filepath.Clean(storeDir) {
 		return ImportResult{}, errors.New("image importer: storage monitor directory must match the private image store directory")
+	}
+	if request.ReusablePackedManifestPath != "" {
+		if request.RangeBackedManifestPath == "" || !filepath.IsAbs(request.ReusablePackedManifestPath) ||
+			filepath.Clean(request.ReusablePackedManifestPath) != request.ReusablePackedManifestPath {
+			return ImportResult{}, errors.New("image importer: reusable packed map requires a range-backed restore map and an absolute clean path")
+		}
 	}
 	if err := requirePrivateDirectory(sourceDir); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: %w", err)
@@ -294,8 +303,16 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if request.RangeBackedManifestPath != "" {
 		generatedRangeMapPath = filepath.Join(sourceDir, "range-map.packed.json")
 		generatedLocalPackPath = filepath.Join(sourceDir, "disk.local.zst")
-		stats, packErr := rangebacked.PackLocalExtents(ctx,
-			filepath.Join(sourceDir, request.RangeBackedManifestPath), generatedRangeMapPath, generatedLocalPackPath, 6)
+		var stats rangebacked.LocalPackStats
+		var packErr error
+		if request.ReusablePackedManifestPath != "" {
+			stats, packErr = rangebacked.ReusePackedLocalExtents(ctx,
+				filepath.Join(sourceDir, request.RangeBackedManifestPath), request.ReusablePackedManifestPath,
+				generatedRangeMapPath, generatedLocalPackPath)
+		} else {
+			stats, packErr = rangebacked.PackLocalExtents(ctx,
+				filepath.Join(sourceDir, request.RangeBackedManifestPath), generatedRangeMapPath, generatedLocalPackPath, 6)
+		}
 		if packErr != nil {
 			return ImportResult{}, fmt.Errorf("image importer: pack local restore extents: %w", packErr)
 		}
@@ -402,6 +419,10 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if statErr != nil {
 			return ImportResult{}, fmt.Errorf("image importer: inspect packed local extents before move: %w", statErr)
 		}
+		packAllocated, allocatedErr := storage.AllocatedBytes(generatedLocalPackPath)
+		if allocatedErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: measure packed local extents before move: %w", allocatedErr)
+		}
 		packTarget := filepath.Join(imageDir, "disk.local.zst")
 		moved, moveErr := moveRestoreOutput(sourceDir, filepath.Base(generatedLocalPackPath), packTarget, packSourceInfo, true, &movedOutputs)
 		if moveErr != nil {
@@ -413,7 +434,11 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if err := os.Chmod(packTarget, 0o400); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: make packed local extents read-only: %w", err)
 		}
-		allocationProgress.add(packTarget)
+		if localPackStats != nil && localPackStats.PackReused {
+			allocationProgress.addGrowthOnly(packTarget, packAllocated)
+		} else {
+			allocationProgress.add(packTarget)
+		}
 		mapSourceInfo, statErr := os.Lstat(generatedRangeMapPath)
 		if statErr != nil {
 			return ImportResult{}, fmt.Errorf("image importer: inspect packed range map before move: %w", statErr)

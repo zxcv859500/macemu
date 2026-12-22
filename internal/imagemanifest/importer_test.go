@@ -150,7 +150,14 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if err := os.Mkdir(storeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rootBytes := bytes.Repeat([]byte("m"), 4096)
+	rootBytes := make([]byte, 48<<20)
+	state := uint32(0x5eed)
+	for index := range rootBytes {
+		state ^= state << 13
+		state ^= state >> 17
+		state ^= state << 5
+		rootBytes[index] = byte(state)
+	}
 	rootPath := filepath.Join(restoreDir, "disk.img")
 	if err := os.WriteFile(rootPath, rootBytes, 0o600); err != nil {
 		t.Fatal(err)
@@ -214,12 +221,41 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(restoreDir, "restore-source-map.json"), mapBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	reusableDir := filepath.Join(base, "reusable")
+	if err := os.Mkdir(reusableDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reusableDir, "disk.img"), rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reusableInput := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		LocalRoots: []rangebacked.LocalRoot{{ID: "reuse-source", Path: reusableDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
+			LocalRootID: "reuse-source", SHA256: sha256Hex(rootBytes),
+		}},
+	}
+	reusableInputBytes, err := json.Marshal(reusableInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusableInputPath := filepath.Join(reusableDir, "input-map.json")
+	if err := os.WriteFile(reusableInputPath, reusableInputBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reusableManifestPath := filepath.Join(reusableDir, "range-map.json")
+	reusablePackPath := filepath.Join(reusableDir, "disk.local.zst")
+	if _, err := rangebacked.PackLocalExtents(context.Background(), reusableInputPath, reusableManifestPath, reusablePackPath, 6); err != nil {
+		t.Fatal(err)
+	}
 	build := "23G93"
 	monitor := newImporterStorageMonitor(t, storeDir, 40<<20)
 	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
 		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "range-backed-candidate",
 		GuestVersion: "14.6.1", GuestBuild: &build,
-		ConsumeRestoreOutput: true, RangeBackedManifestPath: "restore-source-map.json", StorageMonitor: monitor,
+		ConsumeRestoreOutput: true, RangeBackedManifestPath: "restore-source-map.json",
+		ReusablePackedManifestPath: reusableManifestPath, StorageMonitor: monitor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -239,8 +275,16 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if allocated, ok := allocatedDiskBytes(rootAnchor); !ok || allocated != 0 {
 		t.Fatalf("range-backed root anchor allocated %d bytes (known=%v), want 0", allocated, ok)
 	}
-	if result.LocalPack == nil || result.LocalPack.InputBytes != uint64(len(rootBytes)) || result.LocalPack.CompressedBytes >= result.LocalPack.InputBytes {
-		t.Fatalf("local pack stats=%+v, want measurable compression", result.LocalPack)
+	if result.LocalPack == nil || result.LocalPack.InputBytes != uint64(len(rootBytes)) || result.LocalPack.CompressedBytes < 40<<20 || !result.LocalPack.PackReused {
+		t.Fatalf("local pack stats=%+v, want a reused pack larger than the import allocation bound", result.LocalPack)
+	}
+	sharedPackInfo, err := os.Stat(filepath.Join(result.Directory, "disk.local.zst"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusablePackInfo, err := os.Stat(reusablePackPath)
+	if err != nil || !os.SameFile(sharedPackInfo, reusablePackInfo) {
+		t.Fatalf("imported local pack does not share the reusable inode: imported=%v reusable=%v err=%v", sharedPackInfo, reusablePackInfo, err)
 	}
 	converted, err := rangebacked.InspectManifest(filepath.Join(result.Directory, "range-map.json"), rangebacked.Options{CacheBytes: 64 << 20})
 	if err != nil {

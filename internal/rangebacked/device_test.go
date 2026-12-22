@@ -318,6 +318,109 @@ func TestPackLocalExtentsPreservesVerifiedReadsAndWritesPrivateFiles(t *testing.
 	}
 }
 
+func TestReusePackedLocalExtentsHardlinksVerifiedFrames(t *testing.T) {
+	base := t.TempDir()
+	inputDir := filepath.Join(base, "input")
+	reusableDir := filepath.Join(base, "reusable")
+	for _, dir := range []string{inputDir, reusableDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := bytes.Repeat([]byte{0x4d, 0x41, 0x43, 0x45}, 4096)
+	if len(data)%4096 != 0 {
+		t.Fatal("fixture does not align to map block size")
+	}
+	if err := os.WriteFile(filepath.Join(inputDir, "disk.img"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reusableDir, "disk.img"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makeManifest := func(dir string) string {
+		manifest := Manifest{
+			SchemaVersion: 1, SizeBytes: uint64(len(data)), BlockBytes: 4096,
+			LocalRoots: []LocalRoot{{ID: "restore-source", Path: dir}},
+			Extents: []Extent{
+				{LogicalOffset: 0, Length: 4096, LocalPath: "disk.img", LocalRootID: "restore-source", SHA256: digest(data[:4096])},
+				{LogicalOffset: 4096, Length: uint64(len(data) - 4096), LocalPath: "disk.img", LocalRootID: "restore-source", LocalOffset: 4096, SHA256: digest(data[4096:])},
+			},
+		}
+		encoded, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "input.map.json")
+		if err := os.WriteFile(path, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	inputPath := makeManifest(inputDir)
+	reusableInputPath := makeManifest(reusableDir)
+	reusableMapPath := filepath.Join(reusableDir, "packed.map.json")
+	reusablePackPath := filepath.Join(reusableDir, "disk.local.zst")
+	if _, err := PackLocalExtents(context.Background(), reusableInputPath, reusableMapPath, reusablePackPath, 6); err != nil {
+		t.Fatal(err)
+	}
+	inputBytes, err := os.ReadFile(inputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mismatch Manifest
+	if err := json.Unmarshal(inputBytes, &mismatch); err != nil {
+		t.Fatal(err)
+	}
+	mismatch.Extents[0].SHA256 = strings.Repeat("0", sha256.Size*2)
+	mismatchBytes, err := json.Marshal(mismatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchPath := filepath.Join(inputDir, "mismatch.map.json")
+	if err := os.WriteFile(mismatchPath, mismatchBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReusePackedLocalExtents(context.Background(), mismatchPath, reusableMapPath,
+		filepath.Join(inputDir, "mismatch.packed.json"), filepath.Join(inputDir, "mismatch.zst")); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("mismatched extent reuse error=%v, want extent identity rejection", err)
+	}
+	if _, err := os.Lstat(filepath.Join(inputDir, "mismatch.zst")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mismatch rejection retained a packed link: %v", err)
+	}
+	outputMapPath := filepath.Join(inputDir, "range-map.packed.json")
+	outputPackPath := filepath.Join(inputDir, "disk.local.zst")
+	stats, err := ReusePackedLocalExtents(context.Background(), inputPath, reusableMapPath, outputMapPath, outputPackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.InputExtents != 2 || stats.PackedExtents != 2 || stats.InputBytes != uint64(len(data)) ||
+		stats.CompressedBytes == 0 || stats.BytesSaved != stats.InputBytes-stats.CompressedBytes || !stats.PackReused {
+		t.Fatalf("reused pack stats=%+v", stats)
+	}
+	sourceInfo, err := os.Stat(reusablePackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedInfo, err := os.Stat(outputPackPath)
+	if err != nil || !os.SameFile(sourceInfo, linkedInfo) {
+		t.Fatalf("output pack is not a shared hard link: source=%v output=%v err=%v", sourceInfo, linkedInfo, err)
+	}
+	device, err := LoadManifest(outputMapPath, Options{CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := make([]byte, len(data))
+	if n, readErr := device.ReadAt(actual, 0); readErr != nil || n != len(actual) || !bytes.Equal(actual, data) {
+		t.Fatalf("reused packed read=(%d,%v), bytes_match=%v", n, readErr, bytes.Equal(actual, data))
+	}
+	if err := device.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReusePackedLocalExtents(context.Background(), inputPath, reusableMapPath, outputMapPath, outputPackPath); err == nil {
+		t.Fatal("reuse operation overwrote existing map and pack")
+	}
+}
+
 func TestUnmappedRangeReturnsErrorWithoutSynthesizingZeroes(t *testing.T) {
 	manifest := Manifest{
 		SchemaVersion: manifestVersion,

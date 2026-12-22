@@ -65,6 +65,7 @@ type imageImportArgs struct {
 	imageStore              string
 	imageID                 string
 	rangeBackedManifestPath string
+	reusablePackedManifest  string
 	sourceURI               *string
 	usageReviewRef          *string
 	guestVersion            string
@@ -530,8 +531,8 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 	result, err := imagemanifest.ImportRestoreOutput(ctx, imagemanifest.ImportRequest{
 		RestoreOutputDir: parsed.restoreOutputDir, ImageStoreDir: parsed.imageStore,
 		StorageMonitor: monitor, ConsumeRestoreOutput: parsed.consume, ImageID: parsed.imageID,
-		RangeBackedManifestPath: parsed.rangeBackedManifestPath,
-		SourceURI:               parsed.sourceURI, UsageReviewRef: parsed.usageReviewRef,
+		RangeBackedManifestPath: parsed.rangeBackedManifestPath, ReusablePackedManifestPath: parsed.reusablePackedManifest,
+		SourceURI: parsed.sourceURI, UsageReviewRef: parsed.usageReviewRef,
 		GuestVersion: parsed.guestVersion, GuestBuild: parsed.guestBuild,
 	})
 	if err != nil {
@@ -550,7 +551,7 @@ func runImageImportCLI(ctx context.Context, args []string, stdout io.Writer) int
 func parseImageImportArgs(args []string) (imageImportArgs, error) {
 	var parsed imageImportArgs
 	if len(args) < 4 || args[0] != "image" || args[1] != "import-restore" {
-		return parsed, errors.New("usage: macemu image import-restore --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --max-image-data-bytes N --retained-free-bytes N [--guest-build BUILD] [--source-uri URI] [--usage-review-ref REF] [--range-backed-manifest MAP] [--consume] --json")
+		return parsed, errors.New("usage: macemu image import-restore --restore-output DIR --image-store DIR --image-id ID --guest-version VERSION --max-image-data-bytes N --retained-free-bytes N [--guest-build BUILD] [--source-uri URI] [--usage-review-ref REF] [--range-backed-manifest MAP [--reuse-local-pack-manifest ABS_PATH]] [--consume] --json")
 	}
 	values := map[string]*string{
 		"--restore-output": &parsed.restoreOutputDir,
@@ -594,6 +595,8 @@ func parseImageImportArgs(args []string) (imageImportArgs, error) {
 			parsed.guestBuild = target
 		case "--range-backed-manifest":
 			target = &parsed.rangeBackedManifestPath
+		case "--reuse-local-pack-manifest":
+			target = &parsed.reusablePackedManifest
 		default:
 			target = values[flag]
 		}
@@ -654,6 +657,15 @@ func parseImageImportArgs(args []string) (imageImportArgs, error) {
 		if filepath.IsAbs(parsed.rangeBackedManifestPath) || filepath.Clean(parsed.rangeBackedManifestPath) != parsed.rangeBackedManifestPath ||
 			filepath.Base(parsed.rangeBackedManifestPath) != parsed.rangeBackedManifestPath || strings.ContainsAny(parsed.rangeBackedManifestPath, "\\/\r\n") {
 			return parsed, errors.New("--range-backed-manifest must be a clean filename in the restore output directory")
+		}
+	}
+	if parsed.reusablePackedManifest != "" {
+		if parsed.rangeBackedManifestPath == "" {
+			return parsed, errors.New("--reuse-local-pack-manifest requires --range-backed-manifest")
+		}
+		if !filepath.IsAbs(parsed.reusablePackedManifest) || filepath.Clean(parsed.reusablePackedManifest) != parsed.reusablePackedManifest ||
+			strings.ContainsAny(parsed.reusablePackedManifest, "\r\n") {
+			return parsed, errors.New("--reuse-local-pack-manifest must be an absolute clean path")
 		}
 	}
 	return parsed, nil

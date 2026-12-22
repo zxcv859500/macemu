@@ -24,6 +24,7 @@ type LocalPackStats struct {
 	InputBytes      uint64        `json:"input_bytes"`
 	CompressedBytes uint64        `json:"compressed_bytes"`
 	BytesSaved      uint64        `json:"bytes_saved"`
+	PackReused      bool          `json:"pack_reused,omitempty"`
 	Elapsed         time.Duration `json:"elapsed"`
 }
 
@@ -296,6 +297,217 @@ func PackLocalExtents(ctx context.Context, inputManifestPath, outputManifestPath
 		return stats, fmt.Errorf("sync packed range map directory: %w", err)
 	}
 	manifestPublished = true
+	stats.Elapsed = time.Since(started)
+	return stats, nil
+}
+
+// ReusePackedLocalExtents binds a restore map to an existing pack when every
+// local logical extent has the same offset, length, and SHA-256. It verifies
+// both the raw restore extents and all reused compressed frames, then adds a
+// hard link in the restore directory. The remote source map remains unchanged.
+func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableManifestPath, outputManifestPath, outputPackPath string) (LocalPackStats, error) {
+	var stats LocalPackStats
+	started := time.Now()
+	if ctx == nil || !absoluteCleanPath(inputManifestPath) || !absoluteCleanPath(reusableManifestPath) ||
+		!absoluteCleanPath(outputManifestPath) || !absoluteCleanPath(outputPackPath) ||
+		inputManifestPath == reusableManifestPath || inputManifestPath == outputManifestPath ||
+		inputManifestPath == outputPackPath || reusableManifestPath == outputManifestPath ||
+		outputManifestPath == outputPackPath {
+		return stats, ErrInvalidManifest
+	}
+	input, err := InspectManifest(inputManifestPath, Options{CacheBytes: maxExtentBytes})
+	if err != nil {
+		return stats, fmt.Errorf("inspect raw input range map: %w", err)
+	}
+	reusable, err := InspectManifest(reusableManifestPath, Options{LocalDir: filepath.Dir(reusableManifestPath), CacheBytes: maxExtentBytes})
+	if err != nil {
+		return stats, fmt.Errorf("inspect reusable packed range map: %w", err)
+	}
+	localRoots, err := resolveLocalRoots(input, Options{LocalDir: filepath.Dir(inputManifestPath)})
+	if err != nil {
+		return stats, fmt.Errorf("resolve raw input local roots: %w", err)
+	}
+	reusableRoots, err := resolveLocalRoots(reusable, Options{LocalDir: filepath.Dir(reusableManifestPath)})
+	if err != nil {
+		return stats, fmt.Errorf("resolve reusable packed local roots: %w", err)
+	}
+	inputIndexes := make([]int, 0)
+	packedIndexes := make([]int, 0)
+	selectedRoot := ""
+	selectedRootID := ""
+	for index, extent := range input.Extents {
+		if extent.LocalPath == "" {
+			continue
+		}
+		if extent.LocalCompressionFormat != "" {
+			return stats, errors.New("range-backed disk: reusable-pack input must contain raw local extents")
+		}
+		root, exists := localRoots[extent.LocalRootID]
+		if !exists {
+			return stats, ErrInvalidManifest
+		}
+		if selectedRoot == "" {
+			selectedRoot, selectedRootID = root, extent.LocalRootID
+		} else if selectedRoot != root || selectedRootID != extent.LocalRootID {
+			return stats, errors.New("range-backed disk: reusable-pack input requires extents under one local root")
+		}
+		inputIndexes = append(inputIndexes, index)
+	}
+	for index, extent := range reusable.Extents {
+		if extent.LocalPath == "" {
+			continue
+		}
+		if extent.LocalCompressionFormat != "zstd" || extent.LocalCompressedLength == 0 {
+			return stats, errors.New("range-backed disk: reusable pack contains a non-zstd local extent")
+		}
+		packedIndexes = append(packedIndexes, index)
+	}
+	if len(inputIndexes) == 0 || len(inputIndexes) != len(packedIndexes) || filepath.Dir(outputPackPath) != selectedRoot {
+		return stats, errors.New("range-backed disk: raw and packed maps have different local extent counts or output root")
+	}
+	var sourcePackPath string
+	for position, inputIndex := range inputIndexes {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
+		raw := input.Extents[inputIndex]
+		packed := reusable.Extents[packedIndexes[position]]
+		if raw.LogicalOffset != packed.LogicalOffset || raw.Length != packed.Length || raw.SHA256 == "" || raw.SHA256 != packed.SHA256 {
+			return stats, fmt.Errorf("range-backed disk: reusable pack local extent %d does not match the raw input", position)
+		}
+		root, exists := localRoots[raw.LocalRootID]
+		if !exists {
+			return stats, ErrInvalidManifest
+		}
+		rawPath := filepath.Join(root, filepath.FromSlash(raw.LocalPath))
+		file, openErr := os.Open(rawPath)
+		if openErr != nil {
+			return stats, fmt.Errorf("open raw local extent %d: %w", position, openErr)
+		}
+		info, statErr := file.Stat()
+		pathInfo, pathErr := inspectLocalExtent(root, raw.LocalPath)
+		if statErr != nil || pathErr != nil || !os.SameFile(info, pathInfo) || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
+			raw.LocalOffset > uint64(info.Size()) || raw.Length > uint64(info.Size())-raw.LocalOffset || raw.Length > uint64(int(^uint(0)>>1)) {
+			_ = file.Close()
+			return stats, fmt.Errorf("raw local extent %d changed after validation", position)
+		}
+		data := make([]byte, int(raw.Length))
+		read, readErr := file.ReadAt(data, int64(raw.LocalOffset))
+		closeErr := file.Close()
+		if (readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data))) || read != len(data) || closeErr != nil {
+			return stats, errors.Join(fmt.Errorf("read raw local extent %d: got %d of %d bytes", position, read, len(data)), readErr, closeErr)
+		}
+		want, decodeErr := decodeDigest(raw.SHA256)
+		got := sha256.Sum256(data)
+		if decodeErr != nil || got != want {
+			return stats, fmt.Errorf("raw local extent %d SHA-256 mismatch", position)
+		}
+		packedRoot, exists := reusableRoots[packed.LocalRootID]
+		if !exists {
+			return stats, ErrInvalidManifest
+		}
+		candidate := filepath.Join(packedRoot, filepath.FromSlash(packed.LocalPath))
+		if sourcePackPath == "" {
+			sourcePackPath = candidate
+		} else if sourcePackPath != candidate {
+			return stats, errors.New("range-backed disk: reusable local extents span multiple packed files")
+		}
+		stats.InputExtents++
+		stats.PackedExtents++
+		stats.InputBytes += raw.Length
+		stats.CompressedBytes += packed.LocalCompressedLength
+	}
+	if stats.PackedExtents == 0 || sourcePackPath == "" {
+		return stats, errors.New("range-backed disk: reusable map has no packed local extents")
+	}
+	device, err := New(reusable, Options{LocalDir: filepath.Dir(reusableManifestPath), CacheBytes: maxExtentBytes})
+	if err != nil {
+		return stats, fmt.Errorf("open reusable packed map: %w", err)
+	}
+	verifyStats, verifyErr := device.VerifyLocalExtents(ctx)
+	closeErr := device.Close()
+	if verifyErr != nil {
+		return stats, errors.Join(fmt.Errorf("verify reusable packed extents: %w", verifyErr), closeErr)
+	}
+	if closeErr != nil {
+		return stats, fmt.Errorf("close reusable packed map after verification: %w", closeErr)
+	}
+	if verifyStats.LocalExtents != stats.PackedExtents || verifyStats.LocalBytesVerified != stats.InputBytes {
+		return stats, errors.New("range-backed disk: reusable pack verification did not cover every matching local extent")
+	}
+	outputRootInfo, err := os.Lstat(filepath.Dir(outputPackPath))
+	if err != nil || !outputRootInfo.IsDir() || outputRootInfo.Mode()&os.ModeSymlink != 0 || outputRootInfo.Mode().Perm()&0o077 != 0 {
+		return stats, errors.New("range-backed disk: reusable pack output root must be a private directory")
+	}
+	outputManifestDirInfo, err := os.Lstat(filepath.Dir(outputManifestPath))
+	if err != nil || !outputManifestDirInfo.IsDir() || outputManifestDirInfo.Mode()&os.ModeSymlink != 0 || outputManifestDirInfo.Mode().Perm()&0o077 != 0 {
+		return stats, errors.New("range-backed disk: reusable map output root must be a private directory")
+	}
+	if filepath.Dir(outputManifestPath) != filepath.Dir(outputPackPath) {
+		return stats, errors.New("range-backed disk: reusable map and packed output must share a directory")
+	}
+	if _, err := os.Lstat(outputManifestPath); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return stats, errors.New("range-backed disk: reusable map output already exists")
+		}
+		return stats, fmt.Errorf("inspect reusable map output: %w", err)
+	}
+	if _, err := os.Lstat(outputPackPath); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return stats, errors.New("range-backed disk: reusable pack output already exists")
+		}
+		return stats, fmt.Errorf("inspect reusable pack output: %w", err)
+	}
+	packInfo, err := os.Lstat(sourcePackPath)
+	if err != nil || packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.Mode().IsRegular() || packInfo.Mode().Perm()&0o077 != 0 {
+		return stats, errors.New("range-backed disk: reusable packed file must be a private regular file")
+	}
+	if err := os.Link(sourcePackPath, outputPackPath); err != nil {
+		return stats, fmt.Errorf("link reusable packed extents into restore output: %w", err)
+	}
+	manifestPublished := false
+	defer func() {
+		if !manifestPublished {
+			_ = os.Remove(outputPackPath)
+		}
+	}()
+	linkedInfo, err := os.Lstat(outputPackPath)
+	if err != nil || !os.SameFile(packInfo, linkedInfo) {
+		return stats, errors.New("range-backed disk: reused pack hard link did not preserve source identity")
+	}
+	packed := input
+	packed.Extents = append([]Extent(nil), input.Extents...)
+	for position, inputIndex := range inputIndexes {
+		from := reusable.Extents[packedIndexes[position]]
+		to := &packed.Extents[inputIndex]
+		to.LocalPath = filepath.Base(outputPackPath)
+		to.LocalOffset = 0
+		to.LocalCompressionFormat = from.LocalCompressionFormat
+		to.LocalCompressedOffset = from.LocalCompressedOffset
+		to.LocalCompressedLength = from.LocalCompressedLength
+	}
+	if err := validateManifest(packed, Options{LocalDir: filepath.Dir(outputManifestPath), CacheBytes: maxExtentBytes}); err != nil {
+		return stats, fmt.Errorf("reused packed range map is invalid: %w", err)
+	}
+	encoded, err := json.MarshalIndent(packed, "", "  ")
+	if err != nil {
+		return stats, fmt.Errorf("encode reused packed range map: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	if len(encoded) > maxManifestFileBytes {
+		return stats, errors.New("reused packed range map exceeds the manifest size limit")
+	}
+	if err := writePrivateExclusive(outputManifestPath, encoded); err != nil {
+		return stats, fmt.Errorf("publish reused packed range map: %w", err)
+	}
+	manifestPublished = true
+	if err := syncDirectory(filepath.Dir(outputManifestPath)); err != nil {
+		return stats, fmt.Errorf("sync reused packed range map directory: %w", err)
+	}
+	if stats.InputBytes > stats.CompressedBytes {
+		stats.BytesSaved = stats.InputBytes - stats.CompressedBytes
+	}
+	stats.PackReused = true
 	stats.Elapsed = time.Since(started)
 	return stats, nil
 }
