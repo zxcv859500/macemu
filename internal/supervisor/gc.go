@@ -88,6 +88,12 @@ func GarbageCollectFailedEACS(runRoot, deleteRunID, archivePath string) (Garbage
 	return garbageCollect(runRoot, deleteRunID, true, true, archivePath)
 }
 
+// InspectFailedEACSCollection reports which finalized failed EACS runs pass the
+// current no-boot and managed-reference checks. It never archives or deletes.
+func InspectFailedEACSCollection(runRoot string) (GarbageCollectionResult, error) {
+	return garbageCollect(runRoot, "", true, true, "")
+}
+
 // garbageCollectOldestEligibleRunLocked removes one old, finalized failed run
 // while its caller holds the run-root active lock. Three newest eligible runs
 // are retained for recent failure diagnostics.
@@ -268,6 +274,20 @@ func garbageCollect(runRoot, deleteRunID string, acquireLock, discardFailedEACS 
 					runs[index].reason = "failed EACS run with no OS_READY or VALIDATION_READY evidence; another managed run references it"
 				}
 				break
+			}
+		}
+	}
+	if discardFailedEACS {
+		for index := range runs {
+			if !runs[index].failedEACS {
+				continue
+			}
+			if runs[index].referenced {
+				runs[index].status = "protected_eacs_reference"
+				runs[index].reason = "failed EACS run is referenced by a managed config or EACS resume marker"
+			} else {
+				runs[index].status = "discardable_failed_eacs"
+				runs[index].reason = "no boot evidence or managed reference found; deletion still requires explicit archive and delete"
 			}
 		}
 	}

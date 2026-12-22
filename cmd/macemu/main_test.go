@@ -676,6 +676,10 @@ func TestParseGarbageCollectionArgs(t *testing.T) {
 	if err != nil || !parsed.delete || !parsed.discardFailedEACS || parsed.runID != "run-001" || parsed.archivePath != "/private/evidence/run.tar.gz" {
 		t.Fatalf("explicit failed-EACS delete parse=%+v err=%v", parsed, err)
 	}
+	parsed, err = parseGarbageCollectionArgs([]string{"gc", "--dry-run", "--discard-failed-eacs", "--json"})
+	if err != nil || parsed.delete || !parsed.dryRunGiven || !parsed.discardFailedEACS {
+		t.Fatalf("failed-EACS inspection parse=%+v err=%v", parsed, err)
+	}
 	for _, args := range [][]string{
 		{"gc"},
 		{"gc", "--delete", "--json"},
@@ -686,6 +690,8 @@ func TestParseGarbageCollectionArgs(t *testing.T) {
 		{"gc", "--run", "run-001", "--delete", "--discard-failed-eacs", "--json"},
 		{"gc", "--run", "run-001", "--archive", "/private/evidence/run.tar.gz", "--json"},
 		{"gc", "--run", "run-001", "--delete", "--discard-failed-eacs", "--archive", "relative.tar.gz", "--json"},
+		{"gc", "--discard-failed-eacs", "--json"},
+		{"gc", "--dry-run", "--discard-failed-eacs", "--archive", "/private/evidence/run.tar.gz", "--json"},
 	} {
 		if _, err := parseGarbageCollectionArgs(args); err == nil {
 			t.Errorf("accepted invalid gc args %v", args)

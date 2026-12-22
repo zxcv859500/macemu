@@ -4322,3 +4322,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary and next:** this is run-history allocation only. Image tuple GC, full restore high-water, full workspace recovery, first account creation, and remaining SPEC gates stay open.
 - **Private evidence:** `../macemu-private/evidence/d425-run-history-gc/README.md`.
 - **Affected contracts:** SPEC R-001/R-005; storage accounting, retained EACS resume safety, bounded diagnostic archive, and managed-reference-aware run GC.
+
+## D-426 · Expose a no-delete preview for failed-EACS candidates
+
+- **Date/status:** 2026-12-22; the CLI can list no-boot EACS failures that pass current managed-reference checks without creating an archive or deleting a run.
+- **Decision:** add `macemu gc --dry-run --discard-failed-eacs --json`. Take the run-root lock and use the same finalization, outcome, boot-evidence, config-path, and resume-marker rules as explicit deletion. Report `discardable_failed_eacs` or `protected_eacs_reference`; require a separate explicit archive/delete command to remove data. Support filtering one run ID.
+- **Reason:** ordinary GC intentionally reports all retained EACS runs as protected, which made it difficult to audit the smaller candidate set. A dedicated preview lets the user inspect runtime eligibility while preserving the archive-before-delete guard.
+- **Verification:** pinned Go 1.26.5 passed `go test ./internal/supervisor ./cmd/macemu`. Tests verify both discardable and source-to-target protected statuses and CLI flag constraints. The actual Cloud preview reported 4 runtime candidates totaling 545,472,512 allocated bytes, 142 reference-protected EACS runs, 89 other retained EACS runs, 52 evidence runs, 39 incomplete runs, 10 ordinary eligible runs, and 2 ordinary referenced runs. Manual private evidence scanning found research references for all 4 candidates, so none were deleted.
+- **Boundary and next:** the preview does not scan external evidence archives and is not an image-store or restore-peak result. Review external research evidence separately before any explicit deletion; keep full Cloud lifecycle and remaining SPEC work active.
+- **Private evidence:** `../macemu-private/evidence/d426-eacs-gc-preview/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P9 storage audit, retained EACS safety, and reference-aware run GC.

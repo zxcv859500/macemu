@@ -38,7 +38,11 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 	}
 	var result supervisor.GarbageCollectionResult
 	if parsed.discardFailedEACS {
-		result, err = supervisor.GarbageCollectFailedEACS(root, parsed.runID, parsed.archivePath)
+		if parsed.delete {
+			result, err = supervisor.GarbageCollectFailedEACS(root, parsed.runID, parsed.archivePath)
+		} else {
+			result, err = supervisor.InspectFailedEACSCollection(root)
+		}
 	} else {
 		result, err = supervisor.GarbageCollect(root, deleteID)
 	}
@@ -74,7 +78,7 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	parsed := garbageCollectionArgs{}
 	if len(args) == 0 || args[0] != "gc" {
-		return parsed, errors.New("usage: macemu gc [--dry-run] [--run RUN_ID] [--delete [--discard-failed-eacs --archive PRIVATE_PATH]] --json")
+		return parsed, errors.New("usage: macemu gc [--dry-run [--discard-failed-eacs]] [--run RUN_ID] [--delete [--discard-failed-eacs --archive PRIVATE_PATH]] --json")
 	}
 	jsonRequested := false
 	for index := 1; index < len(args); index++ {
@@ -127,10 +131,14 @@ func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	if parsed.delete && parsed.dryRunGiven {
 		return parsed, errors.New("--delete cannot be combined with --dry-run")
 	}
-	if parsed.discardFailedEACS && (!parsed.delete || parsed.runID == "" || parsed.archivePath == "") {
-		return parsed, errors.New("--discard-failed-eacs requires --run, --delete, and --archive")
+	if parsed.discardFailedEACS {
+		inspect := parsed.dryRunGiven && !parsed.delete && parsed.archivePath == ""
+		delete := parsed.delete && !parsed.dryRunGiven && parsed.runID != "" && parsed.archivePath != ""
+		if !inspect && !delete {
+			return parsed, errors.New("--discard-failed-eacs requires either --dry-run or --run, --delete, and --archive")
+		}
 	}
-	if parsed.archivePath != "" && (!parsed.discardFailedEACS || !filepath.IsAbs(parsed.archivePath) || filepath.Clean(parsed.archivePath) != parsed.archivePath) {
+	if parsed.archivePath != "" && (!parsed.discardFailedEACS || !parsed.delete || !filepath.IsAbs(parsed.archivePath) || filepath.Clean(parsed.archivePath) != parsed.archivePath) {
 		return parsed, errors.New("--archive requires --discard-failed-eacs and an absolute clean path")
 	}
 	return parsed, nil

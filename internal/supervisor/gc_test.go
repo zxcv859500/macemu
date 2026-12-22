@@ -467,6 +467,23 @@ func TestGarbageCollectFailedEACSArchivesLogsAndDeletesOnlyExplicitUnreferencedR
 	}
 	archivePath := filepath.Join(archiveDir, runID+".tar.gz")
 
+	inspection, err := InspectFailedEACSCollection(root)
+	if err != nil {
+		t.Fatalf("inspect failed-EACS candidates: %v", err)
+	}
+	if !inspection.DryRun {
+		t.Fatal("failed-EACS inspection was not a dry run")
+	}
+	status := ""
+	for _, run := range inspection.Runs {
+		if run.RunID == runID {
+			status = run.Status
+		}
+	}
+	if status != "discardable_failed_eacs" {
+		t.Fatalf("unreferenced failed-EACS inspection status=%q", status)
+	}
+
 	if _, err := GarbageCollect(root, runID); err == nil {
 		t.Fatal("ordinary GC discarded a retained EACS run")
 	}
@@ -566,6 +583,19 @@ func TestGarbageCollectFailedEACSRejectsReferencedAndBootReadyRuns(t *testing.T)
 		}
 		if err := os.WriteFile(filepath.Join(targetDir, "eacs-resumed-to.json"), marker, 0o600); err != nil {
 			t.Fatal(err)
+		}
+		inspection, err := InspectFailedEACSCollection(root)
+		if err != nil {
+			t.Fatalf("inspect resume-linked failed-EACS candidate: %v", err)
+		}
+		status := ""
+		for _, run := range inspection.Runs {
+			if run.RunID == targetID {
+				status = run.Status
+			}
+		}
+		if status != "protected_eacs_reference" {
+			t.Fatalf("resume-linked source inspection status=%q", status)
 		}
 		archivePath := filepath.Join(t.TempDir(), "archive.tar.gz")
 		if _, err := GarbageCollectFailedEACS(root, targetID, archivePath); err == nil {
