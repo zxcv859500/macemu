@@ -4332,3 +4332,12 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary and next:** the preview does not scan external evidence archives and is not an image-store or restore-peak result. Review external research evidence separately before any explicit deletion; keep full Cloud lifecycle and remaining SPEC work active.
 - **Private evidence:** `../macemu-private/evidence/d426-eacs-gc-preview/README.md`.
 - **Affected contracts:** SPEC R-001/R-005; P0/P9 storage audit, retained EACS safety, and reference-aware run GC.
+
+## D-427 · Reclaim only regenerable Cloud build caches
+
+- **Date/status:** 2026-12-23; one measured cleanup recovered 4,827,926,528 allocated bytes on the Cloud workspace overlay.
+- **Decision:** after checking that no Go build, Cargo build, QEMU, or MacEmu process was active, clear only known MacEmu-owned regenerable caches: the Go build cache, private Go cache and module cache, Cargo registry cache, and `reims-restore` build target/cargo-home. Keep image tuples, runs, evidence, sources, the Rust toolchain, and shipped restore binary intact.
+- **Reason:** the workspace had accumulated multi-gigabyte derived build data while the user requires continued Cloud-only development without disk expansion. Removing regenerable outputs creates immediate headroom while preserving the irreplaceable success image and run evidence.
+- **Verification:** `/workspace` available space rose from 2,468,409,344 to 7,296,335,872 bytes. The six removed allocations sum to the same 4,827,926,528 bytes. The restore binary remained present with SHA-256 `e4fa4cf7b7b31cc44a131199e0d1e33546d5dfe6bfa092b0844b645e7631f910`; the pinned Rust toolchain and source checkout remain. See private evidence `../macemu-private/evidence/d427-build-cache-reclaim/README.md`.
+- **Boundary and next:** this proves safe one-time cache reclamation, not automated GC, image-store reduction, or full workspace peak. Cache rebuilds can consume network and disk again. Implement threshold-triggered GC for explicitly owned build caches with active-process and reference checks; keep image/run/evidence deletion as a separately protected path.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P9 storage accounting, preservation of successful image evidence, and automatic build-cache reclamation.

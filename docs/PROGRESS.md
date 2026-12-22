@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-23 · D-427 · Reclaim regenerable build caches in Cloud
+
+Removed only known MacEmu-owned, regenerable Go and Rust cache directories after confirming no active Go, Cargo, QEMU, or MacEmu process. The workspace overlay's available bytes increased from 2,468,409,344 to 7,296,335,872, a measured 4,827,926,528-byte recovery. The exact component sizes and preserved inputs are recorded in the private D-427 README.
+
+The cleanup preserved the private image store, run history, evidence, Rust toolchain and source checkout, and the executable pinned restore utility (SHA-256 `e4fa4cf7b7b31cc44a131199e0d1e33546d5dfe6bfa092b0844b645e7631f910`). It does not implement automatic GC or establish restore-wide workspace high-water. Next implement bounded automatic reclamation for explicitly owned regenerable build caches, with process/reference checks; continue immutable tuple safety and Cloud restart recovery independently. Private evidence: `../macemu-private/evidence/d427-build-cache-reclaim/README.md`.
+
 ## 2026-12-22 · D-423 · Compress raw production indexes with the CLI and run the resulting tuple
 
 The D422 CLI was run with `--level 12` against D417's raw 2 MiB index files. It compressed three files from 88,702,576 bytes to 65,467,327 bytes. The output map `range-map-2m-cli-index-zstd.json.zst` is 6,827,312 bytes (SHA-256 `96561a05791bc81f70125a952c9993f65ae07d44434949d6cbafcad8dad76bc5`); combined indexes and map are 72,294,639 bytes, 23,236,262 bytes / 24.32% less than D417. The tuple reuses the immutable source root and keeps all private image material outside the public repository.
