@@ -57,13 +57,15 @@ type ImportResult struct {
 	Directory    string
 	ManifestPath string
 	Manifest     Manifest
+	LocalPack    *rangebacked.LocalPackStats `json:"local_pack,omitempty"`
 }
 
 // ImportRestoreOutput imports fixed output names from the pinned restore adapter,
 // preserves the original aux image, and writes a separately validated normalized aux
-// image. The root disk is copied sparsely with bounded memory. The importer records
-// output hashes and the ECID found in machine-identifier.bin, but does not claim an
-// IPSW digest-to-output link or image qualification.
+// image. Range-backed local extents are verified and packed before their uncompressed
+// root is replaced by a sparse identity anchor. The importer records output hashes and
+// the ECID found in machine-identifier.bin, but does not claim an IPSW digest-to-output
+// link or image qualification.
 func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result ImportResult, retErr error) {
 	if ctx == nil {
 		return ImportResult{}, errors.New("image importer: nil context")
@@ -126,26 +128,45 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	committed := false
 	var movedOutputs []movedRestoreOutput
 	var originalRangeMap []byte
-	var rangeMapTarget string
+	var originalRangeMapPath string
+	var generatedRangeMapPath string
+	var generatedLocalPackPath string
+	generatedOutputsOwned := false
+	var rootBackupPath string
+	var rootAnchorPath string
 	allocationProgress := newImportAllocationProgress(request.StorageMonitor, imageDir)
 	defer func() {
 		if !committed {
-			if originalRangeMap != nil && rangeMapTarget != "" {
-				if _, err := os.Lstat(rangeMapTarget); err == nil {
-					if chmodErr := os.Chmod(rangeMapTarget, 0o600); chmodErr != nil {
-						retErr = errors.Join(retErr, fmt.Errorf("image importer: make range map writable before rollback: %w", chmodErr))
-					} else if writeErr := os.WriteFile(rangeMapTarget, originalRangeMap, 0o600); writeErr != nil {
-						retErr = errors.Join(retErr, fmt.Errorf("image importer: restore original range map before rollback: %w", writeErr))
-					}
-				} else if !errors.Is(err, os.ErrNotExist) {
-					retErr = errors.Join(retErr, fmt.Errorf("image importer: inspect range map before rollback: %w", err))
+			if rootAnchorPath != "" {
+				if err := os.Remove(rootAnchorPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+					retErr = errors.Join(retErr, fmt.Errorf("image importer: remove sparse root anchor before rollback: %w", err))
 				}
 			}
 			rollbackErr := rollbackRestoreOutputs(movedOutputs)
 			if rollbackErr != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("image importer: restore consumed outputs after failed import: %w", rollbackErr))
-			} else if err := os.RemoveAll(imageDir); err != nil {
-				retErr = errors.Join(retErr, fmt.Errorf("image importer: remove partial tuple: %w", err))
+			} else {
+				if originalRangeMap != nil && originalRangeMapPath != "" {
+					if _, err := os.Lstat(originalRangeMapPath); errors.Is(err, os.ErrNotExist) {
+						if writeErr := os.WriteFile(originalRangeMapPath, originalRangeMap, 0o600); writeErr != nil {
+							retErr = errors.Join(retErr, fmt.Errorf("image importer: restore original range map after rollback: %w", writeErr))
+						}
+					} else if err != nil {
+						retErr = errors.Join(retErr, fmt.Errorf("image importer: inspect original range map after rollback: %w", err))
+					}
+				}
+				if generatedOutputsOwned {
+					for _, path := range []string{generatedRangeMapPath, generatedLocalPackPath} {
+						if path != "" {
+							if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+								retErr = errors.Join(retErr, fmt.Errorf("image importer: remove generated range-backed output %q after rollback: %w", filepath.Base(path), err))
+							}
+						}
+					}
+				}
+				if err := os.RemoveAll(imageDir); err != nil {
+					retErr = errors.Join(retErr, fmt.Errorf("image importer: remove partial tuple: %w", err))
+				}
 			}
 			if err := allocationProgress.completeAfterCleanup(); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("image importer: finalize storage progress after cleanup: %w", err))
@@ -255,6 +276,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			rangeIndexFiles = append(rangeIndexFiles, member.IndexPath)
 		}
 		originalRangeMap = mapBytes
+		originalRangeMapPath = mapSourcePath
 		restoreRangeMap = parsedMap
 	}
 	rootFilename := "disk.raw"
@@ -268,27 +290,84 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		return ImportResult{}, errors.New("image importer: range-backed restore output must import as a flat raw root")
 	}
 	rootTarget := filepath.Join(imageDir, rootFilename)
-	movedRoot, err := moveRestoreOutput(sourceDir, "disk.img", rootTarget, rootInfo, request.ConsumeRestoreOutput, &movedOutputs)
-	if err != nil {
-		return ImportResult{}, fmt.Errorf("image importer: move root disk: %w", err)
-	}
-	if movedRoot {
+	var localPackStats *rangebacked.LocalPackStats
+	if request.RangeBackedManifestPath != "" {
+		generatedRangeMapPath = filepath.Join(sourceDir, "range-map.packed.json")
+		generatedLocalPackPath = filepath.Join(sourceDir, "disk.local.zst")
+		stats, packErr := rangebacked.PackLocalExtents(ctx,
+			filepath.Join(sourceDir, request.RangeBackedManifestPath), generatedRangeMapPath, generatedLocalPackPath, 6)
+		if packErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: pack local restore extents: %w", packErr)
+		}
+		generatedOutputsOwned = true
+		localPackStats = &stats
+		restoreRangeMap, err = rangebacked.InspectManifest(generatedRangeMapPath, rangebacked.Options{CacheBytes: 64 << 20})
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: inspect packed restore map: %w", err)
+		}
+		for _, localRoot := range restoreRangeMap.LocalRoots {
+			if filepath.Clean(localRoot.Path) != sourceDir {
+				return ImportResult{}, errors.New("image importer: packed restore map contains a local root outside restore output")
+			}
+		}
+		if rootInfo.Size() != int64(restoreRangeMap.SizeBytes) {
+			return ImportResult{}, errors.New("image importer: range-backed root file length differs from mapped virtual size")
+		}
+		rootBackupPath = filepath.Join(imageDir, ".disk.raw.restore-source")
+		movedRoot, moveErr := moveRestoreOutput(sourceDir, "disk.img", rootBackupPath, rootInfo, true, &movedOutputs)
+		if moveErr != nil || !movedRoot {
+			if moveErr == nil {
+				moveErr = errors.New("restore root disk was not consumed")
+			}
+			return ImportResult{}, fmt.Errorf("image importer: retain root for rollback: %w", moveErr)
+		}
+		rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: hash original range-backed root: %w", err)
+		}
+		anchor, createErr := os.OpenFile(rootTarget, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if createErr == nil {
+			rootAnchorPath = rootTarget
+		}
+		if createErr == nil {
+			createErr = anchor.Truncate(rootVirtualBytes)
+		}
+		if createErr == nil {
+			createErr = anchor.Sync()
+		}
+		if anchor != nil {
+			createErr = errors.Join(createErr, anchor.Close())
+		}
+		if createErr == nil {
+			createErr = os.Chmod(rootTarget, 0o400)
+		}
+		if createErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: create sparse root identity anchor: %w", createErr)
+		}
 		allocationProgress.exclude(rootFilename)
-		if !stripedRoot {
-			rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
-		}
-		if err == nil {
-			err = os.Chmod(rootTarget, 0o400)
-		}
 	} else {
-		if stripedRoot {
-			_, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
-		} else {
-			rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+		movedRoot, moveErr := moveRestoreOutput(sourceDir, "disk.img", rootTarget, rootInfo, request.ConsumeRestoreOutput, &movedOutputs)
+		if moveErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: move root disk: %w", moveErr)
 		}
-	}
-	if err != nil {
-		return ImportResult{}, fmt.Errorf("image importer: import root disk: %w", err)
+		if movedRoot {
+			allocationProgress.exclude(rootFilename)
+			if !stripedRoot {
+				rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
+			}
+			if err == nil {
+				err = os.Chmod(rootTarget, 0o400)
+			}
+		} else {
+			if stripedRoot {
+				_, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+			} else {
+				rootHash, err = copySparseCreate(ctx, rootFile, rootInfo, rootTarget, allocationProgress.callback())
+			}
+		}
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: import root disk: %w", err)
+		}
 	}
 	var rangeMapPath string
 	var rangeMapHash string
@@ -318,28 +397,45 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			allocationProgress.addGrowthOnly(indexTarget, indexAllocated)
 		}
 		rangeMapPath = "range-map.json"
-		rangeMapTarget = filepath.Join(imageDir, rangeMapPath)
-		mapSourceInfo, statErr := os.Lstat(filepath.Join(sourceDir, request.RangeBackedManifestPath))
+		rangeMapTarget := filepath.Join(imageDir, rangeMapPath)
+		packSourceInfo, statErr := os.Lstat(generatedLocalPackPath)
 		if statErr != nil {
-			return ImportResult{}, fmt.Errorf("image importer: inspect restore source map before move: %w", statErr)
+			return ImportResult{}, fmt.Errorf("image importer: inspect packed local extents before move: %w", statErr)
 		}
-		mapSourcePath := filepath.Join(sourceDir, request.RangeBackedManifestPath)
-		mapAllocated, allocatedErr := storage.AllocatedBytes(mapSourcePath)
-		if allocatedErr != nil {
-			return ImportResult{}, fmt.Errorf("image importer: measure restore source map: %w", allocatedErr)
-		}
-		moved, moveErr := moveRestoreOutput(sourceDir, request.RangeBackedManifestPath, rangeMapTarget, mapSourceInfo, true, &movedOutputs)
+		packTarget := filepath.Join(imageDir, "disk.local.zst")
+		moved, moveErr := moveRestoreOutput(sourceDir, filepath.Base(generatedLocalPackPath), packTarget, packSourceInfo, true, &movedOutputs)
 		if moveErr != nil {
-			return ImportResult{}, fmt.Errorf("image importer: move restore source map: %w", moveErr)
+			return ImportResult{}, fmt.Errorf("image importer: move packed local extents: %w", moveErr)
 		}
 		if !moved {
-			return ImportResult{}, errors.New("image importer: restore source map was not consumed")
+			return ImportResult{}, errors.New("image importer: packed local extents were not consumed")
 		}
-		restoreRangeMap.LocalRoots[0].Path = imageDir
+		if err := os.Chmod(packTarget, 0o400); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: make packed local extents read-only: %w", err)
+		}
+		allocationProgress.add(packTarget)
+		mapSourceInfo, statErr := os.Lstat(generatedRangeMapPath)
+		if statErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: inspect packed range map before move: %w", statErr)
+		}
+		mapAllocated, allocatedErr := storage.AllocatedBytes(generatedRangeMapPath)
+		if allocatedErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: measure packed range map: %w", allocatedErr)
+		}
+		moved, moveErr = moveRestoreOutput(sourceDir, filepath.Base(generatedRangeMapPath), rangeMapTarget, mapSourceInfo, true, &movedOutputs)
+		if moveErr != nil {
+			return ImportResult{}, fmt.Errorf("image importer: move packed range map: %w", moveErr)
+		}
+		if !moved {
+			return ImportResult{}, errors.New("image importer: packed range map was not consumed")
+		}
 		restoreRangeMap.SourceRootSHA256 = rootHash
+		for index := range restoreRangeMap.LocalRoots {
+			restoreRangeMap.LocalRoots[index].Path = imageDir
+		}
 		for index := range restoreRangeMap.Extents {
-			if restoreRangeMap.Extents[index].LocalPath != "" {
-				restoreRangeMap.Extents[index].LocalPath = rootFilename
+			if restoreRangeMap.Extents[index].LocalPath != "" && restoreRangeMap.Extents[index].LocalCompressionFormat != "zstd" {
+				return ImportResult{}, errors.New("image importer: packed range map contains an unpacked local extent")
 			}
 		}
 		encodedMap, encodeErr := json.MarshalIndent(restoreRangeMap, "", "  ")
@@ -347,6 +443,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			return ImportResult{}, fmt.Errorf("image importer: encode tuple range map: %w", encodeErr)
 		}
 		encodedMap = append(encodedMap, '\n')
+		if err := os.Chmod(rangeMapTarget, 0o600); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: make packed range map writable for tuple binding: %w", err)
+		}
 		if err := os.WriteFile(rangeMapTarget, encodedMap, 0o600); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: bind tuple range map: %w", err)
 		}
@@ -542,8 +641,16 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if err := allocationProgress.complete(); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: complete base image storage phase: %w", err)
 	}
+	if request.RangeBackedManifestPath != "" {
+		if err := os.Remove(originalRangeMapPath); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: remove consumed uncompressed range map: %w", err)
+		}
+		if err := os.Remove(rootBackupPath); err != nil {
+			return ImportResult{}, fmt.Errorf("image importer: reclaim uncompressed restore root: %w", err)
+		}
+	}
 	committed = true
-	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest}, nil
+	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest, LocalPack: localPackStats}, nil
 }
 
 type movedRestoreOutput struct {

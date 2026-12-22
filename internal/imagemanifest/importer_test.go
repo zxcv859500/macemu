@@ -232,18 +232,99 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	if _, err := os.Stat(rootPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("restore root was not consumed: %v", err)
 	}
+	rootAnchor, err := os.Stat(filepath.Join(result.Directory, "disk.raw"))
+	if err != nil || rootAnchor.Size() != int64(len(rootBytes)) {
+		t.Fatalf("sparse root identity anchor=%v err=%v", rootAnchor, err)
+	}
+	if allocated, ok := allocatedDiskBytes(rootAnchor); !ok || allocated != 0 {
+		t.Fatalf("range-backed root anchor allocated %d bytes (known=%v), want 0", allocated, ok)
+	}
+	if result.LocalPack == nil || result.LocalPack.InputBytes != uint64(len(rootBytes)) || result.LocalPack.CompressedBytes >= result.LocalPack.InputBytes {
+		t.Fatalf("local pack stats=%+v, want measurable compression", result.LocalPack)
+	}
 	converted, err := rangebacked.InspectManifest(filepath.Join(result.Directory, "range-map.json"), rangebacked.Options{CacheBytes: 64 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if converted.SourceRootSHA256 != *manifest.Root.SHA256 || len(converted.LocalRoots) != 1 || converted.LocalRoots[0].Path != result.Directory || converted.Extents[0].LocalPath != "disk.raw" {
+	if converted.SourceRootSHA256 != *manifest.Root.SHA256 || len(converted.LocalRoots) != 1 || converted.LocalRoots[0].Path != result.Directory ||
+		converted.Extents[0].LocalPath != "disk.local.zst" || converted.Extents[0].LocalCompressionFormat != "zstd" {
 		t.Fatalf("tuple source map=%+v", converted)
+	}
+	localDevice, err := rangebacked.New(converted, rangebacked.Options{LocalDir: result.Directory, CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localStats, verifyLocalErr := localDevice.VerifyLocalExtents(context.Background())
+	closeLocalErr := localDevice.Close()
+	if verifyLocalErr != nil || closeLocalErr != nil || localStats.LocalExtents != 1 || localStats.LocalBytesVerified != uint64(len(rootBytes)) {
+		t.Fatalf("verify compressed local extent stats=%+v verifyErr=%v closeErr=%v", localStats, verifyLocalErr, closeLocalErr)
 	}
 	if _, err := VerifyFiles(context.Background(), result.Directory, manifest); err != nil {
 		t.Fatalf("verify imported range-backed tuple: %v", err)
 	}
 	if _, err := monitor.ReportAllocated(storage.ComponentBaseImageData, 0); !errors.Is(err, storage.ErrInvalidProgress) {
 		t.Fatalf("monitor accepted writes after successful range-backed import completion: %v", err)
+	}
+}
+
+func TestImportRangeBackedFailurePreservesPreexistingPackOutput(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootBytes := bytes.Repeat([]byte("r"), 4096)
+	rootPath := filepath.Join(restoreDir, "disk.img")
+	if err := os.WriteFile(rootPath, rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(7, 16), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mapBytes, err := json.Marshal(rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		AllowedHosts: []string{"example.invalid"},
+		LocalRoots:   []rangebacked.LocalRoot{{ID: "restore-source", Path: restoreDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
+			LocalRootID: "restore-source", SHA256: sha256Hex(rootBytes),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapPath := filepath.Join(restoreDir, "restore-source-map.json")
+	if err := os.WriteFile(mapPath, mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packPath := filepath.Join(restoreDir, "disk.local.zst")
+	preexisting := []byte("preserve-existing-private-output")
+	if err := os.WriteFile(packPath, preexisting, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := "23G93"
+	if _, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "range-backed-collision",
+		GuestVersion: "14.6.1", GuestBuild: &build,
+		ConsumeRestoreOutput: true, RangeBackedManifestPath: filepath.Base(mapPath),
+	}); err == nil {
+		t.Fatal("range-backed import unexpectedly replaced a preexisting packed output")
+	}
+	for path, want := range map[string][]byte{rootPath: rootBytes, mapPath: mapBytes, packPath: preexisting} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("input %s changed after failed import: err=%v", filepath.Base(path), err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(storeDir, "range-backed-collision")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed import retained a partial tuple: %v", err)
 	}
 }
 

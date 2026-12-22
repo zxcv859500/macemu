@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
 )
 
@@ -152,7 +153,9 @@ type Capabilities struct {
 }
 
 // FileVerification reports the root container and virtual sizes plus the hashes and
-// physical byte lengths of both files in an image tuple.
+// file lengths of both files in an image tuple. For a range-backed root, RootSHA256
+// is the source identity pinned by the range map and RootBytes is the sparse anchor's
+// logical file length; the mapped local extents are verified by the range-backed read path.
 type FileVerification struct {
 	RootFormat       string
 	RootSHA256       string
@@ -503,7 +506,17 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 	var rootVirtualBytes int64
 	var rootHash string
 	var rootBytes int64
-	if manifest.Root.StorageDescriptorPath != nil {
+	if manifest.Root.RangeBackedManifestPath != nil {
+		rootFormat, rootVirtualBytes, err = inspectRootImage(rootFile, rootInfo.Size())
+		if err == nil && rootFormat != "raw" {
+			err = errors.New("range-backed root identity anchor must be a flat raw file")
+		}
+		if err != nil {
+			return FileVerification{}, fmt.Errorf("image manifest: inspect range-backed root identity anchor: %w", err)
+		}
+		rootHash = *manifest.Root.SHA256
+		rootBytes = rootInfo.Size()
+	} else if manifest.Root.StorageDescriptorPath != nil {
 		markerSize, markerErr := readStripedQCOW2Marker(rootFile, rootInfo.Size())
 		if markerErr != nil {
 			return FileVerification{}, fmt.Errorf("image manifest: validate striped root marker: %w", markerErr)
@@ -565,7 +578,7 @@ func VerifyFiles(ctx context.Context, imageDir string, manifest Manifest) (FileV
 			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
 		}
 	}
-	if err := verifyRangeBackedManifest(ctx, root, manifest.Root); err != nil {
+	if err := verifyRangeBackedManifest(ctx, root, imageDir, manifest.Root, rootVirtualBytes, true); err != nil {
 		return FileVerification{}, err
 	}
 	return FileVerification{
@@ -623,13 +636,13 @@ func VerifyAuxAndRestoreConfig(ctx context.Context, imageDir string, manifest Ma
 			return FileVerification{}, errors.New("image manifest: restore config bundle SHA-256 mismatch")
 		}
 	}
-	if err := verifyRangeBackedManifest(ctx, root, manifest.Root); err != nil {
+	if err := verifyRangeBackedManifest(ctx, root, imageDir, manifest.Root, 0, false); err != nil {
 		return FileVerification{}, err
 	}
 	return FileVerification{AuxSHA256: auxHash, AuxBytes: auxBytes}, nil
 }
 
-func verifyRangeBackedManifest(ctx context.Context, root *os.Root, disk Root) error {
+func verifyRangeBackedManifest(ctx context.Context, root *os.Root, imageDir string, disk Root, expectedSize int64, verifyLocalExtents bool) error {
 	if disk.RangeBackedManifestPath == nil {
 		return nil
 	}
@@ -644,6 +657,34 @@ func verifyRangeBackedManifest(ctx context.Context, root *os.Root, disk Root) er
 	}
 	if disk.RangeBackedManifestSHA256 == nil || !strings.EqualFold(mapHash, *disk.RangeBackedManifestSHA256) {
 		return errors.New("image manifest: range-backed source map SHA-256 mismatch")
+	}
+	if disk.SHA256 == nil {
+		return errors.New("image manifest: range-backed source map has no pinned root identity")
+	}
+	imageDirAbs, err := filepath.Abs(imageDir)
+	if err != nil {
+		return fmt.Errorf("image manifest: resolve range-backed tuple directory: %w", err)
+	}
+	parsed, err := rangebacked.InspectManifest(filepath.Join(imageDirAbs, filepath.FromSlash(*disk.RangeBackedManifestPath)), rangebacked.Options{LocalDir: imageDirAbs, CacheBytes: 64 << 20})
+	if err != nil {
+		return fmt.Errorf("image manifest: inspect pinned range-backed source map: %w", err)
+	}
+	if !strings.EqualFold(parsed.SourceRootSHA256, *disk.SHA256) {
+		return errors.New("image manifest: range-backed source map root identity differs from the image manifest")
+	}
+	if expectedSize > 0 && parsed.SizeBytes != uint64(expectedSize) {
+		return errors.New("image manifest: range-backed source map virtual size differs from the root disk")
+	}
+	if verifyLocalExtents {
+		device, err := rangebacked.New(parsed, rangebacked.Options{LocalDir: imageDirAbs, CacheBytes: 64 << 20})
+		if err != nil {
+			return fmt.Errorf("image manifest: open local range-backed extents: %w", err)
+		}
+		_, verifyErr := device.VerifyLocalExtents(ctx)
+		closeErr := device.Close()
+		if verifyErr != nil || closeErr != nil {
+			return errors.Join(fmt.Errorf("image manifest: verify local range-backed extents: %w", verifyErr), closeErr)
+		}
 	}
 	return nil
 }
