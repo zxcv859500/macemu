@@ -176,7 +176,11 @@ func TestHostPreflightRecordsAutomaticStorageCleanup(t *testing.T) {
 		EffectiveVCPUs: &effective, AvailableMemoryBytes: &available, MeasurementSource: "linux-cgroup-v2",
 	}
 	record.Storage = StoragePreflight{
-		Status: "passed", Estimate: &storage.Estimate{}, GarbageCollectedRuns: []string{"run-auto-gc-001"},
+		Status: "passed", Estimate: &storage.Estimate{}, GarbageCollectedRuns: []string{"run-auto-gc-001", "run-auto-gc-eacs-001"},
+		GarbageCollectedFailedEACS: []FailedEACSArchiveEvidence{{
+			RunID: "run-auto-gc-eacs-001", ArchivePath: "evidence/automatic-failed-eacs/run-auto-gc-eacs-001-123.tar.gz",
+			SHA256: strings.Repeat("a", sha256.Size*2), Bytes: 4567,
+		}},
 		SourcePageCacheLogicalBytesEvicted: 12345,
 	}
 	if err := record.Validate(); err != nil {
@@ -187,12 +191,25 @@ func TestHostPreflightRecordsAutomaticStorageCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed, err := ParseHostPreflight(encoded)
-	if err != nil || len(parsed.Storage.GarbageCollectedRuns) != 1 || parsed.Storage.GarbageCollectedRuns[0] != "run-auto-gc-001" ||
-		parsed.Storage.SourcePageCacheLogicalBytesEvicted != 12345 {
+	if err != nil || len(parsed.Storage.GarbageCollectedRuns) != 2 || parsed.Storage.GarbageCollectedRuns[0] != "run-auto-gc-001" ||
+		len(parsed.Storage.GarbageCollectedFailedEACS) != 1 || parsed.Storage.GarbageCollectedFailedEACS[0].RunID != "run-auto-gc-eacs-001" ||
+		parsed.Storage.GarbageCollectedFailedEACS[0].ArchivePath != "evidence/automatic-failed-eacs/run-auto-gc-eacs-001-123.tar.gz" ||
+		parsed.Storage.GarbageCollectedFailedEACS[0].SHA256 != strings.Repeat("a", sha256.Size*2) ||
+		parsed.Storage.GarbageCollectedFailedEACS[0].Bytes != 4567 || parsed.Storage.SourcePageCacheLogicalBytesEvicted != 12345 {
 		t.Fatalf("round-trip automatic GC evidence = %+v, %v", parsed.Storage, err)
 	}
 	record.Storage.GarbageCollectedRuns = []string{"run-auto-gc-001", "run-auto-gc-001"}
 	if err := record.Validate(); err == nil {
 		t.Fatal("preflight accepted duplicate automatic GC run IDs")
+	}
+	record.Storage.GarbageCollectedRuns = []string{"run-auto-gc-001", "run-auto-gc-eacs-001"}
+	record.Storage.GarbageCollectedFailedEACS[0].ArchivePath = "evidence/automatic-failed-eacs/../../outside.tar.gz"
+	if err := record.Validate(); err == nil {
+		t.Fatal("preflight accepted a failed-EACS archive path traversal")
+	}
+	record.Storage.GarbageCollectedFailedEACS[0].ArchivePath = "evidence/automatic-failed-eacs/run-auto-gc-eacs-001-123.tar.gz"
+	record.Storage.GarbageCollectedFailedEACS[0].SHA256 = "not-a-digest"
+	if err := record.Validate(); err == nil {
+		t.Fatal("preflight accepted invalid failed-EACS archive metadata")
 	}
 }

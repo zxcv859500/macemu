@@ -4381,3 +4381,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary and next:** the D400 image/evidence pair is deduplicated. This is not a general-purpose dedupe command and does not verify full restore-wide high-water; a future automated deduper must keep the same exact-content and immutability guards.
 - **Private evidence:** `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.
 - **Affected contracts:** SPEC R-001/R-005; P0/P1/P9, immutable image/evidence identity, sparse-disk accounting, and Cloud storage working set.
+
+## D-432 · Archive old failed EACS runs during storage admission
+
+- **Date/status:** 2026-12-23; implementation and synthetic low-space integration tests passed. The live Cloud low-space trigger remains unverified.
+- **Decision:** when storage admission is still short after source-page cache reclaim, allowlisted build-cache reclaim, and ordinary finalized-run GC, inspect failed EACS candidates with the existing reference and boot-evidence rules. If more than two unreferenced finalized failed EACS runs remain, archive and remove one oldest candidate, then re-probe storage. Keep the two newest candidates. Write a bounded private diagnostic archive outside the run root before deletion. Record each archived run ID, private-root-relative path, SHA-256, and archive size in host-preflight.
+- **Reason:** retained no-boot failed overlays can block a fresh run even after reconstructable caches and ordinary failed runs have been reclaimed. The existing explicit archive format preserves diagnostic evidence while the supervisor removes one proven unreferenced overlay only when the measured storage gate still fails.
+- **Verification:** `go test ./internal/supervisor ./internal/runevidence ./cmd/macemu` and `go vet` passed. The storage-admission integration fixture triggered two oldest-first EACS archives with a synthetic impossible base-image budget, checked archive digests and host-preflight records, and retained the two newest runs. GC tests verify symlinked archive-root refusal and no deletion when the retention floor is reached. The real Cloud workspace was not exhausted and QEMU did not launch in the fixture.
+- **Boundary and next:** a real Cloud low-space managed admission is still needed to verify the full supervisor trigger and on-disk audit path. This change does not relax D-429's unreadable-reference protection or alter successful run/evidence retention. Continue restore-wide high-water, safe image GC, GUI, and remaining SPEC gates.
+- **Private evidence:** `../macemu-private/evidence/d432-auto-failed-eacs-gc/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P9, storage admission, failed-run reference safety, and private diagnostic evidence.

@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-23 · D-432 · Archive old failed EACS runs during storage admission
+
+Added a low-space-only supervisor fallback after source-page cache, build-cache, and ordinary run cleanup. It considers the same managed-reference-checked, finalized no-boot failed-EACS candidates as explicit GC, archives one oldest candidate before removal, and preserves the two newest candidates. Private evidence archives are bounded, stored outside the run root, and recorded in host-preflight by relative path, SHA-256, and byte count. Unit tests cover archive privacy/content, the retention floor, unsafe evidence-root rejection, and preflight schema validation. The supervisor/runevidence/CLI test suites and `go vet` pass. The trigger test used a synthetic impossible storage budget and did not exhaust the Cloud workspace or launch QEMU; a real low-space managed admission remains open. Private evidence: `../macemu-private/evidence/d432-auto-failed-eacs-gc/README.md`.
+
 ## 2026-12-23 · D-431 · Deduplicate exact sparse-disk evidence in Cloud
 
 Verified byte-for-byte identity between the immutable D400 64 GiB raw image and MV001 `disk.pre-eacs`, comparing the union of allocated sparse extents. The source image already had 17 hard-linked immutable path aliases; the evidence copy was an additional 1,156,317,184-byte allocation. Atomically changed the evidence path to a hard link to that read-only image inode. Both paths now have the same device/inode and 18 total path aliases; the evidence path remains byte-identical and mode `0400`. The Cloud overlay filesystem rejected `FICLONE` with `EOPNOTSUPP`. The path's previous `0600` mode and 2026-12-19 16:50:53 +0900 mtime changed to the source image's `0400` mode and 16:47:49 +0900 mtime; private evidence records both. `/workspace` free space rose by exactly 1,156,317,184 bytes. Private evidence: `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.

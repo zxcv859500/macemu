@@ -91,15 +91,25 @@ type ResourcePreflight struct {
 }
 
 type StoragePreflight struct {
-	Status                             string            `json:"status"`
-	Estimate                           *storage.Estimate `json:"estimate,omitempty"`
-	ReasonCode                         string            `json:"reason_code,omitempty"`
-	GarbageCollectedRuns               []string          `json:"garbage_collected_runs,omitempty"`
-	SourcePageCacheLogicalBytesEvicted uint64            `json:"source_page_cache_logical_bytes_evicted,omitempty"`
-	BuildCacheBytesEvicted             uint64            `json:"build_cache_bytes_evicted,omitempty"`
-	BuildCachePathsEvicted             []string          `json:"build_cache_paths_evicted,omitempty"`
-	BuildCacheGCFailures               []string          `json:"build_cache_gc_failures,omitempty"`
-	BuildCacheGCSkipped                string            `json:"build_cache_gc_skipped,omitempty"`
+	Status                             string                      `json:"status"`
+	Estimate                           *storage.Estimate           `json:"estimate,omitempty"`
+	ReasonCode                         string                      `json:"reason_code,omitempty"`
+	GarbageCollectedRuns               []string                    `json:"garbage_collected_runs,omitempty"`
+	GarbageCollectedFailedEACS         []FailedEACSArchiveEvidence `json:"garbage_collected_failed_eacs,omitempty"`
+	SourcePageCacheLogicalBytesEvicted uint64                      `json:"source_page_cache_logical_bytes_evicted,omitempty"`
+	BuildCacheBytesEvicted             uint64                      `json:"build_cache_bytes_evicted,omitempty"`
+	BuildCachePathsEvicted             []string                    `json:"build_cache_paths_evicted,omitempty"`
+	BuildCacheGCFailures               []string                    `json:"build_cache_gc_failures,omitempty"`
+	BuildCacheGCSkipped                string                      `json:"build_cache_gc_skipped,omitempty"`
+}
+
+// FailedEACSArchiveEvidence binds an automatically removed failed EACS run to
+// the private archive retained outside the run root.
+type FailedEACSArchiveEvidence struct {
+	RunID       string `json:"run_id"`
+	ArchivePath string `json:"archive_path"`
+	SHA256      string `json:"sha256"`
+	Bytes       uint64 `json:"bytes"`
 }
 
 type BuildArtifacts struct {
@@ -295,6 +305,28 @@ func (r HostPreflight) Validate() error {
 			return errors.New("run evidence: storage preflight repeats a garbage-collected run ID")
 		}
 		seenGarbageCollectedRuns[runID] = struct{}{}
+	}
+	seenFailedEACSArchives := make(map[string]struct{}, len(r.Storage.GarbageCollectedFailedEACS))
+	for _, archive := range r.Storage.GarbageCollectedFailedEACS {
+		if !runIDPattern.MatchString(archive.RunID) {
+			return errors.New("run evidence: storage preflight contains an invalid archived failed-EACS run ID")
+		}
+		if _, collected := seenGarbageCollectedRuns[archive.RunID]; !collected {
+			return errors.New("run evidence: failed-EACS archive does not match a garbage-collected run")
+		}
+		if _, duplicate := seenFailedEACSArchives[archive.RunID]; duplicate {
+			return errors.New("run evidence: storage preflight repeats a failed-EACS archive run ID")
+		}
+		seenFailedEACSArchives[archive.RunID] = struct{}{}
+		archivePath := filepath.ToSlash(archive.ArchivePath)
+		if archive.ArchivePath == "" || filepath.IsAbs(archive.ArchivePath) || filepath.Clean(archive.ArchivePath) != archive.ArchivePath ||
+			!strings.HasPrefix(archivePath, "evidence/automatic-failed-eacs/") || strings.ContainsAny(archive.ArchivePath, "\\\r\n") {
+			return errors.New("run evidence: storage preflight contains an unsafe failed-EACS archive path")
+		}
+		digest, err := hex.DecodeString(archive.SHA256)
+		if err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != archive.SHA256 || archive.Bytes == 0 {
+			return errors.New("run evidence: storage preflight contains invalid failed-EACS archive metadata")
+		}
 	}
 	if r.Storage.Estimate != nil {
 		for _, file := range r.Storage.Estimate.SparseFiles {

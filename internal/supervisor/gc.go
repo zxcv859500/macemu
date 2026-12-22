@@ -142,6 +142,108 @@ func garbageCollectOldestEligibleRunLocked(runRoot string, keepNewest int) (Garb
 	return deleted, nil
 }
 
+// garbageCollectOldestFailedEACSRunLocked archives and removes one old,
+// finalized failed EACS run when more than keepNewest unreferenced candidates
+// remain. The caller must hold the run-root active lock. The archive is stored
+// under the private root's evidence directory before the mutable overlay is
+// removed.
+func garbageCollectOldestFailedEACSRunLocked(runRoot string, keepNewest int) (GarbageCollectionResult, error) {
+	result, err := garbageCollect(runRoot, "", false, true, "")
+	if err != nil {
+		return result, err
+	}
+	if keepNewest < 0 {
+		return result, errors.New("gc: recent failed-EACS retention count cannot be negative")
+	}
+	type candidate struct {
+		run     GarbageCollectionRun
+		modTime time.Time
+	}
+	candidates := make([]candidate, 0)
+	for _, run := range result.Runs {
+		if run.Status != "discardable_failed_eacs" {
+			continue
+		}
+		info, statErr := os.Lstat(filepath.Join(runRoot, run.RunID))
+		if statErr != nil {
+			return result, fmt.Errorf("gc: inspect failed-EACS run %q for automatic cleanup: %w", run.RunID, statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			return result, fmt.Errorf("gc: failed-EACS run %q changed during automatic cleanup", run.RunID)
+		}
+		candidates = append(candidates, candidate{run: run, modTime: info.ModTime()})
+	}
+	if len(candidates) <= keepNewest {
+		return result, nil
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].modTime.Equal(candidates[j].modTime) {
+			return candidates[i].run.RunID < candidates[j].run.RunID
+		}
+		return candidates[i].modTime.Before(candidates[j].modTime)
+	})
+
+	archivePath, err := automaticFailedEACSArchivePath(runRoot, candidates[0].run.RunID)
+	if err != nil {
+		return result, err
+	}
+	deleted, err := garbageCollect(runRoot, candidates[0].run.RunID, false, true, archivePath)
+	if err != nil {
+		return result, err
+	}
+	return deleted, nil
+}
+
+func automaticFailedEACSArchivePath(runRoot, runID string) (string, error) {
+	if !validRunID(runID) || !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot {
+		return "", errors.New("gc: automatic failed-EACS archive requires a clean run root and valid run ID")
+	}
+	privateRoot := filepath.Dir(runRoot)
+	if err := rejectSymlinkPathComponents(privateRoot); err != nil {
+		return "", fmt.Errorf("gc: validate private root for failed-EACS archive: %w", err)
+	}
+	privateInfo, err := os.Lstat(privateRoot)
+	if err != nil {
+		return "", fmt.Errorf("gc: inspect private root for failed-EACS archive: %w", err)
+	}
+	if privateInfo.Mode()&os.ModeSymlink != 0 || !privateInfo.IsDir() || privateInfo.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("gc: automatic failed-EACS archive requires a private real root")
+	}
+	evidenceRoot := filepath.Join(privateRoot, "evidence")
+	if err := ensurePrivateGCSubdirectory(privateRoot, evidenceRoot); err != nil {
+		return "", fmt.Errorf("gc: prepare private evidence root for failed-EACS archive: %w", err)
+	}
+	archiveRoot := filepath.Join(evidenceRoot, "automatic-failed-eacs")
+	if err := ensurePrivateGCSubdirectory(evidenceRoot, archiveRoot); err != nil {
+		return "", fmt.Errorf("gc: prepare automatic failed-EACS archive directory: %w", err)
+	}
+	name := fmt.Sprintf("%s-%d.tar.gz", runID, time.Now().UTC().UnixNano())
+	return filepath.Join(archiveRoot, name), nil
+}
+
+func ensurePrivateGCSubdirectory(parent, path string) error {
+	if filepath.Dir(path) != parent {
+		return errors.New("directory is not a direct child of its private parent")
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("create private directory: %w", err)
+		}
+		info, err = os.Lstat(path)
+	}
+	if err != nil {
+		return fmt.Errorf("inspect private directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("directory is not a private real directory")
+	}
+	if err := rejectSymlinkPathComponents(path); err != nil {
+		return err
+	}
+	return syncDirectory(parent)
+}
+
 func garbageCollect(runRoot, deleteRunID string, acquireLock, discardFailedEACS bool, archivePath string) (GarbageCollectionResult, error) {
 	result := GarbageCollectionResult{DryRun: deleteRunID == "", Runs: []GarbageCollectionRun{}, Deleted: []string{}}
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot {

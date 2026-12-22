@@ -173,6 +173,89 @@ func TestRunDaemonJournalsStorageShortfallAndDoesNotStartQEMU(t *testing.T) {
 	}
 }
 
+func TestRunDaemonAutomaticallyArchivesFailedEACSBeforeBlockingOnStorage(t *testing.T) {
+	privateRoot := shortTempDir(t)
+	runRoot := filepath.Join(privateRoot, "runs")
+	if err := os.Mkdir(runRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config, configPath := launchTestDaemonConfigAtRoot(t, runRoot, "run-preflight-active", "graceful")
+	config.QEMU.Program = filepath.Join(filepath.Dir(configPath), "missing-qemu")
+	config.Storage.Budget.BaseImageDataBytes = storage.Bound{Bytes: ^uint64(0), Known: true}
+	if err := WriteDaemonConfig(configPath, config); err != nil {
+		t.Fatalf("WriteDaemonConfig: %v", err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	runIDs := []string{"run-preflight-eacs-01", "run-preflight-eacs-02", "run-preflight-eacs-03", "run-preflight-eacs-04"}
+	for index, runID := range runIDs {
+		qemuExited := true
+		processCleanupVerified := true
+		runDir := writeGarbageCollectionRunWithEvidence(t, runRoot, runID, true, nil, RunResultEvidence{
+			Cleanup: RunCleanupEvidence{
+				QEMUProcessExited:      &qemuExited,
+				ProcessCleanupVerified: &processCleanupVerified,
+				EACSOverlayRetained:    true,
+				Errors:                 []string{},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(runDir, "serial.log"), []byte("preflight failed EACS diagnostics\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runDir, "root-overlay.qcow2"), make([]byte, 1<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := base.Add(time.Duration(index) * time.Minute)
+		if err := os.Chtimes(runDir, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := runDaemonForTest(context.Background(), configPath)
+	if !errors.Is(err, storage.ErrInsufficientSpace) {
+		t.Fatalf("RunDaemon error=%v, want storage shortfall after conservative EACS cleanup", err)
+	}
+	preflightBytes, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "host-preflight.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight, err := runevidence.ParseHostPreflight(preflightBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preflight.Storage.GarbageCollectedRuns) != 2 || len(preflight.Storage.GarbageCollectedFailedEACS) != 2 {
+		t.Fatalf("host preflight failed-EACS GC evidence=%+v", preflight.Storage)
+	}
+	if preflight.Storage.GarbageCollectedRuns[0] != runIDs[0] || preflight.Storage.GarbageCollectedRuns[1] != runIDs[1] {
+		t.Fatalf("automatic failed-EACS order=%v, want oldest candidates first", preflight.Storage.GarbageCollectedRuns)
+	}
+	for index, record := range preflight.Storage.GarbageCollectedFailedEACS {
+		if record.RunID != runIDs[index] || record.Bytes == 0 || len(record.SHA256) != sha256.Size*2 ||
+			!strings.HasPrefix(record.ArchivePath, "evidence/automatic-failed-eacs/") {
+			t.Fatalf("automatic failed-EACS archive record=%+v", record)
+		}
+		archivePath := filepath.Join(filepath.Dir(runRoot), filepath.FromSlash(record.ArchivePath))
+		archiveInfo, statErr := os.Lstat(archivePath)
+		if statErr != nil || archiveInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("automatic archive %q stat=%v err=%v", archivePath, archiveInfo, statErr)
+		}
+		archiveBytes, readErr := os.ReadFile(archivePath)
+		archiveDigest := sha256.Sum256(archiveBytes)
+		if readErr != nil || hex.EncodeToString(archiveDigest[:]) != record.SHA256 {
+			t.Fatalf("automatic archive %q digest mismatch: read=%v", archivePath, readErr)
+		}
+	}
+	for _, runID := range runIDs[:2] {
+		if _, err := os.Lstat(filepath.Join(runRoot, runID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("automatically archived failed-EACS run %q still exists: %v", runID, err)
+		}
+	}
+	for _, runID := range runIDs[2:] {
+		if _, err := os.Stat(filepath.Join(runRoot, runID)); err != nil {
+			t.Fatalf("recent failed-EACS run %q was removed: %v", runID, err)
+		}
+	}
+}
+
 func TestRunDaemonBlocksOnHostResourceCapacityBeforeQEMU(t *testing.T) {
 	for _, test := range []struct {
 		name      string

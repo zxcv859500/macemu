@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,100 @@ func TestAutomaticGarbageCollectionDeletesOldestFailedRunAndKeepsRecentThree(t *
 	}
 	if !result.DryRun || len(result.Deleted) != 0 {
 		t.Fatalf("automatic collection deleted within recent-run retention floor: %+v", result)
+	}
+}
+
+func TestAutomaticFailedEACSGarbageCollectionArchivesOldestAndKeepsRecentTwo(t *testing.T) {
+	root := privateRunRoot(t)
+	base := time.Now().UTC().Add(-time.Hour)
+	runIDs := []string{"run-auto-eacs-01", "run-auto-eacs-02", "run-auto-eacs-03", "run-auto-eacs-04"}
+	for index, runID := range runIDs {
+		qemuExited := true
+		processCleanupVerified := true
+		runDir := writeGarbageCollectionRunWithEvidence(t, root, runID, true, nil, RunResultEvidence{
+			Cleanup: RunCleanupEvidence{
+				QEMUProcessExited:      &qemuExited,
+				ProcessCleanupVerified: &processCleanupVerified,
+				EACSOverlayRetained:    true,
+				Errors:                 []string{},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(runDir, "serial.log"), []byte("failed EACS diagnostics\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runDir, "root-overlay.qcow2"), make([]byte, 1<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := base.Add(time.Duration(index) * time.Minute)
+		if err := os.Chtimes(runDir, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := acquireActiveRunRootLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+
+	result, err := garbageCollectOldestFailedEACSRunLocked(root, 2)
+	if err != nil {
+		t.Fatalf("automatic failed-EACS collection: %v", err)
+	}
+	if result.DryRun || len(result.Deleted) != 1 || result.Deleted[0] != runIDs[0] || result.Archive == nil {
+		t.Fatalf("automatic failed-EACS collection result=%+v", result)
+	}
+	privateRoot := filepath.Dir(root)
+	relativeArchive, err := filepath.Rel(privateRoot, result.Archive.Path)
+	if err != nil || !strings.HasPrefix(filepath.ToSlash(relativeArchive), "evidence/automatic-failed-eacs/") {
+		t.Fatalf("automatic archive path=%q relative=%q err=%v", result.Archive.Path, relativeArchive, err)
+	}
+	archiveInfo, err := os.Lstat(result.Archive.Path)
+	if err != nil || archiveInfo.Mode().Perm() != 0o600 || result.Archive.Bytes <= 0 || result.Archive.SHA256 == "" {
+		t.Fatalf("automatic private archive stat=%v result=%+v err=%v", archiveInfo, result.Archive, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, runIDs[0])); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oldest failed-EACS run remains: %v", err)
+	}
+	if !containsString(result.Archive.Files, "serial.log") || !containsString(result.Archive.OmittedFiles, "root-overlay.qcow2") {
+		t.Fatalf("automatic archive selection=%+v", result.Archive)
+	}
+
+	result, err = garbageCollectOldestFailedEACSRunLocked(root, 2)
+	if err != nil || len(result.Deleted) != 1 || result.Deleted[0] != runIDs[1] || result.Archive == nil {
+		t.Fatalf("automatic failed-EACS collection did not reclaim the next old candidate: result=%+v err=%v", result, err)
+	}
+	result, err = garbageCollectOldestFailedEACSRunLocked(root, 2)
+	if err != nil || !result.DryRun || len(result.Deleted) != 0 {
+		t.Fatalf("automatic failed-EACS collection crossed its two-run retention floor: result=%+v err=%v", result, err)
+	}
+	for _, runID := range runIDs[2:] {
+		if _, err := os.Stat(filepath.Join(root, runID)); err != nil {
+			t.Fatalf("recent failed-EACS run %q was removed: %v", runID, err)
+		}
+	}
+}
+
+func TestAutomaticFailedEACSGarbageCollectionRefusesUnsafeEvidenceRoot(t *testing.T) {
+	root := privateRunRoot(t)
+	qemuExited := true
+	processCleanupVerified := true
+	runID := "run-auto-eacs-unsafe-01"
+	runDir := writeGarbageCollectionRunWithEvidence(t, root, runID, true, nil, RunResultEvidence{
+		Cleanup: RunCleanupEvidence{
+			QEMUProcessExited:      &qemuExited,
+			ProcessCleanupVerified: &processCleanupVerified,
+			EACSOverlayRetained:    true,
+			Errors:                 []string{},
+		},
+	})
+	if err := os.Symlink(t.TempDir(), filepath.Join(filepath.Dir(root), "evidence")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := garbageCollectOldestFailedEACSRunLocked(root, 0); err == nil {
+		t.Fatal("automatic failed-EACS collection accepted a symlinked evidence root")
+	}
+	if _, err := os.Stat(runDir); err != nil {
+		t.Fatalf("failed-EACS run was removed after archive-root rejection: %v", err)
 	}
 }
 
