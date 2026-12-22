@@ -4361,3 +4361,23 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary and next:** this command is not automatic image deletion, and no real private tuple has been removed. Do not bypass the unreadable evidence file or weaken its permissions; obtain complete reference visibility through a safe project path, then re-run the dry-run. Continue restore high-water, remaining storage P0–P9, and the complete SPEC independently.
 - **Private evidence:** `../macemu-private/evidence/d429-image-store-gc/README.md`.
 - **Affected contracts:** SPEC R-001/R-005; P0/P1/P9, immutable image/evidence preservation, actual allocated-space accounting, and explicit GC.
+
+## D-430 · Archive and reclaim unreferenced no-boot EACS runs under storage pressure
+
+- **Date/status:** 2026-12-23; two large private runs were archived and reclaimed in Cloud.
+- **Decision:** use the existing `macemu gc --run ID --delete --discard-failed-eacs --archive PRIVATE_PATH` path only after a per-run dry-run reports `discardable_failed_eacs`. The policy requires finalized failure state, no `OS_READY`/`VALIDATION_READY`, no managed config/resume references, and a private archive containing bounded run diagnostics before deleting the run directory. Keep the large mutable root overlay out of that archive and leave boot-qualified, referenced, and recent smaller candidates intact.
+- **Reason:** retaining every failed writable overlay consumed space needed for fresh restore and native-run work. Reconstructable failed overlays can be removed while journal and diagnostic evidence stays private and addressable.
+- **Verification:** a Cloud scan found four unreferenced no-boot candidates. The two largest used 267,255,808 and 264,339,456 allocated bytes. Each returned `discardable_failed_eacs` on an immediate recheck. The archives were read back with `tar -tzf`, contained 14 selected files, and matched their recorded SHA-256 values. Their 531,595,264 allocated bytes were removed; workspace availability increased by 531,013,632 bytes after archive storage. The remaining two smaller candidates, plus referenced and boot-qualified runs, remain intact.
+- **Boundary and next:** this operation used the existing explicit private-run GC and does not add automatic cleanup for failed EACS overlays. Full restore high-water, low-space supervisor-loop proof, immutable image GC, and remaining SPEC gates stay open.
+- **Private evidence:** `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P9, private evidence preservation, run-reference safety, and measured allocated-space reclamation.
+
+## D-431 · Share byte-identical sparse disk data between image and evidence paths
+
+- **Date/status:** 2026-12-23; exact Cloud content verification and hard-link deduplication passed.
+- **Decision:** when a private evidence disk is byte-identical to an existing immutable read-only image on the same filesystem, retain the evidence pathname and link it to the immutable image inode. Verify the complete logical byte stream, including sparse holes, before replacement. Require same owner/device, no active run, immutable source permissions, and an atomic path replacement; report the permission/mtime effect and update evidence metadata. The destination remains read-only after replacement.
+- **Reason:** copying a 64 GiB sparse disk preserved evidence content but allocated an additional 1.08 GiB. The Cloud overlay filesystem rejects `FICLONE`; hard-linking the verified immutable inode shares allocated blocks and leaves all image paths intact.
+- **Verification:** compared the union of `SEEK_DATA`/`SEEK_HOLE` extents for the D400 64 GiB raw image and MV001 `disk.pre-eacs`; all compared bytes matched. The image source inode had 17 paths, while the evidence copy allocated 2,258,432 512-byte blocks. An atomic link replacement preserved the evidence pathname and bytes, left the source inode at mode `0400`, raised its link count to 18, and reclaimed 1,156,317,184 bytes. `stat` and `find -samefile` verified both paths resolve to device/inode `27:1456297` and 18 aliases. The image manifest was not modified.
+- **Boundary and next:** the D400 image/evidence pair is deduplicated. This is not a general-purpose dedupe command and does not verify full restore-wide high-water; a future automated deduper must keep the same exact-content and immutability guards.
+- **Private evidence:** `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P9, immutable image/evidence identity, sparse-disk accounting, and Cloud storage working set.

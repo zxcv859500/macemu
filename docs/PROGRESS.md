@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-23 · D-431 · Deduplicate exact sparse-disk evidence in Cloud
+
+Verified byte-for-byte identity between the immutable D400 64 GiB raw image and MV001 `disk.pre-eacs`, comparing the union of allocated sparse extents. The source image already had 17 hard-linked immutable path aliases; the evidence copy was an additional 1,156,317,184-byte allocation. Atomically changed the evidence path to a hard link to that read-only image inode. Both paths now have the same device/inode and 18 total path aliases; the evidence path remains byte-identical and mode `0400`. The Cloud overlay filesystem rejected `FICLONE` with `EOPNOTSUPP`. The path's previous `0600` mode and 2026-12-19 16:50:53 +0900 mtime changed to the source image's `0400` mode and 16:47:49 +0900 mtime; private evidence records both. `/workspace` free space rose by exactly 1,156,317,184 bytes. Private evidence: `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.
+
+## 2026-12-23 · D-430 · Reclaim two unreferenced no-boot EACS failures
+
+The live failed-EACS GC preview found four unreferenced, finalized failures without `OS_READY` or `VALIDATION_READY`. Explicit archived GC removed only the two largest after separate dry-runs. It archived and verified 14 diagnostic files per run, preserved journal/config/range/QMP/serial evidence, and omitted each mutable root overlay. The 531,595,264 bytes of run allocation removed yielded a measured 531,013,632 net increase in available workspace bytes after the two compressed archives were retained. The two smaller candidates and every boot-qualified or referenced run remain. Private evidence: `../macemu-private/evidence/gc-failed-eacs-2026-12-23-01/README.md`.
+
 ## 2026-12-23 · D-429 · Add explicit reference-aware image-store GC
 
 Added `macemu image gc --image-id ID`, with a no-delete preview by default and deletion limited to the one explicitly selected image-store item. It holds the managed run-root lock, validates any tuple manifest, refuses qualified images, checks the complete selected tree for symlinks/special files/nested mounts, counts physical blocks once per inode, and excludes hard-linked blocks that remain outside the selected directory. It scans managed runs, runtime configs, evidence, job/provisioning inputs, sibling image-store files, and optional caller-supplied reference roots; Linux `/proc` file descriptors protect files currently open under the target. Unreadable reference files and incomplete scans block deletion. Manifestless staging/orphan output is eligible only when all reference and process checks pass.
