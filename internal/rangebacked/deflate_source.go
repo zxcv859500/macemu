@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 )
 
@@ -104,8 +106,24 @@ func readPrivateDeflateIndex(root, name, wantSHA256 string) (indexeddeflate.Inde
 		_ = file.Close()
 		return indexeddeflate.Index{}, errors.New("private index changed while opening")
 	}
+	var indexReader io.Reader = file
+	var decoder *zstd.Decoder
+	if strings.HasSuffix(name, ".zst") {
+		decoder, err = zstd.NewReader(file,
+			zstd.WithDecoderConcurrency(1),
+			zstd.WithDecoderMaxMemory(indexeddeflate.MaxIndexBytes),
+		)
+		if err != nil {
+			_ = file.Close()
+			return indexeddeflate.Index{}, fmt.Errorf("open compressed private index: %w", err)
+		}
+		indexReader = decoder
+	}
 	hash := sha256.New()
-	index, readErr := indexeddeflate.ReadIndex(io.TeeReader(file, hash))
+	index, readErr := indexeddeflate.ReadIndex(io.TeeReader(indexReader, hash))
+	if decoder != nil {
+		decoder.Close()
+	}
 	after, afterErr := file.Stat()
 	pathAfter, pathErr := inspectLocalExtent(root, name)
 	closeErr := file.Close()

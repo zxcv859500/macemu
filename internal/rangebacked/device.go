@@ -97,6 +97,8 @@ type Source struct {
 
 // DeflateMember describes one raw-DEFLATE ZIP member within Source. Its local
 // index contains bounded block-boundary checkpoints and 32 KiB dictionaries.
+// IndexPath may name the binary index directly or a Zstandard-compressed copy
+// with a .zst suffix; IndexSHA256 always pins the decoded binary index.
 // Source extents then address the uncompressed member bytes.
 type DeflateMember struct {
 	Name              string `json:"name"`
