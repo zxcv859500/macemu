@@ -109,6 +109,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "range-map-compress" {
 		return runRangeMapCompressCLI(ctx, args[1:], stdout)
 	}
+	if len(args) > 0 && args[0] == "range-map-compress-indexes" {
+		return runRangeMapCompressIndexesCLI(ctx, args[1:], stdout)
+	}
 	if len(args) > 0 && args[0] == "deflate-read" {
 		return runDeflateReadCLI(ctx, args[1:], stdout)
 	}
@@ -454,7 +457,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES] [--range-backed-deflate-cache-budget-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES] [--range-backed-deflate-cache-budget-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu range-map-compress-indexes [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
