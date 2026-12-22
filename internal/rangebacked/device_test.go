@@ -247,6 +247,77 @@ func TestInspectManifestValidatesPrivateLocalMapAndReturnsLineage(t *testing.T) 
 	}
 }
 
+func TestPackLocalExtentsPreservesVerifiedReadsAndWritesPrivateFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte{0x4d, 0x41, 0x43, 0x45}, 2048)
+	if len(data)%4096 != 0 {
+		t.Fatal("fixture does not align to map block size")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "restore.raw"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{
+		SchemaVersion: 1,
+		SizeBytes:     uint64(len(data)),
+		BlockBytes:    4096,
+		Extents: []Extent{
+			{LogicalOffset: 0, Length: 4096, LocalPath: "restore.raw", SHA256: digest(data[:4096])},
+			{LogicalOffset: 4096, Length: uint64(len(data) - 4096), LocalPath: "restore.raw", LocalOffset: 4096, SHA256: digest(data[4096:])},
+		},
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputPath := filepath.Join(dir, "input.map.json")
+	if err := os.WriteFile(inputPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(dir, "packed.map.json")
+	packPath := filepath.Join(dir, "restore.local.zst")
+	stats, err := PackLocalExtents(context.Background(), inputPath, outputPath, packPath, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.InputExtents != 2 || stats.PackedExtents != 2 || stats.InputBytes != uint64(len(data)) || stats.CompressedBytes == 0 || stats.CompressedBytes >= stats.InputBytes || stats.BytesSaved != stats.InputBytes-stats.CompressedBytes {
+		t.Fatalf("pack stats=%+v", stats)
+	}
+	packed, err := InspectManifest(outputPath, Options{CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extent := range packed.Extents {
+		if extent.LocalCompressionFormat != "zstd" || extent.LocalPath != filepath.Base(packPath) || extent.LocalRootID == "" || extent.LocalOffset != 0 || extent.LocalCompressedLength == 0 {
+			t.Fatalf("packed extent metadata=%+v", extent)
+		}
+	}
+	device, err := LoadManifest(outputPath, Options{CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := make([]byte, len(data))
+	if n, err := device.ReadAt(actual, 0); err != nil || n != len(actual) || !bytes.Equal(actual, data) {
+		t.Fatalf("packed local read=(%d,%v), bytes_match=%v", n, err, bytes.Equal(actual, data))
+	}
+	verifyStats, err := device.VerifyLocalExtents(context.Background())
+	if err != nil || verifyStats.LocalExtents != 2 || verifyStats.LocalBytesVerified != uint64(len(data)) {
+		t.Fatalf("verified local extents=%+v, err=%v", verifyStats, err)
+	}
+	if err := device.Close(); err != nil {
+		t.Fatal(err)
+	}
+	readStats := device.SnapshotStats()
+	if readStats.LocalCompressionFrames != 2 || readStats.LocalCompressedBytesRead != stats.CompressedBytes || readStats.ExtentBytesVerified != uint64(len(data)) {
+		t.Fatalf("compressed local read stats=%+v", readStats)
+	}
+	if _, err := PackLocalExtents(context.Background(), inputPath, outputPath, packPath, 1); err == nil {
+		t.Fatal("pack operation overwrote existing private outputs")
+	}
+}
+
 func TestUnmappedRangeReturnsErrorWithoutSynthesizingZeroes(t *testing.T) {
 	manifest := Manifest{
 		SchemaVersion: manifestVersion,

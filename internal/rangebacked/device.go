@@ -23,23 +23,25 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/zxcv859500/macemu/internal/indexeddeflate"
 	"github.com/zxcv859500/macemu/internal/udif"
 )
 
 const (
-	manifestVersion       = 1
-	maxManifestFileBytes  = 64 << 20
-	defaultCacheBytes     = 64 << 20
-	defaultRequestTimeout = 30 * time.Second
-	defaultRetries        = 2
-	defaultMaxFetches     = 2
-	defaultMaxReads       = 8
-	maxRequestRetries     = 8
-	maxAllowedCacheBytes  = 1 << 30
-	maxExtentBytes        = 64 << 20
-	maxConcurrentFetches  = 16
-	maxConcurrentReads    = 32
+	manifestVersion               = 1
+	maxManifestFileBytes          = 64 << 20
+	defaultCacheBytes             = 64 << 20
+	defaultRequestTimeout         = 30 * time.Second
+	defaultRetries                = 2
+	defaultMaxFetches             = 2
+	defaultMaxReads               = 8
+	maxRequestRetries             = 8
+	maxAllowedCacheBytes          = 1 << 30
+	maxExtentBytes                = 64 << 20
+	maxLocalCompressedExtentBytes = 65 << 20
+	maxConcurrentFetches          = 16
+	maxConcurrentReads            = 32
 )
 
 var (
@@ -130,15 +132,18 @@ type UDIFView struct {
 // under Options.LocalDir or the directory named by LocalRootID. Zero marks a
 // logical zero range. Exactly one source kind must be selected per extent.
 type Extent struct {
-	LogicalOffset uint64 `json:"logical_offset"`
-	Length        uint64 `json:"length"`
-	SourceID      string `json:"source_id,omitempty"`
-	SourceOffset  uint64 `json:"source_offset,omitempty"`
-	LocalPath     string `json:"local_path,omitempty"`
-	LocalRootID   string `json:"local_root_id,omitempty"`
-	LocalOffset   uint64 `json:"local_offset,omitempty"`
-	Zero          bool   `json:"zero,omitempty"`
-	SHA256        string `json:"sha256,omitempty"`
+	LogicalOffset          uint64 `json:"logical_offset"`
+	Length                 uint64 `json:"length"`
+	SourceID               string `json:"source_id,omitempty"`
+	SourceOffset           uint64 `json:"source_offset,omitempty"`
+	LocalPath              string `json:"local_path,omitempty"`
+	LocalRootID            string `json:"local_root_id,omitempty"`
+	LocalOffset            uint64 `json:"local_offset,omitempty"`
+	LocalCompressionFormat string `json:"local_compression_format,omitempty"`
+	LocalCompressedOffset  uint64 `json:"local_compressed_offset,omitempty"`
+	LocalCompressedLength  uint64 `json:"local_compressed_length,omitempty"`
+	Zero                   bool   `json:"zero,omitempty"`
+	SHA256                 string `json:"sha256,omitempty"`
 }
 
 // Options bounds cache memory and remote work. CacheBytes must fit the largest
@@ -180,6 +185,8 @@ type Stats struct {
 	PersistentPageCacheWriteErrors uint64 `json:"persistent_page_cache_write_errors"`
 	PersistentPageCacheBytes       uint64 `json:"persistent_page_cache_bytes"`
 	PersistentPageCacheMaxBytes    uint64 `json:"persistent_page_cache_max_bytes"`
+	LocalCompressionFrames         uint64 `json:"local_compression_frames"`
+	LocalCompressedBytesRead       uint64 `json:"local_compressed_bytes_read"`
 	DeflateCacheHits               uint64 `json:"deflate_cache_hits"`
 	DeflateCacheMisses             uint64 `json:"deflate_cache_misses"`
 	DeflateCoalescedReads          uint64 `json:"deflate_coalesced_reads"`
@@ -201,13 +208,16 @@ type cacheItem struct {
 }
 
 type extentContentKey struct {
-	sourceID     string
-	sourceOffset uint64
-	localRootID  string
-	localPath    string
-	localOffset  uint64
-	length       uint64
-	digest       [sha256.Size]byte
+	sourceID       string
+	sourceOffset   uint64
+	localRootID    string
+	localPath      string
+	localOffset    uint64
+	localFormat    string
+	localZipOffset uint64
+	localZipBytes  uint64
+	length         uint64
+	digest         [sha256.Size]byte
 }
 
 type flight struct {
@@ -242,14 +252,16 @@ type Device struct {
 	unmappedLog   *os.File
 	unmappedCount int
 
-	readRequests        atomic.Uint64
-	readBytes           atomic.Uint64
-	cacheHits           atomic.Uint64
-	cacheMisses         atomic.Uint64
-	rangeRequests       atomic.Uint64
-	rangeBytes          atomic.Uint64
-	extentBytesLoaded   atomic.Uint64
-	extentBytesVerified atomic.Uint64
+	readRequests             atomic.Uint64
+	readBytes                atomic.Uint64
+	cacheHits                atomic.Uint64
+	cacheMisses              atomic.Uint64
+	rangeRequests            atomic.Uint64
+	rangeBytes               atomic.Uint64
+	extentBytesLoaded        atomic.Uint64
+	extentBytesVerified      atomic.Uint64
+	localCompressionFrames   atomic.Uint64
+	localCompressedBytesRead atomic.Uint64
 }
 
 // New validates a source map and creates a block device with a byte-bounded
@@ -613,7 +625,8 @@ func validateManifest(manifest Manifest, options Options) error {
 			return ErrInvalidManifest
 		}
 		if extent.Zero {
-			if extent.SHA256 != "" || extent.SourceOffset != 0 || extent.LocalOffset != 0 || extent.LocalRootID != "" {
+			if extent.SHA256 != "" || extent.SourceOffset != 0 || extent.LocalOffset != 0 || extent.LocalRootID != "" ||
+				extent.LocalCompressionFormat != "" || extent.LocalCompressedOffset != 0 || extent.LocalCompressedLength != 0 {
 				return ErrInvalidManifest
 			}
 			continue
@@ -634,12 +647,27 @@ func validateManifest(manifest Manifest, options Options) error {
 			} else if exists && source.Stored != nil {
 				sourceSize = source.Stored.SizeBytes
 			}
-			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 || extent.SourceOffset > sourceSize || extent.Length > sourceSize-extent.SourceOffset {
+			if !exists || extent.LocalRootID != "" || extent.LocalPath != "" || extent.LocalOffset != 0 ||
+				extent.LocalCompressionFormat != "" || extent.LocalCompressedOffset != 0 || extent.LocalCompressedLength != 0 ||
+				extent.SourceOffset > sourceSize || extent.Length > sourceSize-extent.SourceOffset {
 				return ErrInvalidManifest
 			}
 		} else {
 			localNeeded = true
-			if extent.SourceOffset != 0 || !validLocalName(extent.LocalPath) || extent.LocalOffset%manifest.BlockBytes != 0 {
+			if extent.SourceOffset != 0 || !validLocalName(extent.LocalPath) {
+				return ErrInvalidManifest
+			}
+			switch extent.LocalCompressionFormat {
+			case "":
+				if extent.LocalOffset%manifest.BlockBytes != 0 || extent.LocalCompressedOffset != 0 || extent.LocalCompressedLength != 0 {
+					return ErrInvalidManifest
+				}
+			case "zstd":
+				if extent.LocalOffset != 0 || extent.LocalCompressedLength == 0 || extent.LocalCompressedLength > maxLocalCompressedExtentBytes ||
+					extent.LocalCompressedOffset > math.MaxInt64 || extent.LocalCompressedLength > math.MaxInt64-extent.LocalCompressedOffset {
+					return ErrInvalidManifest
+				}
+			default:
 				return ErrInvalidManifest
 			}
 			if _, exists := localDirs[extent.LocalRootID]; !exists {
@@ -658,7 +686,8 @@ func validateManifest(manifest Manifest, options Options) error {
 			localDir := localDirs[extent.LocalRootID]
 			info, err := inspectLocalExtent(localDir, extent.LocalPath)
 			if err != nil || info.Size() < 0 ||
-				extent.LocalOffset > uint64(info.Size()) || extent.Length > uint64(info.Size())-extent.LocalOffset {
+				(extent.LocalCompressionFormat == "" && (extent.LocalOffset > uint64(info.Size()) || extent.Length > uint64(info.Size())-extent.LocalOffset)) ||
+				(extent.LocalCompressionFormat == "zstd" && (extent.LocalCompressedOffset > uint64(info.Size()) || extent.LocalCompressedLength > uint64(info.Size())-extent.LocalCompressedOffset)) {
 				return ErrInvalidManifest
 			}
 		}
@@ -906,7 +935,9 @@ func (d *Device) extentData(ctx context.Context, index int) ([]byte, error) {
 	key := extentContentKey{
 		sourceID: extent.SourceID, sourceOffset: extent.SourceOffset,
 		localRootID: extent.LocalRootID, localPath: extent.LocalPath, localOffset: extent.LocalOffset,
-		length: extent.Length, digest: digest,
+		localFormat: extent.LocalCompressionFormat, localZipOffset: extent.LocalCompressedOffset,
+		localZipBytes: extent.LocalCompressedLength,
+		length:        extent.Length, digest: digest,
 	}
 	d.mu.Lock()
 	if item := d.cache[key]; item != nil {
@@ -1005,16 +1036,46 @@ func (d *Device) loadExtent(ctx context.Context, extent Extent) ([]byte, error) 
 			_ = file.Close()
 			return nil, errors.New("range-backed disk: local extent changed after manifest validation")
 		}
-		read, readErr := file.ReadAt(data, int64(extent.LocalOffset))
-		closeErr := file.Close()
-		if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data)) {
-			return nil, errors.Join(fmt.Errorf("range-backed disk: read local extent: %w", readErr), closeErr)
-		}
-		if read != len(data) {
-			return nil, errors.Join(io.ErrUnexpectedEOF, closeErr)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("range-backed disk: close local extent: %w", closeErr)
+		if extent.LocalCompressionFormat == "zstd" {
+			compressed := make([]byte, int(extent.LocalCompressedLength))
+			read, readErr := file.ReadAt(compressed, int64(extent.LocalCompressedOffset))
+			closeErr := file.Close()
+			if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(compressed)) {
+				return nil, errors.Join(fmt.Errorf("range-backed disk: read compressed local extent: %w", readErr), closeErr)
+			}
+			if read != len(compressed) {
+				return nil, errors.Join(io.ErrUnexpectedEOF, closeErr)
+			}
+			if closeErr != nil {
+				return nil, fmt.Errorf("range-backed disk: close compressed local extent: %w", closeErr)
+			}
+			decoder, decodeErr := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxExtentBytes), zstd.WithDecodeAllCapLimit(true))
+			if decodeErr != nil {
+				return nil, fmt.Errorf("range-backed disk: create zstd decoder: %w", decodeErr)
+			}
+			decoded, decodeErr := decoder.DecodeAll(compressed, make([]byte, 0, len(data)))
+			decoder.Close()
+			if decodeErr != nil {
+				return nil, fmt.Errorf("range-backed disk: decode compressed local extent: %w", decodeErr)
+			}
+			if len(decoded) != len(data) {
+				return nil, errors.New("range-backed disk: decoded local extent length differs from its manifest")
+			}
+			copy(data, decoded)
+			d.localCompressionFrames.Add(1)
+			d.localCompressedBytesRead.Add(uint64(len(compressed)))
+		} else {
+			read, readErr := file.ReadAt(data, int64(extent.LocalOffset))
+			closeErr := file.Close()
+			if readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data)) {
+				return nil, errors.Join(fmt.Errorf("range-backed disk: read local extent: %w", readErr), closeErr)
+			}
+			if read != len(data) {
+				return nil, errors.Join(io.ErrUnexpectedEOF, closeErr)
+			}
+			if closeErr != nil {
+				return nil, fmt.Errorf("range-backed disk: close local extent: %w", closeErr)
+			}
 		}
 	}
 	d.extentBytesLoaded.Add(extent.Length)
@@ -1157,17 +1218,19 @@ func (d *Device) SnapshotStats() Stats {
 	sourceReaders := append([]*HTTPSourceReaderAt(nil), d.sourceReaders...)
 	d.mu.Unlock()
 	stats := Stats{
-		ReadRequests:        d.readRequests.Load(),
-		ReadBytes:           d.readBytes.Load(),
-		CacheHits:           d.cacheHits.Load(),
-		CacheMisses:         d.cacheMisses.Load(),
-		RangeRequests:       d.rangeRequests.Load(),
-		RangeBytes:          d.rangeBytes.Load(),
-		CacheBytes:          cacheBytes,
-		ExtentBytesLoaded:   d.extentBytesLoaded.Load(),
-		ExtentBytesVerified: d.extentBytesVerified.Load(),
-		ActiveFetches:       len(d.fetchSlots),
-		ActiveReads:         len(d.readSlots),
+		ReadRequests:             d.readRequests.Load(),
+		ReadBytes:                d.readBytes.Load(),
+		CacheHits:                d.cacheHits.Load(),
+		CacheMisses:              d.cacheMisses.Load(),
+		RangeRequests:            d.rangeRequests.Load(),
+		RangeBytes:               d.rangeBytes.Load(),
+		CacheBytes:               cacheBytes,
+		ExtentBytesLoaded:        d.extentBytesLoaded.Load(),
+		ExtentBytesVerified:      d.extentBytesVerified.Load(),
+		LocalCompressionFrames:   d.localCompressionFrames.Load(),
+		LocalCompressedBytesRead: d.localCompressedBytesRead.Load(),
+		ActiveFetches:            len(d.fetchSlots),
+		ActiveReads:              len(d.readSlots),
 	}
 	for _, reader := range sourceReaders {
 		sourceStats := reader.SnapshotStats()
