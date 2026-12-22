@@ -4312,3 +4312,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Boundary and next:** this result removes one stale failed-run overlay only. It says nothing about image tuple reference-safe GC or restore high-water. Continue storage work toward the full Cloud lifecycle and SPEC; do not treat one-run reclamation as project completion.
 - **Private evidence:** `../macemu-private/evidence/d424-failed-eacs-gc/README.md` and its private archive.
 - **Affected contracts:** SPEC R-001/R-005; storage accounting, retained EACS safety, failure diagnostics, bounded archive creation, and reference-safe run GC.
+
+## D-425 · Reclaim further no-boot EACS overlays only after live-reference checks
+
+- **Date/status:** 2026-12-22; three unreferenced failed runs were archived and removed, reclaiming 241,995,776 allocated bytes net.
+- **Decision:** reuse the D-424 explicit archive-before-delete path for individual no-boot EACS failures. Do not bulk-delete solely by age, lack of docs references, or outcome. Every target must pass the active run-root lock, no-boot/no-validation check, managed-config path scan, source/target resume-marker scan, and shared-overlay check. Keep every failed run that is still a parent of another managed run and preserve documented evidence runs.
+- **Reason:** allocated run history is a substantial part of the Cloud workspace footprint, but parent EACS runs may back children even when documentation does not mention them. Each failed run needs an independent live reference decision.
+- **Verification:** three selected runs (`run-20261222T003934Z-c7e92db28b76ffcb`, `run-20261222T005846Z-9682bca0d892a4a2`, `run-20261221T090056Z-fd76949908d281eb`) had no boot evidence and no docs/private-evidence text references. Their allocated sizes were 228,732,928, 7,225,344, and 6,647,808 bytes. Their 14-entry private archives allocated 393,216, 114,688, and 102,400 bytes. All run directories were verified absent; every archive was listed and rehashed. Four other undocumented candidates were refused because managed configs or resume markers still refer to them; no archive was written for those. The four biggest already documented failures were not selected.
+- **Boundary and next:** this is run-history allocation only. Image tuple GC, full restore high-water, full workspace recovery, first account creation, and remaining SPEC gates stay open.
+- **Private evidence:** `../macemu-private/evidence/d425-run-history-gc/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; storage accounting, retained EACS resume safety, bounded diagnostic archive, and managed-reference-aware run GC.
