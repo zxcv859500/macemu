@@ -8,9 +8,52 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 )
+
+func TestOpenRangeBackedBaseEndpointAcceptsCompressedManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const diskBytes = uint64(4096)
+	rootSHA256 := digest([]byte("compressed range map source root"))
+	manifestBytes, err := json.Marshal(rangebacked.Manifest{
+		SchemaVersion:    1,
+		SizeBytes:        diskBytes,
+		BlockBytes:       4096,
+		SourceRootSHA256: rootSHA256,
+		Extents:          []rangebacked.Extent{{LogicalOffset: 0, Length: diskBytes, Zero: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed := encoder.EncodeAll(manifestBytes, nil)
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dir, "range-map.json.zst")
+	if err := os.WriteFile(manifestPath, compressed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(dir, "source-cache")
+	endpoint, err := openRangeBackedBaseEndpoint(
+		manifestPath, int64(diskBytes), rootSHA256, "", dir, cacheDir,
+		1<<20, 1<<20, "/bin/false", "", "", true,
+	)
+	if err != nil {
+		t.Fatalf("open compressed range-backed base endpoint: %v", err)
+	}
+	if err := endpoint.close(); err != nil {
+		t.Fatalf("close compressed range-backed base endpoint: %v", err)
+	}
+}
 
 func TestReclaimRangeBackedSourcePageCacheUsesPrivateSharedCacheRoot(t *testing.T) {
 	storeDir := t.TempDir()

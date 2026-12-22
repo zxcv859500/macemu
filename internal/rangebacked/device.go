@@ -861,6 +861,15 @@ func decodeDigest(value string) ([sha256.Size]byte, error) {
 // Size returns the complete logical guest disk size.
 func (d *Device) Size() uint64 { return d.manifest.SizeBytes }
 
+// SourceRootSHA256 returns the pinned identity of the source root represented
+// by this device's manifest.
+func (d *Device) SourceRootSHA256() string {
+	if d == nil {
+		return ""
+	}
+	return d.manifest.SourceRootSHA256
+}
+
 // ReadOnly lets the striped NBD server advertise this export as read-only.
 func (d *Device) ReadOnly() bool { return true }
 

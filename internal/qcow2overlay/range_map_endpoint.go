@@ -68,15 +68,7 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 	if device.Size() != uint64(expectedBytes) {
 		return nil, errors.Join(fmt.Errorf("QCOW2 overlay: range-backed base has %d bytes, want %d", device.Size(), expectedBytes), device.Close())
 	}
-	manifestBytes, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("QCOW2 overlay: read range-backed base lineage: %w", err), device.Close())
-	}
-	var sourceMap rangebacked.Manifest
-	if err := json.Unmarshal(manifestBytes, &sourceMap); err != nil {
-		return nil, errors.Join(fmt.Errorf("QCOW2 overlay: decode range-backed base lineage: %w", err), device.Close())
-	}
-	if !strings.EqualFold(sourceMap.SourceRootSHA256, expectedRootSHA256) {
+	if !strings.EqualFold(device.SourceRootSHA256(), expectedRootSHA256) {
 		return nil, errors.Join(errors.New("QCOW2 overlay: range-backed base map belongs to a different source root"), device.Close())
 	}
 	rawDir, err := stripenbd.CreatePrivateSocketDir()
