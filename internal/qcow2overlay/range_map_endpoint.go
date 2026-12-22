@@ -45,7 +45,7 @@ func ReclaimRangeBackedSourcePageCache(imageStoreDir, imageID string, bytesNeede
 	return rangebacked.ReclaimPersistentSourcePageCache(cacheDir, bytesNeeded)
 }
 
-func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, sourceCacheDir string, sourceCacheBytes uint64, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
+func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expectedRootSHA256, profilePath, diagnosticDir, sourceCacheDir string, sourceCacheBytes, deflateCacheBudgetBytes uint64, qemuImg, libraryPath, sourceSocket string, strict bool) (*stripedBaseEndpoint, error) {
 	if !filepath.IsAbs(manifestPath) || expectedBytes <= 0 || len(expectedRootSHA256) != 64 ||
 		!filepath.IsAbs(diagnosticDir) || filepath.Clean(diagnosticDir) != diagnosticDir ||
 		!filepath.IsAbs(sourceCacheDir) || filepath.Clean(sourceCacheDir) != sourceCacheDir ||
@@ -59,7 +59,8 @@ func openRangeBackedBaseEndpoint(manifestPath string, expectedBytes int64, expec
 	device, err := rangebacked.LoadManifest(manifestPath, rangebacked.Options{
 		CacheBytes: 64 << 20, RequestTimeout: rangeMapSourceReadTimeout,
 		SourcePageCacheDir: sourceCacheDir, SourcePageCacheBytes: sourceCacheBytes,
-		UnmappedLogPath: filepath.Join(diagnosticDir, "range-map-unmapped.jsonl"),
+		DeflateCacheBudgetBytes: deflateCacheBudgetBytes,
+		UnmappedLogPath:         filepath.Join(diagnosticDir, "range-map-unmapped.jsonl"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("QCOW2 overlay: load range-backed base map: %w", err)

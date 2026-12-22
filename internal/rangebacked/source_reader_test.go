@@ -660,6 +660,40 @@ func TestDeviceReadsOnlyIndexedDeflateRangesFromPinnedHTTPSource(t *testing.T) {
 		stats.SourcePageCacheMisses == 0 || stats.DeflateDecodedBytes == 0 {
 		t.Fatalf("indexed source cache counters were not exposed: %+v", stats)
 	}
+	budgetManifest := manifest
+	secondSource := manifest.Sources[0]
+	secondSource.ID = "ipsw-copy"
+	secondMember := *secondSource.Deflate
+	secondSource.Deflate = &secondMember
+	budgetManifest.Sources = append(append([]Source(nil), manifest.Sources...), secondSource)
+	budgetManifest.Extents = []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SourceOffset: wantOffset, SHA256: digest(want)},
+		{LogicalOffset: 4096, Length: 4096, SourceID: "ipsw-copy", SourceOffset: wantOffset, SHA256: digest(want)},
+	}
+	const deflateBudget = uint64(1 << 20)
+	budgeted, err := New(budgetManifest, Options{
+		CacheBytes: 4096, RequestTimeout: time.Second, LocalDir: indexDir, DeflateCacheBudgetBytes: deflateBudget,
+	})
+	if err != nil {
+		t.Fatalf("open two indexed sources under one decoded-cache budget: %v", err)
+	}
+	defer budgeted.Close()
+	if budgeted.deflateCacheBytesPerSource != deflateBudget/2 {
+		t.Fatalf("per-source cache limit=%d, want %d", budgeted.deflateCacheBytesPerSource, deflateBudget/2)
+	}
+	for _, sourceID := range []string{"ipsw", "ipsw-copy"} {
+		decoded := make([]byte, len(plain))
+		if n, err := budgeted.deflated[sourceID].ReadAt(decoded, 0); err != nil || n != len(decoded) || !bytes.Equal(decoded, plain) {
+			t.Fatalf("budgeted %s full-member read=(%d,%v)", sourceID, n, err)
+		}
+	}
+	budgetStats := budgeted.SnapshotStats()
+	if budgetStats.DeflateCacheBudgetBytes != deflateBudget || budgetStats.DeflateCacheBytes > deflateBudget {
+		t.Fatalf("aggregate decoded-cache occupancy exceeds the configured budget: %+v", budgetStats)
+	}
+	if _, err := New(budgetManifest, Options{CacheBytes: 4096, LocalDir: indexDir, DeflateCacheBudgetBytes: 1}); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("sub-byte-per-source decoded-cache budget error=%v, want ErrInvalidManifest", err)
+	}
 	other, err := New(manifest, Options{CacheBytes: 4096, RequestTimeout: time.Second, LocalDir: indexDir, UnmappedLogPath: filepath.Join(indexDir, "unmapped.jsonl")})
 	if err != nil {
 		t.Fatalf("second source reader did not reopen pinned transform: %v", err)

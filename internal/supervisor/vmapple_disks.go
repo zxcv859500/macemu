@@ -276,20 +276,21 @@ func prepareVMappleDisks(ctx context.Context, config DaemonConfig, monitor *stor
 		}
 	}
 	request := qcow2overlay.Request{
-		ImageStoreDir:                   diskConfig.ImageStoreDir,
-		ImageID:                         diskConfig.ImageID,
-		BackendID:                       diskConfig.BackendID,
-		Qualification:                   diskConfig.Qualification,
-		ProfileGuestDiskAccess:          diskConfig.Qualification,
-		RangeBackedBaseManifestPath:     diskConfig.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:           diskConfig.RangeBackedBaseStrict,
-		RangeBackedSourcePageCacheBytes: diskConfig.RangeBackedSourcePageCacheBytes,
-		RunDir:                          filepath.Dir(config.QEMU.QMPPath),
-		QEMUImg:                         diskConfig.QEMUImg,
-		LibraryPath:                     qemuRuntimeLibraryPath(config.QEMU.Env),
-		RootGrowthLimitBytes:            rootGrowthLimit,
-		RetainedFreeBytes:               config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
-		Progress:                        reportAuxProgress,
+		ImageStoreDir:                      diskConfig.ImageStoreDir,
+		ImageID:                            diskConfig.ImageID,
+		BackendID:                          diskConfig.BackendID,
+		Qualification:                      diskConfig.Qualification,
+		ProfileGuestDiskAccess:             diskConfig.Qualification,
+		RangeBackedBaseManifestPath:        diskConfig.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:              diskConfig.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes:    diskConfig.RangeBackedSourcePageCacheBytes,
+		RangeBackedDeflateCacheBudgetBytes: diskConfig.RangeBackedDeflateCacheBudgetBytes,
+		RunDir:                             filepath.Dir(config.QEMU.QMPPath),
+		QEMUImg:                            diskConfig.QEMUImg,
+		LibraryPath:                        qemuRuntimeLibraryPath(config.QEMU.Env),
+		RootGrowthLimitBytes:               rootGrowthLimit,
+		RetainedFreeBytes:                  config.Storage.Budget.RetainedFreeSpaceBytes.Bytes,
+		Progress:                           reportAuxProgress,
 	}
 	if diskConfig.EACSAuxSeedRunDir != "" {
 		if err := validateEACSAuxSeedSource(config, diskConfig.EACSAuxSeedRunDir); err != nil {

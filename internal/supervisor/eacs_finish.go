@@ -123,18 +123,19 @@ func FinishRetainedEACS(ctx context.Context, runRoot, runID, restoreProgram stri
 		return result, fmt.Errorf("supervisor maintenance: measure retained root before EACS finish: %w", err)
 	}
 	overlay, err := qcow2overlay.ReopenRetained(ctx, qcow2overlay.Request{
-		ImageStoreDir:                   disks.ImageStoreDir,
-		ImageID:                         disks.ImageID,
-		BackendID:                       disks.BackendID,
-		Qualification:                   disks.Qualification,
-		RunDir:                          runDir,
-		QEMUImg:                         disks.QEMUImg,
-		Timeout:                         10 * time.Minute,
-		LibraryPath:                     qemuRuntimeLibraryPath(config.QEMU.Env),
-		RangeBackedBaseManifestPath:     disks.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:           disks.RangeBackedBaseStrict,
-		RangeBackedSourcePageCacheBytes: disks.RangeBackedSourcePageCacheBytes,
-		GuestAccessRunDir:               stageDir,
+		ImageStoreDir:                      disks.ImageStoreDir,
+		ImageID:                            disks.ImageID,
+		BackendID:                          disks.BackendID,
+		Qualification:                      disks.Qualification,
+		RunDir:                             runDir,
+		QEMUImg:                            disks.QEMUImg,
+		Timeout:                            10 * time.Minute,
+		LibraryPath:                        qemuRuntimeLibraryPath(config.QEMU.Env),
+		RangeBackedBaseManifestPath:        disks.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:              disks.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes:    disks.RangeBackedSourcePageCacheBytes,
+		RangeBackedDeflateCacheBudgetBytes: disks.RangeBackedDeflateCacheBudgetBytes,
+		GuestAccessRunDir:                  stageDir,
 	})
 	if err != nil {
 		return result, fmt.Errorf("supervisor maintenance: reopen retained EACS root: %w", err)

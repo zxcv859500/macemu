@@ -79,6 +79,9 @@ func (device *Device) openDeflatedSource(source Source) (*indexeddeflate.ReaderA
 	if cacheBytes == 0 {
 		cacheBytes = indexeddeflate.DefaultCacheBytes
 	}
+	if device.deflateCacheBytesPerSource != 0 && cacheBytes > device.deflateCacheBytesPerSource {
+		cacheBytes = device.deflateCacheBytesPerSource
+	}
 	reader, err := indexeddeflate.NewReaderAtWithCache(compressed, index, cacheBytes)
 	if err != nil {
 		return nil, fmt.Errorf("range-backed disk: open indexed ZIP member %q: %w", member.Name, err)

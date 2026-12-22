@@ -55,6 +55,7 @@ type Inputs struct {
 	RangeBackedBaseManifestPath         string
 	RangeBackedBaseStrict               bool
 	RangeBackedSourcePageCacheBytes     uint64
+	RangeBackedDeflateCacheBudgetBytes  uint64
 	EACSAuxSeedRunID                    string
 	QualificationDisplay                string
 	QualificationWriteBudgetBytes       uint64
@@ -350,6 +351,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		RangeBackedBaseManifestPath:         inputs.RangeBackedBaseManifestPath,
 		RangeBackedBaseStrict:               inputs.RangeBackedBaseStrict,
 		RangeBackedSourcePageCacheBytes:     inputs.RangeBackedSourcePageCacheBytes,
+		RangeBackedDeflateCacheBudgetBytes:  inputs.RangeBackedDeflateCacheBudgetBytes,
 		RunID:                               runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,

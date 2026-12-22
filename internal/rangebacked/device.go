@@ -29,6 +29,11 @@ import (
 )
 
 const (
+	// DefaultDeflateCacheBudgetBytes is the aggregate decoded-region cache limit
+	// across all indexed Deflate members in a range-backed device.
+	DefaultDeflateCacheBudgetBytes = 128 << 20
+	// MaxDeflateCacheBudgetBytes bounds explicit aggregate cache overrides.
+	MaxDeflateCacheBudgetBytes    = 1 << 30
 	manifestVersion               = 1
 	maxManifestFileBytes          = 64 << 20
 	defaultCacheBytes             = 64 << 20
@@ -155,11 +160,14 @@ type Options struct {
 	UnmappedLogPath      string
 	SourcePageCacheDir   string
 	SourcePageCacheBytes uint64
-	CacheBytes           uint64
-	MaxConcurrentFetches int
-	MaxConcurrentReads   int
-	RequestTimeout       time.Duration
-	Retries              int
+	// DeflateCacheBudgetBytes caps decoded-region cache residency across all
+	// Deflate members. Zero selects DefaultDeflateCacheBudgetBytes.
+	DeflateCacheBudgetBytes uint64
+	CacheBytes              uint64
+	MaxConcurrentFetches    int
+	MaxConcurrentReads      int
+	RequestTimeout          time.Duration
+	Retries                 int
 }
 
 // Stats is a point-in-time view of disk reads and range-cache activity.
@@ -194,6 +202,7 @@ type Stats struct {
 	DeflateDecodedBytes            uint64 `json:"deflate_decoded_bytes"`
 	DeflateRegionLoadNanos         uint64 `json:"deflate_region_load_nanos"`
 	DeflateCacheBytes              uint64 `json:"deflate_cache_bytes"`
+	DeflateCacheBudgetBytes        uint64 `json:"deflate_cache_budget_bytes"`
 	UDIFCacheHits                  uint64 `json:"udif_cache_hits"`
 	UDIFCacheMisses                uint64 `json:"udif_cache_misses"`
 	UDIFDecodedChunks              uint64 `json:"udif_decoded_chunks"`
@@ -228,18 +237,19 @@ type flight struct {
 
 // Device implements stripenbd.Device and advertises itself as read-only.
 type Device struct {
-	manifest                 Manifest
-	options                  Options
-	sourcePageCache          *persistentSourcePageCache
-	sourcePageCacheStatsBase sourcePageCacheStats
-	localDirs                map[string]string
-	sources                  map[string]Source
-	deflated                 map[string]*indexeddeflate.ReaderAt
-	transformed              map[string]contextReaderAt
-	udifs                    map[string]*udif.ReaderAt
-	sourceReaders            []*HTTPSourceReaderAt
-	allowed                  map[string]struct{}
-	client                   *http.Client
+	manifest                   Manifest
+	options                    Options
+	sourcePageCache            *persistentSourcePageCache
+	sourcePageCacheStatsBase   sourcePageCacheStats
+	localDirs                  map[string]string
+	sources                    map[string]Source
+	deflated                   map[string]*indexeddeflate.ReaderAt
+	deflateCacheBytesPerSource uint64
+	transformed                map[string]contextReaderAt
+	udifs                      map[string]*udif.ReaderAt
+	sourceReaders              []*HTTPSourceReaderAt
+	allowed                    map[string]struct{}
+	client                     *http.Client
 
 	mu            sync.Mutex
 	cache         map[extentContentKey]*list.Element
@@ -267,6 +277,9 @@ type Device struct {
 // New validates a source map and creates a block device with a byte-bounded
 // in-memory LRU. The caller may pass it directly to stripenbd.Start.
 func New(manifest Manifest, options Options) (*Device, error) {
+	if options.DeflateCacheBudgetBytes == 0 {
+		options.DeflateCacheBudgetBytes = DefaultDeflateCacheBudgetBytes
+	}
 	if options.CacheBytes == 0 {
 		options.CacheBytes = defaultCacheBytes
 	}
@@ -282,7 +295,8 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if options.Retries == 0 {
 		options.Retries = defaultRetries
 	}
-	if options.CacheBytes == 0 || options.CacheBytes > maxAllowedCacheBytes || options.RequestTimeout <= 0 ||
+	if options.CacheBytes == 0 || options.CacheBytes > maxAllowedCacheBytes ||
+		options.DeflateCacheBudgetBytes > MaxDeflateCacheBudgetBytes || options.RequestTimeout <= 0 ||
 		options.MaxConcurrentFetches < 1 || options.MaxConcurrentFetches > maxConcurrentFetches ||
 		options.MaxConcurrentReads < 1 || options.MaxConcurrentReads > maxConcurrentReads ||
 		options.Retries < 0 || options.Retries > maxRequestRetries ||
@@ -291,6 +305,19 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	}
 	if err := validateManifest(manifest, options); err != nil {
 		return nil, err
+	}
+	deflateSourceCount := uint64(0)
+	for _, source := range manifest.Sources {
+		if source.Deflate != nil {
+			deflateSourceCount++
+		}
+	}
+	var deflateCacheBytesPerSource uint64
+	if deflateSourceCount != 0 {
+		deflateCacheBytesPerSource = options.DeflateCacheBudgetBytes / deflateSourceCount
+		if deflateCacheBytesPerSource == 0 {
+			return nil, ErrInvalidManifest
+		}
 	}
 	localDirs, err := resolveLocalRoots(manifest, options)
 	if err != nil {
@@ -336,22 +363,23 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		return manifest.Extents[i].LogicalOffset < manifest.Extents[j].LogicalOffset
 	})
 	device := &Device{
-		manifest:                 manifest,
-		options:                  options,
-		sourcePageCache:          sourcePageCache,
-		sourcePageCacheStatsBase: sourcePageCacheStatsBase,
-		localDirs:                localDirs,
-		sources:                  sources,
-		allowed:                  allowed,
-		client:                   &clientCopy,
-		cache:                    make(map[extentContentKey]*list.Element),
-		inflight:                 make(map[extentContentKey]*flight),
-		fetchSlots:               make(chan struct{}, options.MaxConcurrentFetches),
-		readSlots:                make(chan struct{}, options.MaxConcurrentReads),
-		deflated:                 make(map[string]*indexeddeflate.ReaderAt),
-		transformed:              make(map[string]contextReaderAt),
-		udifs:                    make(map[string]*udif.ReaderAt),
-		unmappedLog:              unmappedLog,
+		manifest:                   manifest,
+		options:                    options,
+		sourcePageCache:            sourcePageCache,
+		sourcePageCacheStatsBase:   sourcePageCacheStatsBase,
+		localDirs:                  localDirs,
+		sources:                    sources,
+		allowed:                    allowed,
+		client:                     &clientCopy,
+		cache:                      make(map[extentContentKey]*list.Element),
+		inflight:                   make(map[extentContentKey]*flight),
+		fetchSlots:                 make(chan struct{}, options.MaxConcurrentFetches),
+		readSlots:                  make(chan struct{}, options.MaxConcurrentReads),
+		deflated:                   make(map[string]*indexeddeflate.ReaderAt),
+		deflateCacheBytesPerSource: deflateCacheBytesPerSource,
+		transformed:                make(map[string]contextReaderAt),
+		udifs:                      make(map[string]*udif.ReaderAt),
+		unmappedLog:                unmappedLog,
 	}
 	for _, source := range sources {
 		if source.Deflate == nil && source.Stored == nil && source.UDIF == nil {
@@ -1229,6 +1257,7 @@ func (d *Device) SnapshotStats() Stats {
 		ExtentBytesVerified:      d.extentBytesVerified.Load(),
 		LocalCompressionFrames:   d.localCompressionFrames.Load(),
 		LocalCompressedBytesRead: d.localCompressedBytesRead.Load(),
+		DeflateCacheBudgetBytes:  d.options.DeflateCacheBudgetBytes,
 		ActiveFetches:            len(d.fetchSlots),
 		ActiveReads:              len(d.readSlots),
 	}

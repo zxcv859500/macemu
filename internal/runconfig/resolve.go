@@ -78,11 +78,12 @@ type Request struct {
 	// RangeBackedBaseManifestPath identifies a prevalidated guest-LBA map.
 	// Strict mode lets the resolver validate the map and tuple metadata without
 	// reading the full striped root container.
-	RangeBackedBaseManifestPath     string
-	RangeBackedBaseStrict           bool
-	RangeBackedSourcePageCacheBytes uint64
-	NetworkMode                     string
-	ProvisioningHosts               []string
+	RangeBackedBaseManifestPath        string
+	RangeBackedBaseStrict              bool
+	RangeBackedSourcePageCacheBytes    uint64
+	RangeBackedDeflateCacheBudgetBytes uint64
+	NetworkMode                        string
+	ProvisioningHosts                  []string
 	// ProvisioningInputBytes is the download allocation reservation, including
 	// per-artifact filesystem allocation slack.
 	ProvisioningInputBytes uint64
@@ -581,17 +582,18 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			ProvisioningHosts: append([]string(nil), request.ProvisioningHosts...),
 		},
 		VMappleDisks: &supervisor.VMappleDiskConfig{
-			ImageStoreDir:                   request.ImageStoreDir,
-			ImageID:                         request.Runtime.ImageID,
-			BackendID:                       request.Backend.ID,
-			QEMUImg:                         request.Backend.QEMUImg,
-			Qualification:                   request.Qualification,
-			QualificationProvisioning:       request.QualificationProvisioning,
-			QualificationRestoreConfigPath:  qualificationRestoreConfigPath,
-			RetainForPromotion:              request.Runtime.Storage.RetainForPromotion,
-			RangeBackedBaseManifestPath:     rangeMapPath,
-			RangeBackedBaseStrict:           rangeMapStrict,
-			RangeBackedSourcePageCacheBytes: request.RangeBackedSourcePageCacheBytes,
+			ImageStoreDir:                      request.ImageStoreDir,
+			ImageID:                            request.Runtime.ImageID,
+			BackendID:                          request.Backend.ID,
+			QEMUImg:                            request.Backend.QEMUImg,
+			Qualification:                      request.Qualification,
+			QualificationProvisioning:          request.QualificationProvisioning,
+			QualificationRestoreConfigPath:     qualificationRestoreConfigPath,
+			RetainForPromotion:                 request.Runtime.Storage.RetainForPromotion,
+			RangeBackedBaseManifestPath:        rangeMapPath,
+			RangeBackedBaseStrict:              rangeMapStrict,
+			RangeBackedSourcePageCacheBytes:    request.RangeBackedSourcePageCacheBytes,
+			RangeBackedDeflateCacheBudgetBytes: request.RangeBackedDeflateCacheBudgetBytes,
 		},
 		PromotionBootstrap: promotionBootstrap,
 		Storage:            supervisor.StoragePreflightConfig{Directory: runDir, Budget: budget},

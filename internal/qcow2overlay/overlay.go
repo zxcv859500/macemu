@@ -85,6 +85,9 @@ type Request struct {
 	// RangeBackedSourcePageCacheBytes bounds reconstructable HTTP source pages.
 	// Zero selects the conservative default cache size.
 	RangeBackedSourcePageCacheBytes uint64
+	// RangeBackedDeflateCacheBudgetBytes caps decoded Deflate regions across all
+	// remote members. Zero selects the range-backed runtime default.
+	RangeBackedDeflateCacheBudgetBytes uint64
 	// GuestAccessRunDir places guest-LBA profiler output beside the disposable
 	// run rather than modifying the retained source run's evidence directory.
 	GuestAccessRunDir string
@@ -586,6 +589,7 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 		stripedBase, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath,
 			runDir, filepath.Join(storeDir, ".macemu-source-pages"), request.RangeBackedSourcePageCacheBytes,
+			request.RangeBackedDeflateCacheBudgetBytes,
 			request.QEMUImg, request.LibraryPath, "", true,
 		)
 		if err != nil {
@@ -1003,6 +1007,7 @@ func ReopenRetained(ctx context.Context, request Request) (_ Overlay, retErr err
 		mappedBaseEndpoint, err = openRangeBackedBaseEndpoint(
 			rangeMapPath, verification.RootVirtualBytes, verification.RootSHA256, profilePath, diagnosticDir,
 			filepath.Join(storeDir, ".macemu-source-pages"), request.RangeBackedSourcePageCacheBytes,
+			request.RangeBackedDeflateCacheBudgetBytes,
 			request.QEMUImg, request.LibraryPath, sourceSocket, rangeMapStrict,
 		)
 		if err != nil {

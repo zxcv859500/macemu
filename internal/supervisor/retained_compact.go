@@ -93,18 +93,19 @@ func CompactRetainedEACS(ctx context.Context, runRoot, runID string, reclaimSour
 		cacheBytes = 1 << 20
 	}
 	overlay, err := qcow2overlay.ReopenRetained(ctx, qcow2overlay.Request{
-		ImageStoreDir:                   disks.ImageStoreDir,
-		ImageID:                         disks.ImageID,
-		BackendID:                       disks.BackendID,
-		Qualification:                   disks.Qualification,
-		RunDir:                          runDir,
-		QEMUImg:                         disks.QEMUImg,
-		Timeout:                         10 * time.Minute,
-		LibraryPath:                     qemuRuntimeLibraryPath(config.QEMU.Env),
-		RangeBackedBaseManifestPath:     disks.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:           disks.RangeBackedBaseStrict,
-		RangeBackedSourcePageCacheBytes: cacheBytes,
-		GuestAccessRunDir:               diagnosticDir,
+		ImageStoreDir:                      disks.ImageStoreDir,
+		ImageID:                            disks.ImageID,
+		BackendID:                          disks.BackendID,
+		Qualification:                      disks.Qualification,
+		RunDir:                             runDir,
+		QEMUImg:                            disks.QEMUImg,
+		Timeout:                            10 * time.Minute,
+		LibraryPath:                        qemuRuntimeLibraryPath(config.QEMU.Env),
+		RangeBackedBaseManifestPath:        disks.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:              disks.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes:    cacheBytes,
+		RangeBackedDeflateCacheBudgetBytes: disks.RangeBackedDeflateCacheBudgetBytes,
+		GuestAccessRunDir:                  diagnosticDir,
 	})
 	if err != nil {
 		return result, fmt.Errorf("supervisor maintenance: reopen retained EACS root: %w", err)
