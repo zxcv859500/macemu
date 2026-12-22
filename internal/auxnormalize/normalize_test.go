@@ -57,6 +57,86 @@ func TestNormalizeAlreadyNormalizedPayloadIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestPreserveBootPolicyRestoresOnlyMissingVariablesToNewActiveBank(t *testing.T) {
+	source := fixture()[headerBytes:]
+	current := bytes.Clone(source)
+	writeNVRAMTestBank(current[nvramOffset:nvramOffset+nvramBank], 69,
+		"auto-boot=true", "boot-volume=type:container:current", "boot-args=", "bootdelay=0", "boop-storage-misc=preserve-current")
+	writeNVRAMTestBank(current[nvramOffset+nvramBank:nvramOffset+2*nvramBank], 68,
+		"auto-boot=true", "boot-volume=type:container:older", "boot-args=", "bootdelay=0")
+	originalActive := bytes.Clone(current[nvramOffset : nvramOffset+nvramBank])
+
+	updated, changed, err := PreserveBootPolicy(current, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("missing BootPolicy variables were not restored")
+	}
+	banks, err := parseNVRAMBanks(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := banks[0]
+	if banks[1].generation > active.generation {
+		active = banks[1]
+	}
+	if active.index != 1 || active.generation != 70 {
+		t.Fatalf("active bank=%d generation=%d, want bank 1 generation 70", active.index, active.generation)
+	}
+	values := nvramVariablesByKey(active.variables)
+	if string(values["boop-storage-nonces"]) != "12345678901234567890123456789012" || string(values["boop-storage-misc"]) != "preserve-current" {
+		t.Fatalf("restored policy values are missing or incorrect")
+	}
+	if string(values["boot-volume"]) != "type:container:current" {
+		t.Fatalf("non-policy target NVRAM state changed: boot-volume=%q", values["boot-volume"])
+	}
+	if !bytes.Equal(updated[nvramOffset:nvramOffset+nvramBank], originalActive) {
+		t.Fatal("repair changed the previously active CHRP bank")
+	}
+	if !bytes.Equal(current[nvramOffset:nvramOffset+nvramBank], originalActive) {
+		t.Fatal("repair modified the input AUX")
+	}
+	unchanged, changed, err := PreserveBootPolicy(updated, source)
+	if err != nil || changed || !bytes.Equal(unchanged, updated) {
+		t.Fatalf("reapplying an already complete repair changed AUX: changed=%t err=%v", changed, err)
+	}
+}
+
+func TestPreserveBootPolicyRejectsMissingSourceValuesAndExhaustedGeneration(t *testing.T) {
+	current := fixture()[headerBytes:]
+	current = bytes.Clone(current)
+	writeNVRAMTestBank(current[nvramOffset:nvramOffset+nvramBank], 69,
+		"auto-boot=true", "boot-volume=type:container:current")
+	writeNVRAMTestBank(current[nvramOffset+nvramBank:nvramOffset+2*nvramBank], 68,
+		"auto-boot=true", "boot-volume=type:container:older")
+
+	missingSource := bytes.Clone(fixture()[headerBytes:])
+	writeNVRAMTestBank(missingSource[nvramOffset:nvramOffset+nvramBank], 2,
+		"auto-boot=true", "boop-storage-misc=111", "boot-volume=type:container:source")
+	writeNVRAMTestBank(missingSource[nvramOffset+nvramBank:nvramOffset+2*nvramBank], 1,
+		"auto-boot=true", "boop-storage-misc=111", "boot-volume=type:container:source")
+	if _, _, err := PreserveBootPolicy(current, missingSource); err == nil {
+		t.Fatal("source missing boop-storage-nonces was accepted")
+	}
+
+	writeNVRAMTestBank(current[nvramOffset:nvramOffset+nvramBank], ^uint32(0),
+		"auto-boot=true", "boot-volume=type:container:current")
+	if _, _, err := PreserveBootPolicy(current, fixture()[headerBytes:]); err == nil {
+		t.Fatal("exhausted active generation was accepted")
+	}
+}
+
+func writeNVRAMTestBank(bank []byte, generation uint32, systemEntries ...string) {
+	clear(bank)
+	writeCHRPHeader(bank[:16], 0x5a, 0x20, "nvram")
+	writeCHRPPartition(bank[0x20:0x60000], 0x71, "common",
+		"restore-perform-shutdown=SHUTDOWN", "restore-outcome=initial_engine_success")
+	writeCHRPPartition(bank[0x60000:], 0x70, "system", systemEntries...)
+	binary.LittleEndian.PutUint32(bank[0x14:0x18], generation)
+	sealBank(bank)
+}
+
 func TestNormalizeSparseFilePreservesLogicalImageAndAvoidsZeroAllocation(t *testing.T) {
 	source := fixture()
 	path := filepath.Join(t.TempDir(), "aux.img.trimmed")

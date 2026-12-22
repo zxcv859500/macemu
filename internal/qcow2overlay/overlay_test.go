@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/adler32"
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/auxnormalize"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -545,6 +548,128 @@ func TestPrepareSeedsRetainedAUXIntoFreshSparseRunCopy(t *testing.T) {
 	if got := fileDigest(t, seedPath); got != seedDigest {
 		t.Fatalf("retained EACS source changed: digest=%s, want %s", got, seedDigest)
 	}
+}
+
+func TestPrepareRestoresMissingBootPolicyValuesFromMatchingImageAUX(t *testing.T) {
+	request, _, _ := overlayFixture(t, "raw", false)
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageDir := filepath.Join(request.ImageStoreDir, request.ImageID)
+	sourceAux := makeBootPolicyTestAUX(2, 1, true)
+	sourcePath := filepath.Join(imageDir, manifest.Aux.Path)
+	if err := os.Chmod(sourcePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, sourceAux, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sourcePath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	sourceDigest := digest(sourceAux)
+	manifest.Aux.SHA256 = &sourceDigest
+	manifest.Aux.SourceSHA256 = &sourceDigest
+	headerRemoved := uint64(0)
+	manifest.Aux.HeaderRemovedBytes = &headerRemoved
+	normalizerVersion := auxnormalize.Version
+	manifest.Aux.NormalizerVersion = &normalizerVersion
+	encodedManifest, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(imageDir, "manifest.json"), encodedManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	seedDir := filepath.Join(filepath.Dir(request.RunDir), "retained-eacs-policy")
+	if err := os.Mkdir(seedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedPath := filepath.Join(seedDir, "aux.img.trimmed")
+	seedAux := makeBootPolicyTestAUX(69, 68, false)
+	if err := os.WriteFile(seedPath, seedAux, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expected, changed, err := auxnormalize.PreserveBootPolicy(seedAux, sourceAux)
+	if err != nil || !changed {
+		t.Fatalf("build expected repaired AUX: changed=%t err=%v", changed, err)
+	}
+	request.Qualification = true
+	request.RetainedAUXPath = seedPath
+	overlay, err := Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer overlay.RemoveAfterQEMUExit()
+	actual, err := os.ReadFile(overlay.AuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actual, expected) {
+		t.Fatal("retained EACS AUX did not receive the matching image's BootPolicy values")
+	}
+	if got := fileDigest(t, seedPath); got != digest(seedAux) {
+		t.Fatalf("retained EACS AUX was modified: digest=%s", got)
+	}
+
+	forkSeedPath := filepath.Join(seedDir, "aux-fork.img.trimmed")
+	if err := os.WriteFile(forkSeedPath, seedAux, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := preserveRetainedBootPolicyFromImage(context.Background(), forkSeedPath, request, request.ImageID); err != nil {
+		t.Fatalf("automatically repair retained AUX against its verified image tuple: %v", err)
+	}
+	forkSeed, err := os.ReadFile(forkSeedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(forkSeed, expected) {
+		t.Fatal("retained AUX repair did not use BootPolicy values from the verified image tuple")
+	}
+}
+
+func makeBootPolicyTestAUX(activeGeneration, inactiveGeneration uint32, includePolicy bool) []byte {
+	aux := make([]byte, auxBytes)
+	for index, generation := range []uint32{activeGeneration, inactiveGeneration} {
+		start := 0x00a00000 + index*0x00080000
+		bank := aux[start : start+0x00080000]
+		writeOverlayCHRPHeader(bank[:16], 0x5a, 0x20, "nvram")
+		writeOverlayCHRPPartition(bank[0x20:0x60000], 0x71, "common", "restore-outcome=initial_engine_success")
+		entries := []string{"auto-boot=true", "boot-volume=type:container:test", "boot-args=", "bootdelay=0"}
+		if includePolicy {
+			entries = append(entries, "boop-storage-nonces=12345678901234567890123456789012", "boop-storage-misc=111")
+		}
+		writeOverlayCHRPPartition(bank[0x60000:], 0x70, "system", entries...)
+		binary.LittleEndian.PutUint32(bank[0x14:0x18], generation)
+		binary.LittleEndian.PutUint32(bank[0x10:0x14], adler32.Checksum(bank[0x14:]))
+	}
+	return aux
+}
+
+func writeOverlayCHRPPartition(partition []byte, signature byte, name string, entries ...string) {
+	writeOverlayCHRPHeader(partition[:16], signature, len(partition), name)
+	offset := 16
+	for _, entry := range entries {
+		copy(partition[offset:], entry)
+		offset += len(entry)
+		partition[offset] = 0
+		offset++
+	}
+}
+
+func writeOverlayCHRPHeader(header []byte, signature byte, length int, name string) {
+	clear(header)
+	header[0] = signature
+	binary.LittleEndian.PutUint16(header[2:4], uint16(length/16))
+	copy(header[4:16], name)
+	sum := uint32(header[0])
+	for _, value := range header[2:16] {
+		sum += uint32(value)
+		sum = (sum & 0xff) + (sum >> 8)
+	}
+	header[1] = byte(sum)
 }
 
 func TestPreparePreservesQCOW2BackingFormat(t *testing.T) {
@@ -1532,7 +1657,7 @@ func TestTransferRetainedEACSFileMovesRootAndAUX(t *testing.T) {
 		ImageID: "macos-test", ECIDDecimal: "1", Path: sourceRoot,
 		AuxPath: sourceAux, BaseFormat: "raw", VirtualBytes: 64 << 30, runDir: sourceDir,
 	}
-	resumed, err := transferRetainedEACSFile(source, targetDir)
+	resumed, err := transferRetainedEACSFile(source, targetDir, Request{}, context.Background())
 	if err != nil {
 		t.Fatalf("transfer retained single-file EACS state: %v", err)
 	}

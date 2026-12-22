@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zxcv859500/macemu/internal/auxnormalize"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/storage"
@@ -692,6 +693,10 @@ func Prepare(ctx context.Context, request Request) (_ Overlay, retErr error) {
 	} else {
 		err = copyMutableAux(commandCtx, imageDir, manifest.Aux.Path, auxPath, *manifest.Aux.SHA256, verification.AuxBytes, request.Progress)
 	}
+	if err == nil && request.RetainedAUXPath != "" && manifest.Aux.NormalizerVersion != nil &&
+		*manifest.Aux.NormalizerVersion == auxnormalize.Version {
+		err = preserveRetainedBootPolicy(commandCtx, auxPath, filepath.Join(imageDir, filepath.FromSlash(manifest.Aux.Path)))
+	}
 	if err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: stage writable AUX disk: %w", err)
 	}
@@ -1168,7 +1173,7 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 		if source.Path == "" || source.NBDURI != "" {
 			return Overlay{}, errors.New("qcow2 overlay: retained single-file EACS root is incomplete")
 		}
-		resumed, err := transferRetainedEACSFile(source, targetRunDir)
+		resumed, err := transferRetainedEACSFile(source, targetRunDir, request, ctx)
 		if err != nil {
 			return Overlay{}, fmt.Errorf("qcow2 overlay: transfer retained root file into resume run: %w", err)
 		}
@@ -1210,7 +1215,7 @@ func ExpandRetained(ctx context.Context, request Request, targetRunDir string) (
 	return resumed, nil
 }
 
-func transferRetainedEACSFile(source Overlay, targetRunDir string) (_ Overlay, retErr error) {
+func transferRetainedEACSFile(source Overlay, targetRunDir string, request Request, ctx context.Context) (_ Overlay, retErr error) {
 	if source.runDir == "" || source.stripedOverlay != nil || source.Path != filepath.Join(source.runDir, "root-overlay.qcow2") ||
 		source.NBDURI != "" || source.AuxPath != filepath.Join(source.runDir, "aux.img.trimmed") {
 		return Overlay{}, errors.New("retained EACS root file is incomplete")
@@ -1256,6 +1261,9 @@ func transferRetainedEACSFile(source Overlay, targetRunDir string) (_ Overlay, r
 		return Overlay{}, rollback(fmt.Errorf("move retained AUX disk: %w", err))
 	}
 	auxMoved = true
+	if err := preserveRetainedBootPolicyFromImage(ctx, targetAux, request, source.ImageID); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("restore BootPolicy in transferred EACS AUX: %w", err))
+	}
 	if err := writeEACSResumeReceipt(receiptPath, filepath.Base(source.runDir), filepath.Base(targetRunDir)); err != nil {
 		return Overlay{}, rollback(fmt.Errorf("record retained root transfer: %w", err))
 	}
@@ -1359,6 +1367,9 @@ func ForkRetained(ctx context.Context, request Request) (_ Overlay, retErr error
 	}
 	if err := copyRetainedAux(commandCtx, auxSourcePath, auxPath, request.Progress); err != nil {
 		return Overlay{}, fmt.Errorf("qcow2 overlay: copy retained AUX for fork: %w", err)
+	}
+	if err := preserveRetainedBootPolicyFromImage(commandCtx, auxPath, request, parent.ImageID); err != nil {
+		return Overlay{}, fmt.Errorf("qcow2 overlay: restore BootPolicy in forked EACS AUX: %w", err)
 	}
 
 	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, request.ImageID)
@@ -1504,6 +1515,9 @@ func transferRetainedEACS(source Overlay, targetRunDir string, request Request, 
 		return Overlay{}, rollback(fmt.Errorf("move retained AUX disk: %w", err))
 	}
 	auxMoved = true
+	if err := preserveRetainedBootPolicyFromImage(ctx, targetAux, request, source.ImageID); err != nil {
+		return Overlay{}, rollback(fmt.Errorf("restore BootPolicy in transferred EACS AUX: %w", err))
+	}
 	targetEndpoint, err := openStripedOverlayEndpoint(targetDescriptor)
 	if err != nil {
 		return Overlay{}, rollback(fmt.Errorf("reopen transferred root descriptor: %w", err))
@@ -1826,6 +1840,125 @@ func copyRetainedAux(ctx context.Context, sourcePath, destination string, progre
 	}
 	closed = true
 	return nil
+}
+
+func preserveRetainedBootPolicy(ctx context.Context, currentPath, sourcePath string) (retErr error) {
+	readAUX := func(path, label string) ([]byte, error) {
+		before, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() || before.Size() != auxBytes || before.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("%s AUX is not a private 32 MiB regular file", label)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(before, opened) || opened.Size() != auxBytes {
+			return nil, fmt.Errorf("%s AUX changed while opening", label)
+		}
+		data := make([]byte, auxBytes)
+		if _, err := io.ReadFull(&contextReader{ctx: ctx, reader: file}, data); err != nil {
+			return nil, fmt.Errorf("read %s AUX: %w", label, err)
+		}
+		return data, nil
+	}
+
+	current, err := readAUX(currentPath, "retained")
+	if err != nil {
+		return err
+	}
+	source, err := readAUX(sourcePath, "restore")
+	if err != nil {
+		return err
+	}
+	updated, changed, err := auxnormalize.PreserveBootPolicy(current, source)
+	if err != nil {
+		return fmt.Errorf("restore BootPolicy NVRAM from the matching image AUX: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+	if len(updated) != auxBytes {
+		return errors.New("repaired AUX has an unexpected logical size")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	temporary, err := os.CreateTemp(filepath.Dir(currentPath), ".macemu-aux-bootpolicy-")
+	if err != nil {
+		return fmt.Errorf("create private BootPolicy AUX replacement: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	temporaryClosed := false
+	defer func() {
+		if !temporaryClosed {
+			retErr = errors.Join(retErr, temporary.Close())
+		}
+		if retErr != nil {
+			retErr = errors.Join(retErr, removePartial(temporaryPath))
+		}
+	}()
+	if err := temporary.Chmod(0o600); err != nil {
+		return fmt.Errorf("secure BootPolicy AUX replacement: %w", err)
+	}
+	if err := temporary.Truncate(auxBytes); err != nil {
+		return fmt.Errorf("set BootPolicy AUX replacement size: %w", err)
+	}
+	writer := &sparseAUXWriter{file: temporary, hasher: sha256.New()}
+	written, err := io.CopyBuffer(writer, &contextReader{ctx: ctx, reader: bytes.NewReader(updated)}, make([]byte, auxProgressBytes))
+	if err != nil {
+		return fmt.Errorf("write sparse BootPolicy AUX replacement: %w", err)
+	}
+	if written != auxBytes {
+		return fmt.Errorf("write sparse BootPolicy AUX replacement: wrote %d bytes, want %d", written, auxBytes)
+	}
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("flush sparse BootPolicy AUX replacement: %w", err)
+	}
+	expectedDigest := sha256.Sum256(updated)
+	if !bytes.Equal(writer.hasher.Sum(nil), expectedDigest[:]) {
+		return errors.New("sparse BootPolicy AUX replacement digest mismatch")
+	}
+	if err := temporary.Sync(); err != nil {
+		return fmt.Errorf("sync BootPolicy AUX replacement: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("close BootPolicy AUX replacement: %w", err)
+	}
+	temporaryClosed = true
+	if err := os.Rename(temporaryPath, currentPath); err != nil {
+		return fmt.Errorf("replace retained AUX with BootPolicy repair: %w", err)
+	}
+	if err := syncDirectory(filepath.Dir(currentPath)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func preserveRetainedBootPolicyFromImage(ctx context.Context, currentPath string, request Request, imageID string) error {
+	if ctx == nil {
+		return errors.New("nil context while restoring retained BootPolicy")
+	}
+	if request.ImageStoreDir == "" || imageID == "" {
+		return nil
+	}
+	manifest, err := imagemanifest.LoadPrivate(request.ImageStoreDir, imageID)
+	if err != nil {
+		return fmt.Errorf("load matching image manifest: %w", err)
+	}
+	if manifest.Aux.NormalizerVersion == nil || *manifest.Aux.NormalizerVersion != auxnormalize.Version {
+		return nil
+	}
+	imageDir := filepath.Join(request.ImageStoreDir, imageID)
+	if _, err := imagemanifest.VerifyAuxAndRestoreConfig(ctx, imageDir, manifest); err != nil {
+		return fmt.Errorf("verify matching immutable image AUX: %w", err)
+	}
+	return preserveRetainedBootPolicy(ctx, currentPath, filepath.Join(imageDir, filepath.FromSlash(manifest.Aux.Path)))
 }
 
 func openStripedBaseEndpoint(descriptorPath string) (*stripedBaseEndpoint, error) {

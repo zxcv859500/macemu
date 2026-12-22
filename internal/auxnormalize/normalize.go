@@ -94,6 +94,230 @@ func NormalizeSparse(ctx context.Context, src io.ReaderAt, size int64, dst *os.F
 	return result, nil
 }
 
+type nvramVariable struct {
+	key   string
+	value []byte
+}
+
+type nvramBankState struct {
+	index      int
+	generation uint32
+	bytes      []byte
+	variables  []nvramVariable
+}
+
+// PreserveBootPolicy restores the restore-produced BootPolicy variables that
+// EACS may clear while it creates the encrypted Data volume. It returns an
+// unchanged copy when both variables already exist. Other NVRAM state remains
+// sourced from current; the restore AUX contributes only the two policy values.
+func PreserveBootPolicy(current, source []byte) ([]byte, bool, error) {
+	currentBanks, err := parseNVRAMBanks(current)
+	if err != nil {
+		return nil, false, fmt.Errorf("aux normalizer: current NVRAM: %w", err)
+	}
+	sourceBanks, err := parseNVRAMBanks(source)
+	if err != nil {
+		return nil, false, fmt.Errorf("aux normalizer: source NVRAM: %w", err)
+	}
+	active := currentBanks[0]
+	if currentBanks[1].generation > active.generation {
+		active = currentBanks[1]
+	}
+	sourceActive := sourceBanks[0]
+	if sourceBanks[1].generation > sourceActive.generation {
+		sourceActive = sourceBanks[1]
+	}
+
+	policyKeys := []string{"boop-storage-nonces", "boop-storage-misc"}
+	currentValues := nvramVariablesByKey(active.variables)
+	complete := true
+	missing := make(map[string]bool, len(policyKeys))
+	for _, key := range policyKeys {
+		if len(currentValues[key]) == 0 {
+			complete = false
+			missing[key] = true
+		}
+	}
+	if complete {
+		return append([]byte(nil), current...), false, nil
+	}
+	sourceValues := nvramVariablesByKey(sourceActive.variables)
+	for _, key := range policyKeys {
+		if len(sourceValues[key]) == 0 {
+			return nil, false, fmt.Errorf("aux normalizer: source NVRAM is missing %s", key)
+		}
+	}
+	if active.generation == ^uint32(0) {
+		return nil, false, errors.New("aux normalizer: NVRAM generation counter is exhausted")
+	}
+
+	updatedVariables := make([]nvramVariable, 0, len(active.variables)+len(policyKeys))
+	seen := make(map[string]struct{}, len(active.variables)+len(policyKeys))
+	for _, variable := range active.variables {
+		if replacement, ok := sourceValues[variable.key]; ok && missing[variable.key] {
+			variable.value = append([]byte(nil), replacement...)
+		}
+		seen[variable.key] = struct{}{}
+		updatedVariables = append(updatedVariables, variable)
+	}
+	for _, key := range policyKeys {
+		if missing[key] {
+			updatedVariables = append(updatedVariables, nvramVariable{key: key, value: append([]byte(nil), sourceValues[key]...)})
+			continue
+		}
+		if _, ok := seen[key]; !ok {
+			return nil, false, fmt.Errorf("aux normalizer: existing %s variable disappeared during repair", key)
+		}
+	}
+
+	const systemOffset = 0x60000
+	updatedSystem, err := encodeNVRAMVariables(active.bytes[systemOffset:], updatedVariables)
+	if err != nil {
+		return nil, false, fmt.Errorf("aux normalizer: encode repaired system partition: %w", err)
+	}
+	updatedBank := append([]byte(nil), active.bytes...)
+	copy(updatedBank[systemOffset:], updatedSystem)
+	nextGeneration := active.generation + 1
+	binary.LittleEndian.PutUint32(updatedBank[0x14:0x18], nextGeneration)
+	binary.LittleEndian.PutUint32(updatedBank[0x10:0x14], adler32.Checksum(updatedBank[0x14:]))
+	if _, err := parseNVRAMBank(updatedBank, active.index); err != nil {
+		return nil, false, fmt.Errorf("aux normalizer: validate repaired NVRAM bank: %w", err)
+	}
+
+	result := append([]byte(nil), current...)
+	inactiveIndex := 1 - active.index
+	bankOffset := nvramOffset + inactiveIndex*nvramBank
+	copy(result[bankOffset:bankOffset+nvramBank], updatedBank)
+	finalBanks, err := parseNVRAMBanks(result)
+	if err != nil {
+		return nil, false, fmt.Errorf("aux normalizer: validate repaired AUX: %w", err)
+	}
+	finalActive := finalBanks[0]
+	if finalBanks[1].generation > finalActive.generation {
+		finalActive = finalBanks[1]
+	}
+	finalValues := nvramVariablesByKey(finalActive.variables)
+	for _, key := range policyKeys {
+		expected := sourceValues[key]
+		if !missing[key] {
+			expected = currentValues[key]
+		}
+		if !bytes.Equal(finalValues[key], expected) {
+			return nil, false, fmt.Errorf("aux normalizer: repaired %s value did not round-trip", key)
+		}
+	}
+	return result, true, nil
+}
+
+func parseNVRAMBanks(aux []byte) ([2]nvramBankState, error) {
+	var banks [2]nvramBankState
+	if len(aux) != payloadBytes {
+		return banks, fmt.Errorf("AUX size is %d bytes, want %d", len(aux), payloadBytes)
+	}
+	for index := range banks {
+		start := nvramOffset + index*nvramBank
+		bank, err := parseNVRAMBank(aux[start:start+nvramBank], index)
+		if err != nil {
+			return banks, fmt.Errorf("bank %d: %w", index, err)
+		}
+		banks[index] = bank
+	}
+	if banks[0].generation == banks[1].generation {
+		return banks, errors.New("NVRAM bank generations are ambiguous")
+	}
+	return banks, nil
+}
+
+func parseNVRAMBank(bank []byte, index int) (nvramBankState, error) {
+	state := nvramBankState{index: index, bytes: bank}
+	if len(bank) != int(nvramBank) {
+		return state, errors.New("bank has an unexpected size")
+	}
+	if err := validateCHRPHeader(bank[:16], 0x5a, 0x20, "nvram"); err != nil {
+		return state, fmt.Errorf("invalid bank header: %w", err)
+	}
+	if got := binary.LittleEndian.Uint32(bank[0x10:0x14]); got != adler32.Checksum(bank[0x14:]) {
+		return state, errors.New("bank Adler-32 mismatch")
+	}
+	state.generation = binary.LittleEndian.Uint32(bank[0x14:0x18])
+	if state.generation == 0 {
+		return state, errors.New("bank generation is zero")
+	}
+	const systemOffset = 0x60000
+	common := bank[0x20:systemOffset]
+	system := bank[systemOffset:]
+	if err := validateCHRPHeader(common[:16], 0x71, len(common), "common"); err != nil {
+		return state, fmt.Errorf("invalid common partition: %w", err)
+	}
+	if err := validateCHRPHeader(system[:16], 0x70, len(system), "system"); err != nil {
+		return state, fmt.Errorf("invalid system partition: %w", err)
+	}
+	if _, err := parseEntries(common[16:]); err != nil {
+		return state, fmt.Errorf("invalid common entries: %w", err)
+	}
+	variables, err := parseNVRAMVariables(system[16:])
+	if err != nil {
+		return state, fmt.Errorf("invalid system entries: %w", err)
+	}
+	state.variables = variables
+	if len(state.variables) == 0 {
+		return state, errors.New("system partition has no variables")
+	}
+	return state, nil
+}
+
+func parseNVRAMVariables(data []byte) ([]nvramVariable, error) {
+	if _, err := parseEntries(data); err != nil {
+		return nil, err
+	}
+	variables := make([]nvramVariable, 0)
+	for offset := 0; offset < len(data) && data[offset] != 0; {
+		end := bytes.IndexByte(data[offset:], 0)
+		if end < 0 {
+			return nil, errors.New("entry is not NUL-terminated")
+		}
+		entry := data[offset : offset+end]
+		equals := bytes.IndexByte(entry, '=')
+		variables = append(variables, nvramVariable{
+			key: string(entry[:equals]), value: append([]byte(nil), entry[equals+1:]...),
+		})
+		offset += end + 1
+	}
+	return variables, nil
+}
+
+func nvramVariablesByKey(variables []nvramVariable) map[string][]byte {
+	values := make(map[string][]byte, len(variables))
+	for _, variable := range variables {
+		values[variable.key] = variable.value
+	}
+	return values
+}
+
+func encodeNVRAMVariables(partition []byte, variables []nvramVariable) ([]byte, error) {
+	if len(partition) < 16 {
+		return nil, errors.New("system partition is too short")
+	}
+	result := make([]byte, len(partition))
+	copy(result[:16], partition[:16])
+	offset := 16
+	for _, variable := range variables {
+		entryBytes := len(variable.key) + 1 + len(variable.value) + 1
+		if entryBytes > len(result)-offset-1 {
+			return nil, errors.New("updated system partition is full")
+		}
+		copy(result[offset:], variable.key)
+		offset += len(variable.key)
+		result[offset] = '='
+		offset++
+		copy(result[offset:], variable.value)
+		offset += len(variable.value)
+		result[offset] = 0
+		offset++
+	}
+	return result, nil
+}
+
 func normalize(ctx context.Context, src io.ReaderAt, size int64, dst io.Writer) (Result, error) {
 	if ctx == nil {
 		return Result{}, errors.New("aux normalizer: nil context")
