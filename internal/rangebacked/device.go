@@ -493,17 +493,44 @@ func readManifest(path string) (Manifest, error) {
 		_ = file.Close()
 		return Manifest{}, ErrInvalidManifest
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, maxManifestFileBytes+1))
+	var manifestReader io.Reader = file
+	var compressedReader *zstd.Decoder
+	if strings.HasSuffix(path, ".zst") {
+		compressedReader, err = zstd.NewReader(file, zstd.WithDecoderMaxMemory(maxManifestFileBytes))
+		if err != nil {
+			_ = file.Close()
+			return Manifest{}, fmt.Errorf("range-backed disk: open compressed source map: %w", err)
+		}
+		manifestReader = compressedReader
+	}
+	limited := &io.LimitedReader{R: manifestReader, N: maxManifestFileBytes + 1}
+	decoder := json.NewDecoder(limited)
 	decoder.DisallowUnknownFields()
 	var manifest Manifest
 	if err := decoder.Decode(&manifest); err != nil {
+		if compressedReader != nil {
+			compressedReader.Close()
+		}
 		_ = file.Close()
 		return Manifest{}, fmt.Errorf("range-backed disk: decode source map: %w", err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if compressedReader != nil {
+			compressedReader.Close()
+		}
 		_ = file.Close()
 		return Manifest{}, errors.New("range-backed disk: source map has trailing JSON data")
+	}
+	if limited.N == 0 {
+		if compressedReader != nil {
+			compressedReader.Close()
+		}
+		_ = file.Close()
+		return Manifest{}, errors.New("range-backed disk: source map exceeds the decompressed size limit")
+	}
+	if compressedReader != nil {
+		compressedReader.Close()
 	}
 	if err := file.Close(); err != nil {
 		return Manifest{}, fmt.Errorf("range-backed disk: close source map: %w", err)
