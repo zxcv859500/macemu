@@ -39,6 +39,29 @@ func TestParseImageAccessMapArgsSupportsMultipleProfiles(t *testing.T) {
 	}
 }
 
+func TestParseImageGCArgs(t *testing.T) {
+	parsed, err := parseImageGCArgs([]string{
+		"image", "gc", "--private-root", "/private/macemu", "--image-id", "candidate-001",
+		"--reference-root", "/workspace/macemu", "--delete", "--json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.privateRoot != "/private/macemu" || parsed.imageID != "candidate-001" || !parsed.delete ||
+		len(parsed.referenceRoots) != 1 || parsed.referenceRoots[0] != "/workspace/macemu" {
+		t.Fatalf("parsed=%+v", parsed)
+	}
+	if _, err := parseImageGCArgs([]string{"image", "gc", "--image-id", "candidate-001", "--delete", "--dry-run", "--json"}); err == nil {
+		t.Fatal("combined delete and dry-run were accepted")
+	}
+	if _, err := parseImageGCArgs([]string{"image", "gc", "--image-id", "candidate-001", "--private-root", "relative", "--json"}); err == nil {
+		t.Fatal("relative private root was accepted")
+	}
+	if _, err := parseImageGCArgs([]string{"image", "gc", "--image-id", "candidate-001"}); err == nil {
+		t.Fatal("missing JSON mode was accepted")
+	}
+}
+
 func TestParseImageAccessMapArgsSupportsIncrementalOutput(t *testing.T) {
 	parsed, err := parseImageAccessMapArgs([]string{
 		"image", "pack-access-map", "--image-store", "/private/images", "--image-id", "image-1",

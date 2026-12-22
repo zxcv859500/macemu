@@ -19,6 +19,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/restoreorchestrator"
 	"github.com/zxcv859500/macemu/internal/storage"
 	"github.com/zxcv859500/macemu/internal/stripenbd"
+	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
 type imageSnapshotArgs struct {
@@ -130,6 +131,9 @@ type imageRestoreResponse struct {
 }
 
 func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
+	if len(args) >= 2 && args[0] == "image" && args[1] == "gc" {
+		return runImageGCCLI(args, stdout)
+	}
 	if len(args) >= 2 && args[0] == "image" && args[1] == "pack-access-map" {
 		return runImageAccessMapCLI(ctx, args, stdout)
 	}
@@ -162,6 +166,135 @@ func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	response.OperationStatus = "succeeded"
 	response.Snapshot = &result
 	return encodeImageSnapshotResponse(stdout, response, 0)
+}
+
+type imageGCArgs struct {
+	privateRoot    string
+	imageID        string
+	referenceRoots []string
+	delete         bool
+}
+
+type imageGCResponse struct {
+	SchemaVersion int                                      `json:"schema_version"`
+	Operation     string                                   `json:"operation"`
+	Status        string                                   `json:"operation_status"`
+	Result        *supervisor.ImageGarbageCollectionResult `json:"image_gc,omitempty"`
+	Error         string                                   `json:"error,omitempty"`
+}
+
+func runImageGCCLI(args []string, stdout io.Writer) int {
+	response := imageGCResponse{SchemaVersion: cliSchemaVersion, Operation: "image_gc", Status: "failed"}
+	parsed, err := parseImageGCArgs(args)
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageGCResponse(stdout, response, 2)
+	}
+	if parsed.privateRoot == "" {
+		parsed.privateRoot = inferredPrivateRoot()
+	}
+	if !filepath.IsAbs(parsed.privateRoot) || filepath.Clean(parsed.privateRoot) != parsed.privateRoot {
+		response.Error = "--private-root or a standard MACEMU_RUN_ROOT/MACEMU_IMAGE_STORE is required"
+		return encodeImageGCResponse(stdout, response, 2)
+	}
+	result, err := supervisor.GarbageCollectImage(parsed.privateRoot, parsed.imageID, parsed.delete, parsed.referenceRoots)
+	response.Result = &result
+	if err != nil {
+		response.Error = err.Error()
+		return encodeImageGCResponse(stdout, response, 4)
+	}
+	if parsed.delete && !result.Deleted {
+		response.Status = "blocked"
+		response.Error = strings.Join(result.Reasons, "; ")
+		return encodeImageGCResponse(stdout, response, 4)
+	}
+	response.Status = "succeeded"
+	return encodeImageGCResponse(stdout, response, 0)
+}
+
+func inferredPrivateRoot() string {
+	if root := os.Getenv("MACEMU_PRIVATE_ROOT"); root != "" {
+		return root
+	}
+	if runRoot := os.Getenv("MACEMU_RUN_ROOT"); filepath.Base(filepath.Clean(runRoot)) == "runs" {
+		return filepath.Dir(filepath.Clean(runRoot))
+	}
+	if imageStore := os.Getenv("MACEMU_IMAGE_STORE"); filepath.Base(filepath.Clean(imageStore)) == "images" {
+		return filepath.Dir(filepath.Clean(imageStore))
+	}
+	return ""
+}
+
+func parseImageGCArgs(args []string) (imageGCArgs, error) {
+	parsed := imageGCArgs{privateRoot: os.Getenv("MACEMU_PRIVATE_ROOT")}
+	if len(args) < 3 || args[0] != "image" || args[1] != "gc" {
+		return parsed, errors.New("usage: macemu image gc --image-id ID [--private-root DIR] [--reference-root DIR ...] [--delete] --json")
+	}
+	jsonRequested := false
+	imageIDSeen := false
+	privateRootSeen := false
+	deleteSeen := false
+	for index := 2; index < len(args); index++ {
+		switch args[index] {
+		case "--image-id":
+			if imageIDSeen || index+1 >= len(args) || args[index+1] == "" {
+				return parsed, errors.New("--image-id must be provided exactly once with a value")
+			}
+			imageIDSeen = true
+			parsed.imageID = args[index+1]
+			index++
+		case "--private-root":
+			if privateRootSeen || index+1 >= len(args) || args[index+1] == "" {
+				return parsed, errors.New("--private-root must be provided at most once with a value")
+			}
+			privateRootSeen = true
+			parsed.privateRoot = args[index+1]
+			index++
+		case "--reference-root":
+			if index+1 >= len(args) || args[index+1] == "" {
+				return parsed, errors.New("--reference-root requires a directory")
+			}
+			parsed.referenceRoots = append(parsed.referenceRoots, args[index+1])
+			index++
+		case "--delete":
+			if deleteSeen {
+				return parsed, errors.New("--delete may be provided only once")
+			}
+			deleteSeen = true
+			parsed.delete = true
+		case "--dry-run":
+			if deleteSeen {
+				return parsed, errors.New("--dry-run cannot be combined with --delete")
+			}
+			deleteSeen = true
+		case "--json":
+			if jsonRequested {
+				return parsed, errors.New("--json may be provided only once")
+			}
+			jsonRequested = true
+		default:
+			return parsed, fmt.Errorf("unsupported argument %q", args[index])
+		}
+	}
+	if !jsonRequested {
+		return parsed, errors.New("--json is required")
+	}
+	if !imageIDSeen || strings.TrimSpace(parsed.imageID) != parsed.imageID || parsed.imageID == "" {
+		return parsed, errors.New("--image-id is required and must be a non-empty path-safe ID")
+	}
+	for _, path := range append([]string{parsed.privateRoot}, parsed.referenceRoots...) {
+		if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+			return parsed, errors.New("private and reference roots must be absolute clean paths")
+		}
+	}
+	return parsed, nil
+}
+
+func encodeImageGCResponse(stdout io.Writer, response imageGCResponse, exitCode int) int {
+	if err := json.NewEncoder(stdout).Encode(response); err != nil {
+		return 4
+	}
+	return exitCode
 }
 
 func runImageAccessMapCLI(ctx context.Context, args []string, stdout io.Writer) int {
