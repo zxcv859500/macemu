@@ -1,20 +1,40 @@
 # Implementation progress
 
+## 2026-12-23 · D-454 · Restart from retained EACS state and repeat native validation (active)
+
+Run `run-20261223T140328Z-ef8e7819127840c3` restarted the D400 tuple from D-453's retained EACS lineage, using the strict range map, an 8 MiB persistent source-page-cache cap, and a 64 MiB decoded-Deflate budget. Host preflight passed with a 1,830,940,972-byte planned peak and 4,596,940,800 available bytes. The guest passed early boot, attached `en0`, and continued normal launchd work. At the latest sample it remained `BOOTING`, with no OS_READY or SSH-authentication evidence. Root access was 374,838,272 bytes / 17,667 reads / 353,783,808 unique bytes, with zero base writes. `memory.current` was 10,255,364,096 bytes and workspace free space was 4,583,735,296 bytes; the cumulative OOM counters did not increase. Continue to SSH, stream the toolchain, repeat ARM64 Swift compile/run and `VALIDATION_READY`, then shut down gracefully and verify finalization. P0–P9 and full SPEC remain open.
+
+Private run: `../macemu-private/runs/run-20261223T140328Z-ef8e7819127840c3/`.
+
+## 2026-12-23 · D-453 · Boot macOS in Cloud, run ARM64 Swift, and shut down cleanly
+
+Run `run-20261223T131432Z-c7a959802ee1d3eb` resumed the D400 retained EACS tuple and reached authenticated macOS 14.6.1/23G93/arm64 `OS_READY`. The managed UID 501 account authenticated over loopback SSH and passed guest file I/O. The pinned CLT subset (819,223,266 selected bytes) and macOS 15.5 SDK subset (101,074,891 selected bytes) streamed directly into `/Volumes/MacEmuBuild`, a 2 GiB guest APFS RAM volume; package and selected-tree digests matched. No full IPSW or full Apple package was materialized in the repository or host run directory.
+
+The guest compiled a Swift 6.1.2 program for `arm64-apple-macosx14.0` against SDK 15.5. Compile and execution both returned exit 0; the 60,368-byte ARM64 executable printed exactly `MACEMU_NATIVE_SMOKE_V1_OK`. All 15 native-smoke assertions passed and the run reached `VALIDATION_READY`. The compiler reported a non-fatal `libSwiftScan` fallback warning and the linker reported a missing Swift library search path; the smoke passed, but broader toolchain coverage remains necessary.
+
+Guest `/sbin/shutdown -h now` completed APFS unmount and logged `CPU halted`. QMP recorded exactly `SHUTDOWN` with `guest=true` and `reason=guest-shutdown`; QEMU exited 0, `forced=false`, and process/port cleanup passed. The run result is `BLOCKED` only because no separate guest job was submitted. It proves native-smoke compile/run and clean shutdown, not a managed job or artifact lifecycle. The restart from this retained EACS lineage is D-454.
+
+Strict range telemetry recorded 71,740 root reads / 741,995,520 requested bytes / 615,116,800 unique bytes / zero base writes; 8,970 source ranges / 9,405,726,720 response bytes; and 20,885,446,656 extent bytes loaded and verified. Persistent page-cache allocation was 7,340,424 / 8,388,608 bytes, decoded Deflate cache 52,221,949 / 67,108,864 bytes, and UDIF cache 67,108,864 bytes. The post-shutdown image-store plus run allocation was 2,994,331,648 bytes. This is not the complete fresh-restore peak or a total-workspace figure. A sampled `memory.current` reached 10,855,047,168 bytes, without a continuous high-water sampler or attributable OOM delta.
+
+The guest reused the existing UID 501 account (`created=false`), so this does not prove first-account creation. D-452's separate D444 single-user retry still returned `EPERM` on both `mkdir` and rename to `/private/var/empty`; no SIP cause is established. D-453 validates SSH on the resumed D400 path but does not resolve that D444-specific observation.
+
+Private run: `../macemu-private/runs/run-20261223T131432Z-c7a959802ee1d3eb/`.
+
 ## 2026-12-23 · D-452 · Seed OpenSSH privilege-separation state on pristine Data
 
-The D-449 first-boot serial log identified a concrete standalone SSH failure: `sshd -t` reported `Missing privilege separation directory: /var/empty`. The restored Data volume did not have that path. `stage-macos-firstboot-ssh.py` now creates `private/var/empty` before normal boot and applies mode 0755, alongside the existing early directory seeds. The focused first-boot staging suite passed (4 tests), Python byte-compilation passed, and `git diff --check` passed.
+The D-449 first-boot serial log identified a concrete standalone SSH failure: `sshd -t` reported `Missing privilege separation directory: /var/empty`. The restored Data volume did not have that path. `stage-macos-firstboot-ssh.py` now creates `private/var/empty` before normal boot and applies mode 0755, alongside the existing early directory seeds. The focused first-boot staging suite passed (4 tests), Python byte-compilation passed, and `git diff --check` passed. A D444 single-user retry using the exact D444 config reached the shell but still received `EPERM` from `mkdir` and rename to `/private/var/empty`; the cause remains unknown and is not attributed to SIP.
 
-D-451 was already in normal boot before this change, so it has not exercised the new path. Apply it during the next single-user repair and require a real guest SSH banner and authenticated connection before calling the fix successful. Account/SSH, toolchain, native validation, graceful shutdown/restart and P0–P9 remain open.
+D-453 later reached authenticated SSH on a separate resumed D400 tuple, with the existing UID 501 account (`created=false`). This proves that Cloud SSH works on that retained path, but does not isolate the D444 `/private/var/empty` failure or prove first-account creation. Continue with the D454 restart and retain the exact D444 behavior as unresolved.
 
 Private evidence for the failing diagnostic: `../macemu-private/runs/run-20261223T111022Z-1cb8ccc3c6ab26c3/serial.log`; current bounded-cache follow-up: `../macemu-private/evidence/d450-d451-bounded-cache-boot/README.md`.
 
-## 2026-12-23 · D-451 · Continue a bounded-cache managed macOS boot
+## 2026-12-23 · D-451 · Bounded-cache managed boot attempt (stopped without OS_READY)
 
 Managed run `run-20261223T121758Z-d96a4126dde86a36` resumed the retained D-450 EACS state under the strict source map with an 8 MiB source-page cache cap and 64 MiB decoded-Deflate budget. The immutable source image's CPIO BootArgs still includes `-s`, so it entered the real Darwin single-user shell. Serial `vm input` changed NVRAM boot-args and exited the shell; the guest confirmed the write and proceeded through fsck, swap enablement, Data-volume initialization, FIPS, keystore initialization, cache start, directory cleanup, feature flags, and `auearlyboot`. `setup_rosv_data` still reports `(c002)`. At 12:22 UTC it remained `BOOTING`; OS_READY and SSH authentication are not yet observed. The previous kernelmanagerd temporary-directory EIO/panic did not recur.
 
 At the 12:22:10 UTC sample, unique root-source reads were 107,343,872 bytes out of 109,746,688 requested, with zero base writes. Image-store and active-run physical allocation totaled 3,381,817,344 bytes (~3.15 GiB), after restore. QEMU RSS was 642,760 KiB and supervisor RSS 1,020,504 KiB at the preceding 12:21 sample. A private normal-boot tuple was derived during this run from the verified single-user tuple: `serial=3 -v`, nine immutable hardlinks, no copied read-only payload. It has not booted yet; it is reserved for the next cold restart because CPIO BootArgs override an AUX NVRAM-only change.
 
-Continue the active managed run to authenticated SSH, toolchain provisioning, native ARM64 Swift compile/run, VALIDATION_READY, graceful shutdown, and restart/revalidation. The current run has not passed those gates. P0–P9 and the full SPEC remain open.
+This attempt later stopped without OS_READY after the OpenSSH probe failed. D-453 reached authenticated SSH and native-smoke readiness on a different retained D400 tuple; D-454 is the current repeat boot. The earlier attempt remains useful Data-volume and boot-path evidence, not readiness proof. P0–P9 and the full SPEC remain open.
 
 Private evidence: `../macemu-private/evidence/d450-d451-bounded-cache-boot/README.md` and run `../macemu-private/runs/run-20261223T121758Z-d96a4126dde86a36/`.
 
