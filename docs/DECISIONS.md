@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-439 · Handle first-boot arguments in the normalized AUX image
+
+- **Date/status:** 2026-12-23; helper compatibility and fresh private tuple creation passed. The corresponding Cloud guest remains under boot diagnosis.
+- **Problem and decision:** attempt 24's restore `config.plist` contains `Kernel.Patch` personalization data but no `BootArgs`, so the existing single-user image helper rejected a valid fresh restore. Keep the restore CPIO unchanged when that key is absent and instead clone the normalized AUX, add `serial=3 -v -s` to its active NVRAM bank, and update the cloned tuple's AUX digest. When `BootArgs` exists, preserve the established CPIO update path. Leave malformed present values as errors.
+- **Verification:** the single-user helper suite passed 8 tests, the boot-args helper suite passed 3 tests, and both Python modules passed byte-compilation. Running the helper on the actual attempt-24 tuple produced private tuple `macos-14.6.1-23G93-cloud-attempt-24-singleuser` with eight immutable files hard-linked and one AUX copy; the source tuple remains intact. The clone records `serial=3 -v -s`.
+- **Boundary and next:** this fixes image-preparation compatibility and proves tuple creation only. Strict range-backed run `run-20261223T053123Z-363aa0fdf8119b35` reached VMapple's kernel-entry message, then showed no Darwin kernel log or `OS_READY` after more than six minutes. The root access record reported 719,795,712 bytes read across 12,586 requests, its unmapped-range log was empty, QEMU was using about 202% CPU and 3.67 GiB RSS, and the overlay continued to grow. The run remains `BOOTING`; these are not boot-success or performance claims. Continue diagnosing kernel entry and compare the source-backed root/AUX/config against known successful boots. Apple usage terms remain a separate unresolved question.
+- **Private evidence:** `../macemu-private/runs/run-20261223T053123Z-363aa0fdf8119b35/` and `../macemu-private/images/macos-14.6.1-23G93-cloud-attempt-24-singleuser/`.
+- **Affected contracts:** SPEC R-001/R-005; M0/M2/M3; P0/P1/P2/P5/P6/P7/P8/P9; fresh restore boot, first-account/SSH provisioning, native execution, and storage/RAM accounting.
+
 ## D-438 · Complete source-backed restore and derive the measured import budget
 
 - **Date/status:** 2026-12-23; restore completed and an unverified Cloud tuple was imported. Actual guest boot qualification remains the next gate.
@@ -7,7 +16,7 @@
 - **Importer diagnosis and fix:** the first orchestrated import rolled back safely because its fixed 128 MiB `base_image_data` limit rejected 294,273,024 allocated bytes in the local pack. This was an underestimated phase bound, not a disk-full, TSS, or license finding. Re-importing the preserved range-backed output with an explicit 1 GiB standalone limit succeeded. `image restore` now lets the orchestrated importer derive the bound from measured local-pack allocation plus 36 MiB for normalized AUX, machine identifier, manifest, and filesystem slack. Standalone callers retain their explicit bound.
 - **Final tuple:** the unverified tuple directory allocates 591,372,288 bytes (564 MiB). `disk.raw` remains a 64 GiB logical sparse identity anchor with zero allocated blocks; the compressed local pack, indexed Deflate metadata, range map, and AUX files are stored separately. The output was imported without saving the IPSW archive.
 - **Verification:** a 130 MiB non-compressible local-extent regression test proves the measured bound exceeds the old 128 MiB ceiling and imports successfully. `go test ./internal/imagemanifest ./internal/restoreorchestrator`, targeted `go vet`, Linux CLI build, and `git diff --check` pass.
-- **Next gate:** boot this new tuple inside Cloud with strict range backing, then measure EACS/root growth and proceed through fresh account/SSH, native toolchain, Swift compile/run, graceful shutdown, restart, and revalidation. No actual guest boot is claimed by this decision. Apple usage terms remain a separate unresolved question.
+- **Next gate:** D-439 records the strict range-backed first-boot attempt and its unresolved kernel-entry stall. Continue diagnosing that guest, then measure EACS/root growth and proceed through fresh account/SSH, native toolchain, Swift compile/run, graceful shutdown, restart, and revalidation. No actual guest boot is claimed by this decision. Apple usage terms remain a separate unresolved question.
 - **Private evidence:** `../macemu-private/evidence/m0-source-backed-restore-2026-12-23-24/`.
 
 ## D-437 · Measure the active source-backed Cloud restore

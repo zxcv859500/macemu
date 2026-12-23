@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -23,6 +24,13 @@ MAX_CPIO_BYTES = 4 << 20
 MAX_CPIO_MEMBER_BYTES = 2 << 20
 MAX_RANGE_MAP_BYTES = 64 << 20
 MAX_DEFLATE_INDEX_BYTES = 256 << 20
+BOOT_ARGS_MODULE_SPEC = importlib.util.spec_from_file_location(
+    "macemu_singleuser_boot_args", Path(__file__).with_name("set-macos-boot-args.py")
+)
+if BOOT_ARGS_MODULE_SPEC is None or BOOT_ARGS_MODULE_SPEC.loader is None:
+    raise RuntimeError("could not load the AUX boot-args update helper")
+BOOT_ARGS_MODULE = importlib.util.module_from_spec(BOOT_ARGS_MODULE_SPEC)
+BOOT_ARGS_MODULE_SPEC.loader.exec_module(BOOT_ARGS_MODULE)
 
 
 def require_private_directory(path: Path, label: str) -> None:
@@ -320,15 +328,19 @@ def pack_newc(entries: list[dict[str, object]]) -> bytes:
     return bytes(output)
 
 
-def single_user_config(config_cpio: bytes) -> tuple[bytes, str]:
+def single_user_config(config_cpio: bytes) -> tuple[bytes, str | None]:
     entries = parse_newc(config_cpio)
     for entry in entries:
         if entry["name"] != "config.plist":
             continue
         original = bytes(entry["payload"])
         config = plistlib.loads(original)
-        if not isinstance(config, dict) or not isinstance(config.get("BootArgs"), str):
-            raise ValueError("restore configuration plist is missing string BootArgs")
+        if not isinstance(config, dict):
+            raise ValueError("restore configuration plist is not a dictionary")
+        if "BootArgs" not in config:
+            return config_cpio, None
+        if not isinstance(config["BootArgs"], str):
+            raise ValueError("restore configuration plist BootArgs is not a string")
         boot_args = config["BootArgs"].split()
         if "-s" not in boot_args:
             boot_args.append("-s")
@@ -337,6 +349,19 @@ def single_user_config(config_cpio: bytes) -> tuple[bytes, str]:
         entry["payload"] = plistlib.dumps(config, fmt=fmt, sort_keys=False)
         return pack_newc(entries), config["BootArgs"]
     raise ValueError("restore configuration has no config.plist")
+
+
+def single_user_aux(aux_bytes: bytes) -> tuple[bytes, str]:
+    """Append single-user and serial-console arguments to normalized AUX NVRAM."""
+    banks = BOOT_ARGS_MODULE.BASE._valid_banks(aux_bytes)
+    active = max(banks, key=lambda bank: bank[1])
+    entries = dict(BOOT_ARGS_MODULE.BASE._parse_entries(active[2][BOOT_ARGS_MODULE.SYSTEM_OFFSET :], "system"))
+    old_value = entries.get(b"boot-args", b"").decode("ascii", "strict")
+    boot_args = old_value.split() if old_value else ["serial=3", "-v"]
+    if "-s" not in boot_args:
+        boot_args.append("-s")
+    updated, _ = BOOT_ARGS_MODULE.with_boot_args(aux_bytes, " ".join(boot_args))
+    return updated, " ".join(boot_args)
 
 
 def copy_private_readonly(source: Path, destination: Path) -> None:
@@ -379,6 +404,22 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
     if hashlib.sha256(source_config_bytes).hexdigest() != manifest["restore_config"].get("sha256"):
         raise ValueError("source restore configuration digest does not match its manifest")
     updated_config, boot_args = single_user_config(source_config_bytes)
+    aux_relative: str | None = None
+    source_aux_bytes: bytes | None = None
+    if boot_args is None:
+        aux = manifest.get("aux")
+        if not isinstance(aux, dict):
+            raise ValueError("source manifest has no normalized AUX metadata")
+        aux_relative_value, aux_digest = aux.get("path"), aux.get("sha256")
+        if not isinstance(aux_relative_value, str) or not isinstance(aux_digest, str):
+            raise ValueError("source manifest has incomplete normalized AUX metadata")
+        aux_relative = aux_relative_value
+        source_aux_bytes, _ = verified_private_file(source, aux_relative, aux_digest, max_bytes=32 << 20)
+        if source_aux_bytes is None:
+            raise ValueError("verified normalized AUX contents were not retained")
+        updated_aux, boot_args = single_user_aux(source_aux_bytes)
+    else:
+        updated_aux = None
 
     hardlinked = 0
     copied_readonly = 0
@@ -395,7 +436,7 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
         for name in files:
             source_file = Path(base) / name
             relative_file = source_file.relative_to(source)
-            if relative_file.as_posix() in ("manifest.json", config_relative):
+            if relative_file.as_posix() in ("manifest.json", config_relative, aux_relative):
                 continue
             info = source_file.lstat()
             if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_mode & 0o077:
@@ -436,6 +477,13 @@ def copy_tuple(source: Path, temporary: Path, source_id: str, destination_id: st
     os.chmod(target_config, 0o400)
     manifest["image_id"] = destination_id
     manifest["restore_config"]["sha256"] = hashlib.sha256(updated_config).hexdigest()
+    if aux_relative is not None and updated_aux is not None:
+        target_aux = safe_manifest_path(temporary, aux_relative)
+        target_aux.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        BOOT_ARGS_MODULE.write_new_sparse_private_file(target_aux, updated_aux)
+        os.chmod(target_aux, 0o400)
+        manifest["aux"]["sha256"] = hashlib.sha256(updated_aux).hexdigest()
+        copied_readonly += 1
     encoded_manifest = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     manifest_path = temporary / "manifest.json"
     with manifest_path.open("xb") as output:
