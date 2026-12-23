@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-434 · Correct the Cloud restore route before measuring storage
+
+- **Date/status:** 2026-12-23; the ordinary restore route was isolated, safely stopped, and its disposable shard allocation reclaimed. The range-backed architecture is unchanged; no successful image was mutated.
+- **Finding:** attempt 22 used the ordinary `disk-gib=32`, `disk-format=qcow2`, striped NBD route. The running helper had neither `--source-map` nor `--omit-source-data`, and produced no restore provenance map. That route could not establish the storage behavior required by the active objective.
+- **Action and evidence:** after 83 minutes, SIGINT was sent only to the verified attempt-specific CLI process; the supervisor recorded exit code 7. A 30-second sampler retained 167 observations. The maximum sampled allocation across image store, restore output, and both shards was 13,324,713,984 bytes; maximum sampled cgroup `memory.current` was 13,993,930,752 bytes. The maximum is sampled rather than an exact instantaneous peak and does not represent whole-workspace usage. At stop, the two temporary shards allocated 10,480,267,264 bytes. After all restore processes exited and no open process descriptor referred to either file, those failed-run shard files alone were removed. Logs, descriptor, supervisor state/command, and sampler evidence remain private at `../macemu-private/evidence/m0-full-restore-2026-12-23-22/`.
+- **Storage interpretation:** this is not a storage-capacity failure, Apple TSS result, or license conclusion. D399's correct source-backed restore (`--source-map --omit-source-data`) recorded 2,380,328,960 bytes of restore-output allocation high-water. D433 later measured 2,844,426,240 bytes for the post-run image store and 3,301,425,152 bytes for image store plus retained run; both are below the 5 GiB upper bound for the observed post-restore state. Full source-backed restore-wide high-water, minimum boot/native working set, workspace restart recovery, and remaining SPEC gates are still open.
+- **Affected contracts:** R-001/R-005, M0/M2/M3, P0/P1/P2/P6/P8/P9, range-backed image supply, Cloud-local boot, and storage/RAM accounting.
+
 This file records consequential implementation choices. Each decision lists its status and scope; a candidate decision is not an acceptance result.
 
 ## D-001 · Keep the specified macOS target
