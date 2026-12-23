@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-448 · Reclaim the shared source cache after the stalled boot
+
+- **Date/status:** 2026-12-23; offline cache reclamation succeeded after D-447's QEMU process exited. The retained D-447 EACS overlay was not changed.
+- **Operation:** clean retained run `run-20261223T011914Z-3356b32fab5a602c` has the same IPSW source identifiers and ETag as D-447's range map. `vm compact --reclaim-source-cache` ran under the run-root lock and reclaimed the shared reconstructable cache.
+- **Measured result:** 1,023 validated page files and 1,072,750,536 allocated bytes were removed; measured source-cache allocation fell from 1,076,928,512 bytes to zero. No source extent or guest data was deleted. Workspace available bytes after reclaim were 4,994,007,040.
+- **Root verification:** the retained D433 root grew by 12,288 allocated bytes (449,921,024 → 449,933,312; no storage saving). Backing preservation, a 966,287,360-byte comparison across 38 ranges, and `qemu-img check` passed. The operation reserved 134,217,728 bytes of scratch space.
+- **Next:** relaunch the retained D-447 EACS state using the now-bounded 8 MiB persistent source-page-cache / 64 MiB decoded Deflate defaults, query the concrete `cache-tag` label in single-user mode, then test a narrowly scoped bypass only if the label supports it. Fresh-restore peak, first-account authenticated SSH, M0→M2→M3, native execution, graceful shutdown/restart, P0–P9, and full SPEC remain open.
+- **Evidence:** private `../macemu-private/evidence/d448-unmount-probe/README.md` and `../macemu-private/runs/run-20261223T011914Z-3356b32fab5a602c/`.
+
 ## D-447 · Bound default range caches and trace the post-early-boot stall
 
 - **Date/status:** 2026-12-23; the normal-boot trial was stopped after 31m59s with forced QMP quit and EACS retained. It did not reach `OS_READY`, SSH, account creation, or clean guest shutdown.
