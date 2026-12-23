@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-23 · D-442 · Capture repeated `logd` SIGTRAP exits
+
+Strict range-backed Cloud run `run-20261223T074814Z-a98a2d6f758bbe11` resumed the retained EACS state with a 3 GiB guest, a 256 MiB source-page-cache cap, and a 64 MiB Deflate-cache budget. Darwin reached `Early boot complete`. APFS unlocked and mounted encrypted Data role `0x40` (`disk3s6`) at `/System/Volumes/Data`, but `setup_rosv_data` still returned `c002`, `tzinit` reset to the System partition, and no first-boot marker or SSH banner appeared.
+
+The QEMU GDB wrapper exposed XNU `proc_prepareexit` after the serial kernel slide. The corrected watcher recorded 99 process exits and five `logd` exits. On XNU `xnu-10063.141.1`, `proc_prepareexit` receives the wait status; `rv=5` means `SIGTRAP`, not a normal exit code of 5. Captured records had a null `p_exit_reason`, and serial reported AMFI denying `logd` core dumps. The signal's user PC and exception code/subcode remain unknown.
+
+The first watcher version resumed the same entry instruction without stepping, generated 300 immediate QMP stop/resume pairs, and overflowed the supervisor's 64-event queue. The corrected watcher removed the breakpoint, single-stepped, restored it, and captured distinct exits. The supervisor then could not issue `POWERDOWN`; `vm stop` used forced host SIGTERM. QEMU exited 0, process/port cleanup passed, and EACS remained retained. This does not count as guest shutdown.
+
+At one point the 1 GiB logical root overlay had 130,674,688 allocated bytes. QEMU RSS was 1,412,704 KiB and supervisor RSS 1,290,252 KiB. Task-wide cgroup `memory.current` was 13,616,291,840 bytes, including 9,448,775,680 bytes of file memory and 2,820,337,664 bytes of shmem; its OOM counters have no pre-run baseline. Treat that as a host task snapshot, not exclusive VM RAM use or a causal OOM result. Continue with process exception capture and APFS shadow-root repair while measuring cache and working-set allocation. M0→M2→M3, authenticated SSH, native Swift, graceful shutdown, restart, and the full SPEC remain open. Private run: `../macemu-private/runs/run-20261223T074814Z-a98a2d6f758bbe11/`.
+
 ## 2026-12-23 · D-441 · Stage the guest's firmlink targets and capture the current normal-boot failure
 
 In the real Darwin 23.6.0 single-user guest, the SSH staging helper read the guest's 18-row `/usr/share/firmlinks` table, created the Data-volume targets plus nested private paths, set `/private/tmp` to mode 1777, verified the timezone links, and staged the first-boot LaunchDaemon, script, and public key. Python byte-compilation, unsafe-path/serial-command-boundary checks, and `git diff --check` passed. A follow-up single-user boot confirmed the staged files and valid plist; `finish-eacs` then succeeded with `ready_for_setup_assistant`.
