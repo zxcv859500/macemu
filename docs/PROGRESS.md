@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-23 · D-441 · Stage the guest's firmlink targets and capture the current normal-boot failure
+
+In the real Darwin 23.6.0 single-user guest, the SSH staging helper read the guest's 18-row `/usr/share/firmlinks` table, created the Data-volume targets plus nested private paths, set `/private/tmp` to mode 1777, verified the timezone links, and staged the first-boot LaunchDaemon, script, and public key. Python byte-compilation, unsafe-path/serial-command-boundary checks, and `git diff --check` passed. A follow-up single-user boot confirmed the staged files and valid plist; `finish-eacs` then succeeded with `ready_for_setup_assistant`.
+
+Normal-boot run `run-20261223T072540Z-7b0171e5c873b5eb` resumed that finished root/AUX pair and reached `Early boot complete`. `setup_rosv_data` still reported `c002`; `tzinit` fell back to the System volume, and launchd repeatedly restarted `logd`. No first-boot marker, SSH banner, or authenticated session appeared. The QMP `POWERDOWN` request produced no guest shutdown; after verifying the exact run-owned QEMU PID, start time, executable, and QMP path, SIGTERM stopped it. The final run records `CANCELLED`, `guest_shutdown=false`, QEMU exit 0, verified cleanup, and retained EACS. The offline compactor rejected this run because its shutdown was not guest-initiated, so it changed no storage. The image-store source-page cache currently allocates 1,077,161,984 bytes across 1,023 files. This is reconstructable cached source data and remains in place pending the safe maintenance path.
+
+The change proves that the helper can stage paths from the guest's real firmlink map; it does not prove that these paths repair `tzinit` or `logd`. Next, capture launchd's actual `logd` exit cause with the existing QEMU GDB wrapper, then continue first-account/SSH and native validation. Restore-wide allocation was previously sampled at 5.24 GiB, so the storage goal remains open. No actual normal `OS_READY`, account/SSH, native compile/run, clean shutdown, or restart is claimed here.
+
 ## 2026-12-23 · D-440 · Put first-boot arguments in restore CPIO and diagnose the missing Data volume
 
 The AUX-only fallback from D-439 did not control boot arguments when the restore config CPIO had no `BootArgs`: serial output remained absent. The private image helper now inserts default `serial=3 -v` into a cloned `config.plist`, appends `-s` for the single-user variant, and exposes `--normal-boot` to remove `-s` when deriving a normal-boot variant. AUX remains unchanged and hard-linked. Ten focused helper tests, Python byte-compilation, and `git diff --check` passed.

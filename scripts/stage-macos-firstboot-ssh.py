@@ -8,6 +8,8 @@ import base64
 import json
 import os
 from pathlib import Path
+from pathlib import PurePosixPath
+import re
 import secrets
 import subprocess
 import sys
@@ -82,6 +84,153 @@ def wait_for_either(serial_log: Path, success: bytes, failure: bytes, start_offs
 			raise RuntimeError(f"guest reported {failure.decode('ascii')}")
 		time.sleep(0.25)
 	raise RuntimeError(f"guest did not report {success.decode('ascii')} within {timeout_seconds:g}s")
+
+
+def parse_firmlink_targets(data: bytes) -> tuple[str, ...]:
+	"""Return safe Data-volume-relative target paths from macOS firmlinks."""
+	try:
+		text = data.decode("ascii")
+	except UnicodeDecodeError as exc:
+		raise RuntimeError("guest firmlink table is not ASCII") from exc
+	targets: list[str] = []
+	seen: set[str] = set()
+	for line in text.splitlines():
+		fields = line.split()
+		if not fields or fields[0].startswith("#"):
+			continue
+		if len(fields) != 2:
+			raise RuntimeError("guest firmlink table contains an unexpected row")
+		target = fields[1]
+		if target.startswith("./"):
+			target = target[2:]
+		if target.startswith("/") or not target or "//" in target:
+			raise RuntimeError("guest firmlink target is not relative to the Data volume")
+		raw_parts = target.split("/")
+		if any(part in ("", ".", "..") for part in raw_parts):
+			raise RuntimeError("guest firmlink target contains a traversal component")
+		path = PurePosixPath(target)
+		if any(part in (".", "..") or re.fullmatch(r"[A-Za-z0-9._-]+", part) is None for part in path.parts):
+			raise RuntimeError("guest firmlink target contains an unsafe path component")
+		target = path.as_posix()
+		if target not in seen:
+			seen.add(target)
+			targets.append(target)
+	if len(targets) < 8:
+		raise RuntimeError("guest firmlink table is unexpectedly small")
+	return tuple(targets)
+
+
+def run_marked_guest_command(
+	cli: str,
+	run_id: str,
+	run_root: Path,
+	serial_log: Path,
+	command: str,
+	label: str,
+) -> None:
+	marker = f"MACEMU_BOOTPATHS_{secrets.token_hex(10).upper()}_{label}".encode("ascii")
+	full_command = f"{command} && echo {shell_marker(marker)}"
+	if len(full_command.encode("ascii")) > MAX_SHELL_COMMAND_BYTES:
+		raise RuntimeError(f"guest boot-path command exceeds the {MAX_SHELL_COMMAND_BYTES}-byte limit")
+	start = vm_input(cli, run_id, run_root, serial_log, full_command)
+	wait_for_marker(serial_log, marker, start)
+
+
+def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_log: Path) -> None:
+	"""Seed Data firmlink targets and timezone links before first-boot migration."""
+	token = secrets.token_hex(12).upper()
+	table_begin = f"MACEMU_BOOTPATHS_{token}_BEGIN".encode("ascii")
+	table_end = f"MACEMU_BOOTPATHS_{token}_END".encode("ascii")
+	start = vm_input(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		f"echo {shell_marker(table_begin)}; /bin/cat /usr/share/firmlinks; echo {shell_marker(table_end)}",
+	)
+	wait_for_marker(serial_log, table_end, start)
+	with serial_log.open("rb") as stream:
+		stream.seek(start)
+		output = stream.read()
+	try:
+		firmlink_data = output.split(table_begin, 1)[1].split(table_end, 1)[0]
+	except IndexError as exc:
+		raise RuntimeError("guest did not return its firmlink table") from exc
+	targets = list(parse_firmlink_targets(firmlink_data))
+	# These nested paths are needed before Data template migration populates the
+	# broader private firmlink and the usual first-boot service layout.
+	for target in (
+		"private/etc",
+		"private/tmp",
+		"private/var/run",
+		"private/var/db/timezone",
+		"private/var/log/com.apple.xpc.launchd",
+	):
+		if target not in targets:
+			targets.append(target)
+	for target in targets:
+		directory = GUEST_ROOT / target
+		run_marked_guest_command(
+			cli,
+			run_id,
+			run_root,
+			serial_log,
+			f"mkdir -p {directory}",
+			"DIR_READY",
+		)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"cd /System/Volumes/Data && chmod 1777 private/tmp && "
+		"chmod 755 private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
+		"MODES_READY",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"test -f /usr/share/zoneinfo.default/America/Los_Angeles",
+		"ZONEINFO_SOURCE_READY",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"cd /System/Volumes/Data/private/var/db/timezone && "
+		"(test -e zoneinfo || ln -s /usr/share/zoneinfo.default zoneinfo)",
+		"ZONEINFO_CREATED",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"cd /System/Volumes/Data/private/var/db/timezone && "
+		"test -L zoneinfo && test \"$(readlink zoneinfo)\" = /usr/share/zoneinfo.default",
+		"ZONEINFO_READY",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"cd /System/Volumes/Data/private/etc && "
+		"(test -e localtime || ln -s /var/db/timezone/zoneinfo/America/Los_Angeles localtime)",
+		"LOCALTIME_CREATED",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"cd /System/Volumes/Data/private/etc && "
+		"test -L localtime && test \"$(readlink localtime)\" = /var/db/timezone/zoneinfo/America/Los_Angeles",
+		"LOCALTIME_READY",
+	)
 
 
 def clear_stale_completion_marker(cli: str, run_id: str, run_root: Path, serial_log: Path) -> str:
@@ -200,11 +349,12 @@ def main() -> int:
 		)
 		wait_for_marker(serial_log, step_marker, start)
 	mount_command = (
-		f"if /sbin/mount | /usr/bin/grep -Fq ' on /System/Volumes/Data '; "
+		f"if /sbin/mount | /usr/bin/grep -Fq ' on /System/Volumes/Data (apfs,'; "
 		f"then echo {shell_marker(mount_ready)}; else echo {shell_marker(mount_missing)}; fi"
 	)
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, mount_command)
 	wait_for_either(serial_log, mount_ready, mount_missing, start, timeout_seconds=30.0)
+	ensure_early_boot_data_paths(args.cli, args.run_id, args.run_root, serial_log)
 	macemu_dir = GUEST_ROOT / "Library/MacEmu"
 	launch_daemons = GUEST_ROOT / "Library/LaunchDaemons"
 	dir_token = secrets.token_hex(12).upper()
