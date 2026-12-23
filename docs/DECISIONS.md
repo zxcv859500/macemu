@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-437 · Measure the active source-backed Cloud restore
+
+- **Date/status:** 2026-12-23; attempt 24 is still running on the range-backed route. This is an interim measurement checkpoint, not a completed restore or image qualification.
+- **Route:** `macemu image restore --range-backed` invoked the pinned restore helper with `--source-map --omit-source-data`, the pinned 14.6.1 IPSW URL/length/ETag, and the reusable 1 MiB Deflate index manifest. No complete IPSW archive is saved.
+- **Observed at 05:02 UTC:** restore output allocated 1,135,677,440 bytes and image store allocated 2,844,020,736 bytes. A cross-directory inode-deduplicated walk of image store, restore output, and supervisor state measured 3,980,070,912 unique allocated bytes. Workspace free space was 6,362,198,016 bytes; the 1 GiB restore floor remained intact. The restore process was active for 1h21m18s and had 723,316 KiB resident memory; its recorded process high-water was 1,239,620 KiB. cgroup `memory.current` was 7,772,471,296 bytes, with a 9,358,286,848-byte sampled maximum since 04:03 UTC. OOM counters did not increase during the sample window.
+- **Network observation:** process-attached socket tracing counted 2,830,972,006 bytes received across five consecutive one-minute intervals beginning around 04:57 UTC. These are bytes returned by the restore process's proxied HTTPS socket reads, including transport overhead; they are not an IPSW-body or total-run byte count. Output allocation stopped growing after 04:53 UTC, then resumed; by 05:02 it had grown by about 45.6 MB. The helper had not exited or published its source map at this checkpoint.
+- **Interpretation and next step:** no storage-floor rejection or new OOM occurred in this interval. Current selected physical allocation is below 5 GiB, but restore-wide high-water, exact whole-run network volume, final imported-image allocation, boot working set, and the remaining SPEC gates are unverified. Keep attempt 24 running, capture its completion and final allocation, then boot and validate the newly imported tuple inside Cloud. This is a technical measurement, not an Apple license conclusion.
+- **Private evidence:** `../macemu-private/evidence/m0-source-backed-restore-2026-12-23-24/`.
+
 ## D-434 · Correct the Cloud restore route before measuring storage
 
 - **Date/status:** 2026-12-23; the ordinary restore route was isolated, safely stopped, and its disposable shard allocation reclaimed. The range-backed architecture is unchanged; no successful image was mutated.
