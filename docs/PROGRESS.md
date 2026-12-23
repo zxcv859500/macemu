@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-23 · D-443 · Reclaim reconstructable source-page cache
+
+Used the existing supervisor maintenance path on clean retained run `run-20261223T011914Z-3356b32fab5a602c`. It validated the run-root lock and image tuple, removed 255 authenticated range-cache pages, and measured allocated cache bytes fall from 268,431,360 to zero. The removed pages totaled 267,401,160 logical bytes and can be fetched again from the pinned range source.
+
+Root compaction saved no space (449,921,024 → 449,929,216 allocated bytes), but preserved the backing, passed a 966,287,360-byte comparison across 38 ranges, and passed `qemu-img check`. The aggregate filesystem free-space delta is not attributed because Go 1.26.5 and Go module/build caches were installed in the same task window. The next strict-range run uses a cold page cache. The normal-boot Data/System stitching and `logd` SIGTRAP remain the immediate guest blocker; restore-wide high-water remains 5.24 GiB, and the full SPEC remains open.
+
+Private evidence: `../macemu-private/evidence/d443-source-cache-reclaim/README.md`.
+
 ## 2026-12-23 · D-442 · Capture repeated `logd` SIGTRAP exits
 
 Strict range-backed Cloud run `run-20261223T074814Z-a98a2d6f758bbe11` resumed the retained EACS state with a 3 GiB guest, a 256 MiB source-page-cache cap, and a 64 MiB Deflate-cache budget. Darwin reached `Early boot complete`. APFS unlocked and mounted encrypted Data role `0x40` (`disk3s6`) at `/System/Volumes/Data`, but `setup_rosv_data` still returned `c002`, `tzinit` reset to the System partition, and no first-boot marker or SSH banner appeared.

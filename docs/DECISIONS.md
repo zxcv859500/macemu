@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-443 · Reclaim source pages and measure retained-root compaction
+
+- **Date/status:** 2026-12-23; the private source-page cache was reclaimed under the supervisor's run-root lock; backing and retained root integrity checks passed.
+- **Operation:** ran `vm compact --run run-20261223T011914Z-3356b32fab5a602c --reclaim-source-cache` against a finalized, cleanly stopped retained EACS run. The first candidate from D-441 was refused because `aux.img.trimmed` had already moved during EACS finalization; the refusal happened before cache mutation. The selected candidate had both root and AUX files and recorded unforced guest shutdown.
+- **Measured storage:** 255 validated cache pages occupied 268,431,360 allocated bytes (`st_blocks * 512`) and 267,401,160 logical bytes. The operation removed all 255 pages; afterward the cache allocation was zero. These pages are reproducible from the pinned source map. A later cold run may download them again.
+- **Root verification:** compaction changed allocated root size from 449,921,024 to 449,929,216 bytes, so it saved no root storage. It preserved the backing, passed a 966,287,360-byte comparison across 38 ranges, and passed `qemu-img check`. It reserved 134,217,728 bytes for scratch space.
+- **Measurement boundary:** the operation began after Go 1.26.5 and module/build caches had been placed in the private task tools directory. Therefore no aggregate filesystem free-space delta is attributed to cache reclamation; the cache subtree's `st_blocks` before/after is the direct physical-allocation measurement. No IPSW or source extent entered the repository.
+- **Next:** retain this bounded, reconstructable cache as an explicit reclaim target, and continue the independent normal-boot `logd` SIGTRAP/APFS shadow-root diagnosis. The source-backed restore peak remains 5.24 GiB; M0→M2→M3, first-account/SSH, native validation, graceful shutdown/restart, P0–P9, and the full SPEC remain open.
+- **Private evidence:** `../macemu-private/evidence/d443-source-cache-reclaim/README.md` and compaction report under `../macemu-private/runs/run-20261223T011914Z-3356b32fab5a602c/private/root-overlay-compaction.json`.
+
 ## D-442 · Capture `logd` SIGTRAP exits in normal boot
 
 - **Date/status:** 2026-12-23; real Cloud macOS reached early boot and the GDB trace identified repeated `logd` signal exits. Data/System firmlink integration, account/SSH, native execution, and clean restart remain open.
