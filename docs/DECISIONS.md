@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-444 · Capture userspace BRK exceptions during the `logd` restart loop
+
+- **Date/status:** 2026-12-23; strict range-backed normal boot reproduced the Data/System firmlink error and `logd` restart loop. The captured exception context narrows the failure class but does not yet identify the crashing process.
+- **Run:** `run-20261223T083241Z-155c900733b7858f` resumed retained EACS state with 3 GiB guest RAM, a 256 MiB source-page-cache cap, and a 64 MiB Deflate-cache budget. It reached `Early boot complete`; `setup_rosv_data` reported `(c002)`, `tzinit` fell back to the System partition, and serial reported repeated `logd` crashes, AMFI core-dump denial, and `Too many corpses being created`.
+- **Exception evidence:** QEMU `-d int,guest_errors` recorded 18 AArch64 exception-7 Breakpoint entries. The sampled ESR was `0x3c/0xf2000001`, from EL0 to EL1, consistent with `BRK #1`; sampled user ELRs were `0x100544b7c` and `0x104128b7c`, with kernel target `0xfffffe0011137400`. The QEMU trace has no guest process name or PID, so the temporal overlap does not establish that a given BRK belongs to `logd`.
+- **Storage and cleanup:** the private trace occupied 195,996,919 logical and 196,014,080 allocated bytes. After QEMU exit it was compressed to 2,920,178 logical and 2,920,448 allocated bytes; decompression matched the original SHA-256 `0ac31cf019d0e0d870614afb5419ec8227a86a2209eb18b6b1d978b5232044ea`. This reclaimed 193,093,632 allocated bytes. The 1 GiB logical root overlay allocated 131,346,432 bytes. The second QMP connection received no greeting while the supervisor's client remained active; no command was sent on it. Host SIGTERM stopped this diagnostic run; its final result is `INFRASTRUCTURE_ERROR / QEMU_EXITED_BEFORE_OS_READY`, QEMU exit 0, `guest_shutdown=false`, and retained EACS overlay.
+- **Next:** resume the retained root using the existing single-user boot path and inspect Data/System layout and crash diagnostics from macOS. Keep the strict range map and cache budgets fixed for comparable storage measurements. Full restore-peak, M0→M2→M3, account/SSH, native execution, graceful shutdown/restart, P0–P9, and the complete SPEC remain open.
+- **Private evidence:** `../macemu-private/evidence/d444-logd-brk-context/README.md` and `../macemu-private/runs/run-20261223T083241Z-155c900733b7858f/`.
+
 ## D-443 · Reclaim source pages and measure retained-root compaction
 
 - **Date/status:** 2026-12-23; the private source-page cache was reclaimed under the supervisor's run-root lock; backing and retained root integrity checks passed.

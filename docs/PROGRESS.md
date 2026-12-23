@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-23 · D-444 · Trace BRK exceptions and reduce diagnostic allocation
+
+Strict range-backed run `run-20261223T083241Z-155c900733b7858f` resumed the retained EACS root with the same 3 GiB guest and 256 MiB/64 MiB source/Deflate cache budgets. It reached `Early boot complete`, then reproduced `setup_rosv_data` `(c002)`, the `tzinit` System-partition fallback, and repeated `logd` crashes with AMFI core-dump denial. The QEMU interrupt trace contained 18 EL0-to-EL1 AArch64 `BRK #1` exceptions, ESR `0x3c/0xf2000001`. The trace has no PID, so the crashes and BRKs are correlated only by boot window; process attribution remains unresolved.
+
+The 195,996,919-byte raw diagnostic trace allocated 196,014,080 bytes. After QEMU exited, gzip output was decompressed and verified against the original SHA-256; it occupies 2,920,448 allocated bytes, releasing 193,093,632 bytes. The 1 GiB logical root overlay allocated 131,346,432 bytes. A second QMP client did not receive a greeting while the supervisor connection was active. The diagnostic run ended after host SIGTERM with QEMU exit 0, `guest_shutdown=false`, and EACS root retained, so it is not clean-shutdown evidence.
+
+Next, use the retained root with the single-user boot path to inspect the actual Data/System layout and guest crash diagnostics. The full source-backed restore peak remains 5.24 GiB; M0→M2→M3, account/SSH, native validation, graceful shutdown/restart, storage P0–P9, and the full SPEC remain open.
+
+Private evidence: `../macemu-private/evidence/d444-logd-brk-context/README.md`.
+
 ## 2026-12-23 · D-443 · Reclaim reconstructable source-page cache
 
 Used the existing supervisor maintenance path on clean retained run `run-20261223T011914Z-3356b32fab5a602c`. It validated the run-root lock and image tuple, removed 255 authenticated range-cache pages, and measured allocated cache bytes fall from 268,431,360 to zero. The removed pages totaled 267,401,160 logical bytes and can be fetched again from the pinned range source.
