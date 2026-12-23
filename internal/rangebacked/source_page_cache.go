@@ -24,8 +24,10 @@ const (
 )
 
 // DefaultPersistentSourcePageCacheBytes is the default on-disk cache limit for
-// compressed source ranges used by qualification runs.
-const DefaultPersistentSourcePageCacheBytes = uint64(1 << 30)
+// compressed source ranges used by qualification runs. Keep the default small
+// enough for the Cloud image and restore working set; callers can explicitly
+// raise it when measured storage capacity allows.
+const DefaultPersistentSourcePageCacheBytes = uint64(8 << 20)
 
 // MaxPersistentSourcePageCacheBytes is the largest supported persistent range
 // cache limit. Storage preflight uses the same bound as the cache itself.

@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestDefaultRangeBackedCacheBudgetsStayBounded(t *testing.T) {
+	if got, want := DefaultPersistentSourcePageCacheBytes, uint64(8<<20); got != want {
+		t.Fatalf("default persistent source-page cache = %d bytes, want %d", got, want)
+	}
+	if got, want := DefaultDeflateCacheBudgetBytes, 64<<20; got != want {
+		t.Fatalf("default decoded Deflate cache = %d bytes, want %d", got, want)
+	}
+}
+
 func TestPersistentSourcePageCachePhysicalPeakBoundIncludesGrowthSlack(t *testing.T) {
 	const maxBytes = uint64(2 << 30)
 	bound, err := PersistentSourcePageCachePhysicalPeakBound(maxBytes, 1<<20, 1<<20, 1, 4096)

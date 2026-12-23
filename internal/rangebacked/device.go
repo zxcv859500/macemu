@@ -31,7 +31,7 @@ import (
 const (
 	// DefaultDeflateCacheBudgetBytes is the aggregate decoded-region cache limit
 	// across all indexed Deflate members in a range-backed device.
-	DefaultDeflateCacheBudgetBytes = 128 << 20
+	DefaultDeflateCacheBudgetBytes = 64 << 20
 	// MaxDeflateCacheBudgetBytes bounds explicit aggregate cache overrides.
 	MaxDeflateCacheBudgetBytes    = 1 << 30
 	manifestVersion               = 1
