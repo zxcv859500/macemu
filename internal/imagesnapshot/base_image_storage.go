@@ -42,6 +42,33 @@ func newBaseImageStorageMonitor(directory string, rootBytes, auxBytes int64) (*s
 	return monitor, estimate, root, aux, nil
 }
 
+func newRangeBackedSnapshotStorageMonitor(directory string, overlayBytes uint64, auxBytes int64) (*storage.Monitor, storage.Estimate, uint64, uint64, error) {
+	const mapManifestUpperBound = uint64(128 << 20)
+	if directory == "" || auxBytes <= 0 || overlayBytes > math.MaxUint64-uint64(auxBytes) ||
+		overlayBytes+uint64(auxBytes) > math.MaxUint64-mapManifestUpperBound-baseImageCopyAllocationSlack {
+		return nil, storage.Estimate{}, 0, 0, errors.New("invalid range-backed snapshot output size")
+	}
+	aux := uint64(auxBytes)
+	dataBytes := overlayBytes + aux + mapManifestUpperBound + baseImageCopyAllocationSlack
+	known := func(bytes uint64) storage.Bound { return storage.Bound{Bytes: bytes, Known: true} }
+	monitor, estimate, err := storage.NewMonitor(directory, storage.Inputs{
+		BaseImageDataBytes:          known(dataBytes),
+		SourcePageCacheGrowthBytes:  known(0),
+		DownloadExtractionPeakBytes: known(0),
+		BuildToolchainBytes:         known(0),
+		RunRootAuxCopyBytes:         known(0),
+		RunWritableGrowthBytes:      known(0),
+		JobSourceArchiveBytes:       known(0),
+		JobSourceExtractedBytes:     known(0),
+		JobArtifactBytes:            known(0),
+		RetainedFreeSpaceBytes:      known(baseImageMinimumRetainedFreeSpaceBytes),
+	})
+	if err != nil {
+		return nil, estimate, 0, 0, err
+	}
+	return monitor, estimate, overlayBytes, aux, nil
+}
+
 func measureBaseImageAllocation(rootPath, auxPath string) (uint64, error) {
 	var total uint64
 	for _, path := range []string{rootPath, auxPath} {

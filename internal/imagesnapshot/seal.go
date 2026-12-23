@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/secretrefs"
@@ -34,6 +36,67 @@ type SealRequest struct {
 	SecretRoot       string
 	SecretIndex      string
 	Timeout          time.Duration
+}
+
+func linkRangeBackedSupportFiles(candidateDir, stageDir string, root imagemanifest.Root) ([]string, error) {
+	if root.RangeBackedManifestPath == nil {
+		return nil, nil
+	}
+	mapRelative := filepath.FromSlash(*root.RangeBackedManifestPath)
+	mapSource := filepath.Join(candidateDir, mapRelative)
+	parsed, err := rangebacked.InspectManifest(mapSource, rangebacked.Options{LocalDir: candidateDir, CacheBytes: 64 << 20})
+	if err != nil {
+		return nil, fmt.Errorf("inspect candidate range map: %w", err)
+	}
+	files := map[string]struct{}{mapRelative: {}}
+	for _, extent := range parsed.Extents {
+		if extent.LocalPath != "" && extent.LocalRootID == "" {
+			files[filepath.Clean(filepath.FromSlash(extent.LocalPath))] = struct{}{}
+		}
+	}
+	for _, source := range parsed.Sources {
+		if source.Deflate != nil && source.Deflate.IndexRootID == "" {
+			files[filepath.Clean(filepath.FromSlash(source.Deflate.IndexPath))] = struct{}{}
+		}
+	}
+	paths := make([]string, 0, len(files))
+	for name := range files {
+		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			return nil, errors.New("range map references an unsafe local support path")
+		}
+		if name == root.Path || name == "aux.img.trimmed" {
+			continue
+		}
+		paths = append(paths, name)
+	}
+	sort.Strings(paths)
+	for _, name := range paths {
+		source := filepath.Join(candidateDir, name)
+		destination := filepath.Join(stageDir, name)
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+			return nil, fmt.Errorf("create local support parent directory: %w", err)
+		}
+		if err := linkReadOnlyPrivateFile(source, destination); err != nil {
+			return nil, fmt.Errorf("link local support file %q: %w", name, err)
+		}
+	}
+	return paths, nil
+}
+
+func linkReadOnlyPrivateFile(source, destination string) error {
+	info, err := privateRegularFile(source)
+	if err != nil || info.Mode().Perm()&0o222 != 0 {
+		return errors.New("range-backed support source is missing, writable, or not a private regular file")
+	}
+	if err := os.Link(source, destination); err != nil {
+		return err
+	}
+	linked, err := os.Lstat(destination)
+	if err != nil || !os.SameFile(info, linked) || linked.Mode().Perm()&0o222 != 0 {
+		_ = os.Remove(destination)
+		return errors.New("range-backed support link changed identity or permissions")
+	}
+	return nil
 }
 
 type SealResult struct {
@@ -408,6 +471,10 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 		auxTarget, candidateFiles.AuxBytes, false); err != nil {
 		return SealResult{}, fmt.Errorf("image seal: reuse candidate AUX disk: %w", err)
 	}
+	rangeSupport, err := linkRangeBackedSupportFiles(candidateDir, stageDir, candidate.Root)
+	if err != nil {
+		return SealResult{}, fmt.Errorf("image seal: reuse range-backed root support files: %w", err)
+	}
 	if err := sealProgress.complete(); err != nil {
 		return SealResult{}, err
 	}
@@ -471,7 +538,9 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 			}
 		}
 	}()
-	for _, name := range []string{manifestForSeal.Root.Path, manifestForSeal.Aux.Path, "machine-identifier.bin", "manifest.json", sealEvidenceDirectory} {
+	publishNames := []string{manifestForSeal.Root.Path, manifestForSeal.Aux.Path, "machine-identifier.bin", "manifest.json", sealEvidenceDirectory}
+	publishNames = append(publishNames, rangeSupport...)
+	for _, name := range publishNames {
 		if err := os.Rename(filepath.Join(stageDir, filepath.FromSlash(name)), filepath.Join(imageDir, filepath.FromSlash(name))); err != nil {
 			return SealResult{}, fmt.Errorf("image seal: publish %s: %w", name, err)
 		}

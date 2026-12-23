@@ -138,3 +138,51 @@ func TestRunQEMUImgWithProgressStopsProcessOnProgressFailure(t *testing.T) {
 		t.Fatalf("test qemu-img continued after progress failure: %v", err)
 	}
 }
+
+func TestRangeBackedSnapshotStorageReservesOnlyDeltaAUXAndMapMetadata(t *testing.T) {
+	imageStore := t.TempDir()
+	const deltaUpper, auxBytes = uint64(4 << 20), int64(1 << 20)
+	progress, err := newRangeBackedSnapshotStorageProgress(imageStore, deltaUpper, auxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInitial := deltaUpper + uint64(auxBytes) + uint64(128<<20) + baseImageCopyAllocationSlack + baseImageMinimumRetainedFreeSpaceBytes
+	if progress.estimate.RequiredFreeBytes != wantInitial {
+		t.Fatalf("source-backed snapshot reservation=%d, want delta/AUX/map/margin bound %d", progress.estimate.RequiredFreeBytes, wantInitial)
+	}
+	stageDir, err := os.MkdirTemp(imageStore, ".range-snapshot-progress-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(stageDir)
+	deltaPath := filepath.Join(stageDir, "snapshot-root.delta.raw")
+	auxPath := filepath.Join(stageDir, "aux.img.trimmed")
+	mapPath := filepath.Join(stageDir, "range-map.json")
+	progress.setTargets(deltaPath, auxPath)
+	progress.setMapTarget(mapPath)
+	if err := os.WriteFile(deltaPath, bytes.Repeat([]byte{0x5a}, 1<<20), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mapPath, bytes.Repeat([]byte{'x'}, 1<<20), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.reportRootAllocation(); err != nil {
+		t.Fatalf("report range-backed delta and map allocation: %v", err)
+	}
+	if progress.highWater == 0 || progress.highWater > deltaUpper+uint64(128<<20) {
+		t.Fatalf("range-backed output allocation high-water=%d", progress.highWater)
+	}
+	auxSource := filepath.Join(stageDir, "aux-source.img")
+	if err := os.WriteFile(auxSource, bytes.Repeat([]byte{0xa5}, int(auxBytes)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.copyAux(context.Background(), auxSource, auxPath, auxBytes); err != nil {
+		t.Fatalf("copy range-backed snapshot AUX: %v", err)
+	}
+	if err := progress.complete(); err != nil {
+		t.Fatalf("complete range-backed snapshot storage phase: %v", err)
+	}
+	if progress.estimate.RequiredFreeBytes != baseImageMinimumRetainedFreeSpaceBytes {
+		t.Fatalf("completed range-backed snapshot retained margin=%d", progress.estimate.RequiredFreeBytes)
+	}
+}

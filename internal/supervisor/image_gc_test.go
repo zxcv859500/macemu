@@ -101,6 +101,29 @@ func TestGarbageCollectImageProtectsRuntimeAndEvidenceReferences(t *testing.T) {
 	}
 }
 
+func TestFindImageIDReferencesProtectsRangeBackedParentReferenceAfterLineageRemoval(t *testing.T) {
+	privateRoot := imageGCTestRoot(t)
+	store := filepath.Join(privateRoot, "images")
+	parentID := "macos-14.6.1-qualified-parent"
+	parentDir := imageGCTestTuple(t, store, parentID)
+	childDir := imageGCTestTuple(t, store, "macos-14.6.1-snapshot-child")
+	mapData := []byte("{\"local_roots\":[{\"id\":\"snapshot-parent\",\"path\":\"" + parentDir + "\"}]}\n")
+	if err := os.WriteFile(filepath.Join(childDir, "range-map.json"), mapData, 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	references, err := findImageIDReferences(store, parentDir, parentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(references) != 1 || !strings.Contains(references[0], filepath.Join("images", "macos-14.6.1-snapshot-child", "range-map.json")) {
+		t.Fatalf("references=%v; sealed range-backed child must keep its parent tuple", references)
+	}
+	if _, err := os.Stat(filepath.Join(parentDir, "manifest.json")); err != nil {
+		t.Fatalf("referenced parent image was changed: %v", err)
+	}
+}
+
 func TestGarbageCollectImageBlocksWhenReferencesCannotBeRead(t *testing.T) {
 	privateRoot := imageGCTestRoot(t)
 	imageGCTestTuple(t, filepath.Join(privateRoot, "images"), "image-gc-unreadable")

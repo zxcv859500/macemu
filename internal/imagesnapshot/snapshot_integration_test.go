@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,16 +16,18 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/job"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
 	"github.com/zxcv859500/macemu/internal/runtimeconfig"
+	"github.com/zxcv859500/macemu/internal/stripenbd"
 	"github.com/zxcv859500/macemu/internal/supervisor"
 )
 
 // Set MACEMU_TEST_BACKEND_PROFILE to a verified local backend profile to run
-// this integration against its pinned qemu-img binary.
-func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
+// this integration against its pinned QEMU image and NBD tools.
+func TestCreateRangeBackedSnapshotKeepsUnchangedRemoteExtents(t *testing.T) {
 	profilePath := os.Getenv("MACEMU_TEST_BACKEND_PROFILE")
 	if profilePath == "" {
 		t.Skip("set MACEMU_TEST_BACKEND_PROFILE to run the pinned qemu-img integration")
@@ -59,6 +62,22 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	}
 	auxBytes := make([]byte, auxDiskBytes)
 	rootDigest, auxDigest := hashFixture(rootBytes), hashFixture(auxBytes)
+	rangeMap := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		AllowedHosts: []string{"example.com"}, SourceRootSHA256: rootDigest,
+		Sources: []rangebacked.Source{{ID: "remote-root", URL: "https://example.com/root", SizeBytes: uint64(len(rootBytes) - 8192), ETag: `"fixture-v1"`}},
+		Extents: []rangebacked.Extent{
+			{LogicalOffset: 0, Length: 4096, LocalPath: "disk.raw", LocalOffset: 0, SHA256: hashFixture(rootBytes[:4096])},
+			{LogicalOffset: 4096, Length: 4096, LocalPath: "disk.raw", LocalOffset: 4096, SHA256: hashFixture(rootBytes[4096:8192])},
+			{LogicalOffset: 8192, Length: uint64(len(rootBytes) - 8192), SourceID: "remote-root", SourceOffset: 0, SHA256: hashFixture(rootBytes[8192:])},
+		},
+	}
+	rangeMapBytes, err := json.Marshal(rangeMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rangeMapBytes = append(rangeMapBytes, '\n')
+	rangeMapDigest := hashFixture(rangeMapBytes)
 	build := "23G93"
 	sourceDigest := "sha256:" + strings.Repeat("a", 64)
 	sshEnabled := true
@@ -69,7 +88,8 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 		SchemaVersion: imagemanifest.SchemaVersion, ImageID: sourceImageID, Status: "qualified",
 		Source: imagemanifest.Source{Digest: &sourceDigest},
 		Guest:  imagemanifest.Guest{OS: "macos", Version: "14.6.1", Build: &build, Arch: "arm64"},
-		Root:   imagemanifest.Root{Path: "disk.raw", Format: "raw", SHA256: &rootDigest},
+		Root: imagemanifest.Root{Path: "disk.raw", Format: "raw", SHA256: &rootDigest,
+			RangeBackedManifestPath: stringPointer("range-map.json"), RangeBackedManifestSHA256: &rangeMapDigest},
 		Aux: imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: &auxDigest,
 			SourceSHA256: &auxDigest, HeaderRemovedBytes: &zero, NormalizerVersion: &normalizer},
 		Machine:      imagemanifest.Machine{ECIDDecimal: stringPointer("1311768467463790320"), CompatibleBackendIDs: []string{backend.ID}},
@@ -97,6 +117,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	}
 	writeFixtureFile(t, filepath.Join(parentQualificationDir, "supplier-authentication-audit.json"), supplierAudit, 0o400)
 	writeFixtureFile(t, filepath.Join(sourceDir, "disk.raw"), rootBytes, 0o400)
+	writeFixtureFile(t, filepath.Join(sourceDir, "range-map.json"), rangeMapBytes, 0o400)
 	writeFixtureFile(t, filepath.Join(sourceDir, "aux.img.trimmed"), auxBytes, 0o400)
 	knownHostsData := []byte(guestprobe.HostKeyAlias(hostKeyRef) + " ssh-ed25519 c3ludGhldGlj\n")
 	knownHostsPath := filepath.Join(secretRoot, "known_hosts")
@@ -160,11 +181,39 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	}
 
 	runRootDisk := filepath.Join(runDir, "root-overlay.qcow2")
-	baseRoot := filepath.Join(sourceDir, "disk.raw")
-	qemuImgCommand(t, backend, runDir, "create", "-f", "qcow2", "-F", "raw", "-b", baseRoot,
+	baseDevice, err := rangebacked.New(rangeMap, rangebacked.Options{LocalDir: sourceDir, CacheBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketDir, err := stripenbd.CreatePrivateSocketDir()
+	if err != nil {
+		_ = baseDevice.Close()
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(socketDir)
+	baseSocket := filepath.Join(socketDir, "b.sock")
+	baseServer, err := stripenbd.StartReadOnly(baseSocket, baseDevice)
+	if err != nil {
+		_ = baseDevice.Close()
+		t.Fatal(err)
+	}
+	defer baseServer.Close()
+	defer baseDevice.Close()
+	backingURI := (&url.URL{Scheme: "nbd+unix", Path: "/", RawQuery: "socket=" + url.QueryEscape(baseSocket)}).String()
+	qemuImgCommand(t, backend, runDir, "create", "-f", "qcow2", "-F", "raw", "-b", backingURI,
 		"-o", "cluster_size=4096,compression_type=zstd", runRootDisk, "65536")
 	if err := os.Chmod(runRootDisk, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	qemuIO := filepath.Join(filepath.Dir(backend.QEMUImg), "qemu-io")
+	writeCommand := exec.Command(qemuIO, "-f", "qcow2", "-c", "write -P 0xa5 0 4096", runRootDisk)
+	writeCommand.Dir = runDir
+	writeCommand.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + runDir, "TMPDIR=" + runDir, "LC_ALL=C", "LD_LIBRARY_PATH=" + backend.QEMURuntimeLibDir}
+	if output, err := writeCommand.CombinedOutput(); err != nil {
+		t.Fatalf("write synthetic retained root overlay: %v: %s", err, output)
+	}
+	if err := baseServer.Close(); err != nil {
+		t.Fatalf("close first source range-backed NBD instance: %v", err)
 	}
 	writeFixtureFile(t, filepath.Join(runDir, "aux.img.trimmed"), auxBytes, 0o600)
 
@@ -327,8 +376,15 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if result.QualificationStatus != "unverified" || result.Manifest.Status != "unverified" || result.Manifest.Lineage == nil ||
 		result.Manifest.Lineage.ParentImageID != sourceImageID || result.Manifest.Lineage.RunID != runID ||
 		result.Manifest.Lineage.AuthRotationSHA256 != hashFixture(append(authRotationBytes, '\n')) ||
-		result.Manifest.Lineage.BackendFlushReportSHA256 != result.BackendFlushReportSHA256 || result.Manifest.Root.Format != "raw" {
+		result.Manifest.Lineage.BackendFlushReportSHA256 != result.BackendFlushReportSHA256 || result.Manifest.Root.Format != "raw" ||
+		result.Manifest.Root.RangeBackedManifestPath == nil || *result.Manifest.Root.RangeBackedManifestPath != "range-map.json" {
 		t.Fatalf("snapshot result=%+v", result)
+	}
+	composedMap, err := rangebacked.InspectManifest(filepath.Join(result.ImageDir, "range-map.json"), rangebacked.Options{LocalDir: result.ImageDir, CacheBytes: 64 << 20})
+	if err != nil || composedMap.SourceRootSHA256 != result.RootSHA256 || len(composedMap.Extents) != 3 ||
+		composedMap.Extents[0].LocalPath != "snapshot-root.delta.raw" || composedMap.Extents[1].LocalPath != "disk.raw" ||
+		composedMap.Extents[1].LocalRootID == "" || composedMap.Extents[2].SourceID != "remote-root" {
+		t.Fatalf("range-backed snapshot map=%+v err=%v", composedMap, err)
 	}
 	flushReportBytes, err := os.ReadFile(filepath.Join(result.ImageDir, sealEvidenceDirectory, "backend-flush-report.json"))
 	if err != nil {
@@ -387,7 +443,7 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if _, err := imagemanifest.VerifyFiles(context.Background(), sealed.ImageDir, sealed.Manifest); err != nil {
 		t.Fatalf("published sealed tuple verification: %v", err)
 	}
-	for _, relativePath := range []string{sealed.Manifest.Root.Path, sealed.Manifest.Aux.Path} {
+	for _, relativePath := range []string{sealed.Manifest.Root.Path, sealed.Manifest.Aux.Path, "range-map.json", "snapshot-root.delta.raw"} {
 		candidatePath := filepath.Join(imageStore, snapshotID, filepath.FromSlash(relativePath))
 		sealedPath := filepath.Join(sealed.ImageDir, filepath.FromSlash(relativePath))
 		candidateInfo, candidateErr := os.Stat(candidatePath)

@@ -21,6 +21,7 @@ import (
 
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
+	"github.com/zxcv859500/macemu/internal/rangebacked"
 	"github.com/zxcv859500/macemu/internal/readiness"
 	"github.com/zxcv859500/macemu/internal/runconfig"
 	"github.com/zxcv859500/macemu/internal/runevidence"
@@ -223,11 +224,6 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("image snapshot: hash retained AUX: %w", err)
 	}
-	snapshotProgress, err := newSnapshotStorageProgress(request.ImageStoreDir, verifiedBase.RootVirtualBytes, auxDiskBytes)
-	if err != nil {
-		return Result{}, err
-	}
-
 	stageDir, err := os.MkdirTemp(request.ImageStoreDir, "."+request.NewImageID+"-snapshot-")
 	if err != nil {
 		return Result{}, fmt.Errorf("image snapshot: create private staging directory: %w", err)
@@ -249,34 +245,95 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 	defer cancel()
 	rootTarget := filepath.Join(stageDir, "disk.raw")
 	auxTarget := filepath.Join(stageDir, "aux.img.trimmed")
-	snapshotProgress.setTargets(rootTarget, auxTarget)
-	if err := verifyBaseRootWithQEMU(operationCtx, backend, stageDir, filepath.Join(sourceImageDir, filepath.FromSlash(manifest.Root.Path)), manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
-		return Result{}, err
-	}
 	baseRoot := filepath.Join(sourceImageDir, filepath.FromSlash(manifest.Root.Path))
-	if err := verifyRetainedOverlay(operationCtx, backend, stageDir, runRootPath, baseRoot, manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
+	if err := verifyBaseRootWithQEMU(operationCtx, backend, stageDir, baseRoot, manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
 		return Result{}, err
 	}
-	if _, err := runQEMUImgWithProgress(operationCtx, backend, stageDir, snapshotProgress.reportRootAllocation,
-		"convert", "-S", "4k", "-f", "qcow2", "-O", "raw", runRootPath, rootTarget); err != nil {
-		return Result{}, fmt.Errorf("image snapshot: flatten retained root overlay: %w", err)
-	}
-	if err := os.Chmod(rootTarget, 0o400); err != nil {
-		return Result{}, fmt.Errorf("image snapshot: make flattened root read-only: %w", err)
-	}
-	rootInfo, err := privateRegularFile(rootTarget)
-	if err != nil || rootInfo.Size() != verifiedBase.RootVirtualBytes {
-		return Result{}, errors.New("image snapshot: flattened root size does not match source virtual size")
-	}
-	if err := syncFile(rootTarget); err != nil {
-		return Result{}, fmt.Errorf("image snapshot: sync flattened root: %w", err)
-	}
-	if _, err := runQEMUImg(operationCtx, backend, stageDir, "compare", "-s", "-f", "qcow2", "-F", "raw", runRootPath, rootTarget); err != nil {
-		return Result{}, fmt.Errorf("image snapshot: flattened root content comparison failed: %w", err)
-	}
-	rootDigest, err := hashFile(operationCtx, rootTarget)
-	if err != nil {
-		return Result{}, fmt.Errorf("image snapshot: hash flattened root: %w", err)
+	var snapshotProgress *snapshotStorageProgress
+	var rootDigest string
+	var snapshotRangeMapPath, snapshotRangeMapSHA256 *string
+	if manifest.Root.RangeBackedManifestPath != nil {
+		view, err := openRangeBackedSnapshotView(operationCtx, backend, stageDir, sourceImageDir, baseRoot, runRootPath, manifest, verifiedBase.RootVirtualBytes)
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() { retErr = errors.Join(retErr, view.close()) }()
+		snapshotProgress, err = newRangeBackedSnapshotStorageProgress(request.ImageStoreDir, view.composition.MaterializedBytes, auxDiskBytes)
+		if err != nil {
+			return Result{}, err
+		}
+		deltaTarget := filepath.Join(stageDir, "snapshot-root.delta.raw")
+		rangeMapTarget := filepath.Join(stageDir, "range-map.json")
+		snapshotProgress.setTargets(deltaTarget, auxTarget)
+		snapshotProgress.setMapTarget(rangeMapTarget)
+		if err := os.Link(baseRoot, rootTarget); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: share the read-only range-backed root identity anchor: %w", err)
+		}
+		anchorInfo, err := privateRegularFile(rootTarget)
+		if err != nil || anchorInfo.Size() != verifiedBase.RootVirtualBytes || anchorInfo.Mode().Perm()&0o222 != 0 {
+			return Result{}, errors.New("image snapshot: shared root identity anchor is writable or has the wrong virtual size")
+		}
+		parentInfo, err := os.Stat(baseRoot)
+		if err != nil || !os.SameFile(anchorInfo, parentInfo) {
+			return Result{}, errors.New("image snapshot: range-backed root identity anchor was not shared by inode")
+		}
+		composedMap, composeStats, err := rangebacked.ComposeLocalOverlay(operationCtx, view.baseMap, view.overlayReader.proxy, view.ownedRanges,
+			deltaTarget, rangebacked.Options{LocalDir: sourceImageDir, CacheBytes: 64 << 20})
+		if err != nil {
+			return Result{}, fmt.Errorf("image snapshot: compose only retained root overlay extents into range-backed map: %w", err)
+		}
+		if composeStats.MaterializedBytes != view.composition.MaterializedBytes || composeStats.MaterializedExtentCount != view.composition.MaterializedExtentCount {
+			return Result{}, errors.New("image snapshot: composed range-backed output exceeded its preflight extent bound")
+		}
+		if err := view.close(); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: close retained range-backed overlay readers: %w", err)
+		}
+		if err := os.Chmod(deltaTarget, 0o400); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: make local overlay extents read-only: %w", err)
+		}
+		if err := syncFile(deltaTarget); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: sync local overlay extents: %w", err)
+		}
+		rangeMapBytes, err := json.Marshal(composedMap)
+		if err != nil || len(rangeMapBytes) == 0 || len(rangeMapBytes) > maxSnapshotMapOutput {
+			return Result{}, errors.New("image snapshot: composed range map is invalid or exceeds the bounded map size")
+		}
+		if err := writePrivateFile(stageDir, "range-map.json", append(rangeMapBytes, '\n'), 0o400); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: write composed range map: %w", err)
+		}
+		mapName, mapDigest := "range-map.json", digestBytes(append(rangeMapBytes, '\n'))
+		snapshotRangeMapPath, snapshotRangeMapSHA256 = &mapName, &mapDigest
+		rootDigest = composedMap.SourceRootSHA256
+	} else {
+		if err := verifyRetainedOverlay(operationCtx, backend, stageDir, runRootPath, baseRoot, manifest.Root.Format, verifiedBase.RootVirtualBytes); err != nil {
+			return Result{}, err
+		}
+		snapshotProgress, err = newSnapshotStorageProgress(request.ImageStoreDir, verifiedBase.RootVirtualBytes, auxDiskBytes)
+		if err != nil {
+			return Result{}, err
+		}
+		snapshotProgress.setTargets(rootTarget, auxTarget)
+		if _, err := runQEMUImgWithProgress(operationCtx, backend, stageDir, snapshotProgress.reportRootAllocation,
+			"convert", "-S", "4k", "-f", "qcow2", "-O", "raw", runRootPath, rootTarget); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: flatten retained root overlay: %w", err)
+		}
+		if err := os.Chmod(rootTarget, 0o400); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: make flattened root read-only: %w", err)
+		}
+		rootInfo, err := privateRegularFile(rootTarget)
+		if err != nil || rootInfo.Size() != verifiedBase.RootVirtualBytes {
+			return Result{}, errors.New("image snapshot: flattened root size does not match source virtual size")
+		}
+		if err := syncFile(rootTarget); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: sync flattened root: %w", err)
+		}
+		if _, err := runQEMUImg(operationCtx, backend, stageDir, "compare", "-s", "-f", "qcow2", "-F", "raw", runRootPath, rootTarget); err != nil {
+			return Result{}, fmt.Errorf("image snapshot: flattened root content comparison failed: %w", err)
+		}
+		rootDigest, err = hashFile(operationCtx, rootTarget)
+		if err != nil {
+			return Result{}, fmt.Errorf("image snapshot: hash flattened root: %w", err)
+		}
 	}
 	if err := snapshotProgress.copyAux(operationCtx, runAuxPath, auxTarget, auxDiskBytes); err != nil {
 		return Result{}, fmt.Errorf("image snapshot: copy retained AUX: %w", err)
@@ -314,7 +371,8 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 		SchemaVersion: imagemanifest.SchemaVersion, ImageID: request.NewImageID, Status: "unverified",
 		Source: manifest.Source,
 		Guest:  imagemanifest.Guest{OS: "macos", Version: *journal.Result.Guest.OSVersion, Build: journal.Result.Guest.OSBuild, Arch: "arm64"},
-		Root:   imagemanifest.Root{Path: "disk.raw", Format: "raw", SHA256: stringPointer(rootDigest)},
+		Root: imagemanifest.Root{Path: "disk.raw", Format: "raw", SHA256: stringPointer(rootDigest),
+			RangeBackedManifestPath: snapshotRangeMapPath, RangeBackedManifestSHA256: snapshotRangeMapSHA256},
 		Aux: imagemanifest.Aux{Path: "aux.img.trimmed", Format: "normalized-chrp-nvram", SHA256: stringPointer(auxDigest),
 			SourceSHA256: stringPointer(auxRunDigest), HeaderRemovedBytes: uint64Pointer(0),
 			NormalizerVersion: stringPointer("macemu-retained-run-aux-snapshot-v1")},
@@ -366,7 +424,11 @@ func Create(ctx context.Context, request Request) (_ Result, retErr error) {
 			}
 		}
 	}()
-	for _, name := range []string{"disk.raw", "aux.img.trimmed", "machine-identifier.bin", "manifest.json", sealEvidenceDirectory} {
+	publishNames := []string{"disk.raw", "aux.img.trimmed", "machine-identifier.bin", "manifest.json", sealEvidenceDirectory}
+	if snapshotRangeMapPath != nil {
+		publishNames = append(publishNames, "range-map.json", "snapshot-root.delta.raw")
+	}
+	for _, name := range publishNames {
 		if err := os.Rename(filepath.Join(stageDir, name), filepath.Join(imageDir, name)); err != nil {
 			return Result{}, fmt.Errorf("image snapshot: publish %s: %w", name, err)
 		}
@@ -542,6 +604,28 @@ func runQEMUImg(ctx context.Context, backend runconfig.Backend, cwd string, args
 	return runQEMUImgWithProgress(ctx, backend, cwd, nil, args...)
 }
 
+func runQEMUImgWithLimit(ctx context.Context, backend runconfig.Backend, cwd string, limit int, args ...string) ([]byte, error) {
+	if limit <= 0 || limit > 128<<20 {
+		return nil, errors.New("image snapshot: invalid pinned qemu-img output limit")
+	}
+	command := exec.CommandContext(ctx, backend.QEMUImg, args...)
+	command.Dir = cwd
+	command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + cwd, "TMPDIR=" + cwd, "LC_ALL=C"}
+	if backend.QEMURuntimeLibDir != "" {
+		name := "LD_LIBRARY_PATH"
+		if runtime.GOOS == "darwin" {
+			name = "DYLD_LIBRARY_PATH"
+		}
+		command.Env = append(command.Env, name+"="+backend.QEMURuntimeLibDir)
+	}
+	stdout, stderr := &boundedOutput{limit: limit}, &boundedOutput{limit: limit}
+	command.Stdout, command.Stderr = stdout, stderr
+	if err := command.Run(); err != nil {
+		return nil, fmt.Errorf("qemu-img %v: %w: %s", args, err, strings.TrimSpace(string(append(stdout.Bytes(), stderr.Bytes()...))))
+	}
+	return stdout.Bytes(), nil
+}
+
 func runQEMUImgWithProgress(ctx context.Context, backend runconfig.Backend, cwd string, progress func() error, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, backend.QEMUImg, args...)
 	command.Dir = cwd
@@ -554,7 +638,7 @@ func runQEMUImgWithProgress(ctx context.Context, backend runconfig.Backend, cwd 
 		env = append(env, name+"="+backend.QEMURuntimeLibDir)
 	}
 	command.Env = env
-	stdout, stderr := &boundedOutput{}, &boundedOutput{}
+	stdout, stderr := &boundedOutput{limit: maxOutput}, &boundedOutput{limit: maxOutput}
 	command.Stdout, command.Stderr = stdout, stderr
 	if progress == nil {
 		if err := command.Run(); err != nil {
@@ -608,10 +692,13 @@ func runQEMUImgWithProgress(ctx context.Context, backend runconfig.Backend, cwd 
 	}
 }
 
-type boundedOutput struct{ bytes.Buffer }
+type boundedOutput struct {
+	bytes.Buffer
+	limit int
+}
 
 func (b *boundedOutput) Write(data []byte) (int, error) {
-	remaining := maxOutput - b.Len()
+	remaining := b.limit - b.Len()
 	if remaining > 0 {
 		if len(data) > remaining {
 			_, _ = b.Buffer.Write(data[:remaining])
