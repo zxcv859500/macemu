@@ -22,6 +22,15 @@ GUEST_ROOT = Path("/System/Volumes/Data")
 # Leave room for the destination path, shell syntax, and completion marker.
 CHUNK_SIZE = 64
 MAX_SHELL_COMMAND_BYTES = 240
+EARLY_BOOT_EXTRA_DATA_PATHS = (
+	"private/etc",
+	"private/tmp",
+	"private/var/run",
+	"private/var/db/timezone",
+	"private/var/log/com.apple.xpc.launchd",
+	# Fresh EACS Data lacked this nested tree; seed it before logd's UUID harvest.
+	"Library/Preferences/Logging/Subsystems",
+)
 
 
 def shell_marker(marker: bytes) -> str:
@@ -159,13 +168,7 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 	targets = list(parse_firmlink_targets(firmlink_data))
 	# These nested paths are needed before Data template migration populates the
 	# broader private firmlink and the usual first-boot service layout.
-	for target in (
-		"private/etc",
-		"private/tmp",
-		"private/var/run",
-		"private/var/db/timezone",
-		"private/var/log/com.apple.xpc.launchd",
-	):
+	for target in EARLY_BOOT_EXTRA_DATA_PATHS:
 		if target not in targets:
 			targets.append(target)
 	for target in targets:

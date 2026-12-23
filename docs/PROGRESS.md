@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-23 · D-445 · Seed the missing nested `logd` Subsystems path
+
+In Cloud run `run-20261223T084813Z-c8c0affd90308d81`, the retained strict-range EACS root booted to a real Darwin 23.6.0 single-user shell and mounted encrypted APFS Data. The ordinary firmlink targets existed, but the nested `/System/Volumes/Data/Library/Preferences/Logging/Subsystems` directory did not. After creating it and syncing, the guest continued through `setup_rosv_data` `(c002)` and reached `Early boot complete`. Across 328 serial lines after the path marker, no `logd + 94248 ... 0x2` assertion appeared; the same log contained repeated assertions earlier. This is a useful correlation, but the run remains `BOOTING`; the serial echo probe did not return shell output, and the QEMU command used `-nic none`. Stable `logd`, SSH, and `OS_READY` are not verified.
+
+The firstboot staging helper now seeds this explicit nested path along with the existing early Data directories. The focused regression check passed, as did Python byte-compilation and `git diff --check`. Next, validate the helper in a normal run with an observable guest SSH path, then continue the account, toolchain, native Swift, readiness, graceful shutdown, restart, and revalidation gates. The storage high-water and P0–P9 work remain open; this does not close the project SPEC.
+
+Private evidence: `../macemu-private/evidence/d445-logd-subsystems-path/README.md`.
+
 ## 2026-12-23 · D-444 · Trace BRK exceptions and reduce diagnostic allocation
 
 Strict range-backed run `run-20261223T083241Z-155c900733b7858f` resumed the retained EACS root with the same 3 GiB guest and 256 MiB/64 MiB source/Deflate cache budgets. It reached `Early boot complete`, then reproduced `setup_rosv_data` `(c002)`, the `tzinit` System-partition fallback, and repeated `logd` crashes with AMFI core-dump denial. The QEMU interrupt trace contained 18 EL0-to-EL1 AArch64 `BRK #1` exceptions, ESR `0x3c/0xf2000001`. The trace has no PID, so the crashes and BRKs are correlated only by boot window; process attribution remains unresolved.
