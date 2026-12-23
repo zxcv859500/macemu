@@ -25,6 +25,10 @@ MAX_SHELL_COMMAND_BYTES = 240
 EARLY_BOOT_EXTRA_DATA_PATHS = (
 	"private/etc",
 	"private/tmp",
+	# kernelmanagerd asks launchd for a per-user temporary directory before
+	# dirhelper has populated this tree on a pristine restored Data volume.
+	"private/var/folders",
+	"private/var/tmp",
 	"private/var/run",
 	"private/var/db/timezone",
 	"private/var/log/com.apple.xpc.launchd",
@@ -187,7 +191,8 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 		run_root,
 		serial_log,
 		"cd /System/Volumes/Data && chmod 1777 private/tmp && "
-		"chmod 755 private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
+		"chmod 1777 private/var/tmp && "
+		"chmod 755 private/var/folders private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
 		"MODES_READY",
 	)
 	run_marked_guest_command(

@@ -14,6 +14,13 @@ SPEC.loader.exec_module(stage)
 
 
 class FirstBootDataPathTests(unittest.TestCase):
+	def test_seeds_kernelmanagerd_temporary_directories_with_standard_modes(self) -> None:
+		self.assertIn("private/var/folders", stage.EARLY_BOOT_EXTRA_DATA_PATHS)
+		self.assertIn("private/var/tmp", stage.EARLY_BOOT_EXTRA_DATA_PATHS)
+		source = SCRIPT_PATH.read_text(encoding="utf-8")
+		self.assertIn("chmod 1777 private/var/tmp", source)
+		self.assertIn("chmod 755 private/var/folders", source)
+
 	def test_seeds_nested_logd_subsystems_path(self) -> None:
 		self.assertIn("Library/Preferences/Logging/Subsystems", stage.EARLY_BOOT_EXTRA_DATA_PATHS)
 
