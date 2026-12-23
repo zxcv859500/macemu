@@ -311,6 +311,74 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	}
 }
 
+func TestImportRangeBackedDerivesBudgetFromMeasuredPack(t *testing.T) {
+	base := t.TempDir()
+	restoreDir := filepath.Join(base, "restore")
+	storeDir := filepath.Join(base, "store")
+	if err := os.Mkdir(restoreDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rootBytes := make([]byte, 130<<20)
+	state := uint32(0x5eed)
+	for index := range rootBytes {
+		state ^= state << 13
+		state ^= state >> 17
+		state ^= state << 5
+		rootBytes[index] = byte(state)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "disk.img"), rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(77, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputMap := rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		LocalRoots: []rangebacked.LocalRoot{{ID: "restore-source", Path: restoreDir}},
+	}
+	for offset := 0; offset < len(rootBytes); {
+		length := len(rootBytes) - offset
+		if length > 64<<20 {
+			length = 64 << 20
+		}
+		inputMap.Extents = append(inputMap.Extents, rangebacked.Extent{
+			LogicalOffset: uint64(offset), Length: uint64(length), LocalPath: "disk.img",
+			LocalRootID: "restore-source", LocalOffset: uint64(offset),
+			SHA256: sha256Hex(rootBytes[offset : offset+length]),
+		})
+		offset += length
+	}
+	mapBytes, err := json.Marshal(inputMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "range-map.json"), mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	monitor := newImporterStorageMonitor(t, storeDir, 128<<20)
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "measured-range-backed-budget",
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+		StorageMonitor: monitor, DeriveRangeBackedBaseImageBudget: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.LocalPack == nil || result.LocalPack.CompressedBytes <= 128<<20 {
+		t.Fatalf("local pack stats=%+v, want a pack larger than the monitor's initial 128 MiB budget", result.LocalPack)
+	}
+	if _, err := VerifyFiles(context.Background(), result.Directory, result.Manifest); err != nil {
+		t.Fatalf("verify image after derived storage budget: %v", err)
+	}
+}
+
 func TestImportRangeBackedFailurePreservesPreexistingPackOutput(t *testing.T) {
 	base := t.TempDir()
 	restoreDir := filepath.Join(base, "restore")

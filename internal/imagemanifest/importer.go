@@ -23,7 +23,12 @@ const (
 	maxRestoreRootBytes          = int64(256) << 30
 	maxMachineIdentifierFileSize = 1 << 20
 	maxRestoreConfigBytes        = int64(64) << 20
-	importCopyChunk              = 1 << 20
+	// Range-backed import growth includes the normalized 32 MiB AUX payload,
+	// machine identifier, and final manifest. The restore config, range map,
+	// indexes, and original AUX are moved on the same filesystem and are already
+	// allocated before tuple import begins.
+	rangeBackedImportMetadataBudget = uint64(36 << 20)
+	importCopyChunk                 = 1 << 20
 )
 
 // ErrImageFormatAmbiguous is returned when the aux bytes do not match a supported layout.
@@ -47,11 +52,16 @@ type ImportRequest struct {
 	// ReusablePackedManifestPath optionally names an immutable packed map whose local
 	// frames match the restore map. Matching frames are verified and hard-linked.
 	ReusablePackedManifestPath string
-	ImageID                    string
-	SourceURI                  *string
-	UsageReviewRef             *string
-	GuestVersion               string
-	GuestBuild                 *string
+	// DeriveRangeBackedBaseImageBudget replaces a generic monitor reservation with
+	// the measured local pack allocation plus bounded tuple metadata. It is for the
+	// orchestrated range-backed restore path; standalone callers retain their
+	// explicitly configured storage bound.
+	DeriveRangeBackedBaseImageBudget bool
+	ImageID                          string
+	SourceURI                        *string
+	UsageReviewRef                   *string
+	GuestVersion                     string
+	GuestBuild                       *string
 }
 
 // ImportResult identifies a create-only image tuple. The tuple remains unverified;
@@ -103,6 +113,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			filepath.Clean(request.ReusablePackedManifestPath) != request.ReusablePackedManifestPath {
 			return ImportResult{}, errors.New("image importer: reusable packed map requires a range-backed restore map and an absolute clean path")
 		}
+	}
+	if request.DeriveRangeBackedBaseImageBudget && request.RangeBackedManifestPath == "" {
+		return ImportResult{}, errors.New("image importer: derived range-backed storage budget requires a range-backed restore map")
 	}
 	if err := requirePrivateDirectory(sourceDir); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: %w", err)
@@ -318,6 +331,22 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		}
 		generatedOutputsOwned = true
 		localPackStats = &stats
+		if request.DeriveRangeBackedBaseImageBudget && request.StorageMonitor != nil {
+			derivedLimit := rangeBackedImportMetadataBudget
+			if !stats.PackReused {
+				packAllocated, measureErr := storage.AllocatedBytes(generatedLocalPackPath)
+				if measureErr != nil {
+					return ImportResult{}, fmt.Errorf("image importer: measure packed local extents for storage preflight: %w", measureErr)
+				}
+				if packAllocated > ^uint64(0)-derivedLimit {
+					return ImportResult{}, errors.New("image importer: derived range-backed storage bound overflows")
+				}
+				derivedLimit += packAllocated
+			}
+			if _, limitErr := request.StorageMonitor.SetUnstartedLimit(storage.ComponentBaseImageData, derivedLimit); limitErr != nil {
+				return ImportResult{}, fmt.Errorf("image importer: preflight measured range-backed storage: %w", limitErr)
+			}
+		}
 		restoreRangeMap, err = rangebacked.InspectManifest(generatedRangeMapPath, rangebacked.Options{CacheBytes: 64 << 20})
 		if err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: inspect packed restore map: %w", err)

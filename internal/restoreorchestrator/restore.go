@@ -360,7 +360,8 @@ func runRangeBackedRestore(ctx context.Context, request Request, outputDir strin
 	imported, err := importOutput(ctx, imagemanifest.ImportRequest{
 		RestoreOutputDir: outputDir, ImageStoreDir: request.ImageStoreDir,
 		StorageMonitor: monitor, ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
-		ImageID: request.ImageID, SourceURI: &sourceURI, UsageReviewRef: request.UsageReviewRef,
+		DeriveRangeBackedBaseImageBudget: true,
+		ImageID:                          request.ImageID, SourceURI: &sourceURI, UsageReviewRef: request.UsageReviewRef,
 		GuestVersion: request.GuestVersion, GuestBuild: request.GuestBuild,
 	})
 	if err != nil {
