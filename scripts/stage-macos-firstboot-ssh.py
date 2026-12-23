@@ -187,16 +187,22 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 			f"mkdir -p {directory}",
 			"DIR_READY",
 		)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"cd /System/Volumes/Data && chmod 1777 private/tmp && "
-		"chmod 1777 private/var/tmp && "
-		"chmod 755 private/var/folders private/var/empty private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
-		"MODES_READY",
-	)
+	for directory, mode in (
+		("private/tmp", "1777"),
+		("private/var/tmp", "1777"),
+		("private/var/folders", "755"),
+		("private/var/empty", "755"),
+		("private/var/run", "755"),
+		("private/var/log/com.apple.xpc.launchd", "755"),
+	):
+		run_marked_guest_command(
+			cli,
+			run_id,
+			run_root,
+			serial_log,
+			f"cd /System/Volumes/Data && chmod {mode} {directory}",
+			"MODE_SET",
+		)
 	run_marked_guest_command(
 		cli,
 		run_id,
@@ -238,7 +244,15 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 		run_root,
 		serial_log,
 		"cd /System/Volumes/Data/private/etc && "
-		"test -L localtime && test \"$(readlink localtime)\" = /var/db/timezone/zoneinfo/America/Los_Angeles",
+		"test -L localtime && readlink localtime | grep -E -q '^/var/db/timezone/zoneinfo/'",
+		"LOCALTIME_TARGET",
+	)
+	run_marked_guest_command(
+		cli,
+		run_id,
+		run_root,
+		serial_log,
+		"test -f \"$(readlink /System/Volumes/Data/private/etc/localtime)\"",
 		"LOCALTIME_READY",
 	)
 
