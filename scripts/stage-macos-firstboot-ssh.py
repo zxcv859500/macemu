@@ -179,8 +179,27 @@ def main() -> int:
 	mount_token = secrets.token_hex(12).upper()
 	mount_ready = f"MACEMU_DATA_{mount_token}_READY".encode("ascii")
 	mount_missing = f"MACEMU_DATA_{mount_token}_MISSING".encode("ascii")
+	# SEP-enabled guests need the data-protection setup before partition 2;
+	# other guests mount the available filesystems with the normal fstab.
+	for index, mount_step in enumerate(
+		[
+			"/sbin/mount -uw /",
+			"/sbin/mount -P 1 >/dev/null 2>&1",
+			"/usr/libexec/init_data_protection >/dev/null 2>&1",
+			"/sbin/mount -P 2 >/dev/null 2>&1",
+			"/sbin/mount -vat nonfs >/dev/null 2>&1",
+		]
+	):
+		step_marker = f"MACEMU_DATA_{mount_token}_STEP_{index}".encode("ascii")
+		start = vm_input(
+			args.cli,
+			args.run_id,
+			args.run_root,
+			serial_log,
+			f"{mount_step} || true; echo {shell_marker(step_marker)}",
+		)
+		wait_for_marker(serial_log, step_marker, start)
 	mount_command = (
-		f"/sbin/mount -P 2 >/dev/null 2>&1; "
 		f"if /sbin/mount | /usr/bin/grep -Fq ' on /System/Volumes/Data '; "
 		f"then echo {shell_marker(mount_ready)}; else echo {shell_marker(mount_missing)}; fi"
 	)

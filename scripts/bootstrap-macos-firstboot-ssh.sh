@@ -92,6 +92,17 @@ if [[ "$host_keys_ready" != 'true' ]]; then
 	fail 'OpenDirectory did not become ready for SSH host-key generation'
 fi
 
+# Publish only the public Ed25519 host key on the virtual console. The host
+# can verify this out-of-band value and enroll a per-run known_hosts pin before
+# opening SSH, without accepting an unverified network key.
+host_key_public_file='/private/etc/ssh/ssh_host_ed25519_key.pub'
+if [[ ! -r "$host_key_public_file" ]]; then
+	fail 'OpenSSH Ed25519 host public key is missing after host-key generation'
+fi
+host_key_public="$(/usr/bin/awk 'NF >= 2 && $1 == "ssh-ed25519" { print $1 " " $2; count++ } END { if (count != 1) exit 1 }' "$host_key_public_file")" ||
+	fail 'OpenSSH Ed25519 host public key is malformed'
+printf 'MACEMU_FIRSTBOOT_SSH_HOSTKEY %s\n' "$host_key_public"
+
 # Make the already-staged root key usable before changing Remote Login.
 # systemsetup may require Full Disk Access even from root, so the actual SSH
 # listener and pinned key authentication are verified separately below.
