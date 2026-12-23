@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-456 · Allow slow cold Swift module generation in Cloud TCG
+
+- **Date/status:** 2026-12-23; the D-455 first-use compile is still running after 60 minutes, so the prior cold-prewarm ceiling was too short for this Cloud run. This is an in-progress validation change, not a native-smoke pass.
+- **Observation:** the authenticated macOS 14.6.1/23G93 ARM64 guest streamed the pinned CLT/SDK subsets into its 2 GiB APFS RAM volume and began compiling the locked Swift native-smoke source for `arm64-apple-macosx14.0`. The guest `swift-frontend` remained runnable at 60m07s elapsed / 32m38s CPU / about 641 MiB RSS. Compiler stderr contains only the known non-fatal `libSwiftScan` fallback warning; no executable or compile result exists yet. Guest swap is zero. During a host sample, cgroup memory reached 10,973,413,376 bytes and QEMU RSS 3,692,802,048 bytes; the OOM counters did not change. This points to slow cold module generation under TCG, not a disk exhaustion or host OOM failure.
+- **Decision and implementation:** extend the Cloud provisioning prewarm and its authenticated SSH probe limit from 60 minutes to 2 hours. Keep the fixed smoke source, target, assertions, and warm `VALIDATION_READY` gate unchanged. The larger bound admits the measured first-use compiler work without claiming that it is complete.
+- **Verification:** official Go 1.26.5 archive SHA-256 was checked against go.dev metadata. `go test ./internal/guestprobe ./internal/vmstart`, `go vet ./internal/guestprobe ./internal/vmstart`, and `git diff --check` pass.
+- **Next:** let the D-455 compile finish and verify the ARM64 executable and guest output, then exercise the managed Cloud prewarm and durable `VALIDATION_READY` path with a 3 GiB guest memory setting. Full P0–P9 allocation/RAM/network/cache evidence, graceful shutdown, restart/revalidation, and the full SPEC remain open.
+- **Evidence:** private run `../macemu-private/runs/run-20261223T181459Z-e53ddf05e6abe17a/`.
+
 ## D-448 · Reclaim the shared source cache after the stalled boot
 
 - **Date/status:** 2026-12-23; offline cache reclamation succeeded after D-447's QEMU process exited. The retained D-447 EACS overlay was not changed.
