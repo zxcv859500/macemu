@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-23 · D-452 · Seed OpenSSH privilege-separation state on pristine Data
+
+The D-449 first-boot serial log identified a concrete standalone SSH failure: `sshd -t` reported `Missing privilege separation directory: /var/empty`. The restored Data volume did not have that path. `stage-macos-firstboot-ssh.py` now creates `private/var/empty` before normal boot and applies mode 0755, alongside the existing early directory seeds. The focused first-boot staging suite passed (4 tests), Python byte-compilation passed, and `git diff --check` passed.
+
+D-451 was already in normal boot before this change, so it has not exercised the new path. Apply it during the next single-user repair and require a real guest SSH banner and authenticated connection before calling the fix successful. Account/SSH, toolchain, native validation, graceful shutdown/restart and P0–P9 remain open.
+
+Private evidence for the failing diagnostic: `../macemu-private/runs/run-20261223T111022Z-1cb8ccc3c6ab26c3/serial.log`; current bounded-cache follow-up: `../macemu-private/evidence/d450-d451-bounded-cache-boot/README.md`.
+
 ## 2026-12-23 · D-451 · Continue a bounded-cache managed macOS boot
 
 Managed run `run-20261223T121758Z-d96a4126dde86a36` resumed the retained D-450 EACS state under the strict source map with an 8 MiB source-page cache cap and 64 MiB decoded-Deflate budget. The immutable source image's CPIO BootArgs still includes `-s`, so it entered the real Darwin single-user shell. Serial `vm input` changed NVRAM boot-args and exited the shell; the guest confirmed the write and proceeded through fsck, swap enablement, Data-volume initialization, FIPS, keystore initialization, cache start, directory cleanup, feature flags, and `auearlyboot`. `setup_rosv_data` still reports `(c002)`. At 12:22 UTC it remained `BOOTING`; OS_READY and SSH authentication are not yet observed. The previous kernelmanagerd temporary-directory EIO/panic did not recur.

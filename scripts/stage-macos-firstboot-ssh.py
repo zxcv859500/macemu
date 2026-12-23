@@ -29,6 +29,8 @@ EARLY_BOOT_EXTRA_DATA_PATHS = (
 	# dirhelper has populated this tree on a pristine restored Data volume.
 	"private/var/folders",
 	"private/var/tmp",
+	# OpenSSH's privilege-separation sandbox requires this path before sshd starts.
+	"private/var/empty",
 	"private/var/run",
 	"private/var/db/timezone",
 	"private/var/log/com.apple.xpc.launchd",
@@ -192,7 +194,7 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 		serial_log,
 		"cd /System/Volumes/Data && chmod 1777 private/tmp && "
 		"chmod 1777 private/var/tmp && "
-		"chmod 755 private/var/folders private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
+		"chmod 755 private/var/folders private/var/empty private/var/run private/var/db/timezone private/var/log/com.apple.xpc.launchd",
 		"MODES_READY",
 	)
 	run_marked_guest_command(
