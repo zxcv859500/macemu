@@ -18,14 +18,6 @@ assert SPEC is not None and SPEC.loader is not None
 singleuser = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(singleuser)
 
-AUX_FIXTURE_SPEC = importlib.util.spec_from_file_location(
-    "macemu_recovery_nvram_test_fixture", Path(__file__).with_name("test_set_macos_recovery_nvram.py")
-)
-assert AUX_FIXTURE_SPEC is not None and AUX_FIXTURE_SPEC.loader is not None
-AUX_FIXTURE = importlib.util.module_from_spec(AUX_FIXTURE_SPEC)
-AUX_FIXTURE_SPEC.loader.exec_module(AUX_FIXTURE)
-
-
 def private_write(path: Path, data: bytes, mode: int) -> None:
     path.write_bytes(data)
     os.chmod(path, mode)
@@ -50,26 +42,34 @@ class SingleUserImageTests(unittest.TestCase):
         self.assertEqual(repeated_args, boot_args)
         self.assertEqual(plistlib.loads(bytes(singleuser.parse_newc(repeated)[0]["payload"]))["BootArgs"], boot_args)
 
-    def test_config_without_boot_args_uses_normalized_aux_nvram(self) -> None:
+    def test_config_without_boot_args_adds_serial_and_single_user_flags_to_cpio(self) -> None:
         config = plistlib.dumps({"Kernel": {"Patch": []}}, fmt=plistlib.FMT_BINARY)
         fields = [1, stat.S_IFREG | 0o400, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
         config_cpio = singleuser.pack_newc([{"fields": fields, "name": "config.plist", "payload": config}])
 
-        unchanged, boot_args = singleuser.single_user_config(config_cpio)
-        self.assertEqual(unchanged, config_cpio)
-        self.assertIsNone(boot_args)
+        updated, boot_args = singleuser.single_user_config(config_cpio)
+        self.assertEqual(boot_args, "serial=3 -v -s")
+        entry = singleuser.parse_newc(updated)[0]
+        result = plistlib.loads(bytes(entry["payload"]))
+        self.assertEqual(result["BootArgs"], boot_args)
+        self.assertEqual(result["Kernel"], {"Patch": []})
 
-        updated_aux, aux_boot_args = singleuser.single_user_aux(AUX_FIXTURE.aux_image())
-        self.assertEqual(aux_boot_args, "serial=3 -v -s")
-        active = max(singleuser.BOOT_ARGS_MODULE.BASE._valid_banks(updated_aux), key=lambda bank: bank[1])
-        entries = dict(
-            singleuser.BOOT_ARGS_MODULE.BASE._parse_entries(
-                active[2][singleuser.BOOT_ARGS_MODULE.SYSTEM_OFFSET :], "system"
-            )
+    def test_normal_boot_removes_single_user_flag_and_adds_serial_args_when_missing(self) -> None:
+        updated, boot_args = singleuser.single_user_config(fixture_cpio("serial=3 -v -s"), single_user=False)
+        config = plistlib.loads(bytes(singleuser.parse_newc(updated)[0]["payload"]))
+        self.assertEqual(boot_args, "serial=3 -v")
+        self.assertEqual(config["BootArgs"], boot_args)
+
+        fields = [1, stat.S_IFREG | 0o400, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+        cpio = singleuser.pack_newc(
+            [{"fields": fields, "name": "config.plist", "payload": plistlib.dumps({"Kernel": {}}, fmt=plistlib.FMT_BINARY)}]
         )
-        self.assertEqual(entries[b"boot-args"], aux_boot_args.encode("ascii"))
+        normal, normal_args = singleuser.single_user_config(cpio, single_user=False)
+        normal_config = plistlib.loads(bytes(singleuser.parse_newc(normal)[0]["payload"]))
+        self.assertEqual(normal_args, "serial=3 -v")
+        self.assertEqual(normal_config["BootArgs"], normal_args)
 
-    def test_copy_tuple_updates_aux_when_restore_config_has_only_kernel_patch(self) -> None:
+    def test_copy_tuple_adds_boot_args_to_config_and_keeps_aux_immutable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_root:
             root = Path(temporary_root)
             os.chmod(root, 0o700)
@@ -80,7 +80,7 @@ class SingleUserImageTests(unittest.TestCase):
             config = plistlib.dumps({"Kernel": {"Patch": []}}, fmt=plistlib.FMT_BINARY)
             fields = [1, stat.S_IFREG | 0o400, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
             config_cpio = singleuser.pack_newc([{"fields": fields, "name": "config.plist", "payload": config}])
-            original_aux = AUX_FIXTURE.aux_image()
+            original_aux = b"immutable-aux-fixture"
             private_write(source / "config.cpio", config_cpio, 0o400)
             private_write(source / "aux.img.trimmed", original_aux, 0o400)
             private_write(source / "disk.raw", b"immutable-root-fixture", 0o400)
@@ -94,13 +94,36 @@ class SingleUserImageTests(unittest.TestCase):
             boot_args, linked, copied = singleuser.copy_tuple(source, destination, "source-image", "singleuser-image")
 
             result = json.loads((destination / "manifest.json").read_text())
-            updated_aux = (destination / "aux.img.trimmed").read_bytes()
             self.assertEqual(boot_args, "serial=3 -v -s")
-            self.assertEqual((linked, copied), (1, 1))
+            self.assertEqual((linked, copied), (2, 0))
             self.assertEqual((source / "aux.img.trimmed").read_bytes(), original_aux)
-            self.assertNotEqual(os.stat(source / "aux.img.trimmed").st_ino, os.stat(destination / "aux.img.trimmed").st_ino)
-            self.assertEqual(result["aux"]["sha256"], hashlib.sha256(updated_aux).hexdigest())
-            self.assertEqual(stat.S_IMODE((destination / "aux.img.trimmed").stat().st_mode), 0o400)
+            self.assertEqual(os.stat(source / "aux.img.trimmed").st_ino, os.stat(destination / "aux.img.trimmed").st_ino)
+            self.assertEqual(result["aux"]["sha256"], hashlib.sha256(original_aux).hexdigest())
+            self.assertEqual(result["restore_config"]["sha256"], hashlib.sha256((destination / "config.cpio").read_bytes()).hexdigest())
+
+    def test_copy_tuple_can_create_normal_boot_variant(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_root:
+            root = Path(temporary_root)
+            os.chmod(root, 0o700)
+            source, destination = root / "source-image", root / "building"
+            source.mkdir(mode=0o700)
+            destination.mkdir(mode=0o700)
+            config = fixture_cpio("serial=3 -v -s")
+            private_write(source / "config.cpio", config, 0o400)
+            private_write(source / "disk.raw", b"immutable-root-fixture", 0o400)
+            private_write(source / "manifest.json", json.dumps({
+                "image_id": "source-image",
+                "restore_config": {"path": "config.cpio", "sha256": hashlib.sha256(config).hexdigest()},
+            }).encode(), 0o600)
+
+            boot_args, _, _ = singleuser.copy_tuple(source, destination, "source-image", "normal-image", single_user=False)
+
+            result = json.loads((destination / "manifest.json").read_text())
+            cpio = (destination / "config.cpio").read_bytes()
+            config = plistlib.loads(bytes(singleuser.parse_newc(cpio)[0]["payload"]))
+            self.assertEqual(boot_args, "serial=3 -v")
+            self.assertEqual(config["BootArgs"], boot_args)
+            self.assertEqual(result["restore_config"]["sha256"], hashlib.sha256(cpio).hexdigest())
 
     def test_copy_tuple_updates_manifest_and_hardlinks_immutable_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_root:
