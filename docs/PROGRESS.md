@@ -1,5 +1,23 @@
 # Implementation progress
 
+## 2026-12-23 · D-451 · Continue a bounded-cache managed macOS boot
+
+Managed run `run-20261223T121758Z-d96a4126dde86a36` resumed the retained D-450 EACS state under the strict source map with an 8 MiB source-page cache cap and 64 MiB decoded-Deflate budget. The immutable source image's CPIO BootArgs still includes `-s`, so it entered the real Darwin single-user shell. Serial `vm input` changed NVRAM boot-args and exited the shell; the guest confirmed the write and proceeded through fsck, swap enablement, Data-volume initialization, FIPS, keystore initialization, cache start, directory cleanup, feature flags, and `auearlyboot`. `setup_rosv_data` still reports `(c002)`. At 12:22 UTC it remained `BOOTING`; OS_READY and SSH authentication are not yet observed. The previous kernelmanagerd temporary-directory EIO/panic did not recur.
+
+At the 12:22:10 UTC sample, unique root-source reads were 107,343,872 bytes out of 109,746,688 requested, with zero base writes. Image-store and active-run physical allocation totaled 3,381,817,344 bytes (~3.15 GiB), after restore. QEMU RSS was 642,760 KiB and supervisor RSS 1,020,504 KiB at the preceding 12:21 sample. A private normal-boot tuple was derived during this run from the verified single-user tuple: `serial=3 -v`, nine immutable hardlinks, no copied read-only payload. It has not booted yet; it is reserved for the next cold restart because CPIO BootArgs override an AUX NVRAM-only change.
+
+Continue the active managed run to authenticated SSH, toolchain provisioning, native ARM64 Swift compile/run, VALIDATION_READY, graceful shutdown, and restart/revalidation. The current run has not passed those gates. P0–P9 and the full SPEC remain open.
+
+Private evidence: `../macemu-private/evidence/d450-d451-bounded-cache-boot/README.md` and run `../macemu-private/runs/run-20261223T121758Z-d96a4126dde86a36/`.
+
+## 2026-12-23 · D-450 · Test bounded-cache normal boot after Data repair
+
+Run `run-20261223T120012Z-fa753e22451bb346` resumed EACS using 8 MiB persistent source pages and a 64 MiB decoded-Deflate cache. In the guest, Data was mounted and the missing `private/var/folders` and `private/var/tmp` directories were verified. The next normal boot reached launchd `cache-tag` without the earlier kernelmanagerd temporary-directory EIO/panic. It remained there without authenticated SSH or OS_READY. The 600-second graceful-stop deadline elapsed; the supervisor used QMP quit and recorded `guest_shutdown=false`, `forced=true`, while retaining EACS.
+
+The final read bitmap showed 374,024,704 bytes over 18,818 requests and 350,162,944 unique base bytes (85,489 4 KiB blocks); no root-base writes. Image store plus run allocated 3,381,809,152 bytes (~3.15 GiB). This is post-restore storage and does not establish the full restore peak or graceful shutdown. The managed follow-up is D-451.
+
+Private evidence: `../macemu-private/evidence/d450-d451-bounded-cache-boot/README.md` and run `../macemu-private/runs/run-20261223T120012Z-fa753e22451bb346/`.
+
 ## 2026-12-23 · D-445 · Seed the missing nested `logd` Subsystems path
 
 In Cloud run `run-20261223T084813Z-c8c0affd90308d81`, the retained strict-range EACS root booted to a real Darwin 23.6.0 single-user shell and mounted encrypted APFS Data. The ordinary firmlink targets existed, but the nested `/System/Volumes/Data/Library/Preferences/Logging/Subsystems` directory did not. After creating it and syncing, the guest continued through `setup_rosv_data` `(c002)` and reached `Early boot complete`. Across 328 serial lines after the path marker, no `logd + 94248 ... 0x2` assertion appeared; the same log contained repeated assertions earlier. This is a useful correlation, but the run remains `BOOTING`; the serial echo probe did not return shell output, and the QEMU command used `-nic none`. Stable `logd`, SSH, and `OS_READY` are not verified.
