@@ -247,6 +247,11 @@ def dslocal_copy_command() -> str:
 	)
 
 
+def unmount_data_command() -> str:
+	"""Flush staged Data writes, then let normal boot mount the Data volume."""
+	return f"sync && /sbin/umount {GUEST_ROOT}"
+
+
 def ensure_early_boot_dslocal_node(cli: str, run_id: str, run_root: Path, serial_log: Path) -> None:
 	"""Copy sealed system defaults to Data when the writable local node is absent."""
 	nodes = GUEST_ROOT / "private/var/db/dslocal/nodes"
@@ -331,6 +336,11 @@ def main() -> int:
 	parser.add_argument("--cli", default=os.environ.get("MACEMU_CLI", "macemu"))
 	parser.add_argument("--run-root", type=Path, default=Path(os.environ.get("MACEMU_RUN_ROOT", "/dev/shm/macemu-runs")))
 	parser.add_argument("--root-public-key", type=Path, required=True)
+	parser.add_argument(
+		"--unmount-data-after-stage",
+		action="store_true",
+		help="diagnostic: unmount Data after syncing staged files so normal boot remounts it",
+	)
 	args = parser.parse_args()
 
 	if not args.run_id.startswith("run-") or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in args.run_id):
@@ -463,6 +473,16 @@ def main() -> int:
 	final_marker = f"MACEMU_STAGED_{secrets.token_hex(12).upper()}_READY".encode("ascii")
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, f"sync && echo {shell_marker(final_marker)}")
 	wait_for_marker(serial_log, final_marker, start)
+	if args.unmount_data_after_stage:
+		run_marked_guest_command(
+			args.cli,
+			args.run_id,
+			args.run_root,
+			serial_log,
+			unmount_data_command(),
+			"DUM",
+		)
+		print("synced staged files and unmounted Data for the normal-boot remount")
 	print(f"staged first-boot SSH job into {args.run_id}; stale marker {marker_state}")
 	return 0
 

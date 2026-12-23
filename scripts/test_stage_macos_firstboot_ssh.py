@@ -26,6 +26,13 @@ class FirstBootDataPathTests(unittest.TestCase):
 		full_command = f"{command} && echo {stage.shell_marker(marker)}"
 		self.assertLessEqual(len(full_command.encode("ascii")), stage.MAX_SHELL_COMMAND_BYTES)
 
+	def test_diagnostic_unmount_flushes_data_before_normal_boot_remount(self) -> None:
+		command = stage.unmount_data_command()
+		self.assertEqual(command, "sync && /sbin/umount /System/Volumes/Data")
+		marker = b"MACEMU_BOOTPATHS_" + b"B" * 20 + b"_DUM"
+		full_command = f"{command} && echo {stage.shell_marker(marker)}"
+		self.assertLessEqual(len(full_command.encode("ascii")), stage.MAX_SHELL_COMMAND_BYTES)
+
 
 if __name__ == "__main__":
 	unittest.main()
