@@ -17,6 +17,15 @@ class FirstBootDataPathTests(unittest.TestCase):
 	def test_seeds_nested_logd_subsystems_path(self) -> None:
 		self.assertIn("Library/Preferences/Logging/Subsystems", stage.EARLY_BOOT_EXTRA_DATA_PATHS)
 
+	def test_seeds_default_dslocal_node_without_overwriting_existing_data(self) -> None:
+		command = stage.dslocal_copy_command()
+		self.assertIn("/System/Library/DirectoryServices/DefaultLocalDB/Default", command)
+		self.assertIn('if test -e "$d"; then :;', command)
+		self.assertIn('/bin/cp -pR "$s" "$d"', command)
+		marker = b"MACEMU_BOOTPATHS_" + b"A" * 20 + b"_DSC"
+		full_command = f"{command} && echo {stage.shell_marker(marker)}"
+		self.assertLessEqual(len(full_command.encode("ascii")), stage.MAX_SHELL_COMMAND_BYTES)
+
 
 if __name__ == "__main__":
 	unittest.main()

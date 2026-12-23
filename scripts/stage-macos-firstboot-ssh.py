@@ -236,6 +236,30 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 	)
 
 
+def dslocal_copy_command() -> str:
+	"""Build an idempotent command that seeds macOS's default local node."""
+	source = "/System/Library/DirectoryServices/DefaultLocalDB/Default"
+	destination = GUEST_ROOT / "private/var/db/dslocal/nodes/Default"
+	return (
+		f"s={source}; d={destination}; "
+		'if test -e "$d"; then :; '
+		'else /bin/cp -pR "$s" "$d"; fi'
+	)
+
+
+def ensure_early_boot_dslocal_node(cli: str, run_id: str, run_root: Path, serial_log: Path) -> None:
+	"""Copy sealed system defaults to Data when the writable local node is absent."""
+	nodes = GUEST_ROOT / "private/var/db/dslocal/nodes"
+	destination = nodes / "Default"
+	run_marked_guest_command(cli, run_id, run_root, serial_log, f"mkdir -p {nodes}", "DSP")
+	run_marked_guest_command(cli, run_id, run_root, serial_log, dslocal_copy_command(), "DSC")
+	verify = (
+		f"d={destination}; test -f \"$d/users/root.plist\" && "
+		"test -f \"$d/groups/admin.plist\""
+	)
+	run_marked_guest_command(cli, run_id, run_root, serial_log, verify, "DSV")
+
+
 def clear_stale_completion_marker(cli: str, run_id: str, run_root: Path, serial_log: Path) -> str:
 	"""Make a newly staged SSH identity eligible for the one-shot bootstrap."""
 	marker_dir = GUEST_ROOT / "Library/MacEmu"
@@ -358,6 +382,7 @@ def main() -> int:
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, mount_command)
 	wait_for_either(serial_log, mount_ready, mount_missing, start, timeout_seconds=30.0)
 	ensure_early_boot_data_paths(args.cli, args.run_id, args.run_root, serial_log)
+	ensure_early_boot_dslocal_node(args.cli, args.run_id, args.run_root, serial_log)
 	macemu_dir = GUEST_ROOT / "Library/MacEmu"
 	launch_daemons = GUEST_ROOT / "Library/LaunchDaemons"
 	dir_token = secrets.token_hex(12).upper()
