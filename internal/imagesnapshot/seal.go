@@ -400,14 +400,13 @@ func Seal(ctx context.Context, request SealRequest) (_ SealResult, retErr error)
 	}()
 	rootTarget := filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Root.Path))
 	auxTarget := filepath.Join(stageDir, filepath.FromSlash(manifestForSeal.Aux.Path))
-	sealProgress.setTargets(rootTarget, auxTarget)
-	if err := sealProgress.copyFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Root.Path)),
+	if err := sealProgress.linkFile(filepath.Join(candidateDir, filepath.FromSlash(candidate.Root.Path)),
 		rootTarget, candidateFiles.RootBytes, true); err != nil {
-		return SealResult{}, fmt.Errorf("image seal: copy candidate root disk: %w", err)
+		return SealResult{}, fmt.Errorf("image seal: reuse candidate root disk: %w", err)
 	}
-	if err := sealProgress.copyFile(operationCtx, filepath.Join(candidateDir, filepath.FromSlash(candidate.Aux.Path)),
+	if err := sealProgress.linkFile(filepath.Join(candidateDir, filepath.FromSlash(candidate.Aux.Path)),
 		auxTarget, candidateFiles.AuxBytes, false); err != nil {
-		return SealResult{}, fmt.Errorf("image seal: copy candidate AUX disk: %w", err)
+		return SealResult{}, fmt.Errorf("image seal: reuse candidate AUX disk: %w", err)
 	}
 	if err := sealProgress.complete(); err != nil {
 		return SealResult{}, err

@@ -1,44 +1,52 @@
 package imagesnapshot
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
 const (
-	sealCopyAllocationSlack           = baseImageCopyAllocationSlack
-	sealMinimumRetainedFreeSpaceBytes = baseImageMinimumRetainedFreeSpaceBytes
+	sealMinimumRetainedFreeSpaceBytes = uint64(1) << 30
 )
 
 type sealStorageProgress struct {
 	monitor     *storage.Monitor
-	rootPath    string
-	auxPath     string
 	rootBytes   uint64
 	auxBytes    uint64
-	copiedBytes uint64
-	highWater   uint64
+	linkedBytes uint64
 	estimate    storage.Estimate
 }
 
 func newSealStorageProgress(directory string, rootBytes, auxBytes int64) (*sealStorageProgress, error) {
-	monitor, estimate, rootSize, auxSize, err := newBaseImageStorageMonitor(directory, rootBytes, auxBytes)
+	if directory == "" || rootBytes <= 0 || auxBytes <= 0 || uint64(rootBytes) > math.MaxUint64-uint64(auxBytes) {
+		return nil, errors.New("image seal: invalid immutable base-image sizes")
+	}
+	known := func(bytes uint64) storage.Bound { return storage.Bound{Bytes: bytes, Known: true} }
+	monitor, estimate, err := storage.NewMonitor(directory, storage.Inputs{
+		BaseImageDataBytes:          known(0),
+		SourcePageCacheGrowthBytes:  known(0),
+		DownloadExtractionPeakBytes: known(0),
+		BuildToolchainBytes:         known(0),
+		RunRootAuxCopyBytes:         known(0),
+		RunWritableGrowthBytes:      known(0),
+		JobSourceArchiveBytes:       known(0),
+		JobSourceExtractedBytes:     known(0),
+		JobArtifactBytes:            known(0),
+		RetainedFreeSpaceBytes:      known(sealMinimumRetainedFreeSpaceBytes),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("image seal: reserve base-image copy storage: %w", err)
+		return nil, fmt.Errorf("image seal: reserve metadata and retained-free storage: %w", err)
 	}
 	return &sealStorageProgress{
-		monitor: monitor, rootBytes: rootSize, auxBytes: auxSize, estimate: estimate,
+		monitor: monitor, rootBytes: uint64(rootBytes), auxBytes: uint64(auxBytes), estimate: estimate,
 	}, nil
 }
 
-func (p *sealStorageProgress) setTargets(rootPath, auxPath string) {
-	p.rootPath, p.auxPath = rootPath, auxPath
-}
-
-func (p *sealStorageProgress) copyFile(ctx context.Context, source, destination string, expectedBytes int64, root bool) error {
+func (p *sealStorageProgress) linkFile(source, destination string, expectedBytes int64, root bool) error {
 	if p == nil || p.monitor == nil || expectedBytes <= 0 {
 		return fmt.Errorf("image seal: storage progress is not initialized")
 	}
@@ -46,65 +54,44 @@ func (p *sealStorageProgress) copyFile(ctx context.Context, source, destination 
 	limit := p.auxBytes
 	if root {
 		limit = p.rootBytes
-		if p.copiedBytes != 0 {
-			return fmt.Errorf("image seal: root disk must be copied before AUX")
+		if p.linkedBytes != 0 {
+			return fmt.Errorf("image seal: root disk must be linked before AUX")
 		}
-	} else if p.copiedBytes != p.rootBytes {
-		return fmt.Errorf("image seal: AUX disk copy is out of order")
+	} else if p.linkedBytes != p.rootBytes {
+		return fmt.Errorf("image seal: AUX disk reuse is out of order")
 	}
-	if expected != limit || p.copiedBytes > p.rootBytes+p.auxBytes || expected > p.rootBytes+p.auxBytes-p.copiedBytes {
-		return fmt.Errorf("image seal: base-image copy does not match its reserved size")
+	if expected != limit || p.linkedBytes > p.rootBytes+p.auxBytes || expected > p.rootBytes+p.auxBytes-p.linkedBytes {
+		return fmt.Errorf("image seal: immutable disk does not match its verified size")
 	}
-	report := func(fileWritten uint64) error {
-		if fileWritten > expected || p.copiedBytes > math.MaxUint64-fileWritten {
-			return fmt.Errorf("image seal: copied byte count overflowed its reservation")
-		}
-		written := p.copiedBytes + fileWritten
-		allocated, err := measureBaseImageAllocation(p.rootPath, p.auxPath)
-		if err != nil {
-			return fmt.Errorf("image seal: %w", err)
-		}
-		if allocated < written {
-			allocated = written
-		}
-		if allocated < p.highWater {
-			allocated = p.highWater
-		}
-		estimate, err := p.monitor.ReportAllocated(storage.ComponentBaseImageData, allocated)
-		if err != nil {
-			return fmt.Errorf("image seal: report base-image copy allocation at %d written and %d allocated bytes: %w", written, allocated, err)
-		}
-		p.highWater, p.estimate = allocated, estimate
-		return nil
+	info, err := privateRegularFile(source)
+	if err != nil || info.Size() != expectedBytes {
+		return errors.New("image seal: immutable source disk is missing or has the wrong size")
 	}
-	if err := copyPrivateFileWithProgress(ctx, source, destination, expectedBytes, report); err != nil {
-		return err
+	if info.Mode().Perm()&0o222 != 0 {
+		return errors.New("image seal: disk reuse requires a read-only source file")
 	}
-	if err := report(expected); err != nil {
-		return err
+	if err := os.Link(source, destination); err != nil {
+		return fmt.Errorf("create same-filesystem immutable disk link: %w", err)
 	}
-	p.copiedBytes += expected
+	linked, err := os.Lstat(destination)
+	if err != nil || !os.SameFile(info, linked) || linked.Size() != expectedBytes || linked.Mode().Perm()&0o222 != 0 {
+		_ = os.Remove(destination)
+		return errors.New("image seal: linked disk does not match its verified read-only source")
+	}
+	// The disk data already exists in this image store. A same-filesystem link
+	// adds a directory entry and no root/AUX data allocation.
+	p.linkedBytes += expected
 	return nil
 }
 
 func (p *sealStorageProgress) complete() error {
-	if p == nil || p.monitor == nil || p.copiedBytes != p.rootBytes+p.auxBytes {
-		return fmt.Errorf("image seal: base-image copies did not complete their reservation")
+	if p == nil || p.monitor == nil || p.linkedBytes != p.rootBytes+p.auxBytes {
+		return fmt.Errorf("image seal: immutable root/AUX references did not complete")
 	}
-	allocated, err := measureBaseImageAllocation(p.rootPath, p.auxPath)
+	estimate, err := p.monitor.CompletePhase(storage.ComponentBaseImageData, 0)
 	if err != nil {
-		return fmt.Errorf("image seal: %w", err)
+		return fmt.Errorf("image seal: complete immutable disk reuse: %w", err)
 	}
-	if allocated < p.copiedBytes {
-		allocated = p.copiedBytes
-	}
-	if allocated < p.highWater {
-		allocated = p.highWater
-	}
-	estimate, err := p.monitor.CompletePhase(storage.ComponentBaseImageData, allocated)
-	if err != nil {
-		return fmt.Errorf("image seal: complete base-image copy allocation: %w", err)
-	}
-	p.highWater, p.estimate = allocated, estimate
+	p.estimate = estimate
 	return nil
 }

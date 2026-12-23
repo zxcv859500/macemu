@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-23 · D-435 · Reuse sealed disk inodes
+
+`macemu image seal` now links the already verified read-only candidate root/AUX into its new image ID on the same image-store filesystem. The candidate remains intact and unverified, while the new manifest and qualification evidence publish under the sealed ID. Sealing no longer reserves or allocates a second root/AUX pair; it retains the existing 1 GiB free-space floor. It fails closed if the source disk is writable, changes size, or cannot be linked on the same filesystem.
+
+Pinned Go 1.26.5 passed `go test ./internal/imagesnapshot`. `TestCreateFlattensRetainedRunIntoUnverifiedTuple` also passed against the pinned D403 QEMU `qemu-img` backend and asserts that both sealed disk paths resolve to the candidate's inode. `git diff --check` passed. This verifies the synthetic publication and storage path; it is not actual macOS baseline qualification or a restore-wide peak measurement. The fresh source-backed restore and first-baseline qualification remain open.
+
 ## 2026-12-23 · D-434 · Stop a non-range restore route and retain the measured evidence
 
 Attempt 22 was launched through the ordinary 32 GiB QCOW2/NBD restore path. Inspection of the live helper arguments confirmed that it received neither `--source-map` nor `--omit-source-data`, so it could not validate the source-backed restore design. After 83 minutes it was interrupted with SIGINT to the verified attempt-specific CLI process; the supervisor recorded exit 7. This is a controlled route correction, not a Cloud capacity failure, TSS failure, license finding, or technical impossibility result.

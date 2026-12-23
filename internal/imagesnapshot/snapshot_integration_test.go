@@ -387,6 +387,15 @@ func TestCreateFlattensRetainedRunIntoUnverifiedTuple(t *testing.T) {
 	if _, err := imagemanifest.VerifyFiles(context.Background(), sealed.ImageDir, sealed.Manifest); err != nil {
 		t.Fatalf("published sealed tuple verification: %v", err)
 	}
+	for _, relativePath := range []string{sealed.Manifest.Root.Path, sealed.Manifest.Aux.Path} {
+		candidatePath := filepath.Join(imageStore, snapshotID, filepath.FromSlash(relativePath))
+		sealedPath := filepath.Join(sealed.ImageDir, filepath.FromSlash(relativePath))
+		candidateInfo, candidateErr := os.Stat(candidatePath)
+		sealedInfo, sealedErr := os.Stat(sealedPath)
+		if candidateErr != nil || sealedErr != nil || !os.SameFile(candidateInfo, sealedInfo) {
+			t.Fatalf("sealed disk %q did not reuse the verified candidate inode: candidate=%v sealed=%v", relativePath, candidateErr, sealedErr)
+		}
+	}
 	guestValidationPath := filepath.Join(sealed.ImageDir, sealEvidenceDirectory, "guest-validation.json")
 	guestValidationBytes, err := os.ReadFile(guestValidationPath)
 	if err != nil || digestBytes(guestValidationBytes) != sealed.GuestValidationSHA256 {
