@@ -1,11 +1,18 @@
 # Implementation decisions
 
+## D-479 · Keep 1 MiB source pages after the 256 KiB comparison
+
+- **Decision:** retain the 1 MiB production HTTP source-page default. Keep the 256 KiB map experimental and measure a 512 KiB candidate before reconsidering the default.
+- **Reason:** the matched 256 KiB Cloud run passed authenticated macOS boot, ARM64 Swift compile/run, all 15 `VALIDATION_READY` assertions, and graceful shutdown. It reduced response bytes by 21.2%, but required 3.15x as many HTTP requests and reached authenticated readiness in 48m44s versus 22m44s for the 1 MiB baseline. Its separate tuple/map also added 30,121,984 allocated bytes; the 8 MiB page cache remained full and evicted 37,613 entries. It did not reduce measured Cloud storage use.
+- **Verification:** the 256 KiB run returned 9,866,313,728 bytes over 37,638 requests, verified 14,522,081,280 extent bytes, and read 682,992,640 guest bytes with 610,127,872 unique bytes. It reached `VALIDATION_READY` 15/15 on macOS 14.6.1/23G93 ARM64 and stopped with guest powerdown, QEMU exit 0, and `forced=false`. No unmapped reads, cache corruption, cache write errors, guest writes, or OOM counter changes were recorded.
+- **Boundary:** the comparison is a same-root Cloud boot/native workload, not fresh-restore high-water. The lower byte count is real but does not establish that smaller pages save physical host storage; full P0–P9 and SPEC remain open. Private evidence: `../macemu-private/evidence/d479-page-256k-comparison-20261224-02/README.md`.
+
 ## D-478 · Keep the range-map path pinned while testing source-page sizes
 
-- **Decision:** keep range-map path and digest bound by the image tuple. Test a page-size candidate through a separate private tuple that pins the candidate map; do not accept a runtime map path that differs from the tuple's manifest. Keep the production 1 MiB source-page default until the 256 KiB candidate completes matched Cloud boot and native validation.
+- **Decision:** keep range-map path and digest bound by the image tuple. Test a page-size candidate through a separate private tuple that pins the candidate map; do not accept a runtime map path that differs from the tuple's manifest. Keep the production 1 MiB source-page default until a smaller-page candidate shows an acceptable matched Cloud storage and readiness trade-off.
 - **Reason:** the first ad hoc 256 KiB map override was rejected before QEMU with RUN_INPUT_UNAVAILABLE because its path differed from the map pinned by the image tuple. This integrity check is correct. A separate candidate manifest can preserve the same restored root, AUX, ECID, and guest build identity while testing only page-size metadata.
-- **Verification:** D478 resumed the retained root, verified the persistence marker, passed ARM64 Swift compile/run and VALIDATION_READY 15/15, and shut down with guest powerdown, QEMU exit 0, and forced=false. The candidate tuple shares the original immutable payload inodes and keeps the same root identity; host preflight passed with 3,059,964,180 planned bytes against 3,223,351,296 available. Candidate run run-20261224T200709Z-9412de9234907775 launched QEMU and is currently BOOTING.
-- **Boundary:** the 256 KiB response-byte/request/time comparison has not completed. D478's 1 MiB baseline fetched 12,519,997,440 bytes over 11,941 ranges for 612,253,696 unique guest bytes. The full restore high-water, full P0–P9, and SPEC remain open.
+- **Verification:** D478 resumed the retained root, verified the persistence marker, passed ARM64 Swift compile/run and VALIDATION_READY 15/15, and shut down with guest powerdown, QEMU exit 0, and forced=false. D479 completed the matched 256 KiB boot/native/shutdown comparison. Its separate candidate tuple shares the original immutable payload inodes and keeps the same root identity; preflight passed with 3,059,964,180 planned bytes against 3,223,351,296 available.
+- **Boundary:** the 256 KiB candidate returned 21.2% fewer bytes but took 3.15x as many requests and 2.14x as long to authenticated readiness; its private tuple/map added 30,121,984 allocated bytes. D478's 1 MiB baseline fetched 12,519,997,440 bytes over 11,941 ranges for 612,253,696 unique guest bytes. The full restore high-water, full P0–P9, and SPEC remain open.
 
 ## D-477 · Give candidate readiness a measured Cloud boot window
 
