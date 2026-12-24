@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-24 · D-482 · Compact the second D481 same-root restart
+
+After the second D481 strict-range run completed authenticated macOS boot, verified the D470 persistence marker, passed ARM64 Swift compile/run and all 15 `VALIDATION_READY` assertions, and shut down with guest-originated powerdown, the stopped EACS root was compacted. Cache reclaim removed 15 regenerable page files (7,865,160 allocated bytes). Root allocation fell from 1,344,151,552 to 1,258,442,752 bytes, reclaiming 85,708,800 bytes. Backing preservation passed; isolated comparison passed across 3,100,033,024 bytes / 38 ranges; `qemu-img check` passed.
+
+Compaction reserved 134,217,728 scratch bytes with 3,176,747,008 available at start. `/workspace` had 3,262,455,808 free bytes after completion. The scratch allocation makes compaction a cleanup operation, not a reduction of fresh-restore simultaneous high-water. Keep the 3–5 GiB storage objective, P0–P9, and full SPEC open. Next: instrument a fresh restore and full lifecycle at the actual physical-allocation high-water, then target the measured redundant materialization/copy path. Private evidence: `../macemu-private/evidence/d482-compact-d481-restart-20261224-05/README.md`.
+
 ## 2026-12-24 · D-481 · Qualify 512 KiB pages and compacted same-root restart
 
 The immutable candidate `macos-14.6.1-23G93-d466-index2m-p512k` changed only the four HTTP source page fields from 256 KiB to 512 KiB. Its map SHA-256 is `bf7cbedcfd88152624bd2cfca313940596eaf663d5fc864cd43f26abea7a59b9`; it retained the same restored root hash and shared immutable payload inodes. The first strict-range run `run-20261224T211450Z-43da0477288e371c` booted macOS 14.6.1/23G93 ARM64, authenticated SSH/file I/O, reached `OS_READY` in 31m00s, and reached `VALIDATION_READY` in 35m06s. Swift 6.1.2 / SDK 15.5 compiled `arm64-apple-macosx14.0`, ran `MACEMU_NATIVE_SMOKE_V1_OK`, and passed 15/15 assertions. Guest powerdown completed with QEMU exit 0 and `forced=false`.

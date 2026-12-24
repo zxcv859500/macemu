@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-482 · Reclaim and compact the second D481 root
+
+- **Decision:** compact the stopped D481 restart's retained root and reclaim regenerable source-page cache after recording its successful boot, persistence, native validation, and graceful shutdown.
+- **Evidence:** `vm compact --run run-20261224T215534Z-83bf6ae53136bb7f --reclaim-source-cache --json` removed 7,865,160 allocated cache bytes and reduced root-overlay allocation from 1,344,151,552 to 1,258,442,752 bytes (85,708,800 reclaimed). Backing preservation passed; the isolated content comparison covered 3,100,033,024 bytes over 38 ranges; `qemu-img check` passed.
+- **Resource boundary:** 134,217,728 scratch bytes were reserved and 3,176,747,008 bytes were available at compaction start. After completion, `/workspace` had 3,262,455,808 free bytes. Temporary compaction scratch is a transient high-water cost. This does not measure fresh restore or complete lifecycle simultaneous high-water and does not close the 3–5 GiB target, P0–P9, or SPEC.
+- **Evidence location:** private `../macemu-private/evidence/d482-compact-d481-restart-20261224-05/README.md`.
+
 ## D-481 · Keep 1 MiB source pages after the 512 KiB comparison
 
 - **Decision:** retain the 1 MiB production HTTP source-page default. Keep the validated 512 KiB tuple experimental; do not promote 256 KiB or 512 KiB as the default.
