@@ -107,7 +107,7 @@ func nativeSmokeScript(nonce string) string {
 	return "set -eu\n" +
 		"export LC_ALL=C\n" +
 		"umask 077\n" +
-		"if [ ! -d '/Volumes/MacEmuBuild' ] || [ ! -w '/Volumes/MacEmuBuild' ]; then printf '%s\\n' 'native-smoke RAM volume is unavailable or not writable' >&2; exit 1; fi\n" +
+		"if [ ! -d '/Volumes/MacEmuBuild' ] || [ ! -w '/Volumes/MacEmuBuild' ]; then printf '%s\\n' 'native-smoke persistent APFS build volume is unavailable or not writable' >&2; exit 1; fi\n" +
 		"run_dir='" + dir + "'\n" +
 		"source='" + source + "'\n" +
 		"/bin/mkdir \"$run_dir\"\n" +

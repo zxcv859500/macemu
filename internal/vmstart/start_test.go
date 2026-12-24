@@ -663,7 +663,7 @@ func TestWriteNativeToolchainStreamRecordCreatesPrivateDirectory(t *testing.T) {
 		NativeToolchainStream: &guestprobe.AppleToolchainStreamResult{
 			ProfileID: "apple-clt-16.4-swift-6.1.2-sdk-15.5", CompilerPackageSHA256: strings.Repeat("c", 64),
 			CompilerTreeSHA256: strings.Repeat("d", 64), SDKPackageSHA256: strings.Repeat("e", 64),
-			SDKTreeSHA256: strings.Repeat("f", 64), RAMVolume: "/Volumes/MacEmuBuild",
+			SDKTreeSHA256: strings.Repeat("f", 64), BuildVolume: "/Volumes/MacEmuBuild",
 		},
 	}
 	if err := writeNativeToolchainStreamRecord(root, "run-toolchain-stream-001", stage); err != nil {

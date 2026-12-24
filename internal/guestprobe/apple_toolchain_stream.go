@@ -16,17 +16,19 @@ import (
 )
 
 const (
-	appleToolchainStreamTimeout             = 20 * time.Minute
-	appleToolchainRAMVolume                 = "/Volumes/MacEmuBuild"
-	appleToolchainRAMVolumeReadyWaitSeconds = 120
-	appleCLTProfileSHA256                   = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
-	appleSDKProfileSHA256                   = "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745"
-	appleCLTStreamerSHA256                  = "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec"
-	appleSDKStreamerSHA256                  = "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b"
-	appleCLTArtifactSHA256                  = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
-	appleSDKArtifactSHA256                  = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
-	appleCLTTreeSHA256                      = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"
-	appleSDKTreeSHA256                      = "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b"
+	appleToolchainStreamTimeout               = 20 * time.Minute
+	appleToolchainBuildVolume                 = "/Volumes/MacEmuBuild"
+	appleToolchainBuildVolumeReadyWaitSeconds = 120
+	appleToolchainBuildVolumeMaxBytes         = uint64(2 << 30)
+	appleToolchainBuildVolumeStorage          = "guest-root-apfs-sparse-image"
+	appleCLTProfileSHA256                     = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
+	appleSDKProfileSHA256                     = "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745"
+	appleCLTStreamerSHA256                    = "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec"
+	appleSDKStreamerSHA256                    = "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b"
+	appleCLTArtifactSHA256                    = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
+	appleSDKArtifactSHA256                    = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
+	appleCLTTreeSHA256                        = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"
+	appleSDKTreeSHA256                        = "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b"
 )
 
 // AppleToolchainStreamRequest identifies the trusted in-repository range
@@ -57,12 +59,14 @@ type AppleToolchainStreamResult struct {
 	SDKPackageSHA256      string `json:"sdk_package_sha256"`
 	SDKTreeSHA256         string `json:"sdk_tree_sha256"`
 	SDKTreeBytes          uint64 `json:"sdk_tree_bytes"`
-	RAMVolume             string `json:"ram_volume"`
+	BuildVolume           string `json:"build_volume"`
+	BuildVolumeMaxBytes   uint64 `json:"build_volume_max_bytes"`
+	BuildVolumeStorage    string `json:"build_volume_storage"`
 }
 
 // StreamAppleToolchain validates the pinned local streamer/profile resources,
-// requires the prepared guest RAM volume, and streams both selected Apple
-// package subsets directly into that volume over strict authenticated SSH.
+// requires the prepared guest APFS sparse build volume, and streams both
+// selected Apple package subsets directly into that volume over strict SSH.
 func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamRequest) (AppleToolchainStreamResult, error) {
 	if ctx == nil {
 		return AppleToolchainStreamResult{}, probeError("APPLE_TOOLCHAIN_STREAM_INVALID", errors.New("context is required"))
@@ -130,15 +134,15 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	if _, err := secureFileSHA256(request.Credentials.KnownHostsFile); err != nil {
 		return AppleToolchainStreamResult{}, probeError("SSH_HOST_KEY_UNAVAILABLE", errors.New("inspect pinned host keys"))
 	}
-	volumeCheck := appleToolchainRAMVolumeCheckCommand()
+	volumeCheck := appleToolchainBuildVolumeCheckCommand()
 	checkCtx, cancelCheck := context.WithTimeout(ctx, sshRequest.Timeout)
 	checkErr := runAppleToolchainSSH(checkCtx, sshRequest, volumeCheck, nil)
 	cancelCheck()
 	if checkErr != nil {
-		return AppleToolchainStreamResult{}, probeError("TOOLCHAIN_RAM_VOLUME_UNAVAILABLE", errors.New("guest APFS RAM volume is not mounted writable at the pinned path"))
+		return AppleToolchainStreamResult{}, probeError("TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE", errors.New("guest APFS sparse build volume is not mounted writable at the pinned path"))
 	}
 	cltCommand := appleToolchainExtractCommand(
-		appleToolchainRAMVolume, "Library/Developer/CommandLineTools", ".",
+		appleToolchainBuildVolume, "Library/Developer/CommandLineTools", ".",
 		".macemu-cltools-swift-6.1.2-validated.json",
 		appleCLTArtifactSHA256, appleCLTTreeSHA256,
 		"usr/bin/swiftc", true,
@@ -147,7 +151,7 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	if err := streamApplePackage(ctx, request, sshRequest, request.PythonProgram, cltScript, cltProfile, cltCommand, "MACEMU_APPLE_CLT_STREAM_V1_OK"); err != nil {
 		return AppleToolchainStreamResult{}, probeError("APPLE_CLT_STREAM_FAILED", err)
 	}
-	sdkTarget := filepath.Join(appleToolchainRAMVolume, "SDKs")
+	sdkTarget := filepath.Join(appleToolchainBuildVolume, "SDKs")
 	sdkCommand := appleToolchainExtractCommand(
 		sdkTarget, "MacOSX15.5.sdk", "MacOSX15.5.sdk",
 		"MacOSX15.5.sdk/.macemu-sdk-package-validated.json",
@@ -163,15 +167,17 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 		CompilerToolchainID:   "apple-cltools-swift-6.1.2-macos15.5",
 		CompilerPackageSHA256: appleCLTArtifactSHA256, CompilerTreeSHA256: appleCLTTreeSHA256,
 		CompilerTreeBytes: 819223266, SDKPackageSHA256: appleSDKArtifactSHA256,
-		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101074891, RAMVolume: appleToolchainRAMVolume,
+		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101074891,
+		BuildVolume: appleToolchainBuildVolume, BuildVolumeMaxBytes: appleToolchainBuildVolumeMaxBytes,
+		BuildVolumeStorage: appleToolchainBuildVolumeStorage,
 	}, nil
 }
 
-func appleToolchainRAMVolumeCheckCommand() string {
+func appleToolchainBuildVolumeCheckCommand() string {
 	return fmt.Sprintf(
 		"set -eu; attempt=0; while [ \"$attempt\" -lt %d ]; do if /sbin/mount | /usr/bin/grep -F 'on %s (apfs,' >/dev/null && /bin/test -d '%s' && /bin/test -w '%s' && /bin/df -Pk '%s' | /usr/bin/awk 'NR == 2 { if ($4 < 1048576) exit 1; found = 1 } END { if (!found) exit 1 }'; then exit 0; fi; attempt=$((attempt + 1)); /bin/sleep 1; done; exit 1",
-		appleToolchainRAMVolumeReadyWaitSeconds,
-		appleToolchainRAMVolume, appleToolchainRAMVolume, appleToolchainRAMVolume, appleToolchainRAMVolume,
+		appleToolchainBuildVolumeReadyWaitSeconds,
+		appleToolchainBuildVolume, appleToolchainBuildVolume, appleToolchainBuildVolume, appleToolchainBuildVolume,
 	)
 }
 

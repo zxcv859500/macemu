@@ -20,31 +20,37 @@ func TestMacOSAccountBootstrapArchiveContainsOnlyPinnedScriptsAndPublicKey(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	accountScript, ramDiskScript, err := validateAppleStreamerResources(
+	accountScript, buildVolumeScript, err := validateAppleStreamerResources(
 		root, "scripts/bootstrap-macos-account.sh", macOSAccountScriptSHA256,
-		"scripts/bootstrap-macos-toolchain-ramdisk.sh", macOSRAMDiskScriptSHA256,
+		"scripts/bootstrap-macos-toolchain-ramdisk.sh", macOSBuildVolumeScriptSHA256,
 	)
 	if err != nil {
 		t.Fatalf("validate bootstrap scripts: %v", err)
 	}
-	ramDiskScriptBytes, err := os.ReadFile(ramDiskScript)
+	buildVolumeScriptBytes, err := os.ReadFile(buildVolumeScript)
 	if err != nil {
-		t.Fatalf("read RAM disk bootstrap script: %v", err)
+		t.Fatalf("read pinned build-volume bootstrap script: %v", err)
 	}
 	for _, required := range []string{
 		"/Library/LaunchDaemons/com.macemu.toolchain-ramdisk.plist",
+		"-size 2g -fs APFS -volname MacEmuBuild -type SPARSE",
+		"guest-root-apfs-sparse-image",
+		"ram://4194304",
+		".macemu-build-volume-v1",
+		"the existing unmarked build mount is not the known 2 GiB legacy RAM disk",
+		"the sparse APFS build image did not mount at the pinned path",
 		"<key>RunAtLoad</key>",
 		"<string>$installed_script</string>",
 		"<key>SuccessfulExit</key>",
 		"/bin/launchctl bootstrap system",
 	} {
-		if !strings.Contains(string(ramDiskScriptBytes), required) {
-			t.Fatalf("RAM disk bootstrap script is missing boot-persistence contract %q", required)
+		if !strings.Contains(string(buildVolumeScriptBytes), required) {
+			t.Fatalf("build-volume bootstrap script is missing persistence contract %q", required)
 		}
 	}
 	publicKey := []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture MacEmu\n")
 	var archive bytes.Buffer
-	if err := writeMacOSAccountBootstrapArchive(&archive, accountScript, ramDiskScript, publicKey); err != nil {
+	if err := writeMacOSAccountBootstrapArchive(&archive, accountScript, buildVolumeScript, publicKey); err != nil {
 		t.Fatalf("write bootstrap archive: %v", err)
 	}
 	gzipReader, err := gzip.NewReader(&archive)
@@ -96,7 +102,8 @@ func TestMacOSAccountBootstrapArchiveContainsOnlyPinnedScriptsAndPublicKey(t *te
 func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 	output := strings.Join([]string{
 		"volume=/Volumes/MacEmuBuild",
-		"size_bytes=2147483648",
+		"max_bytes=2147483648",
+		"storage=guest-root-apfs-sparse-image",
 		"owner=macemu",
 		"account=macemu",
 		"uid=505",
@@ -112,7 +119,8 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 		t.Fatalf("parse valid account bootstrap result: %v", err)
 	}
 	if result.Username != "macemu" || result.UID != 505 || !result.Created || result.AccountKind != "admin" ||
-		result.RemoteLogin || !result.SSHServiceReady || result.RAMVolume != appleToolchainRAMVolume || result.RAMVolumeSize != 2147483648 {
+		result.RemoteLogin || !result.SSHServiceReady || result.BuildVolume != appleToolchainBuildVolume ||
+		result.BuildVolumeMaxBytes != 2147483648 || result.BuildVolumeStorage != "guest-root-apfs-sparse-image" {
 		t.Fatalf("account bootstrap result=%+v", result)
 	}
 	onResult, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "Remote Login: Off", "Remote Login: On", 1))
@@ -121,6 +129,12 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 	}
 	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "SSH service: On", "SSH service: Off", 1)); err == nil {
 		t.Fatal("account bootstrap accepted an unavailable SSH service")
+	}
+	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "storage=guest-root-apfs-sparse-image", "storage=guest-ramdisk", 1)); err == nil {
+		t.Fatal("account bootstrap accepted a RAM-backed build volume")
+	}
+	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "max_bytes=2147483648", "max_bytes=4294967296", 1)); err == nil {
+		t.Fatal("account bootstrap accepted a build volume above its 2 GiB bound")
 	}
 }
 
@@ -211,7 +225,7 @@ func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing
 		t.Fatal(err)
 	}
 	sshProgram := filepath.Join(runDir, "ssh-fails")
-	if err := os.WriteFile(sshProgram, []byte("#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s\\n' 'ssh client detail that must stay private' >&2\nprintf '%s\\n' 'macemu toolchain RAM disk: could not format the 2 GiB RAM disk as APFS' >&2\nexit 23\n"), 0o700); err != nil {
+	if err := os.WriteFile(sshProgram, []byte("#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s\\n' 'ssh client detail that must stay private' >&2\nprintf '%s\\n' 'macemu toolchain build volume: could not create the bounded APFS sparse image' >&2\nexit 23\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -231,7 +245,7 @@ func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing
 	if !strings.Contains(err.Error(), "SSH command exited with status 23") || strings.Contains(err.Error(), "context canceled") {
 		t.Fatalf("bootstrap error=%v, want the child exit status without self-cancellation", err)
 	}
-	if !strings.Contains(err.Error(), "macemu toolchain RAM disk: could not format the 2 GiB RAM disk as APFS") {
+	if !strings.Contains(err.Error(), "macemu toolchain build volume: could not create the bounded APFS sparse image") {
 		t.Fatalf("bootstrap error=%v, want the pinned guest script failure", err)
 	}
 	if strings.Contains(err.Error(), "ssh client detail that must stay private") {

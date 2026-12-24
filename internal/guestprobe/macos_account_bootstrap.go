@@ -23,11 +23,11 @@ const (
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
 	macOSAccountScriptSHA256     = "f29935064a6177b15a5e70e9d6a31057eea2f80e7ce3e640060017624c9f69b3"
-	macOSRAMDiskScriptSHA256     = "c4a1ff5797a417134fe8d9aa77057b4a45fc40724965d3677f797eddccce0f50"
+	macOSBuildVolumeScriptSHA256 = "bd155514228687c41371305202ab7dfcd166eac62f9e305ed82983a506178f0a"
 )
 
 // MacOSAccountBootstrapRequest binds the first-account setup operation to the
-// root SSH identity and the exact in-repository account/RAM-disk scripts.
+// root SSH identity and the exact in-repository account/build-volume scripts.
 type MacOSAccountBootstrapRequest struct {
 	SSHProgram           string
 	ResourceRoot         string
@@ -40,7 +40,7 @@ type MacOSAccountBootstrapRequest struct {
 	Timeout              time.Duration
 }
 
-// MacOSAccountBootstrapResult contains guest account, SSH, and RAM-volume
+// MacOSAccountBootstrapResult contains guest account, SSH, and build-volume
 // state. It never includes key bytes or host credential paths.
 type MacOSAccountBootstrapResult struct {
 	Username                       string `json:"username"`
@@ -50,14 +50,15 @@ type MacOSAccountBootstrapResult struct {
 	RemoteLogin                    bool   `json:"remote_login"`
 	SSHServiceReady                bool   `json:"ssh_service_ready"`
 	ManagedAccountSSHAuthenticated bool   `json:"managed_account_ssh_authenticated"`
-	RAMVolume                      string `json:"ram_volume"`
-	RAMVolumeSize                  uint64 `json:"ram_volume_size_bytes"`
+	BuildVolume                    string `json:"build_volume"`
+	BuildVolumeMaxBytes            uint64 `json:"build_volume_max_bytes"`
+	BuildVolumeStorage             string `json:"build_volume_storage"`
 }
 
 // BootstrapMacOSAccount creates or verifies the macemu admin account,
 // installs the public half of the existing root bootstrap key, prepares the
-// guest APFS RAM volume, and verifies SSH login as the managed account. The
-// SystemConfiguration Remote Login flag is reported separately. The scripts
+// guest's APFS sparse build volume, and verifies SSH login as the managed
+// account. The SystemConfiguration Remote Login flag is reported separately. The scripts
 // and public key are streamed in one bounded tar archive over strict SSH; no
 // key file or package is materialized on the Cloud host.
 func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapRequest) (MacOSAccountBootstrapResult, error) {
@@ -90,9 +91,9 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", errors.New("bootstrap resource root is missing or unsafe"))
 	}
-	accountScript, ramDiskScript, err := validateAppleStreamerResources(
+	accountScript, buildVolumeScript, err := validateAppleStreamerResources(
 		root, "scripts/bootstrap-macos-account.sh", macOSAccountScriptSHA256,
-		"scripts/bootstrap-macos-toolchain-ramdisk.sh", macOSRAMDiskScriptSHA256,
+		"scripts/bootstrap-macos-toolchain-ramdisk.sh", macOSBuildVolumeScriptSHA256,
 	)
 	if err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", errors.New("pinned account bootstrap scripts are unavailable or changed"))
@@ -151,7 +152,7 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	}
 	producerDone := make(chan error, 1)
 	go func() {
-		writeErr := writeMacOSAccountBootstrapArchive(consumerStdin, accountScript, ramDiskScript, publicKeyBytes)
+		writeErr := writeMacOSAccountBootstrapArchive(consumerStdin, accountScript, buildVolumeScript, publicKeyBytes)
 		closeErr := consumerStdin.Close()
 		producerDone <- errors.Join(writeErr, closeErr)
 	}()
@@ -176,7 +177,7 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 			}
 			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New(message))
 		}
-		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("guest account or RAM-volume bootstrap command failed"))
+		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("guest account or build-volume bootstrap command failed"))
 	}
 	result, err := parseMacOSAccountBootstrapOutput(consumerStdout.String())
 	if err != nil {
@@ -222,7 +223,7 @@ func macOSAccountBootstrapDiagnostic(stderr string) string {
 		if len(line) > 384 || strings.ContainsAny(line, "\r\x00") {
 			continue
 		}
-		if strings.HasPrefix(line, "macemu account bootstrap: ") || strings.HasPrefix(line, "macemu toolchain RAM disk: ") {
+		if strings.HasPrefix(line, "macemu account bootstrap: ") || strings.HasPrefix(line, "macemu toolchain build volume: ") {
 			return line
 		}
 	}
@@ -244,14 +245,14 @@ func validateBootstrapPublicKey(value string) ([]byte, error) {
 	return []byte(line + "\n"), nil
 }
 
-func writeMacOSAccountBootstrapArchive(destination io.Writer, accountScriptPath, ramDiskScriptPath string, publicKey []byte) error {
+func writeMacOSAccountBootstrapArchive(destination io.Writer, accountScriptPath, buildVolumeScriptPath string, publicKey []byte) error {
 	accountScript, err := os.ReadFile(accountScriptPath)
 	if err != nil {
 		return errors.New("read pinned account bootstrap script")
 	}
-	ramDiskScript, err := os.ReadFile(ramDiskScriptPath)
+	buildVolumeScript, err := os.ReadFile(buildVolumeScriptPath)
 	if err != nil {
-		return errors.New("read pinned RAM-volume bootstrap script")
+		return errors.New("read pinned build-volume bootstrap script")
 	}
 	gzipWriter := gzip.NewWriter(destination)
 	tarWriter := tar.NewWriter(gzipWriter)
@@ -261,7 +262,7 @@ func writeMacOSAccountBootstrapArchive(destination io.Writer, accountScriptPath,
 		mode int64
 	}{
 		{name: "bootstrap-macos-account.sh", data: accountScript, mode: 0o700},
-		{name: "bootstrap-macos-toolchain-ramdisk.sh", data: ramDiskScript, mode: 0o700},
+		{name: "bootstrap-macos-toolchain-ramdisk.sh", data: buildVolumeScript, mode: 0o700},
 		{name: "macemu-bootstrap.pub", data: publicKey, mode: 0o600},
 	}
 	for _, file := range files {
@@ -321,11 +322,15 @@ func parseMacOSAccountBootstrapOutput(output string) (MacOSAccountBootstrapResul
 	uid, err := strconv.Atoi(fields["uid"])
 	if err != nil || uid < 500 || lastLine != macOSAccountBootstrapToken || fields["account"] != macOSAccountBootstrapName ||
 		(fields["created"] != "yes" && fields["created"] != "no") || fields["account_kind"] != "admin" ||
-		fields["volume"] != appleToolchainRAMVolume || fields["owner"] != macOSAccountBootstrapName || fields["size_bytes"] != "2147483648" || !result.SSHServiceReady {
-		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, SSH-service, and RAM-volume bootstrap")
+		fields["volume"] != appleToolchainBuildVolume || fields["owner"] != macOSAccountBootstrapName ||
+		fields["max_bytes"] != "2147483648" || fields["storage"] != "guest-root-apfs-sparse-image" || !result.SSHServiceReady {
+		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, SSH-service, and build-volume bootstrap")
 	}
 	result.Username, result.UID = macOSAccountBootstrapName, uid
 	result.Created = fields["created"] == "yes"
-	result.AccountKind, result.RAMVolume, result.RAMVolumeSize = fields["account_kind"], fields["volume"], 2147483648
+	result.AccountKind = fields["account_kind"]
+	result.BuildVolume = fields["volume"]
+	result.BuildVolumeMaxBytes = 2147483648
+	result.BuildVolumeStorage = fields["storage"]
 	return result, nil
 }

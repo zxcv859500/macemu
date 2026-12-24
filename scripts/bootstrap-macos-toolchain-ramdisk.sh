@@ -1,17 +1,17 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-toolchain_ramdisk_unexpected_error() {
+toolchain_volume_unexpected_error() {
 	status_code="$1"
 	error_line="$2"
 	trap - ERR
-	printf 'macemu toolchain RAM disk: command failed at line %s (status %s)\n' "$error_line" "$status_code" >&2
+	printf 'macemu toolchain build volume: command failed at line %s (status %s)\n' "$error_line" "$status_code" >&2
 	exit "$status_code"
 }
-trap 'toolchain_ramdisk_unexpected_error "$?" "$LINENO"' ERR
+trap 'toolchain_volume_unexpected_error "$?" "$LINENO"' ERR
 
 fail() {
-	printf 'macemu toolchain RAM disk: %s\n' "$1" >&2
+	printf 'macemu toolchain build volume: %s\n' "$1" >&2
 	exit 1
 }
 
@@ -22,6 +22,7 @@ if [[ $# -ne 1 || ! "$1" =~ ^[a-z][a-z0-9_-]{0,30}$ ]]; then
 	fail 'usage: bootstrap-macos-toolchain-ramdisk.sh <guest-username>'
 fi
 
+export LC_ALL=C
 username="$1"
 uid="$(/usr/bin/id -u "$username")"
 if [[ ! "$uid" =~ ^[0-9]+$ || "$uid" -lt 500 ]]; then
@@ -30,55 +31,118 @@ fi
 
 mount_point='/Volumes/MacEmuBuild'
 support_dir='/Library/MacEmu'
+build_image="$support_dir/toolchain-build.sparseimage"
+marker_file="$mount_point/.macemu-build-volume-v1"
+marker_text='MacEmu guest-root APFS sparse build volume v1'
 installed_script="$support_dir/bootstrap-macos-toolchain-ramdisk.sh"
 launch_daemon='/Library/LaunchDaemons/com.macemu.toolchain-ramdisk.plist'
-lock_dir='/var/run/com.macemu.toolchain-ramdisk.lock'
+lock_dir='/var/run/com.macemu.toolchain-volume.lock'
+stage_dir=''
+lock_owned=false
 
-if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
-	locked=false
+cleanup() {
+	if [[ -n "$stage_dir" && -d "$stage_dir" ]]; then
+		/bin/rm -rf "$stage_dir"
+	fi
+	if [[ "$lock_owned" == 'true' ]]; then
+		/bin/rmdir "$lock_dir" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT
+
+/bin/mkdir -p -m 0755 "$support_dir" /Library/LaunchDaemons /Volumes
+
+volume_is_ready() {
+	/sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null &&
+		[[ -f "$build_image" && -f "$marker_file" ]] &&
+		/usr/bin/grep -Fqx "$marker_text" "$marker_file"
+}
+
+attempt=0
+while (( attempt < 120 )); do
 	if /bin/mkdir -m 0700 "$lock_dir" 2>/dev/null; then
-		locked=true
-	else
-		attempt=0
-		while (( attempt < 60 )); do
-			if /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
-				break
-			fi
-			attempt=$((attempt + 1))
-			/bin/sleep 1
-		done
-		if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
-			fail 'timed out waiting for the boot-time RAM disk setup'
-		fi
+		lock_owned=true
+		break
 	fi
-	if [[ "$locked" == 'true' ]]; then
-		trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
-	# hdiutil prints the device followed by tab-separated empty columns on
-	# current macOS builds (for example, "/dev/disk4\t\t"). Match the first
-	# field so harmless trailing columns do not strand an attached RAM disk.
-		device="$(/usr/bin/hdiutil attach -nomount ram://4194304 | /usr/bin/awk '$1 ~ /^\/dev\/disk[0-9]+$/ { print $1; exit }')"
-		if [[ ! "$device" =~ ^/dev/disk[0-9]+$ ]]; then
-			fail 'hdiutil did not return a RAM disk device'
+	if volume_is_ready; then
+		break
+	fi
+	attempt=$((attempt + 1))
+	/bin/sleep 1
+done
+if [[ "$lock_owned" != 'true' ]] && ! volume_is_ready; then
+	fail 'timed out waiting for the persistent APFS build volume setup'
+fi
+
+if [[ "$lock_owned" == 'true' ]] && ! volume_is_ready; then
+	if /sbin/mount | /usr/bin/grep -F " on $mount_point (" >/dev/null; then
+		if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
+			fail 'refusing to replace a non-APFS volume mounted at the reserved build path'
 		fi
-		if ! /usr/sbin/diskutil eraseDisk APFS MacEmuBuild GPT "$device" >/dev/null; then
-			/usr/bin/hdiutil detach "$device" >/dev/null 2>&1 || true
-			fail 'could not format the 2 GiB RAM disk as APFS'
+		if [[ -f "$marker_file" ]] || [[ -f "$build_image" ]]; then
+			# A managed sparse image that is already attached must have its marker.
+			# Preserve an unknown or incomplete image instead of detaching it.
+			fail 'an unmarked APFS volume or build image already exists; refusing to replace it'
 		fi
+
+		device_info="$(/usr/sbin/diskutil info "$mount_point")"
+		volume_name="$(printf '%s\n' "$device_info" | /usr/bin/awk -F: '$1 ~ /^[[:space:]]*Volume Name[[:space:]]*$/ { sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit }')"
+		whole_disk="$(printf '%s\n' "$device_info" | /usr/bin/awk -F: '$1 ~ /^[[:space:]]*Part of Whole[[:space:]]*$/ { sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit }')"
+		if [[ "$volume_name" != 'MacEmuBuild' || ! "$whole_disk" =~ ^disk[0-9]+$ ]]; then
+			fail 'the existing APFS build mount does not match the expected MacEmuBuild disk'
+		fi
+
+		legacy_info="$(/usr/bin/hdiutil info)"
+		if ! printf '%s\n' "$legacy_info" | /usr/bin/awk -v device="/dev/$whole_disk" '
+			/^[[:space:]]*image-path[[:space:]]*:/ {
+				legacy_ram = index($0, "ram://4194304") > 0
+			}
+			$1 == device && legacy_ram { found = 1 }
+			END { exit !found }
+		'; then
+			fail 'the existing unmarked build mount is not the known 2 GiB legacy RAM disk'
+		fi
+
+		/usr/sbin/diskutil unmount "$mount_point" >/dev/null
+		/usr/bin/hdiutil detach "/dev/$whole_disk" >/dev/null
+	fi
+
+	if [[ ! -f "$build_image" ]]; then
+		stage_dir="$(/usr/bin/mktemp -d "$support_dir/.toolchain-build.XXXXXX")"
+		stage_image="$stage_dir/toolchain-build.sparseimage"
+		/usr/bin/hdiutil create -quiet -size 2g -fs APFS -volname MacEmuBuild -type SPARSE "$stage_image"
+		if [[ ! -s "$stage_image" ]]; then
+			fail 'hdiutil did not create the bounded sparse APFS image'
+		fi
+		/usr/sbin/chown root:wheel "$stage_image"
+		/bin/chmod 0600 "$stage_image"
+		/bin/mv "$stage_image" "$build_image"
+		/bin/rmdir "$stage_dir"
+		stage_dir=''
+	fi
+
+	/bin/mkdir -p "$mount_point"
+	/usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$mount_point" "$build_image" >/dev/null
+	if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
+		fail 'the sparse APFS build image did not mount at the pinned path'
+	fi
+	if [[ ! -f "$marker_file" ]]; then
+		/usr/bin/printf '%s\n' "$marker_text" > "$marker_file"
+		/bin/chmod 0444 "$marker_file"
+	fi
+	if ! volume_is_ready; then
+		fail 'the persistent APFS build volume marker or backing image is invalid'
 	fi
 fi
 
-if ! /sbin/mount | /usr/bin/grep -F " on $mount_point (apfs," >/dev/null; then
-	fail 'APFS RAM disk did not mount at the pinned toolchain path'
-fi
 /usr/sbin/chown "$uid":20 "$mount_point"
 /bin/chmod 0755 "$mount_point"
 if [[ ! -w "$mount_point" ]]; then
-	fail 'guest account cannot write to the toolchain RAM volume'
+	fail 'guest account cannot write to the persistent build volume'
 fi
 
-# The APFS RAM disk vanishes when the guest powers off. Install a narrow
-# system LaunchDaemon so every later boot recreates it before provisioning
-# needs the bounded in-memory toolchain workspace.
+# The sparse APFS image is bounded to 2 GiB but allocates guest-root storage
+# only as package and compiler files are written. Reattach it before each boot.
 /bin/mkdir -p -m 0755 "$support_dir" /Library/LaunchDaemons
 if [[ "$0" != "$installed_script" ]]; then
 	/usr/bin/install -o root -g wheel -m 0755 "$0" "$installed_script"
@@ -115,4 +179,5 @@ if ! /bin/launchctl print system/com.macemu.toolchain-ramdisk >/dev/null 2>&1; t
 	/bin/launchctl bootstrap system "$launch_daemon"
 fi
 
-printf 'volume=%s\nsize_bytes=%s\nowner=%s\n' "$mount_point" 2147483648 "$username"
+printf 'volume=%s\nmax_bytes=%s\nstorage=%s\nowner=%s\n' \
+	"$mount_point" 2147483648 'guest-root-apfs-sparse-image' "$username"

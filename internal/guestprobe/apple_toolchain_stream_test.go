@@ -83,8 +83,8 @@ func TestPinnedAppleToolchainStreamerResources(t *testing.T) {
 	}
 }
 
-func TestAppleToolchainRAMVolumeCheckWaitsForBootMount(t *testing.T) {
-	command := appleToolchainRAMVolumeCheckCommand()
+func TestAppleToolchainBuildVolumeCheckWaitsForBootMount(t *testing.T) {
+	command := appleToolchainBuildVolumeCheckCommand()
 	for _, expected := range []string{
 		"while [ \"$attempt\" -lt 120 ]",
 		"/sbin/mount | /usr/bin/grep -F 'on /Volumes/MacEmuBuild (apfs,'",
@@ -93,14 +93,25 @@ func TestAppleToolchainRAMVolumeCheckWaitsForBootMount(t *testing.T) {
 		"/bin/df -Pk '/Volumes/MacEmuBuild'",
 	} {
 		if !strings.Contains(command, expected) {
-			t.Fatalf("RAM volume check is missing boot wait condition %q: %s", expected, command)
+			t.Fatalf("persistent APFS build volume check is missing boot wait condition %q: %s", expected, command)
 		}
+	}
+}
+
+func TestAppleToolchainStreamResultReportsSparseBuildVolumeStorage(t *testing.T) {
+	result := AppleToolchainStreamResult{
+		BuildVolume: appleToolchainBuildVolume, BuildVolumeMaxBytes: appleToolchainBuildVolumeMaxBytes,
+		BuildVolumeStorage: appleToolchainBuildVolumeStorage,
+	}
+	if result.BuildVolume != "/Volumes/MacEmuBuild" || result.BuildVolumeMaxBytes != 2<<30 ||
+		result.BuildVolumeStorage != "guest-root-apfs-sparse-image" {
+		t.Fatalf("sparse build-volume result=%+v", result)
 	}
 }
 
 func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T) {
 	command := appleToolchainExtractCommand(
-		appleToolchainRAMVolume, "Library/Developer/CommandLineTools", ".",
+		appleToolchainBuildVolume, "Library/Developer/CommandLineTools", ".",
 		".macemu-cltools-swift-6.1.2-validated.json",
 		appleCLTArtifactSHA256, appleCLTTreeSHA256,
 		"usr/bin/swiftc", true,
@@ -138,7 +149,7 @@ func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T)
 
 func TestAppleToolchainSDKExtractRequiresNonemptySettings(t *testing.T) {
 	command := appleToolchainExtractCommand(
-		filepath.Join(appleToolchainRAMVolume, "SDKs"), "MacOSX15.5.sdk", "MacOSX15.5.sdk",
+		filepath.Join(appleToolchainBuildVolume, "SDKs"), "MacOSX15.5.sdk", "MacOSX15.5.sdk",
 		"MacOSX15.5.sdk/.macemu-sdk-package-validated.json",
 		appleSDKArtifactSHA256, appleSDKTreeSHA256,
 		"SDKSettings.plist", false,

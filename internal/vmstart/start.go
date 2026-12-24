@@ -93,7 +93,7 @@ func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, 
 		budget = defaultQualificationWriteBudget
 		if streamedNativeSmoke {
 			// Cold native qualification has measured root growth beyond the generic
-			// 1 GiB allowance. Its Apple toolchain payload is streamed into guest RAM.
+			// 1 GiB allowance. The guest-root sparse build image adds bounded disk growth.
 			budget = defaultNativeSmokeWriteBudget
 		}
 	}
@@ -1067,7 +1067,7 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
 		})
 		if bootstrapErr != nil {
-			return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and APFS RAM volume: %w", bootstrapErr)
+			return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and persistent APFS build volume: %w", bootstrapErr)
 		}
 		stage.FirstBootAccountBootstrap = &accountBootstrap
 	}
