@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-24 · D-484 · Expose verified local-pack reuse to restore orchestration
+
+The range-backed importer already supports reusing a previously packed local-extent map, but the full restore orchestrator did not expose it. `image restore` now accepts `--reuse-local-pack-manifest`; the request is passed through to the importer. The importer verifies the ordered local extents' offsets, lengths, and SHA-256 values, reads and verifies raw data and existing compressed frames, then hard-links the pack only on an exact match. The option is rejected outside range-backed mode.
+
+Pinned Go 1.26.5 `gofmt` and focused tests passed for the CLI, restore orchestrator, importer, and range-backed packages. The tests cover the CLI restriction and forwarding into the importer. This does not establish any physical allocation savings until a fresh Cloud restore exercises the option. D455 has 1,156,091,904 raw local-extent bytes and a 294,235,292-byte pack; the next restore will measure whether its map and pack can be reused. Private evidence: `../macemu-private/evidence/d484-local-pack-reuse-plumbing/README.md`.
+
 ## 2026-12-24 · D-483 · Reclaim superseded restore and EACS stage data
 
 Reference-aware GC archived and deleted one finalized failed run that had no boot evidence or managed reference. Its 232,648,704 allocated bytes were replaced by a 284,200-byte private diagnostic archive. In an old D400 source run that had already transferred its root onward, five stale EACS finish-stage directories had no open file descriptors and no downstream config references. Their small logs/results were archived; 1,076,092,928 allocated bytes of old QCOW2 backups, ISc input, AUX data, and a failed working copy were removed. The source run has no remaining root file, while its transfer receipts and run journals remain.

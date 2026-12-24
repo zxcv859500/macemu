@@ -450,7 +450,7 @@ func runImageRestoreCLI(ctx context.Context, args []string, stdout io.Writer) in
 
 func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 	var parsed imageRestoreArgs
-	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --restore-output-retained-free-bytes N --image-store DIR --image-id ID --guest-version VERSION [--range-backed [--reuse-deflate-index-manifest PRIVATE_MAP] | --disk-gib N (--shard-root DIR [--shard-root DIR ...] [--shard-min-free-bytes DIR N ...] | --resume-descriptor FILE [--resume-replan-reserves])] --retained-free-bytes N --image-retained-free-bytes N --json"
+	usage := "usage: macemu image restore --restore-program FILE --ipsw-url HTTPS_URL --ipsw-length N --ipsw-etag ETAG --restore-output DIR --restore-output-retained-free-bytes N --image-store DIR --image-id ID --guest-version VERSION [--range-backed [--reuse-deflate-index-manifest PRIVATE_MAP] [--reuse-local-pack-manifest PRIVATE_MAP] | --disk-gib N (--shard-root DIR [--shard-root DIR ...] [--shard-min-free-bytes DIR N ...] | --resume-descriptor FILE [--resume-replan-reserves])] --retained-free-bytes N --image-retained-free-bytes N --json"
 	if len(args) < 4 || args[0] != "image" || args[1] != "restore" {
 		return parsed, errors.New(usage)
 	}
@@ -464,6 +464,7 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 		"--guest-version":                &parsed.request.GuestVersion,
 		"--resume-descriptor":            &parsed.request.ResumeDescriptorPath,
 		"--reuse-deflate-index-manifest": &parsed.request.ReusableDeflateIndexManifestPath,
+		"--reuse-local-pack-manifest":    &parsed.request.ReusablePackedManifestPath,
 	}
 	var guestBuild, usageRef *string
 	uintValues := map[string]*uint64{
@@ -602,22 +603,28 @@ func parseImageRestoreArgs(args []string) (imageRestoreArgs, error) {
 		if parsed.request.ResumeDescriptorPath != "" || parsed.request.ReplanResumeReserves || len(parsed.request.ShardRoots) != 0 || len(parsed.request.ShardReserves) != 0 {
 			return parsed, errors.New("--range-backed cannot be combined with striped shard roots or a resume descriptor")
 		}
-	} else if parsed.request.ReusableDeflateIndexManifestPath != "" {
-		return parsed, errors.New("--reuse-deflate-index-manifest requires --range-backed")
-	} else if parsed.request.ResumeDescriptorPath == "" {
-		if parsed.request.ReplanResumeReserves {
-			return parsed, errors.New("--resume-replan-reserves requires --resume-descriptor")
+	} else {
+		if parsed.request.ReusableDeflateIndexManifestPath != "" {
+			return parsed, errors.New("--reuse-deflate-index-manifest requires --range-backed")
 		}
-		if len(parsed.request.ShardRoots) < 1 {
-			return parsed, errors.New("at least one --shard-root value is required")
+		if parsed.request.ReusablePackedManifestPath != "" {
+			return parsed, errors.New("--reuse-local-pack-manifest requires --range-backed")
 		}
-		if len(parsed.request.ShardReserves) != 0 && len(parsed.request.ShardReserves) != len(parsed.request.ShardRoots) {
-			return parsed, errors.New("--shard-min-free-bytes must specify every --shard-root exactly once")
+		if parsed.request.ResumeDescriptorPath == "" {
+			if parsed.request.ReplanResumeReserves {
+				return parsed, errors.New("--resume-replan-reserves requires --resume-descriptor")
+			}
+			if len(parsed.request.ShardRoots) < 1 {
+				return parsed, errors.New("at least one --shard-root value is required")
+			}
+			if len(parsed.request.ShardReserves) != 0 && len(parsed.request.ShardReserves) != len(parsed.request.ShardRoots) {
+				return parsed, errors.New("--shard-min-free-bytes must specify every --shard-root exactly once")
+			}
+		} else if len(parsed.request.ShardRoots) != 0 {
+			return parsed, errors.New("--resume-descriptor cannot be combined with --shard-root")
+		} else if len(parsed.request.ShardReserves) != 0 {
+			return parsed, errors.New("--resume-descriptor cannot be combined with --shard-min-free-bytes")
 		}
-	} else if len(parsed.request.ShardRoots) != 0 {
-		return parsed, errors.New("--resume-descriptor cannot be combined with --shard-root")
-	} else if len(parsed.request.ShardReserves) != 0 {
-		return parsed, errors.New("--resume-descriptor cannot be combined with --shard-min-free-bytes")
 	}
 	return parsed, nil
 }

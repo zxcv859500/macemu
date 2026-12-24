@@ -39,12 +39,15 @@ type Request struct {
 	// ReusableDeflateIndexManifestPath names a private range map whose source
 	// pins and Deflate indexes may be reused by a range-backed restore.
 	ReusableDeflateIndexManifestPath string
-	RestoreOutputDir                 string
-	ImageStoreDir                    string
-	ImageID                          string
-	GuestVersion                     string
-	GuestBuild                       *string
-	ShardRoots                       []string
+	// ReusablePackedManifestPath names a private packed range map whose local
+	// extent payload may be reused when every restored local extent matches.
+	ReusablePackedManifestPath string
+	RestoreOutputDir           string
+	ImageStoreDir              string
+	ImageID                    string
+	GuestVersion               string
+	GuestBuild                 *string
+	ShardRoots                 []string
 	// ShardReserves configures a distinct minimum-free-space floor per fresh
 	// shard root. It is intended for mixed-capacity filesystems such as /run.
 	ShardReserves []stripenbd.ShardReserve
@@ -360,6 +363,7 @@ func runRangeBackedRestore(ctx context.Context, request Request, outputDir strin
 	imported, err := importOutput(ctx, imagemanifest.ImportRequest{
 		RestoreOutputDir: outputDir, ImageStoreDir: request.ImageStoreDir,
 		StorageMonitor: monitor, ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+		ReusablePackedManifestPath:       request.ReusablePackedManifestPath,
 		DeriveRangeBackedBaseImageBudget: true,
 		ImageID:                          request.ImageID, SourceURI: &sourceURI, UsageReviewRef: request.UsageReviewRef,
 		GuestVersion: request.GuestVersion, GuestBuild: request.GuestBuild,
@@ -424,11 +428,14 @@ func validateRequest(request Request) error {
 		if request.ReusableDeflateIndexManifestPath != "" && (!filepath.IsAbs(request.ReusableDeflateIndexManifestPath) || filepath.Clean(request.ReusableDeflateIndexManifestPath) != request.ReusableDeflateIndexManifestPath) {
 			return errors.New("restore orchestrator: reusable Deflate index manifest path must be absolute and clean")
 		}
+		if request.ReusablePackedManifestPath != "" && (!filepath.IsAbs(request.ReusablePackedManifestPath) || filepath.Clean(request.ReusablePackedManifestPath) != request.ReusablePackedManifestPath) {
+			return errors.New("restore orchestrator: reusable packed local extent manifest path must be absolute and clean")
+		}
 		if request.ResumeDescriptorPath != "" || request.ReplanResumeReserves || len(request.ShardRoots) != 0 || len(request.ShardReserves) != 0 {
 			return errors.New("restore orchestrator: range-backed restore does not use a resume descriptor or striped shard roots")
 		}
-	} else if request.ReusableDeflateIndexManifestPath != "" {
-		return errors.New("restore orchestrator: reusable Deflate index manifest requires range-backed restore")
+	} else if request.ReusableDeflateIndexManifestPath != "" || request.ReusablePackedManifestPath != "" {
+		return errors.New("restore orchestrator: reusable range-backed manifests require range-backed restore")
 	} else if request.ResumeDescriptorPath == "" {
 		if request.ReplanResumeReserves {
 			return errors.New("restore orchestrator: resume reserve replanning requires a resume descriptor")

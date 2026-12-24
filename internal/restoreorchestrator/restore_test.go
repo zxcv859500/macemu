@@ -151,6 +151,7 @@ func TestRunRangeBackedRestoreSkipsStripedRootAndImportsItsMap(t *testing.T) {
 	request.DiskGiB = 0
 	request.ShardRoots = nil
 	request.ShardReserves = nil
+	request.ReusablePackedManifestPath = filepath.Join(request.ImageStoreDir, "base", "range-map.json")
 	request.Timeout = time.Minute
 	program, err := os.Executable()
 	if err != nil {
@@ -192,7 +193,7 @@ func TestRunRangeBackedRestoreSkipsStripedRootAndImportsItsMap(t *testing.T) {
 	}
 	fakeImporter := func(_ context.Context, got imagemanifest.ImportRequest) (imagemanifest.ImportResult, error) {
 		importCalled = true
-		if !got.ConsumeRestoreOutput || got.RangeBackedManifestPath != "range-map.json" || got.ImageID != request.ImageID || got.StorageMonitor == nil {
+		if !got.ConsumeRestoreOutput || got.RangeBackedManifestPath != "range-map.json" || got.ReusablePackedManifestPath != request.ReusablePackedManifestPath || got.ImageID != request.ImageID || got.StorageMonitor == nil {
 			t.Fatalf("range-backed import request=%+v", got)
 		}
 		mapManifest, err := rangebacked.InspectManifest(filepath.Join(got.RestoreOutputDir, "range-map.json"), rangebacked.Options{CacheBytes: 4096})

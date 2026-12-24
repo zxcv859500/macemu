@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-484 · Reuse verified local extents during range-backed restore
+
+- **Decision:** expose the importer’s existing verified local-pack reuse operation through `image restore` and `restoreorchestrator` as an opt-in reusable-manifest path.
+- **Reason:** repeated Cloud restore of the same IPSW can otherwise write a new compressed local-extent pack beside the existing private pack. Reuse is admitted only after checking every local extent's offset, length, and SHA-256 and verifying raw bytes and packed frames; a map name or source label alone is insufficient.
+- **Verification:** pinned Go 1.26.5 `gofmt` and `go test ./cmd/macemu ./internal/restoreorchestrator ./internal/imagemanifest ./internal/rangebacked -count=1` passed, including CLI mode rejection and orchestrator forwarding. `git diff --check` passed.
+- **Boundary and next:** this is plumbing evidence only. No Apple restore has yet exercised it, so no saved allocation is claimed. Run a fresh range-backed Cloud restore using the D455 packed map, record match/failure and simultaneous high-water, then continue M0/M2/M3.
+- **Private evidence:** `../macemu-private/evidence/d484-local-pack-reuse-plumbing/README.md`.
+
 ## D-483 · Reclaim superseded restore and EACS stage data
 
 - **Decision:** preserve referenced image tuples, successful run evidence, and EACS transfer receipts, while reclaiming one reference-free failed run and transaction staging directories whose source state had already moved down an EACS lineage.
