@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-481 · Keep 1 MiB source pages after the 512 KiB comparison
+
+- **Decision:** retain the 1 MiB production HTTP source-page default. Keep the validated 512 KiB tuple experimental; do not promote 256 KiB or 512 KiB as the default.
+- **Reason:** 512 KiB is a useful middle point: it cut range requests by 45.3% and improved authenticated readiness by 36.4% versus 256 KiB, while transferring 9.4% more bytes. Against the 1 MiB baseline, 512 KiB transferred 13.8% fewer bytes but used 72.3% more requests and took about 36% longer to readiness. The additional tuple/map allocated 30,162,944 bytes, so this did not establish lower end-to-end Cloud storage use.
+- **Verification:** two 512 KiB strict-range Cloud runs reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, read the D470 persistence marker after compaction, and passed Swift 6.1.2 / SDK 15.5 ARM64 compile/run with `MACEMU_NATIVE_SMOKE_V1_OK` and all 15 `VALIDATION_READY` assertions. Both ended with guest powerdown, QEMU exit 0, and `forced=false`. The compacted overlay passed backing-preservation checks, a 3,099,873,280-byte comparison across 38 ranges, and `qemu-img check`.
+- **Boundary:** tuple plus peak run allocation was 1,381,687,296 bytes (1.286 GiB) for this retained-root workload; it is not fresh-restore simultaneous high-water. The compaction-resumed boot emitted two WindowServer crash reports but still passed SSH/native validation. Keep that anomaly visible for separate triage. Full fresh-restore high-water, P0–P9, and SPEC remain open. Private evidence: `../macemu-private/evidence/d481-page-512k-comparison-20261224-04/README.md`.
+
 ## D-479 · Keep 1 MiB source pages after the 256 KiB comparison
 
 - **Decision:** retain the 1 MiB production HTTP source-page default. Keep the 256 KiB map experimental and measure a 512 KiB candidate before reconsidering the default.
