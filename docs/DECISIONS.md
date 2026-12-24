@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-464 · Reclaim only unreferenced restore materialization
+
+- **Date/status:** 2026-12-24; reclaimed one confirmed orphaned restore output without changing any current image tuple or retained run.
+- **Decision:** for storage recovery, remove a historical restore-stage root only after confirming the image manifest and completed run lineage point to an independent imported tuple, there are no hard-link peers or open process descriptors, and the candidate's reference search is limited to historical command/log evidence. Remove the single redundant file instead of deleting its containing restore record.
+- **Evidence:** `restore/m0-http-range-attempt-24/disk.pre-eacs` was a 68,719,476,736-byte logical sparse regular file with one link and 1,156,304,896 allocated bytes. No live process held it open. Attempt-24 path references were historical only. The D455 Cloud runs resolve `macos-14.6.1-23G93-d455-normal`, whose separate sparse `disk.raw` anchor, 294,235,292-byte local Zstandard pack, and range map remain. Deleting the one restore output increased `/workspace` free space exactly 1,156,304,896 bytes, from 3,937,484,800 to 5,093,789,696.
+- **Boundary:** no IPSW, imported image, range/index metadata, AUX/ISc input, or run evidence was removed. This does not represent a new full-restore lifecycle sample, and P0–P9/full SPEC remain open.
+- **Private evidence:** `../macemu-private/evidence/d464-restore-stage-reclaim-2026-12-24/README.md`.
+
 ## D-463 · Validate the guest runner format and finish the artifact job/restart cycle
 
 - **Date/status:** 2026-12-24; managed artifact job and subsequent restart/native revalidation passed in Cloud, with graceful guest shutdown after both runs.

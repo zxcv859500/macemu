@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-24 · D-464 · Reclaim the orphaned restore-stage disk
+
+Audited the last large `disk.pre-eacs` under old restore attempt 24. It was a 68,719,476,736-byte logical sparse file with 1,156,304,896 allocated bytes and one hard link. No process held it open. Its attempt-24 path appeared only in historical restore evidence, while the D455 image actually used by Cloud runs is independently backed by its `disk.raw` anchor, `disk.local.zst`, and `range-map.json`. Removed only that file; all maps, logs, source inputs, image tuples, and run evidence remain. `/workspace` available space increased exactly from 3,937,484,800 to 5,093,789,696 bytes. This is reclamation of a duplicate historical output, not a new restore high-water result. Private evidence: `../macemu-private/evidence/d464-restore-stage-reclaim-2026-12-24/README.md`.
+
 ## 2026-12-24 · D-463 · Pass managed job, graceful shutdown, restart, and native revalidation
 
 Run `run-20261224T061151Z-8e8389b40b7031b6` resumed retained strict-range EACS, reached authenticated macOS 14.6.1/23G93 ARM64, and passed native `VALIDATION_READY` 15/15. After correcting a runner format mismatch (the configured file was Linux ELF; the guest needs Darwin ARM64 Mach-O), the managed job passed all three commands and collected the required 34,264-byte artifact (`project/macemu-job`, SHA-256 `c5ce12a10b50cfbcc6f648d92851bf40b494824e9d9de3cdfbd0717ccb7400ea`). The VM powered down through guest shutdown with QEMU exit 0 and `forced=false`. A separate restart, `run-20261224T064738Z-6ca099b2ce0f6382`, authenticated again, passed `VALIDATION_READY` 15/15 with the same ARM64 Swift executable digest and `MACEMU_NATIVE_SMOKE_V1_OK`, then shut down gracefully.
