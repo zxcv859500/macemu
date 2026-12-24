@@ -28,6 +28,19 @@ type runOverlayCleanup interface {
 	RetainAfterQEMUExit() error
 }
 
+func guestJobCollectionJournalReason(document *job.JobResultDocument) string {
+	if document == nil {
+		return "guest job completed; result document unavailable"
+	}
+	if len(document.ExpectedArtifacts) == 0 {
+		return "guest command sequence completed; no artifact declarations were submitted"
+	}
+	if document.Collection == nil {
+		return "guest command sequence completed; declared artifact collection result unavailable"
+	}
+	return "guest command sequence and declared artifact collection completed"
+}
+
 // cleanupRunOverlay retains guest-mutated EACS state after a confirmed QEMU
 // exit, and preserves a transferred retained pair if QEMU never launches. A
 // fresh prepared but never-launched root has no guest changes and is removed.
@@ -781,7 +794,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			return nil
 		}
 		if journal.State() == StateJobRunning {
-			if err := journal.Transition(StateCollecting, "guest command sequence completed; no artifact declarations were submitted"); err != nil {
+			if err := journal.Transition(StateCollecting, guestJobCollectionJournalReason(document)); err != nil {
 				jobErr = errors.Join(jobErr, fmt.Errorf("journal COLLECTING: %w", err))
 			}
 		}

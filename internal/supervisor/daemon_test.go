@@ -31,6 +31,44 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
+func TestGuestJobCollectionJournalReason(t *testing.T) {
+	tests := []struct {
+		name     string
+		document *job.JobResultDocument
+		want     string
+	}{
+		{
+			name: "missing result document",
+			want: "guest job completed; result document unavailable",
+		},
+		{
+			name:     "no declarations",
+			document: &job.JobResultDocument{},
+			want:     "guest command sequence completed; no artifact declarations were submitted",
+		},
+		{
+			name:     "collection result missing",
+			document: &job.JobResultDocument{ExpectedArtifacts: []job.Artifact{{Path: "project/app", Required: true}}},
+			want:     "guest command sequence completed; declared artifact collection result unavailable",
+		},
+		{
+			name: "declared artifacts collected",
+			document: &job.JobResultDocument{
+				ExpectedArtifacts: []job.Artifact{{Path: "project/app", Required: true}},
+				Collection:        &job.CollectionResult{},
+			},
+			want: "guest command sequence and declared artifact collection completed",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := guestJobCollectionJournalReason(test.document); got != test.want {
+				t.Fatalf("guestJobCollectionJournalReason() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestWaitForNativeValidationStartUnblocksOnReadinessCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	start := make(chan struct{})
