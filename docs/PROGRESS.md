@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-24 · D-460 · Reclaim an unreferenced failed EACS overlay with a bounded archive
+
+The failed no-boot run `run-20261223T053123Z-363aa0fdf8119b35` passed MacEmu's locked failed-EACS GC preview: no `OS_READY`/`VALIDATION_READY` evidence and no managed config or resume dependency. Its earlier research result remains represented by a bounded private archive; the 223,293,440-byte mutable root overlay was excluded. The archive contains 14 diagnostic files, is 66,888 bytes with SHA-256 `56901d59d40ec688e10b07213ba6df6ba5d1697043f395e413cfa033d26dbe03`, and the original run directory is absent. The run directory had allocated 230,031,360 bytes; its replacement archive allocated 69,632 bytes, reclaiming about 230 MB net. `/workspace` available space rose from 2,319,069,184 to 2,549,026,816 bytes. The observation supports starting another restore measurement, not the full restore peak or the 3–5 GiB complete-lifecycle target. Full P0–P9 and SPEC gates remain open.
+
+Private archive and evidence note: `../macemu-private/evidence/d460-failed-eacs-archive-2026-12-24/README.md`.
+
 ## 2026-12-24 · D-459 · Restart strict-range macOS, revalidate ARM64 Swift, and complete an artifact-enabled job
 
 Run `run-20261224T010747Z-095902622bdb39cb` resumed D458's retained D400 strict-range macOS 14.6.1/23G93 ARM64 lineage in Cloud. Storage preflight passed with 1,815,048,492 planned bytes against 2,154,618,880 available and retained a 134,217,728-byte floor. The run used four TCG vCPUs, 2,432 MiB guest RAM, an 8 MiB persistent source-page cache cap, a 64 MiB indexed-Deflate cap, and a 1 MiB artifact budget. After 25m31s, the supervisor recorded authenticated loopback SSH, guest identity, and file I/O as `OS_READY`.
@@ -130,7 +136,7 @@ Normal-boot variant run `run-20261223T055441Z-b19b84797a1f55c3` first mounted a 
 
 The attempt-24 restore CPIO's `config.plist` contains kernel patches without `BootArgs`. The first helper revision wrote `serial=3 -v -s` into a private copy of normalized AUX, but the config CPIO takes precedence; D-440 supersedes this implementation with a cloned-Cpio update and leaves AUX shared.
 
-The initial strict range-backed boot reached VMapple's kernel-entry message but showed no Darwin kernel log or `OS_READY` after more than six minutes. Its root access record reported 719,795,712 bytes read across 12,586 requests with no unmapped-range entries. D-440 identified the CPIO BootArgs precedence and reached a real single-user shell. Private run: `../macemu-private/runs/run-20261223T053123Z-363aa0fdf8119b35/`.
+The initial strict range-backed boot reached VMapple's kernel-entry message but showed no Darwin kernel log or `OS_READY` after more than six minutes. Its root access record reported 719,795,712 bytes read across 12,586 requests with no unmapped-range entries. D-440 identified the CPIO BootArgs precedence and reached a real single-user shell. The no-boot run's bounded diagnostics were retained in private archive `../macemu-private/evidence/d460-failed-eacs-archive-2026-12-24/run-20261223T053123Z-363aa0fdf8119b35.tar.gz`; its 223,293,440-byte mutable root overlay was omitted and reclaimed under D-460.
 
 ## 2026-12-23 · D-438 · Complete source-backed restore and fix the import budget
 

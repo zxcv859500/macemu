@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-460 · Reclaim an unreferenced failed EACS overlay with a bounded archive
+
+- **Date/status:** 2026-12-24; one failed no-boot EACS run was archived and removed, reclaiming about 230 MB net from the workspace overlay. Fresh restore peak and full SPEC remain open.
+- **Decision:** keep the ordinary GC protections. Use the explicit `gc --dry-run --discard-failed-eacs --run ID` check and `gc --run ID --delete --discard-failed-eacs --archive PRIVATE_PATH` path for this run. Preserve bounded diagnostics outside the run root and omit its large mutable root overlay. Update public documentation to point to the archive.
+- **Reason:** storage headroom was just below the recorded 2,320,531,756-byte fresh-restore preflight requirement. Reclaiming a no-boot overlay allows another Cloud measurement without enlarging the workspace disk, while retaining its small logs and access evidence.
+- **Verification:** preview reported `discardable_failed_eacs` with no boot evidence or managed reference. The 230,031,360-byte allocated run directory was deleted after a 66,888-byte archive (69,632 allocated bytes) was written and hashed. The archive contains 14 diagnostic files, omits `root-overlay.qcow2`, and has SHA-256 `56901d59d40ec688e10b07213ba6df6ba5d1697043f395e413cfa033d26dbe03`. The run directory is absent. `/workspace` available space increased from 2,319,069,184 to 2,549,026,816 bytes. The increase and allocation accounting differ by one 4 KiB filesystem block due to concurrent filesystem metadata changes.
+- **Boundary and next:** this is run-history reclamation only. It does not reduce the immutable image tuple, prove restore-wide peak, satisfy the 3–5 GiB lifecycle target, or close P0–P9/full SPEC. Resume the isolated source-backed restore measurement while keeping its sampler on physical allocation, RAM, and network counters.
+- **Private evidence:** `../macemu-private/evidence/d460-failed-eacs-archive-2026-12-24/README.md` and the archive in that private directory.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P2/P5/P6/P7/P8/P9; safe history reclamation, fresh restore headroom, and end-to-end storage measurement.
+
 ## D-456 · Allow slow cold Swift module generation in Cloud TCG
 
 - **Date/status:** 2026-12-23; D-455's cold first-use compile remained active after 60 minutes and was later cancelled after 2h54 without a compile result or `VALIDATION_READY`. D-457 subsequently passed the native-smoke gate from a retained warm-cache EACS lineage. Cold first-use completion and the full project goal remain open.
