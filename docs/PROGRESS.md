@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-24 · D-480 · Reclaim the D479 cache and compact the retained root
+
+After D479 stopped through authenticated guest powerdown, `vm compact --run run-20261224T200709Z-9412de9234907775 --reclaim-source-cache --json` safely reclaimed the reconstructable source-page cache and compacted the retained EACS overlay. It removed 31 page-cache files (8,253,440 allocated bytes); the source-cache directory then had zero allocated bytes. Root-overlay allocation fell from 1,410,883,584 to 1,251,381,248 bytes, reclaiming 159,502,336 bytes. The compactor preserved backing, compared 3,099,660,288 bytes across 38 root-owned allocated ranges using an isolated backing, and passed `qemu-img check`. Workspace free space after compaction was 3,343,286,272 bytes. The retained root remains available for the next 512 KiB candidate comparison. This work does not measure fresh-restore high-water or close P0–P9/SPEC. Private evidence: `../macemu-private/evidence/d480-compact-d479-20261224-03/README.md`.
+
 ## 2026-12-24 · D-479 · Measure the 256 KiB page trade-off in Cloud
 
 Run `run-20261224T200709Z-9412de9234907775` used a separate tuple with the same root/AUX/ECID/build identity as D478 and changed only the four HTTP source members from 1 MiB to 256 KiB pages. Strict range mapping was enabled. The immutable root hash, local roots, extents, and indexes matched the baseline; `range-map-unmapped.jsonl` was empty. Host preflight passed with 3,059,964,180 bytes planned against 3,223,351,296 available and a 134,217,728-byte retained-free floor.
