@@ -16538,9 +16538,9 @@
     },
     "range_streamers": {
       "clt_script": "scripts/stream-apple-cltools-subset.py",
-      "clt_script_sha256": "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2",
+      "clt_script_sha256": "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec",
       "clt_script_previous_sha256": "497dc13e95fd827a5ef0ba6dabd2f45ac0c66c7926a76016995f25d074ea3df1",
-      "clt_http_retry_policy": "retry HTTP 408/429/500/502/503/504 before streaming begins; at most four retries with bounded Retry-After or exponential delay",
+      "clt_http_retry_policy": "retry HTTP 408/429/500/502/503/504 before each range begins; at most four retries with bounded Retry-After or exponential delay; resume short response bodies from the exact next byte with at most five reopen attempts",
       "clt_profile": "profiles/toolchains/apple-cltools-swift-6.1.2-macos15.5.json",
       "clt_profile_sha256": "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df",
       "clt_package_sha256": "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6",
@@ -16794,7 +16794,7 @@
     "active_run": "run-20261218T142223Z-821c0d0b16cf2f05",
     "clt_retry": {
       "script": "scripts/stream-apple-cltools-subset.py",
-      "sha256": "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2",
+      "sha256": "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec",
       "transient_statuses": [
         408,
         429,

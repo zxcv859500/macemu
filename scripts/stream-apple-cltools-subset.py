@@ -15,6 +15,7 @@ import base64
 import bz2
 import fnmatch
 import hashlib
+import http.client
 import io
 import json
 import lzma
@@ -57,6 +58,8 @@ TARGET_CPU_ARM64 = 0x0100000C
 MAX_FAT_ARCHES = 16
 MAX_HTTP_RETRIES = 4
 MAX_RETRY_DELAY_SECONDS = 30
+MAX_RANGE_REOPEN_RETRIES = 5
+RANGE_RETRY_BACKOFF_SECONDS = 0.2
 DSIG = "http://www.w3.org/2000/09/xmldsig#"
 SELECTED_BINARIES = {"ar", "as", "clang", "clang++", "clang-17", "clang-cl", "clang-cpp", "ld", "libtool", "make", "nm", "otool", "xcodebuild"}
 
@@ -112,6 +115,81 @@ class HashingReader:
         self.digest.update(data)
         self.bytes_read += len(data)
         return data
+
+
+class ResumableRangeReader:
+    """Resume an Apple-pinned byte range after a short or interrupted body."""
+
+    def __init__(self, response, open_range, start, end):
+        self.response = response
+        self.open_range = open_range
+        self.offset = start
+        self.end = end
+        self.range_resumes = 0
+        self.empty_retries = 0
+
+    def read(self, size=-1):
+        if self.offset > self.end:
+            return b""
+        if size < 0:
+            size = READ_BYTES
+        target = min(size, self.end - self.offset + 1)
+        result = bytearray()
+        while len(result) < target:
+            requested = target - len(result)
+            truncated = False
+            try:
+                data = self.response.read(requested)
+            except http.client.IncompleteRead as exc:
+                data = exc.partial
+                truncated = True
+            except (OSError, EOFError) as exc:
+                self._resume(exc)
+                continue
+            if data:
+                if len(data) > self.end - self.offset + 1:
+                    raise ValueError("pinned Apple CLTools range returned bytes beyond its requested end")
+                result.extend(data)
+                self.offset += len(data)
+                self.empty_retries = 0
+                if truncated and self.offset <= self.end:
+                    self._resume("incomplete HTTP response")
+                continue
+            if self.offset <= self.end:
+                self._resume("HTTP response ended before the pinned range")
+        return bytes(result)
+
+    def _resume(self, cause):
+        try:
+            self.response.close()
+        except Exception:
+            pass
+        self.empty_retries += 1
+        if self.empty_retries > MAX_RANGE_REOPEN_RETRIES:
+            raise OSError(
+                f"pinned Apple CLTools range made no progress at byte {self.offset} after "
+                f"{MAX_RANGE_REOPEN_RETRIES} resume attempts"
+            ) from (cause if isinstance(cause, BaseException) else None)
+        last_error = None
+        for attempt in range(1, MAX_RANGE_REOPEN_RETRIES + 1):
+            if attempt > 1:
+                time.sleep(min(RANGE_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 2)), 1.0))
+            try:
+                self.response = self.open_range(self.offset, self.end)
+            except OSError as exc:
+                last_error = exc
+                continue
+            self.range_resumes += 1
+            print(
+                f"Apple CLTools short response; resumed pinned range at byte {self.offset}",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
+        raise OSError(f"could not resume pinned Apple CLTools range at byte {self.offset}") from last_error
+
+    def close(self):
+        self.response.close()
 
 
 class LimitedReader:
@@ -750,6 +828,7 @@ def stream_package(response, output, opener, openssl, *, linker_runtime_only=Fal
             "profile_id": PROFILE["profile_id"],
             "artifact_sha256": digest,
             "artifact_size_bytes": package.bytes_read,
+            "range_resumes": getattr(package.reader, "range_resumes", 0),
             "etag": ETAG,
             "xar_toc_sha1": PACKAGE["xar_toc_sha1"],
             "xar_signature_verified": True,
@@ -768,33 +847,47 @@ def stream_package(response, output, opener, openssl, *, linker_runtime_only=Fal
 
 def fetch_and_stream(output, *, linker_runtime_only=False, linker_dependencies_only=False):
     opener = urllib.request.build_opener(SameHostHTTPSRedirect())
-    headers = {
-        "Accept-Encoding": "identity",
-        "Range": f"bytes=0-{OBJECT_SIZE - 1}",
-        "If-Match": ETAG,
-        "User-Agent": "macemu-selective-apple-cltools/1",
-    }
-    started = time.monotonic()
-    with open_pinned_package_range(opener, headers) as response:
+
+    def open_range(start, end):
+        headers = {
+            "Accept-Encoding": "identity",
+            "Range": f"bytes={start}-{end}",
+            "If-Match": ETAG,
+            "User-Agent": "macemu-selective-apple-cltools/1",
+        }
+        response = open_pinned_package_range(opener, headers)
         final = urlsplit(response.geturl())
-        expected_range = f"bytes 0-{OBJECT_SIZE - 1}/{OBJECT_SIZE}"
-        if response.status != 206 or final.scheme != "https" or final.hostname != HOST:
-            raise ValueError("Apple CLTools response status or HTTPS host is invalid")
-        if response.headers.get("ETag") != ETAG or response.headers.get("Content-Range") != expected_range:
-            raise ValueError("Apple CLTools ETag or Content-Range differs from the pin")
-        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-            raise ValueError("Apple CLTools response has unexpected content encoding")
-        if int(response.headers.get("Content-Length", "-1")) != OBJECT_SIZE:
-            raise ValueError("Apple CLTools Content-Length differs from the pin")
+        expected_range = f"bytes {start}-{end}/{OBJECT_SIZE}"
+        expected_length = end - start + 1
+        try:
+            if response.status != 206 or final.scheme != "https" or final.hostname != HOST:
+                raise ValueError("Apple CLTools response status or HTTPS host is invalid")
+            if response.headers.get("ETag") != ETAG or response.headers.get("Content-Range") != expected_range:
+                raise ValueError("Apple CLTools ETag or Content-Range differs from the pin")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise ValueError("Apple CLTools response has unexpected content encoding")
+            if int(response.headers.get("Content-Length", "-1")) != expected_length:
+                raise ValueError("Apple CLTools Content-Length differs from the pin")
+            return response
+        except Exception:
+            response.close()
+            raise
+
+    started = time.monotonic()
+    response = open_range(0, OBJECT_SIZE - 1)
+    range_reader = ResumableRangeReader(response, open_range, 0, OBJECT_SIZE - 1)
+    try:
         print(f"HTTP 206; ETag {ETAG}; range bytes 0-{OBJECT_SIZE - 1}", file=sys.stderr, flush=True)
         result = stream_package(
-            response,
+            range_reader,
             output,
             opener,
             shutil.which("openssl") or "openssl",
             linker_runtime_only=linker_runtime_only,
             linker_dependencies_only=linker_dependencies_only,
         )
+    finally:
+        range_reader.close()
     result["elapsed_seconds"] = round(time.monotonic() - started, 1)
     return result
 
@@ -862,6 +955,29 @@ def self_test():
         assert error.code == 404 and permanent.attempts == 1
     else:
         raise AssertionError("permanent Apple CLTools HTTP failure was retried")
+
+    sample_range = b"pinned Apple CLTools range resumes at the exact missing byte"
+    first_part = len(sample_range) // 2
+    reopened = []
+
+    def open_remaining_range(start, end):
+        reopened.append((start, end))
+        return io.BytesIO(sample_range[start : end + 1])
+
+    resumed = ResumableRangeReader(io.BytesIO(sample_range[:first_part]), open_remaining_range, 0, len(sample_range) - 1)
+    assert read_exact(resumed, len(sample_range)) == sample_range
+    assert reopened == [(first_part, len(sample_range) - 1)]
+    assert resumed.range_resumes == 1
+    resumed.close()
+
+    stalled = ResumableRangeReader(io.BytesIO(b""), lambda _start, _end: io.BytesIO(b""), 0, 2)
+    try:
+        stalled.read(3)
+    except OSError as error:
+        assert "made no progress" in str(error)
+    else:
+        raise AssertionError("CLTools range reader retried a no-progress response without a bound")
+    assert stalled.range_resumes == MAX_RANGE_REOPEN_RETRIES
 
     if PROFILE.get("selection", {}).get("mode") == "swift-toolchain":
         assert selected_swift_toolchain_path("usr/bin/swiftc")

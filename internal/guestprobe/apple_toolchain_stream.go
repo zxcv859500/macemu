@@ -21,7 +21,7 @@ const (
 	appleToolchainRAMVolumeReadyWaitSeconds = 120
 	appleCLTProfileSHA256                   = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
 	appleSDKProfileSHA256                   = "346f1e4ef43c9d79f8fa588221c059c1876644d01ca6e33a3ac94ef885617745"
-	appleCLTStreamerSHA256                  = "7300494732f41c3e29ba449749a3c59ba815c123a3698ff85b2adc8a30a844b2"
+	appleCLTStreamerSHA256                  = "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec"
 	appleSDKStreamerSHA256                  = "4a116cb08a5fe3828a62ab0e5efb41be46f2c3a8fd0cef79d545e7f0f32f898b"
 	appleCLTArtifactSHA256                  = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
 	appleSDKArtifactSHA256                  = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
