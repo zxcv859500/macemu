@@ -578,6 +578,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			qualificationProvisioningGrace + 2*qualificationNativeProbeTimeout
 		guestReadinessTimeoutSeconds = int(workflowTimeout.Seconds())
 		validationReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
+	} else if request.QualificationGuestReadiness && networkMode == supervisor.NetworkModeOfflineValidation &&
+		request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
+		// Cloud TCG boots can exceed the normal runtime boot deadline. Keep the
+		// detached readiness supervisor alive long enough to reach SSH before the
+		// separate vm provision operation begins native validation.
+		guestReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
+		validationReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
 	}
 	config := supervisor.DaemonConfig{
 		Version:            supervisor.DaemonConfigVersion,

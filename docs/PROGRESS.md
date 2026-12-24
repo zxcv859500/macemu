@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-24 · D-477 · Match candidate boot timeout to measured Cloud boot
+
+D474 took 27 minutes 33 seconds from QEMU `BOOTING` to authenticated `OS_READY`; the split qualification path had inherited the runtime's normal 900-second boot deadline. D477 sets the detached SSH-only candidate readiness and subsequent native validation windows to one hour. The setting remains below the supervisor's three-hour qualification ceiling and allows the measured boot duration with margin. Affected-package tests, targeted supervisor config/readiness tests, and `go vet` pass. Run `run-20261224T182543Z-2c585062dc8e4629` started with the earlier 900-second setting and is still being observed; if it does not reach `OS_READY` within that deadline, resume its retained EACS state using the D477 build.
+
 ## 2026-12-24 · D-476 · Allow resumable readiness on an unverified candidate
 
 The first D475 boot-only Cloud run, `run-20261224T181228Z-d0ed473526a83784`, passed host preflight but failed before SSH because the supervisor sent the unverified restore candidate through the ordinary verified-image check. The supervisor requested guest powerdown; after its 600-second graceful window expired, QEMU exited through QMP quit with `guest_shutdown=false`. EACS was retained. This run did not establish `OS_READY` and is not a boot success. D476 adds an explicit resumable candidate-readiness mode, checks the pinned macOS identity while allowing the expected unverified status, and waits for `vm provision` before starting native validation. The first retry, `run-20261224T182349Z-52dafe1c7e703eb5`, was rejected before QEMU launch because its retained source config predates the new mode field. Validation now accepts legacy retained EACS configs while new starts still require/set the explicit mode. Affected-package tests, targeted supervisor readiness/config tests, and `go vet` pass. Cloud revalidation is pending.

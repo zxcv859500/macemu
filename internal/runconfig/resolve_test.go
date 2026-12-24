@@ -603,7 +603,9 @@ func TestResolveQualificationGuestReadinessUsesOfflineSSHOnlyNetwork(t *testing.
 	if config.VMappleDisks == nil || !config.VMappleDisks.Qualification || config.VMappleDisks.QualificationProvisioning || !config.VMappleDisks.QualificationGuestReadiness ||
 		config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != 22222 ||
 		config.GuestReadiness == nil || config.GuestReadiness.Username != "root" ||
+		config.GuestReadiness.TimeoutSeconds != int(qualificationNativeProbeTimeout.Seconds()) ||
 		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.ValidationReadiness.TimeoutSeconds != int(qualificationNativeProbeTimeout.Seconds()) ||
 		config.JobSecretStore != nil || config.PromotionBootstrap != nil || config.Storage.Budget.RunWritableGrowthBytes.Bytes != 4<<20 {
 		t.Fatalf("offline qualification readiness config=%+v; want private SSH, native validation, and a bounded non-promotable disk", config)
 	}
