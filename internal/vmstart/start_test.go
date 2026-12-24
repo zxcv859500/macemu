@@ -784,6 +784,30 @@ func TestWriteNativeSmokePrewarmRecordUsesPrivateDurableShape(t *testing.T) {
 	}
 }
 
+func TestWriteNativeSmokePrewarmRecordCreatesPrivateDirectory(t *testing.T) {
+	root := t.TempDir()
+	compileExitCode, executionExitCode := 0, 0
+	evidence := nativeSmokePrewarmEvidence{
+		SourceSHA256:        readiness.NativeSmokeV1().SourceSHA256,
+		CompilerToolchainID: readiness.NativeSmokeV1AppleCLTToolchainID,
+		CompilerVersion:     "Apple Swift version 6.1.2", SDKIdentity: readiness.NativeSmokeV1SDKVersion,
+		SDKPath: readiness.NativeSmokeV1SDKPath, CompileTarget: readiness.NativeSmokeV1Target,
+		CompileExitCode: &compileExitCode, ExecutableSHA256: strings.Repeat("a", 64),
+		ExecutionExitCode: &executionExitCode, Passed: true,
+		Evaluation: readiness.Evaluation{ProfileID: readiness.NativeSmokeV1ID, ProfileVersion: readiness.NativeSmokeV1Version, Passed: true},
+	}
+	if err := writeNativeSmokePrewarmRecord(root, "run-prewarm-missing-private-001", evidence); err != nil {
+		t.Fatalf("write prewarm evidence without an existing private directory: %v", err)
+	}
+	privateDir := filepath.Join(root, "private")
+	if info, err := os.Lstat(privateDir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private directory info=%v err=%v; want real mode-0700 directory", info, err)
+	}
+	if info, err := os.Stat(filepath.Join(privateDir, "native-smoke-prewarm.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("prewarm record info=%v err=%v; want mode 0600", info, err)
+	}
+}
+
 func TestWaitForNativeReadinessRequiresDurableValidationReady(t *testing.T) {
 	t.Run("does not return on OS_READY alone", func(t *testing.T) {
 		config, journal := bootingJournal(t)

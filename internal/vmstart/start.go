@@ -1385,7 +1385,7 @@ func writeProvisioningInstallRecord(runDir string, record provisioningInstallRec
 
 func writeNativeSmokePrewarmRecord(runDir, runID string, evidence nativeSmokePrewarmEvidence) error {
 	privateDir := filepath.Join(runDir, "private")
-	if err := requirePrivateRunDirectory(privateDir); err != nil {
+	if err := ensurePrivateRunDirectory(privateDir); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(nativeSmokePrewarmRecord{SchemaVersion: 1, RunID: runID, Evidence: evidence}, "", "  ")
@@ -1433,10 +1433,7 @@ func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningSt
 		return errors.New("native toolchain stream evidence has an invalid plan digest")
 	}
 	privateDir := filepath.Join(runDir, "private")
-	if err := os.Mkdir(privateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("create private evidence directory: %w", err)
-	}
-	if err := requirePrivateRunDirectory(privateDir); err != nil {
+	if err := ensurePrivateRunDirectory(privateDir); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(nativeToolchainStreamRecord{
@@ -1487,6 +1484,13 @@ func requirePrivateRunDirectory(path string) error {
 		return errors.New("private evidence directory must be a mode-0700 non-symlink directory")
 	}
 	return nil
+}
+
+func ensurePrivateRunDirectory(path string) error {
+	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("create private evidence directory: %w", err)
+	}
+	return requirePrivateRunDirectory(path)
 }
 
 func stopAfterProvisioningFailure(ctx context.Context, result Result, config supervisor.DaemonConfig, cause error, runID, runRoot string) (Result, error) {
