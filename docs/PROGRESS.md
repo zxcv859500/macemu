@@ -2,7 +2,7 @@
 
 ## 2026-12-24 · D-476 · Allow resumable readiness on an unverified candidate
 
-The first D475 boot-only Cloud run, `run-20261224T181228Z-d0ed473526a83784`, passed host preflight but failed before SSH because the supervisor sent the unverified restore candidate through the ordinary verified-image check. The supervisor requested guest powerdown; this run has not established `OS_READY` or graceful guest shutdown and is not a boot success. D476 adds an explicit resumable candidate-readiness mode, checks the pinned macOS identity while allowing the expected unverified status, and waits for `vm provision` before starting native validation. Affected-package tests, targeted supervisor readiness/config tests, `go vet`, and pinned CLI/supervisor builds pass. Cloud revalidation is pending.
+The first D475 boot-only Cloud run, `run-20261224T181228Z-d0ed473526a83784`, passed host preflight but failed before SSH because the supervisor sent the unverified restore candidate through the ordinary verified-image check. The supervisor requested guest powerdown; after its 600-second graceful window expired, QEMU exited through QMP quit with `guest_shutdown=false`. EACS was retained. This run did not establish `OS_READY` and is not a boot success. D476 adds an explicit resumable candidate-readiness mode, checks the pinned macOS identity while allowing the expected unverified status, and waits for `vm provision` before starting native validation. Affected-package tests, targeted supervisor readiness/config tests, `go vet`, and pinned CLI/supervisor builds pass. Cloud revalidation is pending.
 
 ## 2026-12-24 · D-475 · Split post-boot provisioning and reuse the existing native toolchain
 
