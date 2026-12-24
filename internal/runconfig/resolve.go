@@ -71,6 +71,7 @@ type Request struct {
 	Runtime                             runtimeconfig.Runtime
 	Qualification                       bool
 	QualificationProvisioning           bool
+	QualificationGuestReadiness         bool
 	QualificationDisplay                string
 	QualificationVNCPort                int
 	QualificationWriteBudgetBytes       uint64
@@ -283,8 +284,9 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		if networkMode == "" {
 			networkMode = supervisor.NetworkModeDisabled
 		}
-		if networkMode != supervisor.NetworkModeDisabled && networkMode != supervisor.NetworkModeProvisioning {
-			return Resolution{}, errors.New("run config: qualification networking must be disabled or restricted provisioning")
+		if networkMode != supervisor.NetworkModeDisabled && networkMode != supervisor.NetworkModeProvisioning &&
+			!(request.QualificationGuestReadiness && networkMode == supervisor.NetworkModeOfflineValidation) {
+			return Resolution{}, errors.New("run config: qualification networking must be disabled, SSH-only offline validation, or restricted provisioning")
 		}
 		if networkMode == supervisor.NetworkModeDisabled && len(request.ProvisioningHosts) != 0 {
 			return Resolution{}, errors.New("run config: disabled qualification networking does not accept bootstrap hosts")
@@ -302,6 +304,12 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	}
 	if request.QualificationProvisioning && (!request.Qualification || networkMode != supervisor.NetworkModeProvisioning || request.ProvisioningInputBytes != 0) {
 		return Resolution{}, errors.New("run config: qualification provisioning requires an unverified candidate, restricted provisioning network, and streamed inputs")
+	}
+	if request.QualificationGuestReadiness && (!request.Qualification || request.QualificationProvisioning ||
+		networkMode != supervisor.NetworkModeOfflineValidation || request.ProvisioningInputBytes != 0 ||
+		len(request.ProvisioningHosts) != 0 || request.Runtime.Readiness.Profile != readiness.NativeSmokeV1ID ||
+		request.Runtime.Readiness.Version != readiness.NativeSmokeV1Version) {
+		return Resolution{}, errors.New("run config: qualification guest readiness requires a native-smoke candidate with offline SSH-only networking and no provisioning inputs")
 	}
 	switch networkMode {
 	case supervisor.NetworkModeDisabled:
@@ -337,7 +345,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 	if err := requirePrivateDirectory(request.RunRoot); err != nil {
 		return Resolution{}, fmt.Errorf("run config: run root: %w", err)
 	}
-	needsGuestReadiness := !request.Qualification || request.QualificationProvisioning
+	needsGuestReadiness := !request.Qualification || request.QualificationProvisioning || request.QualificationGuestReadiness
 	if needsGuestReadiness {
 		if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
 			return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")

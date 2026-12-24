@@ -91,10 +91,24 @@ func TestAppleToolchainBuildVolumeCheckWaitsForBootMount(t *testing.T) {
 		"/bin/test -w '/Volumes/MacEmuBuild'",
 		"/bin/sleep 1",
 		"/bin/df -Pk '/Volumes/MacEmuBuild'",
+		"MACEMU_BUILD_VOLUME_LOW_SPACE",
+		"MACEMU_BUILD_VOLUME_NOT_MOUNTED",
+		"MACEMU_BUILD_VOLUME_READY",
 	} {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("persistent APFS build volume check is missing boot wait condition %q: %s", expected, command)
 		}
+	}
+}
+
+func TestAppleToolchainBuildVolumeFailureReturnsOnlyBoundedReason(t *testing.T) {
+	probe := newProbeFixture(t, "")
+	if err := os.WriteFile(probe.SSHProgram, []byte("#!/bin/sh\n/bin/printf '%s\\n' MACEMU_BUILD_VOLUME_LOW_SPACE >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := runAppleToolchainSSH(context.Background(), probe, "unused", nil)
+	if err == nil || err.Error() != "build volume has less than 1 GiB free" {
+		t.Fatalf("runAppleToolchainSSH error=%v, want bounded low-space reason", err)
 	}
 }
 

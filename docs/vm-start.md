@@ -9,6 +9,41 @@ versioned assertions passing; the collected executable and evidence are
 recorded before `VALIDATION_READY`. QEMU process creation or QMP readiness
 alone is not success.
 
+## Split qualification boot from provisioning
+
+For a long Cloud boot, start the retained candidate with private SSH references
+but without a provisioning manifest. This records supervisor-owned `OS_READY`
+while keeping guest networking in restricted offline-validation mode (loopback
+SSH forwarding only). The client returns after QEMU launch, so poll `vm status`
+until the run journal reports `OS_READY` before provisioning:
+
+```sh
+macemu vm start --config /private/runtime.json --qualification \
+  --retain-for-eacs --resume-eacs-run run-previous \
+  --qualification-ssh-credential-ref secret://macemu/bootstrap \
+  --qualification-ssh-host-key-ref hostkey://macemu/guest \
+  --qualification-write-budget-bytes 4294967296 --json
+
+macemu vm status --run run-new --json
+```
+
+Then run the existing private manifest against that durable `OS_READY` run:
+
+```sh
+MACEMU_RUN_ROOT=/private/runs \
+MACEMU_TOOLCHAIN_RESOURCE_ROOT=/workspace/zxcv859500/macemu \
+macemu vm provision --run run-new \
+  --provisioning-manifest /private/provisioning/native-smoke.json --json
+```
+
+`vm provision` first tries the fixed ARM64 Swift/SDK compile and run. If that
+passes, it reuses the installed toolchain. Otherwise, it streams the pinned
+CLT/SDK subsets over host-key-pinned SSH; the guest remains offline. A
+successful response means the supervisor accepted the native validation start,
+not that `VALIDATION_READY` passed. Read `vm status --run run-new --json` for
+that durable result. A failed provisioning attempt leaves the guest available
+at `OS_READY` for diagnosis or retry.
+
 ## Invocation
 
 ```sh

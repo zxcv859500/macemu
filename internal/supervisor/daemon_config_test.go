@@ -328,6 +328,19 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS fork requires") {
 		t.Fatalf("ValidateDaemonConfig accepted nested EACS fork directory: %v", err)
 	}
+
+	offlineCandidate := testDaemonConfigForGuestReadiness(t)
+	offlineCandidate.VMappleDisks.Qualification = true
+	offlineCandidate.VMappleDisks.RetainForEACS = true
+	offlineCandidate.VMappleDisks.EACSResumeRunDir = filepath.Join(filepath.Dir(filepath.Dir(offlineCandidate.QEMU.QMPPath)), "run-eacs-source-004")
+	offlineCandidate.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}
+	offlineCandidate.GuestReadiness.SSHProgram = guestprobe.DefaultSSHProgram
+	offlineCandidate.GuestReadiness.TimeoutSeconds = 8_760
+	offlineCandidate.ValidationReadiness = &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60 * 60}
+	offlineCandidate.Storage.Budget.RunWritableGrowthBytes = storage.Bound{Known: true, Bytes: 4 << 30}
+	if err := ValidateDaemonConfig(offlineCandidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained offline native qualification: %v", err)
+	}
 }
 
 func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {

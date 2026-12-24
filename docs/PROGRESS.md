@@ -1,5 +1,19 @@
 # Implementation progress
 
+## 2026-12-24 · D-475 · Split post-boot provisioning and reuse the existing native toolchain
+
+D474 reached authenticated `OS_READY` but stopped before streaming because the guest build-volume preflight returned `TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE`. The D470 evidence already proves Swift 6.1.2 / SDK 15.5 compiled and ran on this retained root. D475 adds a boot-only qualification with restricted offline SSH readiness, then `vm provision --run ... --provisioning-manifest ...` continues from the journal-verified `OS_READY` guest. It starts supervisor validation only after the guest-side compile/run probe passes, and tries that probe before replacing an existing toolchain. Build-volume failures now identify mount, writability, invalid `df`, or the 1 GiB free-space guard without exposing arbitrary guest output.
+
+Focused `go test ./cmd/macemu ./internal/vmstart ./internal/runconfig ./internal/guestprobe`, targeted supervisor configuration/network tests, `go vet`, and pinned CLI/supervisor builds passed. Parser checks cover required run/manifest arguments and reject unsafe paths or qualification-only flags. Actual D475 Cloud provisioning and `VALIDATION_READY` are pending; this source change does not claim native readiness. Private evidence: `../macemu-private/evidence/d475-resumable-native-provisioning/README.md`.
+
+## 2026-12-24 · D-474 · Boot the retained root and measure the 4 GiB retry
+
+Run `run-20261224T171233Z-303becff90886c8b` resumed the compacted D473 EACS root, passed host preflight, reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, and verified SSH, guest file I/O, the existing UID 501 account, and the D470 persistence marker. The streamed provisioning stage failed before package bytes were installed: `TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE`. The initial result does not prove whether the path was unmounted, not writable, or had less than 1 GiB free. No D474 native compile/run or `VALIDATION_READY` is claimed.
+
+Preflight required 3,200,467,244 bytes against 3,709,882,368 available with a 134,217,728-byte retained-free floor. Across 255 samples, tuple plus run allocation peaked at 1,702,162,432 bytes; workspace free space bottomed at 3,581,943,808 bytes; QEMU RSS peaked at 5,067,692 KiB; cgroup `memory.current` at 9,984,237,568 bytes; `/dev/shm` at 1,267,507,200 bytes; OOM counters stayed at baseline. Range backing returned 12,662,603,776 bytes over 12,076 requests and verified 15,508,099,072 extent bytes. Persistent page cache recorded 0 hits / 12,076 misses and evictions; Deflate 814/4,983 and UDIF 2,608/807 hits/misses; coalescing stayed zero.
+
+After the start path requested stop, `vm stop` used authenticated guest shutdown; QEMU exited 0 with `guest_shutdown=true`, `forced=false`, and EACS retained. D475 fixes the observed gate without treating it as host disk exhaustion. Full P0–P9 and SPEC remain open. Private evidence: `../macemu-private/evidence/d474-resume-budget-and-cancel-20261224-11/README.md`.
+
 ## 2026-12-24 · D-473 · Measure resumed native provisioning and repair the storage guard
 
 Run `run-20261224T161815Z-29b0e78d9c25cc86` resumed the D472 EACS root, booted macOS 14.6.1/23G93 ARM64, reached authenticated SSH `OS_READY`, and verified guest file I/O. The existing UID 501 account and persistent 2 GiB APFS build volume were confirmed. Toolchain provisioning did not complete, so D473 has no native compile/run or `VALIDATION_READY` evidence.
@@ -8,7 +22,7 @@ Preflight used the prior 2 GiB cumulative EACS root-chain cap. After subtracting
 
 Across 266 samples, run-directory allocation peaked at 2,749,353,984 bytes, tuple allocation was 366,678,016 bytes, workspace free space bottomed at 2,221,047,808 bytes, QEMU RSS peaked at 5,054,412 KiB, task-cgroup `memory.current` at 11,471,687,680 bytes, and `/dev/shm` at 1,267,445,760 bytes. OOM counters stayed at baseline. Retained EACS compaction reduced the root overlay allocation from 2,742,640,640 to 1,232,832,512 bytes, reclaiming 1,509,808,128 bytes. Range backing issued 11,759 requests / 12,329,156,608 response bytes and verified 14,720,290,816 extent bytes; persistent page cache had 0 hits / 11,758 misses and evictions, Deflate 760/4,852 hits/misses, UDIF 2,624/779, and coalescing remained zero.
 
-Commit `5998d5c` increases the default streamed-native cumulative root-chain budget to 4 GiB, still constrained by host preflight, and cancels host provisioning as soon as the supervisor leaves `OS_READY`. Focused `vmstart`, storage, and CLI tests pass; the full supervisor package still hits Cloud `/proc/<pid>/fd` permission failures in existing image-GC tests. D474 resumes the compacted D473 root with the larger bounded budget to validate provisioning and cancellation. Full P0–P9 and SPEC remain open. Private evidence: `../macemu-private/evidence/d473-resume-provisioning-20261224-10/README.md`.
+Commit `5998d5c` increases the default streamed-native cumulative root-chain budget to 4 GiB, still constrained by host preflight, and cancels host provisioning as soon as the supervisor leaves `OS_READY`. D474 used that bound and reached `OS_READY`, but found a separate guest build-volume guard failure. D475 isolates provisioning after boot and tries a fixed native compile/run before restreaming. Full P0–P9 and SPEC remain open. Private evidence: `../macemu-private/evidence/d473-resume-provisioning-20261224-10/README.md`.
 
 ## 2026-12-24 · D-472 · Reach authenticated readiness again and preserve same-root state
 

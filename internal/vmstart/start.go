@@ -127,6 +127,7 @@ type ProvisioningStage struct {
 	Install                   *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
 	FirstBootAccountBootstrap *guestprobe.MacOSAccountBootstrapResult       `json:"first_boot_account_bootstrap,omitempty"`
 	NativeToolchainStream     *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
+	ExistingToolchainReused   bool                                          `json:"existing_toolchain_reused,omitempty"`
 	NativeSmokePrewarm        *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
 	NativeReadiness           *supervisor.NativeReadinessEvidence           `json:"-"`
 }
@@ -217,8 +218,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		}
 		provisioningManifest = &manifest
 	}
-	if !qualificationProvisioning && (inputs.QualificationCredentialRef != "" || inputs.QualificationHostKeyRef != "") {
-		return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("explicit bootstrap references are supported only with qualification provisioning"))
+	if (inputs.QualificationCredentialRef == "") != (inputs.QualificationHostKeyRef == "") {
+		return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("qualification bootstrap credential and host-key references must be provided together"))
+	}
+	if (inputs.QualificationCredentialRef != "" || inputs.QualificationHostKeyRef != "") && !inputs.Qualification {
+		return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("explicit bootstrap references require an unverified qualification run"))
+	}
+	qualificationGuestReadiness := inputs.Qualification && !qualificationProvisioning && inputs.QualificationCredentialRef != ""
+	if qualificationGuestReadiness && len(inputs.BootstrapHosts) != 0 {
+		return Result{}, startError("QUALIFICATION_INPUT_INVALID", 2, errors.New("SSH-only qualification readiness cannot be combined with bootstrap hosts"))
 	}
 	if len(inputs.BootstrapHosts) != 0 {
 		if !inputs.Qualification {
@@ -233,7 +241,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		"image store":     inputs.ImageStoreDir,
 		"run root":        inputs.RunRoot,
 	}
-	needsGuestReadiness := !inputs.Qualification || qualificationProvisioning
+	needsGuestReadiness := !inputs.Qualification || qualificationProvisioning || qualificationGuestReadiness
 	if needsGuestReadiness {
 		paths["secret root"] = inputs.SecretRoot
 		paths["secret index"] = inputs.SecretIndexPath
@@ -263,7 +271,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	var credentials guestprobe.Credentials
 	var promotionCredentials guestprobe.Credentials
 	if needsGuestReadiness {
-		if qualificationProvisioning {
+		if qualificationProvisioning || qualificationGuestReadiness {
 			credentials, err = secretrefs.ResolveBootstrapReferences(
 				inputs.QualificationCredentialRef, inputs.QualificationHostKeyRef,
 				inputs.SecretRoot, inputs.SecretIndexPath,
@@ -343,6 +351,8 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		if qualificationProvisioning {
 			networkMode = supervisor.NetworkModeProvisioning
 			provisioningHosts = append([]string(nil), provisioningManifest.SourceHosts...)
+		} else if qualificationGuestReadiness {
+			networkMode = supervisor.NetworkModeOfflineValidation
 		} else if len(inputs.BootstrapHosts) == 0 {
 			networkMode = supervisor.NetworkModeDisabled
 		} else {
@@ -358,6 +368,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
+		QualificationGuestReadiness:         qualificationGuestReadiness,
 		QualificationDisplay:                inputs.QualificationDisplay,
 		QualificationVNCPort:                vncPort,
 		QualificationWriteBudgetBytes:       qualificationBudget,
@@ -1088,8 +1099,10 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 }
 
 func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {
-	if config.GuestReadiness == nil || config.Network.Mode != supervisor.NetworkModeProvisioning || config.ValidationReadiness == nil {
-		return nil, errors.New("streamed Cloud toolchain requires provisioning mode, guest SSH readiness, and native validation")
+	if config.GuestReadiness == nil ||
+		(config.Network.Mode != supervisor.NetworkModeProvisioning && config.Network.Mode != supervisor.NetworkModeOfflineValidation) ||
+		config.ValidationReadiness == nil {
+		return nil, errors.New("streamed Cloud toolchain requires restricted guest SSH readiness and native validation")
 	}
 	resourceRoot := inputs.ToolchainResourceRoot
 	if resourceRoot == "" {
@@ -1125,22 +1138,34 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		}
 		stage.FirstBootAccountBootstrap = &accountBootstrap
 	}
-	stream, err := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
-		SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
-		Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
-		ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-		ExpectedArchitecture: expected.GuestArchitecture, Timeout: 20 * time.Minute,
-	})
-	if err != nil {
-		return stage, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest: %w", err)
-	}
-	stage.NativeToolchainStream = &stream
-	if err := writeNativeToolchainStreamRecord(runDir, config.RunID, *stage); err != nil {
-		return stage, fmt.Errorf("persist Cloud native toolchain stream evidence: %w", err)
-	}
-	prewarm, err := runNativeSmokePrewarm(ctx, config, expected)
-	if err != nil {
-		return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err)
+	// A retained EACS root may already contain the exact Swift/SDK toolchain.
+	// Prove that first with the fixed ARM64 compile/run probe; re-streaming the
+	// large package can fail a conservative free-space check even when reuse is
+	// safe, and needlessly replaces data on the persistent build volume.
+	prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
+	if prewarmErr == nil && prewarm.Evaluation.Passed {
+		stage.ExistingToolchainReused = true
+	} else {
+		stream, streamErr := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
+			SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
+			Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
+			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 20 * time.Minute,
+		})
+		if streamErr != nil {
+			if prewarmErr != nil {
+				return stage, fmt.Errorf("reuse probe failed (%v), then stream pinned Apple CLT/SDK subsets into the Cloud guest: %w", prewarmErr, streamErr)
+			}
+			return stage, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest after the existing toolchain failed its native probe: %w", streamErr)
+		}
+		stage.NativeToolchainStream = &stream
+		if err := writeNativeToolchainStreamRecord(runDir, config.RunID, *stage); err != nil {
+			return stage, fmt.Errorf("persist Cloud native toolchain stream evidence: %w", err)
+		}
+		prewarm, err = runNativeSmokePrewarm(ctx, config, expected)
+		if err != nil {
+			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err)
+		}
 	}
 	if err := attachNativeSmokePrewarm(runDir, config.RunID, stage, prewarm); err != nil {
 		return stage, err

@@ -304,6 +304,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 	if err := validateNoQEMUUserNetwork(config.QEMU.Args); err != nil {
 		return err
 	}
+	qualificationOfflineNativeReadiness := false
 	if config.VMappleDisks != nil {
 		if path := config.VMappleDisks.QualificationRestoreConfigPath; path != "" {
 			if !config.VMappleDisks.Qualification || !filepath.IsAbs(path) || filepath.Clean(path) != path {
@@ -370,12 +371,15 @@ func validateDaemonConfig(config DaemonConfig) error {
 				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and either continued retention or a disposable EACS fork")
 			}
 		}
-		retainedCandidateProvisioning := config.VMappleDisks.QualificationProvisioning &&
-			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSForkRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") && config.GuestReadiness != nil &&
-			config.ValidationReadiness != nil && config.Network.Mode == NetworkModeProvisioning
+		qualificationOfflineNativeReadiness = config.VMappleDisks.Qualification && !config.VMappleDisks.QualificationProvisioning &&
+			config.Network.Mode == NetworkModeOfflineValidation && config.GuestReadiness != nil && config.ValidationReadiness != nil
+		retainedCandidateManagedReadiness := (config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning ||
+			qualificationOfflineNativeReadiness) &&
+			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSForkRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") &&
+			config.GuestReadiness != nil && config.ValidationReadiness != nil
 		managedReadinessConfigured := config.GuestReadiness != nil || config.ValidationReadiness != nil
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
-			(managedReadinessConfigured && !retainedCandidateProvisioning) || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
+			(managedReadinessConfigured && !retainedCandidateManagedReadiness) || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
 			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or a resumed/seeded non-promotable candidate run")
 		}
 		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
@@ -387,6 +391,11 @@ func validateDaemonConfig(config DaemonConfig) error {
 					config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
 					!config.Storage.Budget.RunWritableGrowthBytes.Known || config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
 					return errors.New("supervisor config: qualification provisioning requires restricted networking, private SSH readiness, native validation, and a bounded non-promotable disk")
+				}
+			} else if qualificationOfflineNativeReadiness {
+				if config.VMappleDisks.RetainForPromotion || config.PromotionBootstrap != nil || config.JobSecretStore != nil ||
+					!config.Storage.Budget.RunWritableGrowthBytes.Known || config.Storage.Budget.RunWritableGrowthBytes.Bytes == 0 {
+					return errors.New("supervisor config: offline qualification readiness requires private SSH, native validation, no promotion or job secrets, and a bounded disk")
 				}
 			} else if config.GuestReadiness != nil || config.ValidationReadiness != nil ||
 				(config.Network.Mode != NetworkModeDisabled && config.Network.Mode != NetworkModeProvisioning) ||
@@ -452,7 +461,8 @@ func validateDaemonConfig(config DaemonConfig) error {
 			return errors.New("supervisor config: guest readiness must use the system OpenSSH client")
 		}
 		guestReadinessTimeoutLimit := 15 * 60
-		if config.VMappleDisks.Qualification && config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning {
+		if config.VMappleDisks.Qualification && config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning ||
+			qualificationOfflineNativeReadiness {
 			guestReadinessTimeoutLimit = 3 * 60 * 60
 		}
 		if config.GuestReadiness.TimeoutSeconds < 1 || config.GuestReadiness.TimeoutSeconds > guestReadinessTimeoutLimit {
@@ -477,7 +487,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 			return errors.New("supervisor config: unsupported native readiness profile")
 		}
 		validationReadinessTimeoutLimit := 600
-		if qualificationProvisioning {
+		if qualificationProvisioning || qualificationOfflineNativeReadiness {
 			validationReadinessTimeoutLimit = 60 * 60
 		}
 		if config.ValidationReadiness.TimeoutSeconds < 1 || config.ValidationReadiness.TimeoutSeconds > validationReadinessTimeoutLimit {

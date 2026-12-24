@@ -139,7 +139,7 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	checkErr := runAppleToolchainSSH(checkCtx, sshRequest, volumeCheck, nil)
 	cancelCheck()
 	if checkErr != nil {
-		return AppleToolchainStreamResult{}, probeError("TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE", errors.New("guest APFS sparse build volume is not mounted writable at the pinned path"))
+		return AppleToolchainStreamResult{}, probeError("TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE", fmt.Errorf("guest APFS sparse build volume check failed: %w", checkErr))
 	}
 	cltCommand := appleToolchainExtractCommand(
 		appleToolchainBuildVolume, "Library/Developer/CommandLineTools", ".",
@@ -174,10 +174,19 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 }
 
 func appleToolchainBuildVolumeCheckCommand() string {
-	return fmt.Sprintf(
-		"set -eu; attempt=0; while [ \"$attempt\" -lt %d ]; do if /sbin/mount | /usr/bin/grep -F 'on %s (apfs,' >/dev/null && /bin/test -d '%s' && /bin/test -w '%s' && /bin/df -Pk '%s' | /usr/bin/awk 'NR == 2 { if ($4 < 1048576) exit 1; found = 1 } END { if (!found) exit 1 }'; then exit 0; fi; attempt=$((attempt + 1)); /bin/sleep 1; done; exit 1",
+	return fmt.Sprintf("set -eu; attempt=0; while [ \"$attempt\" -lt %d ]; do "+
+		"if /sbin/mount | /usr/bin/grep -F 'on %s (apfs,' >/dev/null; then "+
+		"if ! /bin/test -d '%s'; then /usr/bin/printf 'MACEMU_BUILD_VOLUME_PATH_MISSING\\n' >&2; exit 1; fi; "+
+		"if ! /bin/test -w '%s'; then /usr/bin/printf 'MACEMU_BUILD_VOLUME_NOT_WRITABLE\\n' >&2; exit 1; fi; "+
+		"available_kib=$(/bin/df -Pk '%s' | /usr/bin/awk 'NR == 2 { print $4 }'); "+
+		"case \"$available_kib\" in ''|*[!0-9]*) /usr/bin/printf 'MACEMU_BUILD_VOLUME_DF_INVALID\\n' >&2; exit 1 ;; esac; "+
+		"if [ \"$available_kib\" -lt 1048576 ]; then /usr/bin/printf 'MACEMU_BUILD_VOLUME_LOW_SPACE\\n' >&2; exit 1; fi; "+
+		"/usr/bin/printf 'MACEMU_BUILD_VOLUME_READY\\n'; exit 0; fi; "+
+		"attempt=$((attempt + 1)); /bin/sleep 1; done; "+
+		"/usr/bin/printf 'MACEMU_BUILD_VOLUME_NOT_MOUNTED\\n' >&2; exit 1",
 		appleToolchainBuildVolumeReadyWaitSeconds,
-		appleToolchainBuildVolume, appleToolchainBuildVolume, appleToolchainBuildVolume, appleToolchainBuildVolume,
+		appleToolchainBuildVolume, appleToolchainBuildVolume, appleToolchainBuildVolume,
+		appleToolchainBuildVolume,
 	)
 }
 
@@ -384,7 +393,22 @@ func runAppleToolchainSSH(ctx context.Context, request Request, remoteCommand st
 	command.Stdout = stdout
 	command.Stderr = stderr
 	if err := command.Run(); err != nil || stdout.Overflow || stderr.Overflow {
+		diagnostic := stderr.String()
+		for marker, reason := range map[string]string{
+			"MACEMU_BUILD_VOLUME_PATH_MISSING": "build-volume mount path is missing",
+			"MACEMU_BUILD_VOLUME_NOT_WRITABLE": "build volume is not writable",
+			"MACEMU_BUILD_VOLUME_DF_INVALID":   "build-volume free-space check returned invalid data",
+			"MACEMU_BUILD_VOLUME_LOW_SPACE":    "build volume has less than 1 GiB free",
+			"MACEMU_BUILD_VOLUME_NOT_MOUNTED":  "build volume did not mount before the boot wait expired",
+		} {
+			if strings.Contains(diagnostic, marker) {
+				return errors.New(reason)
+			}
+		}
 		return errors.New("authenticated guest command failed")
+	}
+	if stdout.String() != "MACEMU_BUILD_VOLUME_READY\n" {
+		return errors.New("guest build-volume check did not return its ready token")
 	}
 	return nil
 }

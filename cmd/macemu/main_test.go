@@ -1168,6 +1168,10 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || !args.qualification || args.provisioningManifest != "/private/provisioning.json" || args.qualificationCredentialRef != "secret://macemu/candidate" || args.qualificationHostKeyRef != "hostkey://macemu/candidate" {
 		t.Fatalf("candidate provisioning start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-ssh-credential-ref", "secret://macemu/candidate", "--qualification-ssh-host-key-ref", "hostkey://macemu/candidate", "--json"})
+	if err != nil || !args.qualification || args.provisioningManifest != "" || args.qualificationCredentialRef != "secret://macemu/candidate" || args.qualificationHostKeyRef != "hostkey://macemu/candidate" {
+		t.Fatalf("SSH-only offline qualification start args=%+v, err=%v", args, err)
+	}
 	for _, invalid := range [][]string{
 		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "provisioning.json", "--json"},
 		{"vm", "start", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/../provisioning.json", "--json"},
@@ -1209,6 +1213,27 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	} {
 		if _, err := parseArgs(invalid); err == nil {
 			t.Errorf("parseArgs(%q) accepted invalid provisioning flag use", invalid)
+		}
+	}
+}
+
+func TestParseArgsSupportsProvisioningExistingRun(t *testing.T) {
+	args, err := parseArgs([]string{"vm", "provision", "--run", "run-native-001", "--provisioning-manifest", "/private/provisioning.json", "--json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.operation != "provision" || args.runID != "run-native-001" || args.provisioningManifest != "/private/provisioning.json" {
+		t.Fatalf("parsed args=%+v", args)
+	}
+	for _, invalid := range [][]string{
+		{"vm", "provision", "--run", "run-native-001", "--json"},
+		{"vm", "provision", "--config", "/private/runtime.json", "--provisioning-manifest", "/private/provisioning.json", "--json"},
+		{"vm", "provision", "--run", "run-native-001", "--provisioning-manifest", "relative.json", "--json"},
+		{"vm", "provision", "--run", "../outside", "--provisioning-manifest", "/private/provisioning.json", "--json"},
+		{"vm", "provision", "--run", "run-native-001", "--provisioning-manifest", "/private/provisioning.json", "--qualification", "--json"},
+	} {
+		if _, err := parseArgs(invalid); err == nil {
+			t.Errorf("parseArgs(%q) accepted invalid resumable provisioning arguments", invalid)
 		}
 	}
 }

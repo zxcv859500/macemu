@@ -585,6 +585,30 @@ func TestResolveQualificationProvisioningKeepsStrictSSHAndNativeReadiness(t *tes
 	}
 }
 
+func TestResolveQualificationGuestReadinessUsesOfflineSSHOnlyNetwork(t *testing.T) {
+	fixture := newResolveFixture(t, "unverified")
+	moveGuestSSHCredentialsIntoSecretRoot(t, &fixture)
+	fixture.request.Qualification = true
+	fixture.request.QualificationGuestReadiness = true
+	fixture.request.QualificationWriteBudgetBytes = 4 << 20
+	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version}
+	fixture.request.NetworkMode = supervisor.NetworkModeOfflineValidation
+	fixture.request.SSHHostPort = 22222
+	fixture.request.GuestSSH.Username = "root"
+	resolved, err := Resolve(context.Background(), fixture.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := resolved.DaemonConfig
+	if config.VMappleDisks == nil || !config.VMappleDisks.Qualification || config.VMappleDisks.QualificationProvisioning ||
+		config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != 22222 ||
+		config.GuestReadiness == nil || config.GuestReadiness.Username != "root" ||
+		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
+		config.JobSecretStore != nil || config.PromotionBootstrap != nil || config.Storage.Budget.RunWritableGrowthBytes.Bytes != 4<<20 {
+		t.Fatalf("offline qualification readiness config=%+v; want private SSH, native validation, and a bounded non-promotable disk", config)
+	}
+}
+
 func TestResolveQualificationProvisioningRejectsUnsafeInputs(t *testing.T) {
 	t.Run("ordinary mode", func(t *testing.T) {
 		fixture := newResolveFixture(t, "unverified")

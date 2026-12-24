@@ -25,36 +25,37 @@ const cliSchemaVersion = 1
 var requestGuestShutdown = guestprobe.RequestShutdown
 
 type cliResponse struct {
-	SchemaVersion        int                                      `json:"schema_version"`
-	Operation            string                                   `json:"operation"`
-	OperationStatus      string                                   `json:"operation_status"`
-	ErrorCode            string                                   `json:"error_code,omitempty"`
-	ShutdownRequestError string                                   `json:"shutdown_request_error,omitempty"`
-	RunID                string                                   `json:"run_id,omitempty"`
-	ProcessRunning       *bool                                    `json:"process_running,omitempty"`
-	SupervisorPID        int                                      `json:"supervisor_pid,omitempty"`
-	QEMUStatus           *supervisor.Status                       `json:"qemu_status,omitempty"`
-	StopResult           *supervisor.StopResult                   `json:"stop_result,omitempty"`
-	ScreenDumpPath       string                                   `json:"screen_dump_path,omitempty"`
-	SerialBytesSent      int                                      `json:"serial_bytes_sent,omitempty"`
-	OSReady              *supervisor.OSReadyEvidence              `json:"os_ready,omitempty"`
-	ValidationReady      *supervisor.NativeReadinessEvidence      `json:"validation_ready,omitempty"`
-	RunState             *supervisor.LifecycleState               `json:"run_state,omitempty"`
-	RunOutcome           *supervisor.RunOutcome                   `json:"run_outcome,omitempty"`
-	Finalization         string                                   `json:"finalization,omitempty"`
-	Result               *supervisor.FinalRunResult               `json:"result,omitempty"`
-	Job                  *supervisor.ControlJobResponse           `json:"job,omitempty"`
-	GarbageCollection    *supervisor.GarbageCollectionResult      `json:"garbage_collection,omitempty"`
-	RetainedCompaction   *supervisor.RetainedEACSCompactionResult `json:"retained_compaction,omitempty"`
-	RetainedEACSFinish   *supervisor.RetainedEACSFinishResult     `json:"retained_eacs_finish,omitempty"`
-	ArtifactExport       *artifactsexport.Result                  `json:"artifact_export,omitempty"`
-	Provisioning         *vmstart.ProvisioningStage               `json:"provisioning,omitempty"`
-	QualificationMode    bool                                     `json:"qualification_mode,omitempty"`
-	SSHHostPort          int                                      `json:"ssh_host_port,omitempty"`
-	QualificationVNCPort int                                      `json:"qualification_vnc_port,omitempty"`
-	SerialLogPath        string                                   `json:"serial_log_path,omitempty"`
-	EvidenceBoundary     string                                   `json:"evidence_boundary,omitempty"`
-	Error                string                                   `json:"error,omitempty"`
+	SchemaVersion           int                                      `json:"schema_version"`
+	Operation               string                                   `json:"operation"`
+	OperationStatus         string                                   `json:"operation_status"`
+	ErrorCode               string                                   `json:"error_code,omitempty"`
+	ShutdownRequestError    string                                   `json:"shutdown_request_error,omitempty"`
+	RunID                   string                                   `json:"run_id,omitempty"`
+	ProcessRunning          *bool                                    `json:"process_running,omitempty"`
+	SupervisorPID           int                                      `json:"supervisor_pid,omitempty"`
+	QEMUStatus              *supervisor.Status                       `json:"qemu_status,omitempty"`
+	StopResult              *supervisor.StopResult                   `json:"stop_result,omitempty"`
+	ScreenDumpPath          string                                   `json:"screen_dump_path,omitempty"`
+	SerialBytesSent         int                                      `json:"serial_bytes_sent,omitempty"`
+	OSReady                 *supervisor.OSReadyEvidence              `json:"os_ready,omitempty"`
+	ValidationReady         *supervisor.NativeReadinessEvidence      `json:"validation_ready,omitempty"`
+	RunState                *supervisor.LifecycleState               `json:"run_state,omitempty"`
+	RunOutcome              *supervisor.RunOutcome                   `json:"run_outcome,omitempty"`
+	Finalization            string                                   `json:"finalization,omitempty"`
+	Result                  *supervisor.FinalRunResult               `json:"result,omitempty"`
+	Job                     *supervisor.ControlJobResponse           `json:"job,omitempty"`
+	GarbageCollection       *supervisor.GarbageCollectionResult      `json:"garbage_collection,omitempty"`
+	RetainedCompaction      *supervisor.RetainedEACSCompactionResult `json:"retained_compaction,omitempty"`
+	RetainedEACSFinish      *supervisor.RetainedEACSFinishResult     `json:"retained_eacs_finish,omitempty"`
+	ArtifactExport          *artifactsexport.Result                  `json:"artifact_export,omitempty"`
+	Provisioning            *vmstart.ProvisioningStage               `json:"provisioning,omitempty"`
+	NativeValidationStarted bool                                     `json:"native_validation_started,omitempty"`
+	QualificationMode       bool                                     `json:"qualification_mode,omitempty"`
+	SSHHostPort             int                                      `json:"ssh_host_port,omitempty"`
+	QualificationVNCPort    int                                      `json:"qualification_vnc_port,omitempty"`
+	SerialLogPath           string                                   `json:"serial_log_path,omitempty"`
+	EvidenceBoundary        string                                   `json:"evidence_boundary,omitempty"`
+	Error                   string                                   `json:"error,omitempty"`
 }
 
 type controlArgs struct {
@@ -150,6 +151,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) int {
 	}
 	if parsed.operation == "start" {
 		return runVMStart(ctx, parsed, stdout)
+	}
+	if parsed.operation == "provision" {
+		return runVMProvision(ctx, parsed, stdout)
 	}
 	if parsed.operation == "compact" {
 		return runVMCompact(ctx, parsed, stdout)
@@ -455,14 +459,49 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 	return encodeResponse(stdout, response, 0)
 }
 
+func runVMProvision(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
+	response := cliResponse{
+		SchemaVersion: cliSchemaVersion, Operation: "provision", OperationStatus: "failed", RunID: parsed.runID,
+	}
+	configPath, err := configPathForRun(parsed.runID, os.Getenv("MACEMU_RUN_ROOT"))
+	if err != nil {
+		response.Error = err.Error()
+		response.ErrorCode = runLookupErrorCode(err)
+		return encodeResponse(stdout, response, 3)
+	}
+	config, err := supervisor.ReadDaemonConfig(configPath)
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, 2)
+	}
+	if config.RunID != parsed.runID {
+		response.Error = "resolved daemon config run_id does not match --run"
+		return encodeResponse(stdout, response, 2)
+	}
+	stage, err := vmstart.ProvisionExisting(ctx, config, parsed.provisioningManifest, os.Getenv("MACEMU_TOOLCHAIN_RESOURCE_ROOT"))
+	response.Provisioning = stage
+	if err != nil {
+		response.Error = err.Error()
+		return encodeResponse(stdout, response, operationErrorCode(ctx, err))
+	}
+	response.OperationStatus = "succeeded"
+	response.NativeValidationStarted = true
+	response.EvidenceBoundary = "The guest toolchain and native compile/run prewarm were verified; the supervisor accepted the independent VALIDATION_READY check. Read vm status for its final result."
+	if recovered, err := readRecoveredRun(config); err == nil {
+		applyRecoveredRun(&response, recovered)
+		response.ProcessRunning = boolPointer(recovered.State != supervisor.StateFinished)
+	}
+	return encodeResponse(stdout, response, 0)
+}
+
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES] [--range-backed-deflate-cache-budget-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu image derive-range-map [options] --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu range-map-compress-indexes [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|provision|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES] [--range-backed-deflate-cache-budget-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu image derive-range-map [options] --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu range-map-compress-indexes [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
-	case "start", "status", "resume", "stop", "screendump", "input", "interrupt", "compact", "finish-eacs":
+	case "start", "provision", "status", "resume", "stop", "screendump", "input", "interrupt", "compact", "finish-eacs":
 	default:
 		return parsed, fmt.Errorf("unsupported VM operation %q", parsed.operation)
 	}
@@ -643,17 +682,20 @@ func parseArgs(args []string) (controlArgs, error) {
 	} else if parsed.operation == "interrupt" && (parsed.runID == "" || parsed.config != "") {
 		return parsed, errors.New("vm interrupt requires --run and does not accept --config")
 	}
-	if parsed.provisioningManifest != "" && parsed.operation != "start" {
-		return parsed, errors.New("--provisioning-manifest is supported only by vm start")
+	if parsed.provisioningManifest != "" && parsed.operation != "start" && parsed.operation != "provision" {
+		return parsed, errors.New("--provisioning-manifest is supported only by vm start or vm provision")
+	}
+	if parsed.operation == "provision" && (parsed.runID == "" || parsed.config != "" || parsed.provisioningManifest == "") {
+		return parsed, errors.New("vm provision requires --run and --provisioning-manifest and does not accept --config")
 	}
 	if parsed.qualification && parsed.operation != "start" {
 		return parsed, errors.New("--qualification is supported only by vm start")
 	}
 	if (parsed.qualificationCredentialRef != "") != (parsed.qualificationHostKeyRef != "") {
-		return parsed, errors.New("qualification provisioning requires both SSH credential and host-key references")
+		return parsed, errors.New("qualification guest access requires both SSH credential and host-key references")
 	}
-	if parsed.qualificationCredentialRef != "" && (!parsed.qualification || parsed.provisioningManifest == "" || parsed.operation != "start") {
-		return parsed, errors.New("qualification SSH references require vm start --qualification --provisioning-manifest")
+	if parsed.qualificationCredentialRef != "" && (!parsed.qualification || parsed.operation != "start") {
+		return parsed, errors.New("qualification SSH references require vm start --qualification")
 	}
 	if parsed.qualification && parsed.provisioningManifest != "" && parsed.qualificationCredentialRef == "" {
 		return parsed, errors.New("qualification provisioning requires explicit SSH credential and host-key references")
