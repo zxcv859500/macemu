@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-24 · D-462 · Pass 4 GiB Cloud native validation and guest powerdown
+
+Run `run-20261224T044500Z-de392827b83a7b33` resumed the retained strict-range D455 EACS lineage with four TCG vCPUs and 4,096 MiB guest RAM. Cloud storage preflight passed with 1,535,906,092 planned bytes against 3,854,274,560 available and a 134,217,728-byte retained-free-space floor. macOS 14.6.1/23G93 ARM64 reached authenticated `OS_READY`. UID 501 `macemu` was reused; the run's MacEmu-managed SSH service authenticated and guest file I/O passed. The account bootstrap record reports macOS Remote Login off, so standard Remote Login activation is a distinct follow-up. The pinned 819,223,266-byte Swift CLT tree and 101,074,891-byte SDK tree streamed into the 2 GiB APFS RAM volume.
+
+Swift 6.1.2 and SDK 15.5 compiled the fixed smoke source for `arm64-apple-macosx14.0`. The 60,368-byte ARM64 executable (`d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`) ran with exit 0 and exact output `MACEMU_NATIVE_SMOKE_V1_OK`; all 15 assertions passed at `VALIDATION_READY`. Compiler output retained non-fatal `libSwiftScan` fallback and missing optional Swift library search-path warnings.
+
+The managed job submission was rejected before dispatch because its required 1 MiB artifact reservation was not configured when this VM started (`job_artifact_bytes=0`). No job command ran and no artifact was claimed. Subsequent `vm stop` completed through guest powerdown: `guest_shutdown=true`, QEMU exit 0, `forced=false`, and the process exited. Across 2,944 one-second samples, selected image-store plus run allocation peaked at 1,383,133,184 bytes; task-cgroup `memory.current` peaked at 14,847,647,744 of 17,179,869,184 bytes; QEMU RSS peaked at 5,555,519,488 bytes. OOM counters stayed at their baseline values. The observed host network receive delta was 10,097,525,804 bytes over the run window and includes source range reads plus toolchain streaming; it is not source-only attribution.
+
+Next, resume the retained state with `--qualification-job-artifact-budget-bytes 1048576` at VM start, complete the prepared managed job and artifact collection, then restart and revalidate. This run provides 4 GiB compile and graceful-stop evidence. It does not close fresh first-account setup, full lifecycle storage bounds, P0–P9, or the full SPEC. Private evidence: `../macemu-private/evidence/d462-4g-native-readiness-2026-12-24/README.md`.
+
 ## 2026-12-24 · D-461 · Remove redundant D455 restore materialization and compact retained EACS data
 
 Recomputed D455's 1-second restore/import sample: selected unique allocation peaked at 3,041,349,632 bytes; cgroup memory current was 16,922,300,416 of 17,179,869,184 bytes at the final import sample, while `oom=11` and `oom_kill=3` stayed at baseline. The sample establishes a selected source-backed restore/import working set, not total workspace RAM.
