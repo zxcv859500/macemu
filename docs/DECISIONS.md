@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-483 · Reclaim superseded restore and EACS stage data
+
+- **Decision:** preserve referenced image tuples, successful run evidence, and EACS transfer receipts, while reclaiming one reference-free failed run and transaction staging directories whose source state had already moved down an EACS lineage.
+- **Evidence:** reference-aware GC deleted `run-20261224T085225Z-cec31666929c0b19` only after reporting no boot evidence or managed reference; its private diagnostic archive is 284,200 bytes. In transferred run `run-20261222T040842Z-97f025be9c6a46f9`, the root had moved to the receipt's child, that child had transferred onward, the parent had no root file, and no process had an open descriptor under its five staging directories. Removing those directories reclaimed 1,076,092,928 allocated bytes. Their small diagnostics were separately archived.
+- **Result:** `/workspace` free space increased by 1,071,620,096 bytes, from 3,488,784,384 to 4,560,404,480. The storage is now available for an actual source-backed M0 restore with reusable local-pack input. This cleanup does not close fresh-restore high-water or P0–P9/SPEC.
+- **Private evidence:** `../macemu-private/evidence/d483-storage-reclaim-20261224-06/README.md`.
+
 ## D-482 · Reclaim and compact the second D481 root
 
 - **Decision:** compact the stopped D481 restart's retained root and reclaim regenerable source-page cache after recording its successful boot, persistence, native validation, and graceful shutdown.

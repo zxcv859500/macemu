@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-24 · D-483 · Reclaim superseded restore and EACS stage data
+
+Reference-aware GC archived and deleted one finalized failed run that had no boot evidence or managed reference. Its 232,648,704 allocated bytes were replaced by a 284,200-byte private diagnostic archive. In an old D400 source run that had already transferred its root onward, five stale EACS finish-stage directories had no open file descriptors and no downstream config references. Their small logs/results were archived; 1,076,092,928 allocated bytes of old QCOW2 backups, ISc input, AUX data, and a failed working copy were removed. The source run has no remaining root file, while its transfer receipts and run journals remain.
+
+Measured `/workspace` free space rose from 3,488,784,384 to 4,560,404,480 bytes. This creates headroom for another real M0 source-backed restore. It does not establish a lower restore high-water by itself. Next: connect the existing verified local-pack reuse path to `image restore`, then measure reuse against a fresh restore. Private evidence: `../macemu-private/evidence/d483-storage-reclaim-20261224-06/README.md`.
+
 ## 2026-12-24 · D-482 · Compact the second D481 same-root restart
 
 After the second D481 strict-range run completed authenticated macOS boot, verified the D470 persistence marker, passed ARM64 Swift compile/run and all 15 `VALIDATION_READY` assertions, and shut down with guest-originated powerdown, the stopped EACS root was compacted. Cache reclaim removed 15 regenerable page files (7,865,160 allocated bytes). Root allocation fell from 1,344,151,552 to 1,258,442,752 bytes, reclaiming 85,708,800 bytes. Backing preservation passed; isolated comparison passed across 3,100,033,024 bytes / 38 ranges; `qemu-img check` passed.
