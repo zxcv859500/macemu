@@ -2,7 +2,7 @@
 
 ## 2026-12-24 · D-477 · Match candidate boot timeout to measured Cloud boot
 
-D474 took 27 minutes 33 seconds from QEMU `BOOTING` to authenticated `OS_READY`; the split qualification path had inherited the runtime's normal 900-second boot deadline. D477 sets the detached SSH-only candidate readiness and subsequent native validation windows to one hour. The setting remains below the supervisor's three-hour qualification ceiling and allows the measured boot duration with margin. Affected-package tests, targeted supervisor config/readiness tests, and `go vet` pass. Run `run-20261224T182543Z-2c585062dc8e4629` started with the earlier 900-second setting and is still being observed; if it does not reach `OS_READY` within that deadline, resume its retained EACS state using the D477 build.
+D474 took 27 minutes 33 seconds from QEMU `BOOTING` to authenticated `OS_READY`; the split qualification path had inherited the runtime's normal 900-second boot deadline. D477 sets the detached SSH-only candidate readiness and subsequent native validation windows to one hour. The setting remains below the supervisor's three-hour qualification ceiling and allows the measured boot duration with margin. Affected-package tests, targeted supervisor config/readiness tests, and `go vet` pass. Run `run-20261224T182543Z-2c585062dc8e4629` hit `OS_READY_TIMEOUT` at the old 900-second deadline. Host preflight passed, guest disk reads and serial output continued, workspace free space stayed above 3.2 GB, and OOM counters stayed at baseline. The supervisor requested guest powerdown; EACS retention is pending finalization, then the D477 build will resume it.
 
 ## 2026-12-24 · D-476 · Allow resumable readiness on an unverified candidate
 
