@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-466 · Rebind compact range maps through a new immutable image tuple
+
+- **Date/status:** 2026-12-24; the derivation command and focused tests pass. D466's real Cloud first boot is still active in `run-20261224T080328Z-3d29b4d1c2779024`; it has not reached authenticated readiness.
+- **Decision:** do not override the range map pinned to an existing immutable image manifest. Derive a new unverified tuple and bind its exact compressed map path and SHA-256. Validate the parent tuple, parent map, candidate source digest, and candidate logical size; hard-link verified payloads so derivation does not duplicate root/AUX/config/local-pack/index contents; then verify the published tuple and map.
+- **Implementation:** `macemu image derive-range-map --image-store STORE --parent-image-id ID --new-image-id ID --range-map MAP --json`. It stages the new directory privately, rebinds local roots, writes the map and manifest, atomically publishes the directory, and cleans up failed outputs. It never writes a logical root-disk copy.
+- **Verification:** `go test ./cmd/macemu ./internal/rangebacked ./internal/imagemanifest` passes. Synthetic tests verify hard links, map rebinding, tuple/map digests and source mismatch rejection. The D465 map produced image `macos-14.6.1-23G93-d466-index2m`; its 6,826,004-byte map allocated 6,828,032 bytes while parent root and local pack/index inode identities were preserved.
+- **Boundary and next:** the guest has completed kernel early boot and progressed through account enrollment and service initialization, but there is no authenticated SSH, OS_READY, native execution, or graceful restart evidence yet. Keep D466 unverified and the 2 MiB stride experimental until this run completes those checks or a measured failure identifies an actionable bottleneck. D455 and its existing maps remain unchanged.
+- **Private evidence:** image tuple under `../macemu-private/images-d455-isolated/macos-14.6.1-23G93-d466-index2m/`; active run under `../macemu-private/runs/run-20261224T080328Z-3d29b4d1c2779024/`.
+- **Affected contracts:** P2–P6 storage, immutable range-backed image inputs, SPEC R-001/R-005, and the Cloud-only real boot/native lifecycle.
+
 ## D-465 · Treat a 2 MiB compressed-index map as a boot-gated candidate
 
 - **Date/status:** 2026-12-24; the actual range-backed reader accepted the candidate index and fetched a bounded source range. The production D455 tuple remains unchanged pending guest boot/revalidation.

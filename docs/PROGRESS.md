@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-24 · D-466 · Derive an immutable tuple around the compact range map
+
+Added `macemu image derive-range-map` to bind a validated source map to a new unverified image tuple. The command verifies the parent image and its pinned map, checks the candidate map's source digest and logical disk size, hard-links the root anchor/AUX/restore config and referenced local pack/index files, then writes and verifies a new Zstandard map plus manifest. It does not materialize the logical root disk. `go test ./cmd/macemu ./internal/rangebacked ./internal/imagemanifest` passes, including tests for hard-link identity, map rebinding, tuple verification, and mismatched-source rejection.
+
+Applied the command to D465's 2 MiB candidate as `macos-14.6.1-23G93-d466-index2m`. Its compressed map is 6,826,004 bytes (6,828,032 allocated); the 64 GiB sparse root anchor and seven linked parent/local files share existing inodes. The strict-range first-boot attempt `run-20261224T080328Z-3d29b4d1c2779024` is still running. It reached kernel `Early boot complete`, initialized `en0`, entered account enrollment and continued system-service initialization. At 08:22:40Z its guest-access trace recorded 16,956 reads / 369,914,880 bytes with zero unmapped reads; QEMU RSS was 3,184,900 KiB after 1,164 seconds. Authenticated SSH, OS_READY, native toolchain, VALIDATION_READY, graceful stop, and restart are not yet proven on D466. This is an active first boot, not an adoption or pass. The prior D465 validation/read evidence remains in `../macemu-private/evidence/d465-index-compression-probe/README.md`.
+
 ## 2026-12-24 · D-465 · Profile re-strided and compressed Deflate indexes
 
 Derived 2 MiB-stride indexes from D455's existing private 1 MiB index files without rereading their ZIP members. The three raw candidate indexes total 88,702,576 bytes; level-12 Zstandard copies total 65,467,327 bytes. Their compressed map is 6,826,377 bytes. The existing shared index/map set allocates 263,479,296 bytes; the candidate allocates 72,306,688, a potential 191,172,608-byte / 72.56% reduction for the same unique metadata set. The map and index files are shared by hard links across D455 tuple directories; the largest index still has 24 links, so no immediate store-wide saving is claimed and no production tuple was changed.

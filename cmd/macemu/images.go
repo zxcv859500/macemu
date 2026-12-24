@@ -143,6 +143,9 @@ func runImageCLI(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) >= 2 && args[0] == "image" && args[1] == "import-restore" {
 		return runImageImportCLI(ctx, args, stdout)
 	}
+	if len(args) >= 2 && args[0] == "image" && args[1] == "derive-range-map" {
+		return runImageDeriveRangeMapCLI(ctx, args, stdout)
+	}
 	if len(args) >= 2 && args[0] == "image" && args[1] == "restore" {
 		return runImageRestoreCLI(ctx, args, stdout)
 	}
