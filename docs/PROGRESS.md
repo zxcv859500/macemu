@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-24 · D-476 · Allow resumable readiness on an unverified candidate
+
+The first D475 boot-only Cloud run, `run-20261224T181228Z-d0ed473526a83784`, passed host preflight but failed before SSH because the supervisor sent the unverified restore candidate through the ordinary verified-image check. The supervisor requested guest powerdown; this run has not established `OS_READY` or graceful guest shutdown and is not a boot success. D476 adds an explicit resumable candidate-readiness mode, checks the pinned macOS identity while allowing the expected unverified status, and waits for `vm provision` before starting native validation. Affected-package tests, targeted supervisor readiness/config tests, `go vet`, and pinned CLI/supervisor builds pass. Cloud revalidation is pending.
+
 ## 2026-12-24 · D-475 · Split post-boot provisioning and reuse the existing native toolchain
 
 D474 reached authenticated `OS_READY` but stopped before streaming because the guest build-volume preflight returned `TOOLCHAIN_BUILD_VOLUME_UNAVAILABLE`. The D470 evidence already proves Swift 6.1.2 / SDK 15.5 compiled and ran on this retained root. D475 adds a boot-only qualification with restricted offline SSH readiness, then `vm provision --run ... --provisioning-manifest ...` continues from the journal-verified `OS_READY` guest. It starts supervisor validation only after the guest-side compile/run probe passes, and tries that probe before replacing an existing toolchain. Build-volume failures now identify mount, writability, invalid `df`, or the 1 GiB free-space guard without exposing arbitrary guest output.

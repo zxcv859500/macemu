@@ -218,7 +218,7 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 }
 
 func validateGuestReadinessManifest(manifest imagemanifest.Manifest, disks VMappleDiskConfig) error {
-	if !disks.QualificationProvisioning {
+	if !disks.QualificationProvisioning && !disks.QualificationGuestReadiness {
 		return imagemanifest.CheckUsable(manifest, disks.BackendID)
 	}
 	if manifest.Status != "unverified" || manifest.Qualification != nil {

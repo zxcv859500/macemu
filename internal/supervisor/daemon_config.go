@@ -82,6 +82,7 @@ type VMappleDiskConfig struct {
 	QEMUImg                            string `json:"qemu_img"`
 	Qualification                      bool   `json:"qualification,omitempty"`
 	QualificationProvisioning          bool   `json:"qualification_provisioning,omitempty"`
+	QualificationGuestReadiness        bool   `json:"qualification_guest_readiness,omitempty"`
 	QualificationRestoreConfigPath     string `json:"qualification_restore_config_path,omitempty"`
 	RetainForEACS                      bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir                   string `json:"eacs_resume_run_dir,omitempty"`
@@ -371,7 +372,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and either continued retention or a disposable EACS fork")
 			}
 		}
-		qualificationOfflineNativeReadiness = config.VMappleDisks.Qualification && !config.VMappleDisks.QualificationProvisioning &&
+		qualificationOfflineNativeReadiness = config.VMappleDisks.Qualification && config.VMappleDisks.QualificationGuestReadiness && !config.VMappleDisks.QualificationProvisioning &&
 			config.Network.Mode == NetworkModeOfflineValidation && config.GuestReadiness != nil && config.ValidationReadiness != nil
 		retainedCandidateManagedReadiness := (config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning ||
 			qualificationOfflineNativeReadiness) &&
@@ -384,6 +385,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 		}
 		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
 			return errors.New("supervisor config: qualification provisioning requires an unverified candidate run")
+		}
+		if config.VMappleDisks.QualificationGuestReadiness && (!config.VMappleDisks.Qualification || config.VMappleDisks.QualificationProvisioning ||
+			config.Network.Mode != NetworkModeOfflineValidation) {
+			return errors.New("supervisor config: qualification guest readiness requires a non-provisioning SSH-only candidate run")
 		}
 		if config.VMappleDisks.Qualification {
 			if config.VMappleDisks.QualificationProvisioning {

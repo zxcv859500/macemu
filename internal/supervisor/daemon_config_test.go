@@ -331,6 +331,7 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 
 	offlineCandidate := testDaemonConfigForGuestReadiness(t)
 	offlineCandidate.VMappleDisks.Qualification = true
+	offlineCandidate.VMappleDisks.QualificationGuestReadiness = true
 	offlineCandidate.VMappleDisks.RetainForEACS = true
 	offlineCandidate.VMappleDisks.EACSResumeRunDir = filepath.Join(filepath.Dir(filepath.Dir(offlineCandidate.QEMU.QMPPath)), "run-eacs-source-004")
 	offlineCandidate.Network = NetworkConfig{Mode: NetworkModeOfflineValidation, SSHHostPort: 10022}

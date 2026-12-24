@@ -600,7 +600,7 @@ func TestResolveQualificationGuestReadinessUsesOfflineSSHOnlyNetwork(t *testing.
 		t.Fatal(err)
 	}
 	config := resolved.DaemonConfig
-	if config.VMappleDisks == nil || !config.VMappleDisks.Qualification || config.VMappleDisks.QualificationProvisioning ||
+	if config.VMappleDisks == nil || !config.VMappleDisks.Qualification || config.VMappleDisks.QualificationProvisioning || !config.VMappleDisks.QualificationGuestReadiness ||
 		config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.Network.SSHHostPort != 22222 ||
 		config.GuestReadiness == nil || config.GuestReadiness.Username != "root" ||
 		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||

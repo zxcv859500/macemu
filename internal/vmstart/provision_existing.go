@@ -30,7 +30,8 @@ func ProvisionExisting(ctx context.Context, config supervisor.DaemonConfig, mani
 		return nil, errors.New("provision existing run supports only the pinned streamed Cloud native-smoke profile")
 	}
 	if config.GuestReadiness == nil || config.ValidationReadiness == nil ||
-		(config.Network.Mode != supervisor.NetworkModeProvisioning && config.Network.Mode != supervisor.NetworkModeOfflineValidation) {
+		(config.Network.Mode != supervisor.NetworkModeProvisioning &&
+			(config.Network.Mode != supervisor.NetworkModeOfflineValidation || config.VMappleDisks == nil || !config.VMappleDisks.QualificationGuestReadiness)) {
 		return nil, errors.New("provision existing run requires restricted guest SSH and native validation configuration")
 	}
 	runDir := filepath.Dir(config.QEMU.QMPPath)

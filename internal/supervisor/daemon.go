@@ -726,7 +726,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	startProvisionedNativeValidation := func(_ context.Context, evidence *NativeReadinessEvidence) error {
 		stopMu.Lock()
 		defer stopMu.Unlock()
-		if config.Network.Mode != NetworkModeProvisioning || config.ValidationReadiness == nil {
+		if !nativeValidationCanBeStartedByControl(config) {
 			return errors.New("supervisor daemon: run is not awaiting provisioned native validation")
 		}
 		if process.exited() || readyEvidence == nil {
@@ -1035,7 +1035,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		}
 	}()
 	handlers := jobService.handlers()
-	if config.Network.Mode == NetworkModeProvisioning && config.ValidationReadiness != nil {
+	if nativeValidationCanBeStartedByControl(config) {
 		handlers.NativeValidationStart = startProvisionedNativeValidation
 	}
 	server, err := NewControlServerWithHandlers(ctx, config.RunID, config.ControlSocketPath, process, stopHandler, handlers)
@@ -1067,10 +1067,8 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			if probeErr == nil {
 				probeErr = recordOSReady(evidence)
 			}
-			if probeErr == nil && config.ValidationReadiness != nil {
-				if config.Network.Mode == NetworkModeProvisioning {
-					probeErr = waitForNativeValidationStart(readinessCtx, nativeValidationStart)
-				}
+			if probeErr == nil && nativeValidationCanBeStartedByControl(config) {
+				probeErr = waitForNativeValidationStart(readinessCtx, nativeValidationStart)
 			}
 			if probeErr == nil && config.ValidationReadiness != nil {
 				validationCtx, validationDone, err := beginNativeValidation()
@@ -1080,7 +1078,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 					var supplied *NativeReadinessEvidence
 					var result guestprobe.NativeSmokeResult
 					var nativeErr error
-					if config.Network.Mode == NetworkModeProvisioning {
+					if nativeValidationCanBeStartedByControl(config) {
 						select {
 						case supplied = <-provisionedNativeReadiness:
 						case <-validationCtx.Done():
@@ -1564,6 +1562,17 @@ func waitForNativeValidationStart(ctx context.Context, start <-chan struct{}) er
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func nativeValidationCanBeStartedByControl(config DaemonConfig) bool {
+	if config.ValidationReadiness == nil {
+		return false
+	}
+	if config.Network.Mode == NetworkModeProvisioning {
+		return true
+	}
+	return config.Network.Mode == NetworkModeOfflineValidation && config.VMappleDisks != nil &&
+		config.VMappleDisks.Qualification && config.VMappleDisks.QualificationGuestReadiness
 }
 
 func startQEMUWithReadinessDeadline(

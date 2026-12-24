@@ -14,8 +14,11 @@ alone is not success.
 For a long Cloud boot, start the retained candidate with private SSH references
 but without a provisioning manifest. This records supervisor-owned `OS_READY`
 while keeping guest networking in restricted offline-validation mode (loopback
-SSH forwarding only). The client returns after QEMU launch, so poll `vm status`
-until the run journal reports `OS_READY` before provisioning:
+SSH forwarding only). The supervisor validates the pinned macOS identity for
+this explicitly unverified candidate and waits at `OS_READY`; native validation
+does not start until `vm provision` finishes the native toolchain probe and
+signals it. The client returns after QEMU launch, so poll `vm status` until the
+run journal reports `OS_READY` before provisioning:
 
 ```sh
 macemu vm start --config /private/runtime.json --qualification \

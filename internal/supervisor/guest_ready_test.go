@@ -45,7 +45,7 @@ func TestWaitForGuestReadinessFailsClosedOnManifestMismatch(t *testing.T) {
 	}
 }
 
-func TestWaitForGuestReadinessAcceptsUnverifiedCandidateOnlyDuringProvisioning(t *testing.T) {
+func TestWaitForGuestReadinessAcceptsUnverifiedCandidateForProvisioningOrResumableReadiness(t *testing.T) {
 	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n")
 	manifest := validOSReadyManifest()
 	manifest.Status = "unverified"
@@ -67,6 +67,14 @@ func TestWaitForGuestReadinessAcceptsUnverifiedCandidateOnlyDuringProvisioning(t
 	got, err := waitForGuestReadiness(context.Background(), config, 0)
 	if err != nil || !got.Authenticated || !got.FileIOVerified || got.GuestOSBuild != "23G93" {
 		t.Fatalf("candidate OS_READY=%+v error=%v; want authenticated readiness before qualification", got, err)
+	}
+	config.VMappleDisks.QualificationProvisioning = false
+	config.VMappleDisks.QualificationGuestReadiness = true
+	config.Network.Mode = NetworkModeOfflineValidation
+	config.Network.ProvisioningHosts = nil
+	got, err = waitForGuestReadiness(context.Background(), config, 0)
+	if err != nil || !got.Authenticated || !got.FileIOVerified || got.GuestOSBuild != "23G93" {
+		t.Fatalf("resumable candidate OS_READY=%+v error=%v; want authenticated readiness over SSH-only networking", got, err)
 	}
 }
 

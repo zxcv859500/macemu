@@ -596,6 +596,7 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			QEMUImg:                            request.Backend.QEMUImg,
 			Qualification:                      request.Qualification,
 			QualificationProvisioning:          request.QualificationProvisioning,
+			QualificationGuestReadiness:        request.QualificationGuestReadiness,
 			QualificationRestoreConfigPath:     qualificationRestoreConfigPath,
 			RetainForPromotion:                 request.Runtime.Storage.RetainForPromotion,
 			RangeBackedBaseManifestPath:        rangeMapPath,

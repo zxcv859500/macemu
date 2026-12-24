@@ -82,6 +82,29 @@ func TestWaitForNativeValidationStartUnblocksOnReadinessCancellation(t *testing.
 	}
 }
 
+func TestNativeValidationCanBeStartedByControlForProvisionedOrResumableCandidate(t *testing.T) {
+	base := DaemonConfig{
+		ValidationReadiness: &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60},
+		VMappleDisks:        &VMappleDiskConfig{Qualification: true, QualificationGuestReadiness: true},
+	}
+	base.Network.Mode = NetworkModeProvisioning
+	if !nativeValidationCanBeStartedByControl(base) {
+		t.Fatal("provisioning mode should wait for its explicit native validation start")
+	}
+	base.Network.Mode = NetworkModeOfflineValidation
+	if !nativeValidationCanBeStartedByControl(base) {
+		t.Fatal("resumable candidate mode should wait for vm provision")
+	}
+	base.VMappleDisks.QualificationGuestReadiness = false
+	if nativeValidationCanBeStartedByControl(base) {
+		t.Fatal("ordinary offline validation should start native readiness without a provisioning handoff")
+	}
+	base.ValidationReadiness = nil
+	if nativeValidationCanBeStartedByControl(base) {
+		t.Fatal("runs without native readiness must not expose a validation handoff")
+	}
+}
+
 type recordingRunOverlayCleanup struct {
 	removed  int
 	retained int
