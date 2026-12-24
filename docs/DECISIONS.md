@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-463 · Validate the guest runner format and finish the artifact job/restart cycle
+
+- **Date/status:** 2026-12-24; managed artifact job and subsequent restart/native revalidation passed in Cloud, with graceful guest shutdown after both runs.
+- **Decision:** the guest runner configured for a managed job must be a Darwin ARM64 Mach-O built from current source; do not accept host/guest format mismatch as an image or protocol failure. Reserve artifact bytes at VM start before job admission. Keep the job and restart measurements distinct from the fresh-restore high-water gate.
+- **Failure and repair:** the first retry stopped before dispatch because `/workspace/zxcv859500/macemu-private/bin/macemu-guest-runner-d457` was Linux x86_64 ELF; all job commands remained `not_started`. Building `cmd/macemu-guest-runner` with Go 1.26.5, `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0` produced a 6,084,210-byte ARM64 Mach-O at private path `macemu-guest-runner-d463`, SHA-256 `00cd9cdab2c4042652f4737c4c5786dab03af8caa3a642287f20ec04f76581d8`.
+- **Verification:** run `run-20261224T061151Z-8e8389b40b7031b6` reached authenticated `OS_READY` and `VALIDATION_READY` 15/15, passed all three managed-job commands, collected `project/macemu-job` (34,264 bytes, SHA-256 `c5ce12a10b50cfbcc6f648d92851bf40b494824e9d9de3cdfbd0717ccb7400ea`), and finalized `FINISHED/PASSED`. Guest shutdown was true, QEMU exited 0, and no forced stop occurred. Restart run `run-20261224T064738Z-6ca099b2ce0f6382` authenticated and revalidated the same ARM64 executable (`d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`, stdout `MACEMU_NATIVE_SMOKE_V1_OK`, 15/15), then also shut down through guest powerdown, QEMU exit 0, no force.
+- **Measured boundary:** selected image-store plus run allocation peaked at 1,865,519,104 bytes during the job run and 1,206,300,672 during restart/revalidation. Task-cgroup `memory.current` peaks were 13,185,798,144 and 13,044,768,768 bytes; QEMU RSS peaks were 5,445,328,896 and 5,421,670,400 bytes. OOM counters were unchanged, swap was zero, and both strict unmapped-read logs were empty. These samples cover retained runs only, not full restore-to-native-validation lifecycle high-water or P0–P9/SPEC completion. Both runs reused UID 501 and MacEmu-managed SSH authenticated while standard Remote Login remained off; D-405 separately records fresh-account creation.
+- **Private evidence:** `../macemu-private/evidence/d463-managed-job-restart-2026-12-24/README.md` and `../macemu-private/runs/run-20261224T061151Z-8e8389b40b7031b6/`, `../macemu-private/runs/run-20261224T064738Z-6ca099b2ce0f6382/`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P2/P5/P6/P7/P8/P9; managed-job execution/artifact collection, ARM64 toolchain validation, and graceful restart.
+
 ## D-462 · Retain 4 GiB guest RAM and reserve job artifacts before launch
 
 - **Date/status:** 2026-12-24; 4 GiB Cloud run reached authenticated macOS readiness and ARM64 native `VALIDATION_READY`, then shut down gracefully. Managed-job submission failed before dispatch due to a zero-byte artifact reservation; a correctly reserved restart remains next.
