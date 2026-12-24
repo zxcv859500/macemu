@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-477 · Give candidate readiness a measured Cloud boot window
+
+- **Decision:** use a one-hour deadline for detached SSH-only candidate boot readiness and for the subsequent native validation phase. Keep the supervisor's maximum guest-readiness bound at three hours and validation bound at one hour.
+- **Reason:** actual Cloud QEMU boot took 27 minutes 33 seconds from `BOOTING` to authenticated macOS `OS_READY`; the detached candidate path had inherited the 900-second normal boot timeout. The timeout ended a live boot before SSH could become ready, despite continuing guest disk reads and serial progress. A measured one-hour allowance accommodates the observed boot time with margin without requiring a larger host disk or a different execution environment.
+- **Verification:** the D477 retained-root retry reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` in 22 minutes 41 seconds from QEMU `BOOTING`, with SSH and guest file I/O verified. Preflight passed with 3,089,801,516 planned bytes against 3,342,864,384 available and a 134,217,728-byte retained-free floor. Affected-package tests, targeted supervisor readiness/config tests, and `go vet` passed before the Cloud retry. Native provisioning remains in progress; this decision does not establish Swift execution or full SPEC completion.
+- **Boundary:** the one-hour window only fixes the measured readiness timeout. Continue native provisioning, actual ARM64 compile/run, `VALIDATION_READY`, graceful shutdown, same-root restart/reverification, storage P0–P9, and the full SPEC.
+
 ## D-475 · Resume native provisioning on an OS_READY guest and reuse verified toolchains
 
 - **Decision:** separate qualification VM launch/boot from the long post-boot native stage. An SSH-referenced boot-only qualification uses restricted offline-validation networking, which forwards loopback SSH but gives the guest no egress. `vm provision --run ... --provisioning-manifest ...` attaches only to a durably recorded `OS_READY` run, performs the pinned streaming/prewarm path, and starts the supervisor's independent `VALIDATION_READY` check. Probe the existing Swift/SDK with the fixed ARM64 native-smoke first; if all assertions pass, reuse it and avoid a redundant CLT/SDK stream. If streaming is needed, report a bounded reason for build-volume mount, writability, or free-space failure.
