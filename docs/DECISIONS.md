@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-467 · Revalidate native boot after a clean guest shutdown
+
+- **Date/status:** 2026-12-24; a new Cloud run from retained EACS passed authenticated macOS readiness, ARM64 native compile/run, `VALIDATION_READY`, and graceful guest shutdown. Full SPEC and total-resource optimization remain open.
+- **Decision:** treat a fresh fork from retained EACS after a previous guest shutdown as a reproducible restart check, but do not claim prior mutable overlay state persisted. Keep the D466 immutable tuple and source mapping unchanged.
+- **Verification:** `run-20261224T105752Z-97209af6fc14defe` booted macOS 14.6.1/23G93 ARM64, passed SSH/file I/O and 15/15 native-smoke assertions, compiled with Swift 6.1.2/SDK 15.5 for `arm64-apple-macosx14.0`, and executed the ARM64 artifact with exit 0 and `MACEMU_NATIVE_SMOKE_V1_OK`. QMP `POWERDOWN` was followed by `SHUTDOWN guest=true reason=guest-shutdown`; QEMU exited 0 with `forced=false`. The supervisor's `CANCELLED/CONTROL_STOPPED` result is the expected control outcome after manually stopping the already validated run.
+- **Storage measurements:** tuple allocation was 366,678,016 bytes; peak run allocation was 154,116,096 bytes. The selected sum peaked at 520,794,112 bytes, with 4,521,779,200 minimum workspace-free bytes. QEMU RSS peaked at 5,845,996 KiB; sampled task-cgroup `memory.current` peaked at 10,334,261,248 bytes. `/dev/shm` peaked at 1,267,085,312 used bytes. Provisioning used a 2 GiB guest RAM build volume, so small local tuple/run allocation is not total-resource optimization. Range source bytes were 15,490,613,248 over 14,774 requests; verified extents were 19,687,104,512 bytes. Persistent page-cache hits and source/Deflate read coalescing were zero.
+- **Next:** quantify all host and guest RAM-backed build storage, replace the 2 GiB guest RAM volume with a bounded persistent/on-demand design that still passes the Cloud Swift compile/run gate, improve source cache reuse/coalescing, and measure fresh-restore simultaneous high-water. Continue P0–P9 and the full SPEC.
+- **Evidence:** private `../macemu-private/evidence/d466-restart-20261224-03/README.md`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P2/P3/P4/P5/P6/P7/P8/P9; actual Cloud restart, native toolchain, resource accounting, and storage working-set optimization.
+
 ## D-466 · Rebind compact range maps through a new immutable image tuple
 
 - **Date/status:** 2026-12-24; tuple derivation, strict-range macOS boot, authenticated SSH, native ARM64 validation, managed job/artifact collection, and guest shutdown passed. Restart/revalidation and full SPEC remain open.
