@@ -1,5 +1,26 @@
 # Implementation decisions
 
+## D-472 · Keep same-root restart evidence and recover the interrupted Cloud provisioning stage
+
+- **Decision:** continue from retained EACS after an interrupted start client; do not classify an environment reconnect as a macOS boot or licensing failure. The start process must run from the MacEmu checkout or set its toolchain resource root explicitly.
+- **Evidence:** D472 resumed D471's root/AUX pair with zero copy bytes, reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, passed guest file I/O, and preserved the D470 marker. It shut down with guest powerdown, QEMU exit 0, `forced=false`, and EACS retained. The detached start client ended before provisioning, so D472 does not claim account setup, toolchain stream, or native readiness. D473 was started from the correct checkout with the existing private SSH references to resume the full pipeline.
+- **Storage:** tuple plus run allocation peaked at 2,279,669,760 bytes; the 64 GiB logical raw root remained zero-allocated. The 64 MiB persistent page cache had 188 hits, 11,696 misses and evictions, no corruption/write errors, and no source/Deflate coalescing. QEMU RSS peaked at 5,041,020 KiB; cgroup `memory.current` peaked at 15,285,514,240 bytes and includes other task processes. OOM counters did not change from baseline.
+- **Boundary:** D472 establishes same-root mutable persistence and authenticated restart, but not the native pipeline. Full restore high-water, remaining P0–P9 and full SPEC remain open. Private evidence: `../macemu-private/evidence/d472-same-root-cwd-fix-20261224-09/README.md`.
+
+## D-471 · Verify the mutable EACS root survives a graceful Cloud restart
+
+- **Decision:** use a marker with an exact digest to distinguish same-root resume from a fresh overlay fork.
+- **Evidence:** D471 resumed D470's EACS state and read `/Users/macemu/.macemu-d470-persistence-probe` over authenticated SSH. Its SHA-256 matched the D470 marker. The run then failed before provisioning because it started from the AeroDesk cwd and could not locate the pinned MacEmu account/bootstrap scripts. It shut down gracefully and retained EACS. D472 fixed the launch context by setting `MACEMU_TOOLCHAIN_RESOURCE_ROOT` to the MacEmu checkout.
+- **Storage:** tuple plus run allocation peaked at 2,272,550,912 bytes; the 64 MiB page cache had 174 hits / 11,741 misses and evictions, no corruption/write errors, and zero source/Deflate coalescing. QEMU RSS peaked at 5,048,504 KiB. This measured same-root boot working set, not provisioning or restore peak.
+- **Boundary:** D471 proves persistence and OS readiness only; it does not pass native readiness. Private evidence: `../macemu-private/evidence/d471-same-root-restart-20261224-08/`.
+
+## D-470 · Validate Cloud native execution after sparse build-volume provisioning
+
+- **Decision:** retain the bounded 2 GiB logical APFS guest build volume and measure its physical backing alongside the tuple and run overlay.
+- **Evidence:** D470 booted macOS 14.6.1/23G93 ARM64, authenticated SSH, streamed pinned CLT/SDK content, compiled Swift 6.1.2 for `arm64-apple-macosx14.0`, ran the ARM64 executable with exact token `MACEMU_NATIVE_SMOKE_V1_OK`, and passed all 15 assertions at `VALIDATION_READY`. Guest powerdown and QEMU exit 0 completed without force.
+- **Storage:** tuple plus run allocation peaked at 2,230,648,832 bytes. The persistent 64 MiB page cache had 268 hits, 13,470 misses, and 13,414 evictions; the run issued 13,471 ranges / 14,124,318,720 response bytes and verified 16,866,979,840 extent bytes. Corruption and write-error counts were zero; source/Deflate coalescing was zero. This is a sampled boot/native working set, not a fresh restore high-water.
+- **Boundary:** D470 reuses an existing account and retained image tuple; it does not close fresh account creation, managed job/artifact coverage, P0–P9, or full SPEC. Private evidence: `../macemu-private/evidence/d470-retained-root-restart-20261224-07/`.
+
 ## D-469 · Validate the sparse build volume on another Cloud boot
 
 - **Date/status:** 2026-12-24; actual Cloud macOS boot, authenticated SSH, guest I/O, native ARM64 compile/run, 15/15 readiness assertions, and guest-originated shutdown passed. P0–P9 and full SPEC remain open.
