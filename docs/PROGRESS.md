@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-24 · D-461 · Remove redundant D455 restore materialization and compact retained EACS data
+
+Recomputed D455's 1-second restore/import sample: selected unique allocation peaked at 3,041,349,632 bytes; cgroup memory current was 16,922,300,416 of 17,179,869,184 bytes at the final import sample, while `oom=11` and `oom_kill=3` stayed at baseline. The sample establishes a selected source-backed restore/import working set, not total workspace RAM.
+
+The completed D455 guest runs refer to image ID `macos-14.6.1-23G93-d455-normal` in the isolated image store; no active process used its restore directory. The old `disk.pre-eacs` file was a 64 GiB logical, 1,156,419,584-byte allocated duplicate of local restore extents. Only that file was removed. The imported tuple's zero-allocation sparse root anchor, 294,235,292-byte local Zstandard pack, 38,403,866-byte range map, restore-source map, logs, AUX/ISc inputs, and indexes were preserved.
+
+MacEmu then compacted retained run `run-20261223T181459Z-e53ddf05e6abe17a`: root overlay allocation fell from 954,253,312 to 425,967,616 bytes (528,285,696 reclaimed). Backing preservation, an isolated content comparison over 953,364,480 bytes / 38 ranges, and `qemu-img check` all passed. Across both operations, `/workspace` available space rose by about 1.68 GB to 4,232,994,816 bytes. This clears workspace headroom for another Cloud guest attempt; first-account/SSH, ARM64 compile/run, shutdown/restart, full P0–P9, and full SPEC remain open.
+
+Private evidence: `../macemu-private/evidence/d461-d455-storage-reclaim-2026-12-24/README.md`.
+
 ## 2026-12-24 · D-460 · Reclaim an unreferenced failed EACS overlay with a bounded archive
 
 The failed no-boot run `run-20261223T053123Z-363aa0fdf8119b35` passed MacEmu's locked failed-EACS GC preview: no `OS_READY`/`VALIDATION_READY` evidence and no managed config or resume dependency. Its earlier research result remains represented by a bounded private archive; the 223,293,440-byte mutable root overlay was excluded. The archive contains 14 diagnostic files, is 66,888 bytes with SHA-256 `56901d59d40ec688e10b07213ba6df6ba5d1697043f395e413cfa033d26dbe03`, and the original run directory is absent. The run directory had allocated 230,031,360 bytes; its replacement archive allocated 69,632 bytes, reclaiming about 230 MB net. `/workspace` available space rose from 2,319,069,184 to 2,549,026,816 bytes. The observation supports starting another restore measurement, not the full restore peak or the 3–5 GiB complete-lifecycle target. Full P0–P9 and SPEC gates remain open.

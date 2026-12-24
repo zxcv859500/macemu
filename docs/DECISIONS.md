@@ -1,5 +1,16 @@
 # Implementation decisions
 
+## D-461 · Remove redundant restore materialization and compact the retained D455 overlay
+
+- **Date/status:** 2026-12-24; the D455 restore staging root and dead retained-overlay clusters were reclaimed while its imported source-backed tuple and EACS state remained available.
+- **Decision:** after confirming that the completed D455 guest runs resolve `macos-14.6.1-23G93-d455-normal` in the independent imported image store, remove only the unreferenced restore-stage `disk.pre-eacs` file. Keep its restore-source map, logs, AUX/ISc inputs, image tuple, range map, and private indexes. Compact the stopped retained root overlay through MacEmu and require backing/content verification plus `qemu-img check` before reuse.
+- **Reason:** D455 had already imported and booted the tuple, while keeping the large raw restore intermediate duplicated its local extent storage. The retained overlay also had dead allocated clusters from a long cold compiler attempt. Reclaiming both made room for the Cloud-only M2 continuation without changing the disk size.
+- **Verification:** `disk.pre-eacs` was a one-link, 68,719,476,736-byte logical regular file with 1,156,419,584 allocated bytes; no restore or QEMU process held it open. Its imported tuple root anchor had zero allocation, with an independent local Zstandard pack and range map. Unlinking only the restore disk raised available bytes by 1,156,419,584; restore metadata and the tuple stayed in place. `vm compact` changed the retained overlay from 954,253,312 to 425,967,616 allocated bytes and reported 528,285,696 reclaimed. The backing was preserved, an isolated content comparison passed over 953,364,480 bytes / 38 ranges, and `qemu-img check` passed. Final `/workspace` free space was 4,232,994,816 bytes, about 1.68 GB above the pre-operation reading.
+- **Storage measurement:** the D455 restore/import sampler recorded 3,041,349,632 bytes peak selected unique allocation. At the final import sample, cgroup memory current was 16,922,300,416 of 17,179,869,184 bytes; OOM event counters stayed at baseline. This is the selected restore/import set, not full workspace memory attribution. A complete boot/build lifecycle peak and the 3–5 GiB target remain open.
+- **Next:** resume the D455 retained EACS lineage with strict range reads, perform the first-account and managed SSH bootstrap, stream the pinned CLT/SDK subsets into guest RAM, and complete ARM64 native readiness plus shutdown/restart/revalidation.
+- **Private evidence:** `../macemu-private/evidence/d461-d455-storage-reclaim-2026-12-24/README.md` and run `../macemu-private/runs/run-20261223T181459Z-e53ddf05e6abe17a/private/root-overlay-compaction.json`.
+- **Affected contracts:** SPEC R-001/R-005; P0/P1/P2/P5/P6/P7/P8/P9; range-backed fresh restore, duplicate-materialization avoidance, allocation/RAM measurement, retained EACS integrity, and first-account/native Cloud lifecycle.
+
 ## D-460 · Reclaim an unreferenced failed EACS overlay with a bounded archive
 
 - **Date/status:** 2026-12-24; one failed no-boot EACS run was archived and removed, reclaiming about 230 MB net from the workspace overlay. Fresh restore peak and full SPEC remain open.
