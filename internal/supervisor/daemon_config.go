@@ -372,7 +372,7 @@ func validateDaemonConfig(config DaemonConfig) error {
 				return errors.New("supervisor config: EACS AUX seeding requires a sibling retained qualification run and either continued retention or a disposable EACS fork")
 			}
 		}
-		qualificationOfflineNativeReadiness = config.VMappleDisks.Qualification && config.VMappleDisks.QualificationGuestReadiness && !config.VMappleDisks.QualificationProvisioning &&
+		qualificationOfflineNativeReadiness = config.VMappleDisks.Qualification && !config.VMappleDisks.QualificationProvisioning &&
 			config.Network.Mode == NetworkModeOfflineValidation && config.GuestReadiness != nil && config.ValidationReadiness != nil
 		retainedCandidateManagedReadiness := (config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning ||
 			qualificationOfflineNativeReadiness) &&

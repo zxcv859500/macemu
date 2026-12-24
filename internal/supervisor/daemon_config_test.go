@@ -342,6 +342,10 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 	if err := ValidateDaemonConfig(offlineCandidate); err != nil {
 		t.Fatalf("ValidateDaemonConfig retained offline native qualification: %v", err)
 	}
+	offlineCandidate.VMappleDisks.QualificationGuestReadiness = false
+	if err := ValidateDaemonConfig(offlineCandidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained pre-handoff offline qualification config: %v", err)
+	}
 }
 
 func TestDaemonConfigAllowsExtendedIdleOnlyForProvisioning(t *testing.T) {
