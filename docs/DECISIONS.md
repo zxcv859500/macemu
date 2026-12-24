@@ -1,5 +1,15 @@
 # Implementation decisions
 
+## D-465 · Treat a 2 MiB compressed-index map as a boot-gated candidate
+
+- **Date/status:** 2026-12-24; the actual range-backed reader accepted the candidate index and fetched a bounded source range. The production D455 tuple remains unchanged pending guest boot/revalidation.
+- **Decision:** preserve the current immutable map and all existing hard-link references until the compact candidate has been used in a strict-range Cloud macOS boot. Do not change the default checkpoint stride on a metadata-size result alone. Generate 2 MiB checkpoints from the existing verified index bytes, which avoids rereading source members, then use the existing Zstandard-index and compressed-map formats.
+- **Size evidence:** current D455 shared raw indexes plus JSON map allocate 263,479,296 bytes. The three 2 MiB raw indexes total 88,702,576 logical bytes; their level-12 compressed copies total 65,467,327 bytes and the compressed map is 6,826,377 bytes. Candidate metadata allocates 72,306,688 bytes, 191,172,608 less (72.56%) for one unique metadata set after complete reference migration. The same map/index files are hard-linked across three D455 variants; the largest source index has 24 links. A single new candidate directory does not reclaim the old physical set.
+- **Verification:** `range-map-verify-local` passed 36,767 local extents / 1,156,091,904 bytes. The production `rangebacked` reader then opened the Zstandard candidate index and read 4,096 bytes at guest logical offset 10,926,284,800 from the pinned Apple source. It returned SHA-256 `c0cc8e1b3462d5a3629252fa5a8d16e6f3a4c2fe10dba2d7c355e0552aea8e83`; counters recorded 2 source-range requests / 2,097,152 bytes, one 6,100,434-byte decoded region, and no persistent-cache writes or errors. Compressor runtime was 23.13 seconds with 242,332 KiB sampled process RSS high-water.
+- **Boundary and next:** no IPSW body was saved. This is an index/map storage and source-read qualification, not actual macOS boot. Next use reference-aware migration/GC to preserve every still-required tuple, then run strict-range boot and native revalidation with this exact candidate before adopting it.
+- **Private evidence:** `../macemu-private/evidence/d465-index-compression-probe/README.md`.
+- **Affected contracts:** P2/P3/P4/P5/P6 storage mapping, bounded indexed-Deflate/UDIF/APFS source reads, and SPEC R-001/R-005.
+
 ## D-464 · Reclaim only unreferenced restore materialization
 
 - **Date/status:** 2026-12-24; reclaimed one confirmed orphaned restore output without changing any current image tuple or retained run.
