@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-473 · Budget resumed-root growth and stop provisioning when the supervisor stops
+
+- **Decision:** raise the default streamed-native cumulative EACS root-chain cap from 2 GiB to 4 GiB, while keeping measured host preflight authoritative. Cancel the host provisioning context as soon as the durable run journal leaves `OS_READY` so streamed guest writes stop when the supervisor begins shutdown.
+- **Evidence:** D473 resumed and booted an authenticated ARM64 macOS guest, then showed that the former 2 GiB cap left only 242,188,288 bytes. The supervisor stopped at 246,046,720 bytes, before CLT/SDK provisioning completed. This was an under-sized estimate, not an exhausted Cloud filesystem. The detached provisioning client continued writes after `STOPPING`; D473 was manually interrupted and then shut down cleanly with guest QMP shutdown, QEMU exit 0, and EACS retained. D474 retries from the compacted overlay with the 4 GiB cap and the new cancellation watcher.
+- **Storage:** D473 preflight planned 376,406,016 bytes against 3,004,952,576 available. Across 266 samples, run-directory allocation reached 2,749,353,984 bytes, selected tuple allocation was 366,678,016 bytes, minimum workspace free space was 2,221,047,808 bytes, QEMU RSS peaked at 5,054,412 KiB, and cgroup `memory.current` at 11,471,687,680 bytes. EACS root compaction reduced allocated bytes from 2,742,640,640 to 1,232,832,512. These values separate planned growth, physical overlay allocation, and host memory; they are not summed into one capacity claim.
+- **Verification:** focused `go test ./internal/vmstart ./internal/storage ./cmd/macemu` passed, including a test that proves provisioning context cancellation after `STOPPING`. The `internal/supervisor` suite remains blocked by Cloud `/proc/<pid>/fd` permission errors in existing image-GC tests. Commit `5998d5c` is pushed to `origin/main`.
+- **Boundary:** D473 did not complete toolchain streaming, native compile/run, or `VALIDATION_READY`; the 4 GiB retry is still an active qualification. Full SPEC and P0–P9 remain open. Private evidence: `../macemu-private/evidence/d473-resume-provisioning-20261224-10/README.md`.
+
 ## D-472 · Keep same-root restart evidence and recover the interrupted Cloud provisioning stage
 
 - **Decision:** continue from retained EACS after an interrupted start client; do not classify an environment reconnect as a macOS boot or licensing failure. The start process must run from the MacEmu checkout or set its toolchain resource root explicitly.
