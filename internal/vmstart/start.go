@@ -38,7 +38,7 @@ const (
 	bootDeadlineGrace               = 60 * time.Second
 	artifactAllocationSlack         = uint64(1) << 20
 	defaultQualificationWriteBudget = uint64(1) << 30
-	defaultNativeSmokeWriteBudget   = uint64(2) << 30
+	defaultNativeSmokeWriteBudget   = uint64(4) << 30
 	nativeSmokeProvisioningTimeout  = 2 * time.Hour
 )
 
@@ -92,8 +92,10 @@ func qualificationWriteBudget(inputs Inputs, streamedNativeSmoke bool) (uint64, 
 	if inputs.Qualification && budget == 0 {
 		budget = defaultQualificationWriteBudget
 		if streamedNativeSmoke {
-			// Cold native qualification has measured root growth beyond the generic
-			// 1 GiB allowance. The guest-root sparse build image adds bounded disk growth.
+			// A resumed EACS root had only 242 MiB left under the former 2 GiB
+			// chain cap, and the stream crossed that threshold before provisioning
+			// completed. Four GiB provides a larger bounded attempt; host preflight
+			// still checks the actual free-space budget.
 			budget = defaultNativeSmokeWriteBudget
 		}
 	}
@@ -487,7 +489,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 			if recovered.OSReady == nil {
 				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, errors.New("provisioning requires durable OS_READY evidence"), runID, inputs.RunRoot)
 			}
-			stage, stageErr := stageProvisioningArtifacts(ctx, inputs, resolution.DaemonConfig, *provisioningManifest, *recovered.OSReady)
+			stage, stageErr := stageProvisioningWhileRunReady(ctx, resolution.DaemonConfig, func(stageCtx context.Context) (*ProvisioningStage, error) {
+				return stageProvisioningArtifacts(stageCtx, inputs, resolution.DaemonConfig, *provisioningManifest, *recovered.OSReady)
+			})
 			result.Provisioning = stage
 			if stageErr != nil {
 				return stopAfterProvisioningFailure(ctx, result, resolution.DaemonConfig, stageErr, runID, inputs.RunRoot)
@@ -943,6 +947,56 @@ func readProvisioningManifest(path string) (provisioning.Manifest, error) {
 
 func provisioningNeedsGuestRunner(manifest provisioning.Manifest) bool {
 	return manifest.StreamedToolchainProfile != provisioning.CloudNativeSmokeStreamProfile
+}
+
+// stageProvisioningWhileRunReady cancels host-side downloads and guest writes
+// as soon as the supervisor stops advertising the durable OS_READY state. The
+// supervisor owns QEMU shutdown; this watcher prevents provisioning from
+// continuing to mutate the guest after that shutdown has started.
+func stageProvisioningWhileRunReady(
+	ctx context.Context,
+	config supervisor.DaemonConfig,
+	stage func(context.Context) (*ProvisioningStage, error),
+) (*ProvisioningStage, error) {
+	if stage == nil {
+		return nil, errors.New("provisioning stage callback is required")
+	}
+	stageCtx, cancel := context.WithCancel(ctx)
+	watcherDone := make(chan struct{})
+	watcherErr := make(chan error, 1)
+	go func() {
+		defer close(watcherDone)
+		ticker := time.NewTicker(readinessPollInterval)
+		defer ticker.Stop()
+		journalRoot := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "journal")
+		for {
+			select {
+			case <-stageCtx.Done():
+				return
+			case <-ticker.C:
+				recovered, err := supervisor.ReadJournal(journalRoot, config.RunID)
+				if err != nil {
+					watcherErr <- fmt.Errorf("read supervisor state during provisioning: %w", err)
+					cancel()
+					return
+				}
+				if recovered.State != supervisor.StateOSReady {
+					watcherErr <- fmt.Errorf("supervisor left OS_READY during provisioning (state %s: %s)", recovered.State, recovered.Reason)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	result, stageErr := stage(stageCtx)
+	cancel()
+	<-watcherDone
+	select {
+	case stateErr := <-watcherErr:
+		stageErr = errors.Join(stageErr, stateErr)
+	default:
+	}
+	return result, stageErr
 }
 
 func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config supervisor.DaemonConfig, manifest provisioning.Manifest, expected supervisor.OSReadyEvidence) (*ProvisioningStage, error) {

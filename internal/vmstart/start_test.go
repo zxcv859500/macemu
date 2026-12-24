@@ -77,7 +77,7 @@ func TestQualificationWriteBudgetDefaultsForStreamedNativeSmoke(t *testing.T) {
 		want     uint64
 		wantErr  bool
 	}{
-		{name: "streamed native smoke reserves measured cold-root growth", inputs: Inputs{Qualification: true}, streamed: true, want: 2 << 30},
+		{name: "streamed native smoke reserves measured cold-root growth", inputs: Inputs{Qualification: true}, streamed: true, want: 4 << 30},
 		{name: "other qualification keeps generic budget", inputs: Inputs{Qualification: true}, want: 1 << 30},
 		{name: "explicit budget is preserved", inputs: Inputs{Qualification: true, QualificationWriteBudgetBytes: 3 << 30}, streamed: true, want: 3 << 30},
 		{name: "non-qualification has no implicit budget", want: 0},
@@ -96,6 +96,56 @@ func TestQualificationWriteBudgetDefaultsForStreamedNativeSmoke(t *testing.T) {
 				t.Fatalf("qualificationWriteBudget=%d error=%v, want %d", got, err, test.want)
 			}
 		})
+	}
+}
+
+func TestProvisioningCancelsWhenSupervisorLeavesOSReady(t *testing.T) {
+	runRoot, err := os.MkdirTemp("/tmp", "vmst-ready-guard-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runRoot) })
+	config := supervisor.DaemonConfig{RunID: "run-vmstart-ready-guard-001"}
+	runDir := filepath.Join(runRoot, config.RunID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.QMPPath = filepath.Join(runDir, "qmp.sock")
+	journal, err := supervisor.NewJournal(filepath.Join(runDir, "journal"), config.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []supervisor.LifecycleState{
+		supervisor.StatePreflight, supervisor.StatePreparing, supervisor.StateBooting,
+	} {
+		if err := journal.Transition(state, "test setup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := journal.TransitionWithOSReady("test guest is ready", validOSReadyEvidence()); err != nil {
+		t.Fatal(err)
+	}
+	stageStarted := make(chan struct{})
+	stageDone := make(chan error, 1)
+	go func() {
+		_, stageErr := stageProvisioningWhileRunReady(context.Background(), config, func(ctx context.Context) (*ProvisioningStage, error) {
+			close(stageStarted)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		stageDone <- stageErr
+	}()
+	<-stageStarted
+	if err := journal.Transition(supervisor.StateStopping, "storage monitor stopped QEMU"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-stageDone:
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "state STOPPING") {
+			t.Fatalf("provisioning cancellation error=%v; want cancelled context and observed STOPPING state", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("provisioning did not stop after the supervisor left OS_READY")
 	}
 }
 
