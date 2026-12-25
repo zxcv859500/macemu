@@ -37,6 +37,38 @@ func TestWaitForGuestReadinessEnrollsSerialProvenFirstBootHostKey(t *testing.T) 
 	}
 }
 
+func TestWaitForGuestReadinessRetriesUntilSerialHostKeyProofArrives(t *testing.T) {
+	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\\n")
+	root := filepath.Dir(config.GuestReadiness.IdentityFile)
+	if err := os.Remove(config.GuestReadiness.KnownHostsFile); err != nil {
+		t.Fatal(err)
+	}
+	serialPath := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "serial.log")
+	if err := os.WriteFile(serialPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.SerialPath = serialPath
+	config.GuestReadiness.FirstBootHostKeyEnrollment = true
+	config.GuestReadiness.FirstBootHostKeyEnrollmentRoot = root
+
+	proofWritten := make(chan error, 1)
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		proofWritten <- os.WriteFile(serialPath, []byte("MACEMU_FIRSTBOOT_SSH_HOSTKEY ssh-ed25519 "+testReadyHostKey()+"\n"), 0o600)
+	}()
+	got, err := waitForGuestReadiness(context.Background(), config, 10*time.Millisecond)
+	if err != nil || !got.Authenticated || !got.FileIOVerified {
+		t.Fatalf("guest readiness=%+v error=%v; readiness should wait for the guest serial proof", got, err)
+	}
+	if err := <-proofWritten; err != nil {
+		t.Fatalf("write delayed serial proof: %v", err)
+	}
+	content, err := os.ReadFile(config.GuestReadiness.KnownHostsFile)
+	if err != nil || !strings.Contains(string(content), " ssh-ed25519 ") {
+		t.Fatalf("enrolled host-key pin=%q error=%v", content, err)
+	}
+}
+
 func testReadyHostKey() string {
 	typeName := []byte("ssh-ed25519")
 	blob := make([]byte, 4+len(typeName)+4+32)

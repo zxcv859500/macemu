@@ -234,7 +234,7 @@ func retryFirstBootHostKeyProbe(config *GuestReadinessConfig, err error) bool {
 	if probeErr.Code == "SSH_HOST_KEY_REJECTED" {
 		return true
 	}
-	if probeErr.Code != "SSH_CREDENTIAL_UNAVAILABLE" {
+	if probeErr.Code != "SSH_CREDENTIAL_UNAVAILABLE" && probeErr.Code != "SSH_HOST_KEY_UNAVAILABLE" {
 		return false
 	}
 	info, statErr := os.Lstat(config.KnownHostsFile)
