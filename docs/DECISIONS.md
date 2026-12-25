@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-490 · Reclaim regenerable host artifacts and resume the streamed toolchain with an evidence-based cap
+
+- **Finding:** D489 run `run-20261225T032227Z-323f03d91184ed87` reached authenticated `OS_READY` and confirmed the managed account and 2 GiB APFS build volume. CLT streaming stopped when run-writable growth reached 815,054,848 bytes against an 809,758,720-byte configured bound. The run's final root-overlay allocation was 1,579,421,696 bytes; minimum workspace free space was 1,194,786,816 bytes. QEMU RSS peaked at 5,263,200,256 bytes, cgroup memory at 12,266,287,104 bytes, and OOM counters did not change. The QMP `system_powerdown` request did not produce guest `SHUTDOWN` within 600 seconds, so QMP quit was forced and graceful-shutdown acceptance remains open.
+- **Storage action:** after the run finalized, remove only regenerable Go compiler cache (438,632,448 allocated bytes) and unreferenced versioned MacEmu binaries (1,388,220,416 allocated bytes). Preserve active D489 CLI/supervisor binaries and the D463 guest runner referenced by `docs/DECISIONS.md`. The filesystem's available bytes increased from 1,194,786,816 to 3,022,704,640. The separate 275,181,568-byte Go build cache owned by `dockerd` was left in place because this environment has no `sudo` and the cache is not needed by the active run.
+- **Retry:** run `run-20261225T035830Z-aa1334eebe4ed88e` resumes the retained partial EACS state with a 4,000,000,000-byte cumulative writable-chain cap. Preflight passed at 2,559,023,404 planned bytes versus 3,022,671,872 available with the 134,217,728-byte retained-free margin. This records a feasible attempt, not an M3 pass.
+- **Boundary and next:** await authenticated OS_READY, verify CLT/SDK stream completion and ARM64 Swift compile/run, then `VALIDATION_READY`, graceful shutdown, restart, and repeated validation. Continue full SPEC and P0–P9, including fresh-restore simultaneous peak and 3–5 GiB working-set evidence. Do not treat preflight or synthetic tests as actual macOS success. Private evidence: `../macemu-private/evidence/d490-candidate-stream-budget-20261225/README.md`.
+
 ## D-489 / MV-005 · Prepare the sparse guest build volume through the pinned root bootstrap identity
 
 - **Decision:** run the account and APFS build-volume bootstrap through the run's strict host-key-pinned client identity as `root`, independent of the configured managed SSH username. Keep the configured managed account for native probes and package streaming.
