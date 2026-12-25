@@ -9,6 +9,13 @@ versioned assertions passing; the collected executable and evidence are
 recorded before `VALIDATION_READY`. QEMU process creation or QMP readiness
 alone is not success.
 
+The first candidate qualification run can retain EACS state with a fresh root
+and the verified image AUX. When neither `--resume-eacs-run` nor
+`--seed-eacs-aux-run` is supplied, the supervisor copies the normalized AUX
+from the immutable image and retains the resulting root/AUX pair after exit.
+Use an AUX seed when a qualification intentionally reuses existing NVRAM state
+with a fresh root.
+
 ## Split qualification boot from provisioning
 
 For a long Cloud boot, start the retained candidate with private SSH references

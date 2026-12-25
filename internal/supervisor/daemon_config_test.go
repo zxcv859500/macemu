@@ -253,7 +253,7 @@ func TestDaemonConfigAllowsLongNativeQualificationProvisioningWindow(t *testing.
 	}
 }
 
-func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQualification(t *testing.T) {
+func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrManagedCandidateQualification(t *testing.T) {
 	config := testDaemonConfigForGuestReadiness(t)
 	config.GuestReadiness = nil
 	config.ValidationReadiness = nil
@@ -301,8 +301,8 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrResumedCandidateQuali
 		t.Fatalf("ValidateDaemonConfig retained candidate provisioning with a fresh root and seeded AUX: %v", err)
 	}
 	candidate.VMappleDisks.EACSAuxSeedRunDir = ""
-	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS retention requires") {
-		t.Fatalf("ValidateDaemonConfig accepted candidate retention without a resumed source: %v", err)
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained candidate provisioning with a fresh root and fresh image AUX: %v", err)
 	}
 	candidate.VMappleDisks.RetainForEACS = false
 	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath)), "run-eacs-source-003")

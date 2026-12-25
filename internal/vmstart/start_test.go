@@ -186,7 +186,7 @@ func TestStreamedToolchainDoesNotRequireGuestRunner(t *testing.T) {
 	}
 }
 
-func TestQualificationProvisioningCanResumeRetainedEACSState(t *testing.T) {
+func TestQualificationProvisioningCanRetainFreshOrResumeEACSState(t *testing.T) {
 	inputs := Inputs{
 		Qualification: true, RetainForEACS: true, ResumeEACSRunID: "run-eacs-source-001",
 		QualificationCredentialRef: "secret://macemu/candidate", QualificationHostKeyRef: "hostkey://macemu/candidate",
@@ -196,8 +196,8 @@ func TestQualificationProvisioningCanResumeRetainedEACSState(t *testing.T) {
 		t.Fatalf("validate qualification provisioning with retained EACS source: %v", err)
 	}
 	inputs.ResumeEACSRunID = ""
-	if err := validateQualificationProvisioningInputs(inputs, manifest); err == nil || !strings.Contains(err.Error(), "requires resuming an existing retained EACS run") {
-		t.Fatalf("candidate EACS retention without a source error=%v", err)
+	if err := validateQualificationProvisioningInputs(inputs, manifest); err != nil {
+		t.Fatalf("validate qualification provisioning with a fresh root and image AUX: %v", err)
 	}
 	inputs.ResumeEACSRunID = "run-eacs-source-001"
 	inputs.QualificationCredentialRef = ""

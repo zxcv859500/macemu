@@ -383,12 +383,11 @@ func validateDaemonConfig(config DaemonConfig) error {
 			config.Network.Mode == NetworkModeOfflineValidation && config.GuestReadiness != nil && config.ValidationReadiness != nil
 		retainedCandidateManagedReadiness := (config.VMappleDisks.QualificationProvisioning && config.Network.Mode == NetworkModeProvisioning ||
 			qualificationOfflineNativeReadiness) &&
-			(config.VMappleDisks.EACSResumeRunDir != "" || config.VMappleDisks.EACSForkRunDir != "" || config.VMappleDisks.EACSAuxSeedRunDir != "") &&
 			config.GuestReadiness != nil && config.ValidationReadiness != nil
 		managedReadinessConfigured := config.GuestReadiness != nil || config.ValidationReadiness != nil
 		if config.VMappleDisks.RetainForEACS && (!config.VMappleDisks.Qualification || config.VMappleDisks.RetainForPromotion ||
 			(managedReadinessConfigured && !retainedCandidateManagedReadiness) || config.PromotionBootstrap != nil || config.JobSecretStore != nil) {
-			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or a resumed/seeded non-promotable candidate run")
+			return errors.New("supervisor config: EACS retention requires an uncredentialed qualification or managed non-promotable candidate readiness")
 		}
 		if config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.Qualification {
 			return errors.New("supervisor config: qualification provisioning requires an unverified candidate run")

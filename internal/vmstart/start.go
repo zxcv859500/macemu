@@ -576,9 +576,6 @@ func validateQualificationProvisioningInputs(inputs Inputs, manifest provisionin
 	if inputs.QualificationCredentialRef == "" || inputs.QualificationHostKeyRef == "" {
 		return errors.New("candidate provisioning requires explicit private SSH credential and host-key references")
 	}
-	if inputs.RetainForEACS && inputs.ResumeEACSRunID == "" && inputs.EACSAuxSeedRunID == "" {
-		return errors.New("candidate EACS retention requires resuming an existing retained EACS run or seeding its AUX state")
-	}
 	return nil
 }
 

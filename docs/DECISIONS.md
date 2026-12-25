@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-494 · Retain a fresh root with the immutable image AUX for first boot
+
+- **Decision:** allow a non-promotable candidate qualification to retain EACS when the run creates a fresh root and copies the verified, normalized AUX from the immutable image. No resume or AUX seed is required. Keep AUX seeding for runs that intentionally reuse an existing guest's NVRAM state.
+- **Reason:** D494 created a fresh root but seeded AUX from D493's already booted guest. Storage preflight passed, then first boot lost a BootPolicy NVRAM variable and repeated `BootPolicy: no policy nonces in NVRAM` panics. The original image AUX and D493 seed both had parser-visible BootPolicy variables before the run. This reproduces an NVRAM-state transition issue, not a storage-capacity failure.
+- **Implementation and verification:** `vmstart` and supervisor validation now permit managed, non-promotable EACS retention for a first fresh-root/image-AUX run. The focused `internal/vmstart` and supervisor configuration tests passed; both Linux CLI and supervisor builds passed. The complete supervisor package run was attempted and exposed unrelated Cloud `/proc/<pid>/fd` access-denied errors in image-GC fixtures. D495 is booting from the fresh image AUX to verify the new path.
+- **Boundary:** D494 recorded 31 BootPolicy panics, 31 `GUEST_CRASHLOADED` and 32 `RESET` events, no OS_READY, and no guest shutdown. D495 has passed preflight but has not yet reached authenticated SSH. Fresh account creation, native run, managed job, graceful shutdown/restart, fresh-restore high-water, full P0–P9, and SPEC R-001/R-005 remain open. Private diagnostics: `../macemu-private/evidence/d494-failed-freshboot-diagnostic-20261225.tar.gz` and `../macemu-private/evidence/d494-freshboot-resource-samples-20261225.jsonl`.
+
 ## D-490 · Reclaim regenerable host artifacts and prove streamed native execution within the Cloud budget
 
 - **Finding and remedy:** D489's first streamed CLT attempt stopped at 815,054,848 bytes against its configured 809,758,720-byte growth limit, although the filesystem was not full and OOM counters did not change. After finalization, reclaiming 438,632,448 bytes of regenerable Go cache and 1,388,220,416 bytes of unreferenced versioned binaries raised available space to 3,022,704,640 bytes. Keep the separately-owned 275,181,568-byte cache untouched; the active toolchain does not use it.
