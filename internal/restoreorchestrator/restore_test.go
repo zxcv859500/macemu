@@ -44,7 +44,7 @@ func TestRangeBackedRestoreArgsOmitNBDAndFullSourceMaterialization(t *testing.T)
 	args := restoreArgs(request, "/private/restore", "")
 	joined := strings.Join(args, " ")
 	for _, value := range []string{
-		"restore", "--source-map /private/restore/restore-source-map.json", "--omit-source-data",
+		"restore", "--source-map /private/restore/restore-source-map.json", "--omit-source-data", "--macemu-managed-eacs",
 		"--ipsw-length 14790601661", `--ipsw-etag "strong-etag"`, request.IPSWURL, "/private/restore",
 	} {
 		if !strings.Contains(joined, value) {
@@ -161,8 +161,8 @@ func TestRunRangeBackedRestoreSkipsStripedRootAndImportsItsMap(t *testing.T) {
 	var executeCalled, importCalled, monitorCalled bool
 	execute := func(ctx context.Context, gotProgram string, args []string, retainedFloor uint64, stdout, stderr *os.File) error {
 		executeCalled = true
-		if gotProgram != program || retainedFloor != request.RestoreOutputFreeFloor || len(args) != 10 ||
-			args[0] != "restore" || args[1] != "--source-map" || args[3] != "--omit-source-data" || args[8] != request.IPSWURL || args[9] != request.RestoreOutputDir {
+		if gotProgram != program || retainedFloor != request.RestoreOutputFreeFloor || len(args) != 11 ||
+			args[0] != "restore" || args[1] != "--source-map" || args[3] != "--omit-source-data" || args[4] != "--macemu-managed-eacs" || args[9] != request.IPSWURL || args[10] != request.RestoreOutputDir {
 			t.Fatalf("range-backed restore execution: program=%q args=%q retained=%d", gotProgram, args, retainedFloor)
 		}
 		if err := os.WriteFile(filepath.Join(request.RestoreOutputDir, "disk.img"), make([]byte, 4096), 0o600); err != nil {

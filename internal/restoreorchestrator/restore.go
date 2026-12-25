@@ -299,7 +299,7 @@ func capacityPlanFromDescriptor(descriptor stripenbd.Descriptor) (stripenbd.Capa
 func restoreArgs(request Request, outputDir, socketPath string) []string {
 	if request.RangeBacked {
 		args := []string{
-			"restore", "--source-map", filepath.Join(outputDir, "restore-source-map.json"), "--omit-source-data",
+			"restore", "--source-map", filepath.Join(outputDir, "restore-source-map.json"), "--omit-source-data", "--macemu-managed-eacs",
 			"--ipsw-length", strconv.FormatUint(request.IPSWLength, 10), "--ipsw-etag", request.IPSWETag,
 		}
 		if request.ECID != nil {

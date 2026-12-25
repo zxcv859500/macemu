@@ -1,0 +1,160 @@
+--- a/crates/reims-restore/src/main.rs
++++ b/crates/reims-restore/src/main.rs
+@@ -75,6 +75,10 @@
+         /// Keep verified source-backed disk ranges sparse. Requires --source-map and flat raw output.
+         #[arg(long)]
+         omit_source_data: bool,
++        /// Omit the restore-time EACS retry disk copy when MacEmu owns retries with a QCOW2 snapshot.
++        /// Requires --source-map and --omit-source-data; standalone finish-eacs retry is unavailable.
++        #[arg(long)]
++        macemu_managed_eacs: bool,
+         /// The VM's ECID, in hex; random by default.
+         #[arg(long, value_parser = parse_hex)]
+         ecid: Option<u64>,
+@@ -135,6 +139,7 @@
+             disk_nbd_socket,
+             source_map,
+             omit_source_data,
++            macemu_managed_eacs,
+             ecid,
+             ipsw_length,
+             ipsw_etag,
+@@ -146,6 +151,7 @@
+             disk_nbd_socket,
+             source_map,
+             omit_source_data,
++            macemu_managed_eacs,
+             ecid,
+             range_pin(ipsw_length, ipsw_etag)?,
+         ),
+@@ -188,6 +194,7 @@
+     disk_nbd_socket: Option<PathBuf>,
+     source_map: Option<PathBuf>,
+     omit_source_data: bool,
++    macemu_managed_eacs: bool,
+     ecid: Option<u64>,
+     range_pin: Option<(u64, String)>,
+ ) -> Result<()> {
+@@ -205,6 +212,10 @@
+         !omit_source_data || (disk_format == DiskFormat::Raw && disk_nbd_socket.is_none()),
+         "--omit-source-data requires flat raw output without --disk-nbd-socket"
+     );
++    ensure!(
++        !macemu_managed_eacs || (source_map.is_some() && omit_source_data),
++        "--macemu-managed-eacs requires --source-map and --omit-source-data"
++    );
+     let disk_size = disk_gib
+         .checked_mul(1 << 30)
+         .with_context(|| format!("a disk of {disk_gib} GiB is too large"))?;
+@@ -217,6 +228,7 @@
+         disk_nbd_socket,
+         source_map,
+         omit_source_data,
++        macemu_managed_eacs,
+         ecid,
+     };
+     on_interrupt_cancel();
+--- a/crates/reims-restore/src/pipeline.rs
++++ b/crates/reims-restore/src/pipeline.rs
+@@ -44,6 +44,8 @@
+     pub source_map: Option<PathBuf>,
+     /// Leave verified source-backed ranges sparse in a flat raw disk instead of copying them.
+     pub omit_source_data: bool,
++    /// Let MacEmu's retained QCOW2 snapshot own EACS retries instead of storing a full raw fallback.
++    pub macemu_managed_eacs: bool,
+     /// Optional raw striped-NBD endpoint that stores the compressed QCOW2 image itself.
+     /// Its descriptor and server lifecycle are owned by the caller.
+     pub disk_nbd_socket: Option<PathBuf>,
+@@ -390,6 +392,10 @@
+         "omitting source data requires flat raw disk output without striped NBD"
+     );
+     ensure!(
++        !r.macemu_managed_eacs || (r.source_map.is_some() && r.omit_source_data),
++        "MacEmu-managed EACS retry requires a sparse source map"
++    );
++    ensure!(
+         r.disk_size >= MIN_DISK,
+         "a {} disk is too small for macOS: give it at least {}",
+         gib(r.disk_size),
+@@ -594,8 +600,17 @@
+     let written = write(&files, &table, &aux, &the_plan, src, &mut storage, cancel)
+         .and_then(|()| files.keep_for_eacs_with_progress(&table, &mut || storage.report()))
+         .and_then(|()| {
+-            files.keep_disk_for_eacs_with_progress(&clone_file, &mut || storage.report())
++            files.keep_disk_for_eacs_managed_with_progress(
++                r.macemu_managed_eacs,
++                &clone_file,
++                &mut || storage.report(),
++            )
+         });
++    if r.macemu_managed_eacs {
++        storage.note(
++            "MacEmu-managed EACS retry uses the retained QCOW2 snapshot; no restore disk copy was made".into(),
++        );
++    }
+     if let Ok(Some(used)) = &written {
+         storage.note(format!(
+             "kept a copy of the restored disk, {}, for finish-eacs to start the VM again from \
+@@ -945,6 +960,19 @@
+         self.keep_disk_for_eacs_with_progress(clone, &mut || Ok(()))
+     }
+ 
++    fn keep_disk_for_eacs_managed_with_progress(
++        &self,
++        macemu_managed: bool,
++        clone: &dyn Fn(&Path, &Path) -> bool,
++        report: &mut dyn FnMut() -> Result<()>,
++    ) -> Result<Option<u64>> {
++        if macemu_managed {
++            report()?;
++            return Ok(None);
++        }
++        self.keep_disk_for_eacs_with_progress(clone, report)
++    }
++
+     fn keep_disk_for_eacs_with_progress(
+         &self,
+         clone: &dyn Fn(&Path, &Path) -> bool,
+@@ -1039,8 +1067,8 @@
+             EACS_DISK,
+             MACHINE_IDENTIFIER,
+         ] {
+-            // The disk's copy is kept by every restore (keep_disk_for_eacs); the tests' own
+-            // restores make none.
++            // The disk's copy is kept by standalone restores; MacEmu-managed restores use the
++            // retained QCOW2 snapshot for EACS retry instead.
+             if name == EACS_DISK && !self.part(name).exists() {
+                 continue;
+             }
+@@ -1935,6 +1963,21 @@
+     /// Where the file system makes no clone (ext4), the restore keeps its disk as a sparse copy
+     /// of the same bytes, on any file system the test runs on.
+     #[test]
++    fn macemu_managed_eacs_retry_skips_the_full_disk_copy() {
++        let d = temp_dir();
++        let f = Files::new(&d);
++        f.make(1 << 20).unwrap();
++        write_at(&f.part(DISK), 0x1000, b"the restored disk");
++        let result = f
++            .keep_disk_for_eacs_managed_with_progress(true, &|_, _| false, &mut || Ok(()))
++            .unwrap();
++        assert!(result.is_none());
++        assert!(!f.part(EACS_DISK).exists());
++        f.discard();
++        std::fs::remove_dir(&d).unwrap();
++    }
++
++    #[test]
+     fn a_restore_keeps_a_copy_of_its_disk_where_no_clone_is_made() {
+         let d = temp_dir();
+         let f = Files::new(&d);
+--- a/crates/reims-ctl/src/restore.rs
++++ b/crates/reims-ctl/src/restore.rs
+@@ -79,6 +79,7 @@
+             disk_nbd_socket: None,
+             source_map: None,
+             omit_source_data: false,
++            macemu_managed_eacs: false,
+             ecid: None,
+         };
+         let mut shown = Shown::default();
