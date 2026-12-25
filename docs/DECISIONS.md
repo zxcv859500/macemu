@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-489 / MV-005 · Prepare the sparse guest build volume through the pinned root bootstrap identity
+
+- **Decision:** run the account and APFS build-volume bootstrap through the run's strict host-key-pinned client identity as `root`, independent of the configured managed SSH username. Keep the configured managed account for native probes and package streaming.
+- **Reason:** the first-boot SSH coordinator creates the key-only `macemu` account before OS_READY and deliberately sets `MACEMU_SKIP_TOOLCHAIN_RAMDISK=true`. D488 then reached OS_READY with `macemu` selected for qualification SSH, and the code's root-username guard skipped the later build-volume bootstrap. The native reuse probe found no mount, and streamed provisioning failed after its bounded mount wait.
+- **Verification:** D488's actual Cloud run reached authenticated macOS 14.6.1/23G93 ARM64 OS_READY and completed guest file I/O. Its later guest powerdown was graceful (QEMU exit 0, `guest_shutdown=true`, `forced=false`). Focused Go tests for vmstart and guestprobe, the macemu CLI tests, both Linux builds, and `git diff --check` pass with this fix.
+- **Boundary:** root is used only for this setup command over the same pinned identity already installed in root's authorized keys; the original managed credentials are copied and remain in use for subsequent guest work. This does not yet prove sparse-volume creation/remount or M3. Cloud retry, native compile/run, VALIDATION_READY, shutdown/restart, P0–P9, fresh-restore high-water, and the complete SPEC remain open. Private evidence: `../macemu-private/evidence/d489-build-volume-bootstrap-20261225/README.md`.
+
 ## D-485 · Reuse exact local frames and pack only changed restore extents
 
 - **Decision:** when a fresh range-backed restore has local extents that match an existing immutable pack by logical offset, length, and SHA-256, hard-link that pack and reuse only those verified frames. Compress changed raw extents into a separate delta file. Keep one local root in the resulting map, move both files into the immutable tuple, and include the delta allocation in the importer budget.

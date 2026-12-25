@@ -1143,18 +1143,21 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
 		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 	}
-	if credentials.Username == "root" {
-		accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
-			SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
-			Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
-			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
-		})
-		if bootstrapErr != nil {
-			return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and persistent APFS build volume: %w", bootstrapErr)
-		}
-		stage.FirstBootAccountBootstrap = &accountBootstrap
+	// First-boot SSH setup creates the macemu account before OS_READY and
+	// deliberately skips the build volume there. Always use the same pinned
+	// identity through its root authorized_keys entry to finish the root-owned
+	// account/build-volume bootstrap, even when subsequent guest work uses the
+	// managed macemu account.
+	accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
+		SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
+		Port: config.Network.SSHHostPort, Credentials: macOSAccountBootstrapCredentials(credentials), RunDir: runDir,
+		ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+		ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
+	})
+	if bootstrapErr != nil {
+		return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and persistent APFS build volume: %w", bootstrapErr)
 	}
+	stage.FirstBootAccountBootstrap = &accountBootstrap
 	// A retained EACS root may already contain the exact Swift/SDK toolchain.
 	// Prove that first with the fixed ARM64 compile/run probe; re-streaming the
 	// large package can fail a conservative free-space check even when reuse is
@@ -1188,6 +1191,11 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		return stage, err
 	}
 	return stage, nil
+}
+
+func macOSAccountBootstrapCredentials(credentials guestprobe.Credentials) guestprobe.Credentials {
+	credentials.Username = "root"
+	return credentials
 }
 
 func runNativeSmokePrewarm(ctx context.Context, config supervisor.DaemonConfig, expected supervisor.OSReadyEvidence) (guestprobe.NativeSmokeResult, error) {

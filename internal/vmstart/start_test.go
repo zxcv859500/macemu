@@ -69,6 +69,20 @@ func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) 
 	}
 }
 
+func TestMacOSAccountBootstrapUsesRootWithoutChangingManagedGuestCredentials(t *testing.T) {
+	managed := guestprobe.Credentials{
+		Username: "macemu", IdentityFile: "/private/identity", KnownHostsFile: "/private/known_hosts", HostKeyAlias: "candidate",
+	}
+	bootstrap := macOSAccountBootstrapCredentials(managed)
+	if bootstrap.Username != "root" || bootstrap.IdentityFile != managed.IdentityFile ||
+		bootstrap.KnownHostsFile != managed.KnownHostsFile || bootstrap.HostKeyAlias != managed.HostKeyAlias {
+		t.Fatalf("account bootstrap credentials=%+v, want root with the same pinned identity", bootstrap)
+	}
+	if managed.Username != "macemu" {
+		t.Fatalf("managed guest credentials were mutated to %q", managed.Username)
+	}
+}
+
 func TestQualificationWriteBudgetDefaultsForStreamedNativeSmoke(t *testing.T) {
 	tests := []struct {
 		name     string
