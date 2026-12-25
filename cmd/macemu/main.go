@@ -68,6 +68,7 @@ type controlArgs struct {
 	resumeEACSRunID                     string
 	forkEACSRunID                       string
 	allowCrossBackendEACSFork           bool
+	allowCrossBackendEACSResume         bool
 	rangeBackedBaseMap                  string
 	rangeBackedBaseStrict               bool
 	rangeBackedSourcePageCacheBytes     uint64
@@ -409,6 +410,7 @@ func runVMStart(ctx context.Context, parsed controlArgs, stdout io.Writer) int {
 		ResumeEACSRunID:                     parsed.resumeEACSRunID,
 		ForkEACSRunID:                       parsed.forkEACSRunID,
 		AllowCrossBackendEACSFork:           parsed.allowCrossBackendEACSFork,
+		AllowCrossBackendEACSResume:         parsed.allowCrossBackendEACSResume,
 		RangeBackedBaseManifestPath:         parsed.rangeBackedBaseMap,
 		RangeBackedBaseStrict:               parsed.rangeBackedBaseStrict,
 		RangeBackedSourcePageCacheBytes:     parsed.rangeBackedSourcePageCacheBytes,
@@ -499,7 +501,7 @@ func runVMProvision(ctx context.Context, parsed controlArgs, stdout io.Writer) i
 func parseArgs(args []string) (controlArgs, error) {
 	parsed := controlArgs{}
 	if len(args) < 2 || args[0] != "vm" {
-		return parsed, errors.New("usage: macemu vm {start|provision|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--text TEXT] [--provisioning-manifest MANIFEST] [--qualification [--range-backed-base-map MANIFEST [--range-backed-base-strict] [--range-backed-source-page-cache-bytes BYTES] [--range-backed-deflate-cache-budget-bytes BYTES]] [--retain-for-eacs [--resume-eacs-run RUN_ID | --seed-eacs-aux-run RUN_ID] | --fork-eacs-run RUN_ID [--seed-eacs-aux-run RUN_ID] [--qualification-allow-cross-backend-eacs-fork]]] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-display headless|reims|reims-vnc] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--bootstrap-host HOST ...]] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu image derive-range-map [options] --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu range-map-compress-indexes [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
+		return parsed, errors.New("usage: macemu vm {start|provision|status|resume|stop|screendump|input|interrupt|compact|finish-eacs} (--config CONFIG | --run RUN_ID) [--qualification] [--retain-for-eacs] [--resume-eacs-run RUN_ID | --fork-eacs-run RUN_ID] [--qualification-allow-cross-backend-eacs-fork | --qualification-allow-cross-backend-eacs-resume] [--range-backed-base-map MANIFEST [--range-backed-base-strict]] [--qualification-display headless|reims|reims-vnc] [--provisioning-manifest MANIFEST] [--qualification-ssh-credential-ref REF --qualification-ssh-host-key-ref REF] [--qualification-write-budget-bytes BYTES] [--qualification-job-artifact-budget-bytes BYTES] [--seed-eacs-aux-run RUN_ID] [--bootstrap-host HOST ...] --json | macemu vm compact --run RUN_ID [--reclaim-source-cache] --json | macemu vm finish-eacs --run RUN_ID --json | macemu job {run|status|cancel} --run RUN_ID [--spec SPEC | --job JOB_ID] --json | macemu artifacts export --run RUN_ID --output ARCHIVE.tar --json | macemu image derive-range-map [options] --json | macemu backend profile {create|verify} [options] --json | macemu restore-source-map [options] --json | macemu range-map-rechunk [options] --json | macemu range-map-pack-local [options] --json | macemu range-map-verify-local [options] --json | macemu range-map-compress [options] --json | macemu range-map-compress-indexes [options] --json | macemu deflate-index [options] | macemu deflate-restride [options] | macemu deflate-read [options]")
 	}
 	parsed.operation = args[1]
 	switch parsed.operation {
@@ -567,6 +569,11 @@ func parseArgs(args []string) (controlArgs, error) {
 				return parsed, errors.New("--qualification-allow-cross-backend-eacs-fork may be provided only once")
 			}
 			parsed.allowCrossBackendEACSFork = true
+		case "--qualification-allow-cross-backend-eacs-resume":
+			if parsed.allowCrossBackendEACSResume {
+				return parsed, errors.New("--qualification-allow-cross-backend-eacs-resume may be provided only once")
+			}
+			parsed.allowCrossBackendEACSResume = true
 		case "--range-backed-base-map":
 			if parsed.rangeBackedBaseMap != "" || i+1 >= len(args) {
 				return parsed, errors.New("--range-backed-base-map must be provided exactly once with a manifest path")
@@ -721,6 +728,9 @@ func parseArgs(args []string) (controlArgs, error) {
 	}
 	if parsed.allowCrossBackendEACSFork && (!parsed.qualification || parsed.forkEACSRunID == "" || parsed.operation != "start") {
 		return parsed, errors.New("--qualification-allow-cross-backend-eacs-fork requires vm start --qualification --fork-eacs-run")
+	}
+	if parsed.allowCrossBackendEACSResume && (!parsed.qualification || !parsed.retainForEACS || parsed.resumeEACSRunID == "" || parsed.operation != "start") {
+		return parsed, errors.New("--qualification-allow-cross-backend-eacs-resume requires vm start --qualification --retain-for-eacs --resume-eacs-run")
 	}
 	if parsed.rangeBackedBaseMap != "" && (!parsed.qualification || !filepath.IsAbs(parsed.rangeBackedBaseMap) || filepath.Clean(parsed.rangeBackedBaseMap) != parsed.rangeBackedBaseMap) {
 		return parsed, errors.New("--range-backed-base-map requires --qualification and an absolute clean manifest path")

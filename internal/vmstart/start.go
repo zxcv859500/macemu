@@ -53,6 +53,7 @@ type Inputs struct {
 	ResumeEACSRunID                     string
 	ForkEACSRunID                       string
 	AllowCrossBackendEACSFork           bool
+	AllowCrossBackendEACSResume         bool
 	RangeBackedBaseManifestPath         string
 	RangeBackedBaseStrict               bool
 	RangeBackedSourcePageCacheBytes     uint64
@@ -189,6 +190,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	if inputs.AllowCrossBackendEACSFork && inputs.ForkEACSRunID == "" {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("cross-backend EACS compatibility is available only for an explicit disposable qualification fork"))
+	}
+	if inputs.AllowCrossBackendEACSResume && (!inputs.Qualification || !inputs.RetainForEACS || inputs.ResumeEACSRunID == "") {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("cross-backend EACS resume requires a retained qualification resume"))
 	}
 	if inputs.RangeBackedBaseManifestPath != "" && (!inputs.Qualification || !filepath.IsAbs(inputs.RangeBackedBaseManifestPath) ||
 		filepath.Clean(inputs.RangeBackedBaseManifestPath) != inputs.RangeBackedBaseManifestPath) {
@@ -422,11 +426,12 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		if _, err := supervisor.RecoverEACSRunForResume(ctx, inputs.RunRoot, inputs.ResumeEACSRunID); err != nil {
 			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, fmt.Errorf("recover selected retained EACS run: %w", err))
 		}
-		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks, false)
+		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks, inputs.AllowCrossBackendEACSResume)
 		if err != nil {
 			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, err)
 		}
 		resolution.DaemonConfig.VMappleDisks.EACSResumeRunDir = resumeDir
+		resolution.DaemonConfig.VMappleDisks.AllowCrossBackendEACSResume = inputs.AllowCrossBackendEACSResume
 	}
 	if inputs.ForkEACSRunID != "" {
 		if resolution.DaemonConfig.VMappleDisks == nil {

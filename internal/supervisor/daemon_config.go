@@ -90,6 +90,7 @@ type VMappleDiskConfig struct {
 	EACSResumeRunDir                   string `json:"eacs_resume_run_dir,omitempty"`
 	EACSForkRunDir                     string `json:"eacs_fork_run_dir,omitempty"`
 	AllowCrossBackendEACSFork          bool   `json:"allow_cross_backend_eacs_fork,omitempty"`
+	AllowCrossBackendEACSResume        bool   `json:"allow_cross_backend_eacs_resume,omitempty"`
 	EACSAuxSeedRunDir                  string `json:"eacs_aux_seed_run_dir,omitempty"`
 	RangeBackedBaseManifestPath        string `json:"range_backed_base_manifest_path,omitempty"`
 	RangeBackedBaseStrict              bool   `json:"range_backed_base_strict,omitempty"`
@@ -343,6 +344,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 				config.VMappleDisks.EACSAuxSeedRunDir != "" || !filepath.IsAbs(resumeDir) || filepath.Clean(resumeDir) != resumeDir || filepath.Dir(resumeDir) != filepath.Dir(runDir) {
 				return errors.New("supervisor config: EACS resume requires a sibling retained qualification run and continued EACS retention")
 			}
+		}
+		if config.VMappleDisks.AllowCrossBackendEACSResume &&
+			(!config.VMappleDisks.Qualification || !config.VMappleDisks.RetainForEACS || config.VMappleDisks.EACSResumeRunDir == "" || config.VMappleDisks.EACSForkRunDir != "") {
+			return errors.New("supervisor config: cross-backend EACS resume requires a retained qualification resume")
 		}
 		if config.VMappleDisks.EACSForkRunDir != "" {
 			forkDir := config.VMappleDisks.EACSForkRunDir

@@ -396,7 +396,8 @@ func validateEACSResumeSource(config DaemonConfig, resumeDir string) error {
 		!previousDisks.Qualification || !previousDisks.RetainForEACS ||
 		previousDisks.ImageStoreDir != currentDisks.ImageStoreDir ||
 		(previousDisks.BackendID != currentDisks.BackendID &&
-			(!currentDisks.AllowCrossBackendEACSFork || currentDisks.EACSForkRunDir != resumeDir || currentDisks.RetainForEACS)) {
+			!((currentDisks.AllowCrossBackendEACSFork && currentDisks.EACSForkRunDir == resumeDir && !currentDisks.RetainForEACS) ||
+				(currentDisks.AllowCrossBackendEACSResume && currentDisks.EACSResumeRunDir == resumeDir && currentDisks.RetainForEACS))) {
 		return errors.New("supervisor config: EACS source run does not use the same retained image tuple")
 	}
 	if previousDisks.ImageID != currentDisks.ImageID || previousDisks.BackendID != currentDisks.BackendID {

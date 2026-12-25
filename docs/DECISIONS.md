@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-500 · Transfer retained EACS state across the qualified display backend
+
+- **Decision:** support an explicit `--qualification-allow-cross-backend-eacs-resume` for a retained EACS resume. Preserve the existing disposable-only fork rule: its merged parent is served by a process-local NBD endpoint and `RetainAfterQEMUExit` correctly refuses to keep a child that still depends on it. A retained resume transfers the selected root/AUX into the new run, so the VNC run can retain that same root for another restart.
+- **Identity checks:** the opt-in is accepted only for qualification mode with `--retain-for-eacs` and `--resume-eacs-run`. The supervisor checks the retained source, same image store, and `SameRestoredDiskIdentity` across a backend change; the resume and fork paths cannot be combined. Promotion retention remains disallowed.
+- **Verification:** focused Go 1.26.5 tests passed for CLI parsing, `internal/vmstart`, supervisor config validation, and retained EACS source validation. Linux CLI and supervisor binaries built successfully. Cloud execution of this new resume path is pending.
+- **Measured storage context:** the D486 tuple currently allocates 294,322,176 bytes for `disk.local.zst`, 46,395,392 for its delta, 38,412,288 for `range-map.json`, and 225,062,912 for the three indexed-Deflate files, 604,192,768 bytes combined. The 64 GiB logical `disk.raw` anchor allocates 0 bytes. This tuple footprint does not include fresh-restore or simultaneous run high-water.
+- **Boundary and next:** D499 reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, created the UID 501 admin and enabled SSH, then toolchain streaming stopped when the 1.8 GB EACS chain cap was exceeded by 2,609,640 bytes. QMP powerdown completed with `guest_shutdown=true`, QEMU exit 0, and `forced=false`; no native compile or managed job passed. D500 uses a 2.2 GB budget and had reached `Early boot complete` at 09:36 UTC, with OS_READY pending. Next run the retained cross-backend resume in Cloud, then prove streamed toolchain provisioning, ARM64 compile/run, managed job/artifacts, clean shutdown, and same-root restart/revalidation. Full SPEC R-001/R-005, P0–P9, fresh-restore high-water, and the 3–5 GiB lifecycle target remain open.
+
 ## D-494 · Retain a fresh root with the immutable image AUX for first boot
 
 - **Decision:** allow a non-promotable candidate qualification to retain EACS when the run creates a fresh root and copies the verified, normalized AUX from the immutable image. No resume or AUX seed is required. Keep AUX seeding for runs that intentionally reuse an existing guest's NVRAM state.

@@ -211,6 +211,16 @@ func TestQualificationProvisioningCanRetainFreshOrResumeEACSState(t *testing.T) 
 	}
 }
 
+func TestCrossBackendEACSResumeRequiresRetainedResume(t *testing.T) {
+	_, err := Start(context.Background(), Inputs{
+		Qualification: true, RetainForEACS: true, AllowCrossBackendEACSResume: true,
+	})
+	var startErr *StartError
+	if !errors.As(err, &startErr) || startErr.Code != "INPUT_INVALID" || !strings.Contains(err.Error(), "cross-backend EACS resume requires") {
+		t.Fatalf("cross-backend EACS resume without a selected source error=%v, want INPUT_INVALID", err)
+	}
+}
+
 func TestProvisioningStorageReservationIncludesFilesystemSlack(t *testing.T) {
 	manifest := provisioning.Manifest{
 		SchemaVersion: provisioning.ManifestVersion, PlanID: "plan-storage-001", SourceHosts: []string{"packages.example"},

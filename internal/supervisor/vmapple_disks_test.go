@@ -182,6 +182,16 @@ func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.
 	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err != nil {
 		t.Fatalf("validate explicitly opted-in cross-backend fork with identical image: %v", err)
 	}
+	currentConfig = sourceConfig
+	setRunDirectory(&currentConfig, "run-eacs-resume-002", currentDir)
+	currentConfig.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: imageStore, ImageID: sourceConfig.VMappleDisks.ImageID, BackendID: "ambrosia-vmapple-tcg-reims-vnc",
+		QEMUImg: "/usr/bin/qemu-img", Qualification: true, RetainForEACS: true,
+		EACSResumeRunDir: sourceRunDir, AllowCrossBackendEACSResume: true,
+	}
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err != nil {
+		t.Fatalf("validate retained cross-backend resume with identical image: %v", err)
+	}
 	currentConfig.VMappleDisks.ImageID = "different-image"
 	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same imported root, AUX") {
 		t.Fatalf("cross-backend EACS fork accepted a different restored disk: %v", err)

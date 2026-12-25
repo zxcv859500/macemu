@@ -305,16 +305,28 @@ func TestDaemonConfigAllowsEACSRetentionForUncredentialedOrManagedCandidateQuali
 		t.Fatalf("ValidateDaemonConfig retained candidate provisioning with a fresh root and fresh image AUX: %v", err)
 	}
 	candidate.VMappleDisks.RetainForEACS = false
-	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath)), "run-eacs-source-003")
+	runRoot := filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath))
+	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(runRoot, "run-eacs-source-003")
 	if err := ValidateDaemonConfig(candidate); err != nil {
 		t.Fatalf("ValidateDaemonConfig disposable EACS fork: %v", err)
 	}
 	candidate.VMappleDisks.RetainForEACS = true
+	candidate.VMappleDisks.AllowCrossBackendEACSFork = true
 	if err := ValidateDaemonConfig(candidate); err == nil || !strings.Contains(err.Error(), "EACS fork requires") {
 		t.Fatalf("ValidateDaemonConfig accepted retained disposable EACS child: %v", err)
 	}
 	candidate.VMappleDisks.RetainForEACS = false
-	runRoot := filepath.Dir(filepath.Dir(candidate.QEMU.QMPPath))
+	candidate.VMappleDisks.AllowCrossBackendEACSFork = false
+	candidate.VMappleDisks.EACSForkRunDir = ""
+	candidate.VMappleDisks.EACSResumeRunDir = filepath.Join(runRoot, "run-eacs-resume-cross-004")
+	candidate.VMappleDisks.RetainForEACS = true
+	candidate.VMappleDisks.AllowCrossBackendEACSResume = true
+	if err := ValidateDaemonConfig(candidate); err != nil {
+		t.Fatalf("ValidateDaemonConfig retained cross-backend EACS resume: %v", err)
+	}
+	candidate.VMappleDisks.EACSResumeRunDir = ""
+	candidate.VMappleDisks.AllowCrossBackendEACSResume = false
+	candidate.VMappleDisks.RetainForEACS = false
 	candidate.VMappleDisks.EACSForkRunDir = filepath.Join(runRoot, "run-eacs-fork-004")
 	candidate.VMappleDisks.EACSAuxSeedRunDir = filepath.Join(runRoot, "run-eacs-seed-004")
 	if err := ValidateDaemonConfig(candidate); err != nil {
