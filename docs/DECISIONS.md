@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-507 · Run the existing sparse EACS finisher after the fresh-root BootPolicy reset
+
+- **Decision:** preserve the exact post-EACS root/AUX pair from the strict range-backed fresh M0 attempt, stop the repeated panic loop, and use the existing pinned `vm finish-eacs` path to restore BootPolicy nonce state before resuming that pair. This repair writes through the NBD/QCOW2 graph and promotes an atomic root/AUX pair; it does not materialize the IPSW or the logical 64 GiB root.
+- **Evidence:** run `run-20261225T214816Z-62433645b0942463` passed preflight, completed EACS reset, and then repeated `BootPolicy: no policy nonces in NVRAM` / `boop.c:7414` panic and reset events. Its retained overlay and AUX passed offline verification. Pinned `reims-restore finish-eacs` exited 0 and reported `ready_for_setup_assistant`. The root stayed 64 GiB logical and allocation moved from 224,178,176 to 223,219,712 bytes. The 500 MiB source partition materialized sparsely at 229,376 allocated bytes; trimmed AUX fell from 33,562,624 to 40,960 bytes. The verified 224,178,176-byte root rollback hardlink was reclaimed after promotion.
+- **Current boundary:** resume run `run-20261225T221922Z-b6fefb144d19b797` passed strict range-backed storage admission (1,716,292,372 B planned vs 2,066,173,952 B available, preserving 134,217,728 B) and launched QEMU using the same root/AUX state. It is still in normal macOS boot; authenticated OS_READY, account/SSH, native compilation, and graceful shutdown are not claimed. The 1.8 GB writable-growth cap is an admission setting under current free-space conditions, not full lifecycle capacity evidence.
+- **Private evidence:** `../macemu-private/r-d504/run-20261225T214816Z-62433645b0942463/` and `../macemu-private/r-d504/run-20261225T221922Z-b6fefb144d19b797/`.
+
 ## D-506 · Treat an empty first-boot host-key pin as enrollment pending
 
 - **Decision:** classify a zero-byte pinned known-hosts file as `SSH_HOST_KEY_UNAVAILABLE`. The qualification first-boot enrollment path already retries this code while the guest emits its host-key proof over the private serial capture; it enrolls only the validated Ed25519 key and then performs normal strict-host-key SSH verification.
