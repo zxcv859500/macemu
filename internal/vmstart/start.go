@@ -52,6 +52,7 @@ type Inputs struct {
 	RetainForEACS                       bool
 	ResumeEACSRunID                     string
 	ForkEACSRunID                       string
+	AllowCrossBackendEACSFork           bool
 	RangeBackedBaseManifestPath         string
 	RangeBackedBaseStrict               bool
 	RangeBackedSourcePageCacheBytes     uint64
@@ -185,6 +186,9 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	if inputs.ForkEACSRunID != "" && inputs.ResumeEACSRunID != "" {
 		return Result{}, startError("INPUT_INVALID", 2, errors.New("EACS fork cannot be combined with resume"))
+	}
+	if inputs.AllowCrossBackendEACSFork && inputs.ForkEACSRunID == "" {
+		return Result{}, startError("INPUT_INVALID", 2, errors.New("cross-backend EACS compatibility is available only for an explicit disposable qualification fork"))
 	}
 	if inputs.RangeBackedBaseManifestPath != "" && (!inputs.Qualification || !filepath.IsAbs(inputs.RangeBackedBaseManifestPath) ||
 		filepath.Clean(inputs.RangeBackedBaseManifestPath) != inputs.RangeBackedBaseManifestPath) {
@@ -409,7 +413,7 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		if _, err := supervisor.RecoverEACSRunForResume(ctx, inputs.RunRoot, inputs.ResumeEACSRunID); err != nil {
 			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, fmt.Errorf("recover selected retained EACS run: %w", err))
 		}
-		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks)
+		resumeDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ResumeEACSRunID, *resolution.DaemonConfig.VMappleDisks, false)
 		if err != nil {
 			return Result{RunID: runID}, startError("EACS_RESUME_UNAVAILABLE", 3, err)
 		}
@@ -419,11 +423,15 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 		if resolution.DaemonConfig.VMappleDisks == nil {
 			return Result{RunID: runID}, startError("INPUT_INVALID", 2, errors.New("EACS fork requires a VMapple disk tuple"))
 		}
-		parentDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ForkEACSRunID, *resolution.DaemonConfig.VMappleDisks)
+		if _, err := supervisor.RecoverEACSRunForResume(ctx, inputs.RunRoot, inputs.ForkEACSRunID); err != nil {
+			return Result{RunID: runID}, startError("EACS_FORK_UNAVAILABLE", 3, fmt.Errorf("recover selected retained EACS fork source: %w", err))
+		}
+		parentDir, err := retainedEACSRunDir(inputs.RunRoot, inputs.ForkEACSRunID, *resolution.DaemonConfig.VMappleDisks, inputs.AllowCrossBackendEACSFork)
 		if err != nil {
 			return Result{RunID: runID}, startError("EACS_FORK_UNAVAILABLE", 3, err)
 		}
 		resolution.DaemonConfig.VMappleDisks.EACSForkRunDir = parentDir
+		resolution.DaemonConfig.VMappleDisks.AllowCrossBackendEACSFork = inputs.AllowCrossBackendEACSFork
 		if inputs.RangeBackedBaseManifestPath != "" {
 			resolution.DaemonConfig.VMappleDisks.RangeBackedBaseManifestPath = inputs.RangeBackedBaseManifestPath
 			resolution.DaemonConfig.VMappleDisks.RangeBackedBaseStrict = inputs.RangeBackedBaseStrict
@@ -565,7 +573,7 @@ func validateQualificationProvisioningInputs(inputs Inputs, manifest provisionin
 	return nil
 }
 
-func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig) (string, error) {
+func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskConfig, allowCrossBackend bool) (string, error) {
 	if !filepath.IsAbs(runRoot) || filepath.Clean(runRoot) != runRoot || !validResumeRunID(runID) {
 		return "", errors.New("EACS resume requires an absolute private run root and path-safe run ID")
 	}
@@ -583,10 +591,10 @@ func retainedEACSRunDir(runRoot, runID string, current supervisor.VMappleDiskCon
 	}
 	if previous.RunID != runID || previous.VMappleDisks == nil || !previous.VMappleDisks.Qualification ||
 		!previous.VMappleDisks.RetainForEACS || previous.VMappleDisks.ImageStoreDir != current.ImageStoreDir ||
-		previous.VMappleDisks.BackendID != current.BackendID {
+		(previous.VMappleDisks.BackendID != current.BackendID && !allowCrossBackend) {
 		return "", errors.New("prior run did not retain the same qualified image tuple for EACS")
 	}
-	if previous.VMappleDisks.ImageID != current.ImageID {
+	if previous.VMappleDisks.ImageID != current.ImageID || previous.VMappleDisks.BackendID != current.BackendID {
 		previousManifest, previousErr := imagemanifest.LoadPrivate(current.ImageStoreDir, previous.VMappleDisks.ImageID)
 		currentManifest, currentErr := imagemanifest.LoadPrivate(current.ImageStoreDir, current.ImageID)
 		if previousErr != nil || currentErr != nil || !imagemanifest.SameRestoredDiskIdentity(previousManifest, currentManifest) {

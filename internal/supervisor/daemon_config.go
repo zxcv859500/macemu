@@ -87,6 +87,7 @@ type VMappleDiskConfig struct {
 	RetainForEACS                      bool   `json:"retain_for_eacs,omitempty"`
 	EACSResumeRunDir                   string `json:"eacs_resume_run_dir,omitempty"`
 	EACSForkRunDir                     string `json:"eacs_fork_run_dir,omitempty"`
+	AllowCrossBackendEACSFork          bool   `json:"allow_cross_backend_eacs_fork,omitempty"`
 	EACSAuxSeedRunDir                  string `json:"eacs_aux_seed_run_dir,omitempty"`
 	RangeBackedBaseManifestPath        string `json:"range_backed_base_manifest_path,omitempty"`
 	RangeBackedBaseStrict              bool   `json:"range_backed_base_strict,omitempty"`
@@ -348,6 +349,10 @@ func validateDaemonConfig(config DaemonConfig) error {
 				!filepath.IsAbs(forkDir) || filepath.Clean(forkDir) != forkDir || filepath.Dir(forkDir) != filepath.Dir(runDir) || forkDir == runDir {
 				return errors.New("supervisor config: EACS fork requires a sibling retained qualification source and a disposable child run")
 			}
+		}
+		if config.VMappleDisks.AllowCrossBackendEACSFork &&
+			(!config.VMappleDisks.Qualification || config.VMappleDisks.EACSForkRunDir == "" || config.VMappleDisks.RetainForEACS || config.VMappleDisks.EACSResumeRunDir != "") {
+			return errors.New("supervisor config: cross-backend EACS reuse requires a disposable qualification fork")
 		}
 		if config.VMappleDisks.RangeBackedBaseManifestPath != "" &&
 			(!filepath.IsAbs(config.VMappleDisks.RangeBackedBaseManifestPath) ||

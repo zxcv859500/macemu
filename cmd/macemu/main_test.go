@@ -1113,6 +1113,13 @@ func TestParseArgsSupportsSynchronousVMStart(t *testing.T) {
 	if err != nil || args.forkEACSRunID != "run-eacs-source-001" || args.retainForEACS {
 		t.Fatalf("disposable EACS fork start args=%+v, err=%v", args, err)
 	}
+	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--qualification-allow-cross-backend-eacs-fork", "--json"})
+	if err != nil || args.forkEACSRunID != "run-eacs-source-001" || !args.allowCrossBackendEACSFork {
+		t.Fatalf("explicit cross-backend EACS qualification fork args=%+v, err=%v", args, err)
+	}
+	if _, err := parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--qualification-allow-cross-backend-eacs-fork", "--json"}); err == nil {
+		t.Fatal("cross-backend EACS flag without a disposable fork was accepted")
+	}
 	args, err = parseArgs([]string{"vm", "start", "--config", "/private/runtime.json", "--qualification", "--fork-eacs-run", "run-eacs-source-001", "--seed-eacs-aux-run", "run-eacs-seed-002", "--json"})
 	if err != nil || args.forkEACSRunID != "run-eacs-source-001" || args.seedEACSAuxRunID != "run-eacs-seed-002" || args.retainForEACS {
 		t.Fatalf("disposable EACS fork with independent AUX seed args=%+v, err=%v", args, err)

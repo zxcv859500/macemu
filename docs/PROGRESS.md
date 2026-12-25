@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-25 · D-486 · Fork retained EACS state into the VNC qualification backend
+
+The candidate QEMU 11.1.50 build lacks `reims-graphics-pci`, while the Reims VNC build supplies it under a separate backend ID. Added an explicit disposable-fork option for qualification runs. The supervisor requires matching root/AUX/ECID/macOS-build identity and keeps ordinary resume and AUX-seed backend checks strict. Fork admission now recovers a selected retained source journal before checking its overlay evidence.
+
+The focused CLI-argument and EACS-source identity tests passed, and Go 1.26.5 built both binaries. The full supervisor package suite was attempted; existing image-GC tests cannot inspect `/proc/583183/fd` in this Cloud namespace. A Cloud VNC fork (`run-20261225T014037Z-a4e749f6a53cb032`) loaded the 1920×1080 display and reached serial `Early boot complete`. At the recorded sample it remained `BOOTING`; a forwarded TCP connection did not return an SSH banner. Its child root allocated 1,458,176 bytes, and the 244,334,592-byte logical retained parent remained available. This is not authenticated SSH or `OS_READY` evidence.
+
+Next: continue that same guest to account/bootstrap and authenticated SSH, run toolchain/native validation, then verify graceful shutdown and restart. Keep the complete SPEC and P0–P9 active. Private evidence: `../macemu-private/evidence/d486-cross-backend-vnc/README.md`.
+
 ## 2026-12-25 · D-485 · Reuse matching local-pack frames across fresh restore
 
 A fresh macOS 14.6.1/23G93 Cloud restore completed through Apple TSS and conditional IPSW ranges. The 14.79 GB IPSW was never saved. The helper reported 2,346,807,296 allocated bytes at final restore progress, including its 1.1 GiB no-clone EACS retry copy, and a 1,073,741,824-byte retained-free floor. Its peak resident set was 1,242,540 KiB. Workspace free space after the successful image import was 3,148,365,824 bytes.

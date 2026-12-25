@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zxcv859500/macemu/internal/imagemanifest"
 	"github.com/zxcv859500/macemu/internal/qcow2overlay"
 	"github.com/zxcv859500/macemu/internal/storage"
 )
@@ -126,6 +127,11 @@ func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.
 		ImageStoreDir: imageStore, ImageID: "macos-14.6.1-eacs", BackendID: "ambrosia-vmapple-tcg",
 		QEMUImg: "/usr/bin/qemu-img", Qualification: true, RetainForEACS: true,
 	}
+	manifest := validOSReadyManifest()
+	manifest.ImageID = sourceConfig.VMappleDisks.ImageID
+	if _, err := imagemanifest.SavePrivate(imageStore, manifest); err != nil {
+		t.Fatalf("save retained EACS image manifest: %v", err)
+	}
 	if err := WriteDaemonConfig(filepath.Join(sourceRunDir, "daemon.json"), sourceConfig); err != nil {
 		t.Fatalf("write source EACS config: %v", err)
 	}
@@ -162,6 +168,27 @@ func TestValidateEACSResumeSourceRequiresFinalizedSameTupleRetention(t *testing.
 	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err != nil {
 		t.Fatalf("validate finalized same-tuple EACS source: %v", err)
 	}
+
+	currentConfig = sourceConfig
+	setRunDirectory(&currentConfig, "run-eacs-resume-002", currentDir)
+	currentConfig.VMappleDisks = &VMappleDiskConfig{
+		ImageStoreDir: imageStore, ImageID: sourceConfig.VMappleDisks.ImageID, BackendID: "ambrosia-vmapple-tcg-reims-vnc",
+		QEMUImg: "/usr/bin/qemu-img", Qualification: true, EACSForkRunDir: sourceRunDir,
+	}
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same retained image tuple") {
+		t.Fatalf("cross-backend EACS fork without explicit opt-in error=%v, want refusal", err)
+	}
+	currentConfig.VMappleDisks.AllowCrossBackendEACSFork = true
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err != nil {
+		t.Fatalf("validate explicitly opted-in cross-backend fork with identical image: %v", err)
+	}
+	currentConfig.VMappleDisks.ImageID = "different-image"
+	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same imported root, AUX") {
+		t.Fatalf("cross-backend EACS fork accepted a different restored disk: %v", err)
+	}
+
+	currentConfig = sourceConfig
+	setRunDirectory(&currentConfig, "run-eacs-resume-002", currentDir)
 	currentConfig.VMappleDisks.ImageID = "different-image"
 	if err := validateEACSResumeSource(currentConfig, sourceRunDir); err == nil || !strings.Contains(err.Error(), "same imported root, AUX") {
 		t.Fatalf("EACS resume accepted a different image tuple: %v", err)

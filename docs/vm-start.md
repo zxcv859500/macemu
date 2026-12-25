@@ -47,6 +47,13 @@ not that `VALIDATION_READY` passed. Read `vm status --run run-new --json` for
 that durable result. A failed provisioning attempt leaves the guest available
 at `OS_READY` for diagnosis or retry.
 
+For an exploratory display/backend comparison, a disposable qualification fork
+may explicitly reuse retained EACS disk state across backend IDs:
+`--fork-eacs-run RUN --qualification-allow-cross-backend-eacs-fork`. The
+supervisor still verifies the imported root, AUX, ECID, and guest-build identity
+before creating a child overlay. This flag does not qualify the destination
+backend or make it eligible for promotion; it keeps the source run unchanged.
+
 ## Invocation
 
 ```sh
