@@ -16,6 +16,7 @@ type garbageCollectionArgs struct {
 	dryRunGiven       bool
 	discardFailedEACS bool
 	archivePath       string
+	compactProfiles   bool
 }
 
 func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
@@ -31,6 +32,15 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 		response.Error = err.Error()
 		response.ErrorCode = runLookupErrorCode(err)
 		return encodeResponse(stdout, response, 3)
+	}
+	if parsed.compactProfiles {
+		compacted, compactErr := supervisor.CompactFinalizedGuestAccessProfiles(root)
+		response.AccessProfileCompaction = &compacted
+		if compactErr != nil {
+			response.ErrorCode = "ACCESS_PROFILE_COMPACTION_FAILED"
+			response.Error = compactErr.Error()
+			return encodeResponse(stdout, response, 4)
+		}
 	}
 	deleteID := ""
 	if parsed.delete {
@@ -78,11 +88,16 @@ func runGarbageCollectionCLI(args []string, stdout io.Writer) int {
 func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	parsed := garbageCollectionArgs{}
 	if len(args) == 0 || args[0] != "gc" {
-		return parsed, errors.New("usage: macemu gc [--dry-run [--discard-failed-eacs]] [--run RUN_ID] [--delete [--discard-failed-eacs --archive PRIVATE_PATH]] --json")
+		return parsed, errors.New("usage: macemu gc [--compact-access-profiles] --json | macemu gc [--dry-run [--discard-failed-eacs]] [--run RUN_ID] [--delete [--discard-failed-eacs --archive PRIVATE_PATH]] --json")
 	}
 	jsonRequested := false
 	for index := 1; index < len(args); index++ {
 		switch args[index] {
+		case "--compact-access-profiles":
+			if parsed.compactProfiles {
+				return parsed, errors.New("--compact-access-profiles may be provided only once")
+			}
+			parsed.compactProfiles = true
 		case "--run":
 			if parsed.runID != "" || index+1 >= len(args) || args[index+1] == "" {
 				return parsed, errors.New("--run must be provided at most once with a run ID")
@@ -121,6 +136,9 @@ func parseGarbageCollectionArgs(args []string) (garbageCollectionArgs, error) {
 	}
 	if !jsonRequested {
 		return parsed, errors.New("--json is required")
+	}
+	if parsed.compactProfiles && (parsed.runID != "" || parsed.delete || parsed.dryRunGiven || parsed.discardFailedEACS || parsed.archivePath != "") {
+		return parsed, errors.New("--compact-access-profiles must be used alone with --json")
 	}
 	if parsed.runID != "" && !validRunID(parsed.runID) {
 		return parsed, errors.New("--run must be a path-safe run ID")

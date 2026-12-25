@@ -1,5 +1,11 @@
 # Implementation decisions
 
+## D-509 · Compact completed guest-access profiles before storage admission
+
+- **Finding:** private run storage held 309 guest access bitmaps at 1,636,814,848 allocated bytes and 20 base access bitmaps at 111,910,912 allocated bytes. One 5,592,776-byte guest profile compressed to 33,725 bytes with gzip level 1. These telemetry files, rather than the sparse 64 GiB logical base, are a measurable source of repeated-run disk growth.
+- **Decision:** while holding the run-root lock, compress only profiles under complete `FINISHED` journals with recorded QEMU exit. Keep the source until a temporary gzip stream has been synced and its decompressed SHA-256 and length match; publish without replacement, sync the directory, then remove only the matching raw profile. Preserve original telemetry as `.json.gz`, including it in failed-EACS archives. Run the compactor before storage admission and expose an explicit `macemu gc --compact-access-profiles` backlog command. Skip active/incomplete runs, hardlinked files, symlinks, unsafe permissions, and mismatched destinations.
+- **Verification and boundary:** targeted Go 1.26.5 tests pass for exact-payload preservation, idempotence, incomplete-run exclusion, existing-destination mismatch safety, active-root exclusion, gzip archive retention, and new profile-name collision handling. The existing 309/20-file backlog has not yet been compacted. This reduces run telemetry and preserves run evidence; it does not establish the full 3–5 GiB image/lifecycle target or close M0/M2/M3. Continue the active Cloud boot, then measure the actual backfill and next fresh restore.
+
 ## D-508 · Keep the TSS HTTPS proxy failure separate from the restore path
 
 - **Finding:** the current Cloud executor's system CA verifies the intercepted `gs.apple.com` certificate, issued by OpenAI LLC, but the proxy returns HTTP 503 with `remote connection failure` for HTTPS. Bypassing the proxy resolves Apple's host to `17.137.162.1`, where direct TCP/443 is refused. A plain HTTP GET to the controller returns an empty response and does not establish ticket acquisition.

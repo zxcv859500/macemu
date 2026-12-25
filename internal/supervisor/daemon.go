@@ -197,6 +197,14 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			retErr = errors.Join(retErr, fmt.Errorf("supervisor daemon: release active VM lock: %w", err))
 		}
 	}()
+	accessProfileCompaction, accessProfileCompactionErr := compactFinalizedGuestAccessProfilesLocked(runRoot, config.RunID)
+	if accessProfileCompactionErr != nil {
+		appendAccessProfileFailure(&accessProfileCompaction, accessProfileCompactionErr.Error())
+		fmt.Fprintf(os.Stderr, "supervisor daemon: completed access-profile compaction was incomplete: %v\n", accessProfileCompactionErr)
+	}
+	if len(accessProfileCompaction.Failures) != 0 {
+		fmt.Fprintf(os.Stderr, "supervisor daemon: completed access-profile compaction retained %d file(s) for safety\n", len(accessProfileCompaction.Failures)+int(accessProfileCompaction.AdditionalFailuresOmitted))
+	}
 	hostLimits, hostProbeErr := readHostLimits()
 	var hostCapacityErr error
 	if hostProbeErr != nil {
@@ -403,7 +411,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 				RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 				MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), GarbageCollectedFailedEACS: append([]runevidence.FailedEACSArchiveEvidence(nil), autoGarbageCollectedFailedEACS...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped}, ReasonCode: code,
+			Storage: runevidence.StoragePreflight{Status: "blocked", ReasonCode: code, GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), GarbageCollectedFailedEACS: append([]runevidence.FailedEACSArchiveEvidence(nil), autoGarbageCollectedFailedEACS...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped,
+				AccessProfileRunsCompacted: accessProfileCompaction.RunsCompacted, AccessProfileFilesCompacted: accessProfileCompaction.FilesCompacted,
+				AccessProfileBytesReclaimed: accessProfileCompaction.AllocatedBytesReclaimed, AccessProfileCompactionFailures: append([]string(nil), accessProfileCompaction.Failures...)}, ReasonCode: code,
 		}
 		if storageEstimate.PlannedPeakBytes != 0 || storageEstimate.AvailableFreeBytes != 0 {
 			preflight.Storage.Estimate = sanitizedStorageEstimate(storageEstimate)
@@ -433,7 +443,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 			EffectiveVCPUs: intPointer(hostLimits.EffectiveVCPUs), AvailableMemoryBytes: uint64Pointer(hostLimits.AvailableMemoryBytes),
 			RequiredMemoryBytes: requiredMemory, MissingMemoryBytes: missingMemory,
 			MeasurementSource: preflightMeasurementSource(hostLimits.Source)},
-		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), GarbageCollectedFailedEACS: append([]runevidence.FailedEACSArchiveEvidence(nil), autoGarbageCollectedFailedEACS...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped},
+		Storage: runevidence.StoragePreflight{Status: "passed", Estimate: sanitizedStorageEstimate(storageEstimate), GarbageCollectedRuns: append([]string(nil), autoGarbageCollectedRuns...), GarbageCollectedFailedEACS: append([]runevidence.FailedEACSArchiveEvidence(nil), autoGarbageCollectedFailedEACS...), SourcePageCacheLogicalBytesEvicted: sourcePageCacheBytesEvicted, BuildCacheBytesEvicted: buildCacheGCResult.BytesRemoved, BuildCachePathsEvicted: append([]string(nil), buildCacheGCResult.PathsRemoved...), BuildCacheGCFailures: append([]string(nil), buildCacheGCResult.Failures...), BuildCacheGCSkipped: buildCacheGCResult.Skipped,
+			AccessProfileRunsCompacted: accessProfileCompaction.RunsCompacted, AccessProfileFilesCompacted: accessProfileCompaction.FilesCompacted,
+			AccessProfileBytesReclaimed: accessProfileCompaction.AllocatedBytesReclaimed, AccessProfileCompactionFailures: append([]string(nil), accessProfileCompaction.Failures...)},
 	}
 	if err := runevidence.WriteHostPreflight(runDir, preflight); err != nil {
 		return fmt.Errorf("supervisor daemon: write host preflight evidence: %w", err)

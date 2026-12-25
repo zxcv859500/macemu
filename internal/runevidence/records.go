@@ -101,6 +101,10 @@ type StoragePreflight struct {
 	BuildCachePathsEvicted             []string                    `json:"build_cache_paths_evicted,omitempty"`
 	BuildCacheGCFailures               []string                    `json:"build_cache_gc_failures,omitempty"`
 	BuildCacheGCSkipped                string                      `json:"build_cache_gc_skipped,omitempty"`
+	AccessProfileRunsCompacted         int                         `json:"access_profile_runs_compacted,omitempty"`
+	AccessProfileFilesCompacted        int                         `json:"access_profile_files_compacted,omitempty"`
+	AccessProfileBytesReclaimed        uint64                      `json:"access_profile_allocated_bytes_reclaimed,omitempty"`
+	AccessProfileCompactionFailures    []string                    `json:"access_profile_compaction_failures,omitempty"`
 }
 
 // FailedEACSArchiveEvidence binds an automatically removed failed EACS run to

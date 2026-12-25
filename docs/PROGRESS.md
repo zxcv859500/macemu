@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-25 · D-509 · Compact completed guest-access profiles before storage admission
+
+A physical-allocation inventory found 309 `root-guest.access.json` profiles using 1,636,814,848 allocated bytes (1.64 GB / 1.52 GiB), plus 20 `root-base.access.json` profiles using 111,910,912 bytes. Together they account for 1,748,725,760 allocated bytes (1.75 GB / 1.63 GiB). A representative 5,592,776-byte guest profile compressed losslessly to 33,725 bytes with gzip level 1.
+
+MacEmu now compacts completed-run access profiles under the run-root lock before storage admission and exposes `macemu gc --compact-access-profiles` for backlog cleanup. It requires a complete `FINISHED` journal and recorded QEMU exit, rejects linked or unsafe files, verifies the compressed payload against the source SHA-256, publishes atomically, and removes only the verified JSON telemetry. Guest disks, run journals, and unique boot/job evidence remain untouched. Preflight records compacted run/file counts, allocated bytes reclaimed, and bounded failures. Focused Go 1.26.5 tests passed for supervisor compaction, archived compressed-profile retention, QCOW2 profile naming, and CLI parsing. The first backfill over the existing private run root remains pending; the active resumed guest run has not reached `OS_READY` yet. The lifecycle boot, native build, shutdown/restart, fresh-restore high-water, and full SPEC remain open.
+
 ## 2026-12-25 · D-508 · Separate Apple TSS HTTPS proxy failure from restore feasibility
 
 The current executor's `curl -Iv https://gs.apple.com/` verified the system-trusted proxy certificate (subject `gs.apple.com`, issuer OpenAI LLC), then received HTTP 503 with `upstream connect error or disconnect/reset before headers; reset reason: remote connection failure`. With the proxy bypassed, DNS resolved `gs.apple.com` to `17.137.162.1`, but direct TCP/443 was refused. A plain HTTP GET to `/TSS/controller` returned an empty response, which is not a ticket test.

@@ -29,8 +29,6 @@ var failedEACSArchiveFiles = []string{
 	"qmp.jsonl",
 	"range-backed-stats.json",
 	"range-map-unmapped.jsonl",
-	"root-base.access.json",
-	"root-guest.access.json",
 	"runtime-resolved.json",
 	"serial.log",
 }
@@ -84,6 +82,32 @@ func archiveFailedEACSRun(runDir, runID, archivePath string) (GarbageCollectionA
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 			return archive, fmt.Errorf("evidence file %q is not a private regular file", name)
+		}
+		inputBytes += info.Size()
+		if inputBytes > maxFailedEACSArchiveInputBytes {
+			return archive, fmt.Errorf("diagnostic evidence exceeds %d-byte archive limit", maxFailedEACSArchiveInputBytes)
+		}
+		files = append(files, name)
+	}
+	if err := requirePrivateDirectory(runDir); err != nil {
+		return archive, fmt.Errorf("validate access-profile evidence directory: %w", err)
+	}
+	profileEntries, err := os.ReadDir(runDir)
+	if err != nil {
+		return archive, fmt.Errorf("list access-profile evidence: %w", err)
+	}
+	for _, entry := range profileEntries {
+		name := entry.Name()
+		profileName := strings.TrimSuffix(name, ".gz")
+		if !isAccessProfileName(profileName) {
+			continue
+		}
+		info, err := runRoot.Lstat(name)
+		if err != nil {
+			return archive, fmt.Errorf("inspect access-profile evidence %q: %w", name, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return archive, fmt.Errorf("access-profile evidence %q is not a private regular file", name)
 		}
 		inputBytes += info.Size()
 		if inputBytes > maxFailedEACSArchiveInputBytes {

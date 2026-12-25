@@ -105,6 +105,11 @@ func TestAutomaticFailedEACSGarbageCollectionArchivesOldestAndKeepsRecentTwo(t *
 		if err := os.WriteFile(filepath.Join(runDir, "serial.log"), []byte("failed EACS diagnostics\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if index == 0 {
+			if err := os.WriteFile(filepath.Join(runDir, "root-guest.access.json.gz"), []byte("compressed access evidence"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := os.WriteFile(filepath.Join(runDir, "root-overlay.qcow2"), make([]byte, 1<<20), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +143,7 @@ func TestAutomaticFailedEACSGarbageCollectionArchivesOldestAndKeepsRecentTwo(t *
 	if _, err := os.Lstat(filepath.Join(root, runIDs[0])); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("oldest failed-EACS run remains: %v", err)
 	}
-	if !containsString(result.Archive.Files, "serial.log") || !containsString(result.Archive.OmittedFiles, "root-overlay.qcow2") {
+	if !containsString(result.Archive.Files, "serial.log") || !containsString(result.Archive.Files, "root-guest.access.json.gz") || !containsString(result.Archive.OmittedFiles, "root-overlay.qcow2") {
 		t.Fatalf("automatic archive selection=%+v", result.Archive)
 	}
 

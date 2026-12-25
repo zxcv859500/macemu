@@ -40,10 +40,19 @@ func guestAccessProfilePath(runDir string) (string, error) {
 			name = fmt.Sprintf("root-guest.access-%03d.json", index)
 		}
 		path := filepath.Join(runDir, name)
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		occupied := false
+		for _, candidate := range []string{path, path + ".gz"} {
+			if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return "", fmt.Errorf("inspect guest access profile path: %w", err)
+			} else {
+				occupied = true
+				break
+			}
+		}
+		if !occupied {
 			return path, nil
-		} else if err != nil {
-			return "", fmt.Errorf("inspect guest access profile path: %w", err)
 		}
 	}
 	return "", errors.New("QCOW2 guest access profile names are exhausted")
