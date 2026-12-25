@@ -17,7 +17,11 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
-const guestJobDeploymentTimeout = 30 * time.Second
+// Deploying and validating the pinned ARM64 runner includes an SFTP upload,
+// ad hoc code signing, and a guest-side handshake. Under software-emulated
+// QEMU these steps can take substantially longer than the command's startup
+// path, so keep a bounded timeout that matches the provisioning deployment.
+const guestJobDeploymentTimeout = 10 * time.Minute
 const guestJobCancelMargin = 8 * time.Second
 const guestJobSourceArchiveAllocationSlackBytes = uint64(1 << 20)
 

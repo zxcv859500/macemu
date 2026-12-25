@@ -19,6 +19,12 @@ import (
 	"github.com/zxcv859500/macemu/internal/storage"
 )
 
+func TestGuestJobDeploymentTimeoutAllowsSoftwareEmulation(t *testing.T) {
+	if want := 10 * time.Minute; guestJobDeploymentTimeout != want {
+		t.Fatalf("guest job runner deployment timeout = %s, want %s for Cloud software emulation", guestJobDeploymentTimeout, want)
+	}
+}
+
 func TestDaemonGuestJobServicePersistsAndCompletesTicketBoundJob(t *testing.T) {
 	fixture := newDaemonGuestJobServiceFixture(t, false)
 	response, err := fixture.service.submit(context.Background(), fixture.request)
