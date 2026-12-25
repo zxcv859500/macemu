@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,42 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 	"github.com/zxcv859500/macemu/internal/imagemanifest"
 )
+
+func TestWaitForGuestReadinessEnrollsSerialProvenFirstBootHostKey(t *testing.T) {
+	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\n")
+	root := filepath.Dir(config.GuestReadiness.IdentityFile)
+	if err := os.Remove(config.GuestReadiness.KnownHostsFile); err != nil {
+		t.Fatal(err)
+	}
+	serialPath := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "serial.log")
+	if err := os.WriteFile(serialPath, []byte("MACEMU_FIRSTBOOT_SSH_HOSTKEY ssh-ed25519 "+testReadyHostKey()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.QEMU.SerialPath = serialPath
+	config.GuestReadiness.FirstBootHostKeyEnrollment = true
+	config.GuestReadiness.FirstBootHostKeyEnrollmentRoot = root
+	got, err := waitForGuestReadiness(context.Background(), config, 0)
+	if err != nil || !got.Authenticated || !got.FileIOVerified {
+		t.Fatalf("guest readiness=%+v error=%v", got, err)
+	}
+	content, err := os.ReadFile(config.GuestReadiness.KnownHostsFile)
+	if err != nil || !strings.Contains(string(content), " ssh-ed25519 ") {
+		t.Fatalf("enrolled host-key pin=%q error=%v", content, err)
+	}
+}
+
+func testReadyHostKey() string {
+	typeName := []byte("ssh-ed25519")
+	blob := make([]byte, 4+len(typeName)+4+32)
+	binary.BigEndian.PutUint32(blob[:4], uint32(len(typeName)))
+	copy(blob[4:], typeName)
+	offset := 4 + len(typeName)
+	binary.BigEndian.PutUint32(blob[offset:offset+4], 32)
+	for index := offset + 4; index < len(blob); index++ {
+		blob[index] = 7
+	}
+	return base64.StdEncoding.EncodeToString(blob)
+}
 
 func validTestOSReadyEvidence() OSReadyEvidence {
 	return OSReadyEvidence{

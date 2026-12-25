@@ -185,6 +185,27 @@ func validateRequest(request Request) error {
 // ValidateInputs checks the OpenSSH executable and private credential files
 // before a daemon starts a VM. Probe repeats the checks immediately before use.
 func ValidateInputs(sshProgram string, credentials Credentials) error {
+	if err := ValidateIdentityInputs(sshProgram, credentials); err != nil {
+		return err
+	}
+	info, err := os.Lstat(credentials.KnownHostsFile)
+	if err != nil {
+		return fmt.Errorf("inspect private SSH input: %w", err)
+	}
+	if info.Size() == 0 {
+		return errors.New("pinned host-key file must not be empty")
+	}
+	if _, err := secureFileSHA256(credentials.KnownHostsFile); err != nil {
+		return fmt.Errorf("validate private SSH input: %w", err)
+	}
+	return nil
+}
+
+// ValidateIdentityInputs checks the SSH client and private client identity
+// without requiring a host-key pin to exist yet. It is only for the narrowly
+// scoped first-boot enrollment path, which obtains the pin from guest serial
+// evidence before making an SSH connection.
+func ValidateIdentityInputs(sshProgram string, credentials Credentials) error {
 	if !filepath.IsAbs(sshProgram) || !filepath.IsAbs(credentials.IdentityFile) || !filepath.IsAbs(credentials.KnownHostsFile) {
 		return errors.New("SSH, identity, and known-host paths must be absolute")
 	}
@@ -197,17 +218,8 @@ func ValidateInputs(sshProgram string, credentials Credentials) error {
 	if err := requireRegularExecutable(sshProgram); err != nil {
 		return fmt.Errorf("SSH program: %w", err)
 	}
-	for _, path := range []string{credentials.IdentityFile, credentials.KnownHostsFile} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return fmt.Errorf("inspect private SSH input: %w", err)
-		}
-		if info.Size() == 0 {
-			return errors.New("SSH identity and pinned host-key files must not be empty")
-		}
-		if _, err := secureFileSHA256(path); err != nil {
-			return fmt.Errorf("validate private SSH input: %w", err)
-		}
+	if _, err := secureFileSHA256(credentials.IdentityFile); err != nil {
+		return fmt.Errorf("validate private SSH identity: %w", err)
 	}
 	return nil
 }

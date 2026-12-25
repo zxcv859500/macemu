@@ -57,12 +57,14 @@ type JobSecretStoreConfig struct {
 // GuestReadinessConfig names private host-side OpenSSH inputs. The supervisor
 // runs the probe itself; a control client cannot submit readiness claims.
 type GuestReadinessConfig struct {
-	SSHProgram     string `json:"ssh_program"`
-	Username       string `json:"username"`
-	IdentityFile   string `json:"identity_file"`
-	KnownHostsFile string `json:"known_hosts_file"`
-	HostKeyAlias   string `json:"host_key_alias"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	SSHProgram                     string `json:"ssh_program"`
+	Username                       string `json:"username"`
+	IdentityFile                   string `json:"identity_file"`
+	KnownHostsFile                 string `json:"known_hosts_file"`
+	HostKeyAlias                   string `json:"host_key_alias"`
+	TimeoutSeconds                 int    `json:"timeout_seconds"`
+	FirstBootHostKeyEnrollment     bool   `json:"first_boot_host_key_enrollment,omitempty"`
+	FirstBootHostKeyEnrollmentRoot string `json:"first_boot_host_key_enrollment_root,omitempty"`
 }
 
 // ValidationReadinessConfig selects the only built-in native readiness
@@ -482,7 +484,23 @@ func validateDaemonConfig(config DaemonConfig) error {
 			Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
 			KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 		}
-		if err := guestprobe.ValidateInputs(config.GuestReadiness.SSHProgram, credentials); err != nil {
+		validateInputs := guestprobe.ValidateInputs
+		if config.GuestReadiness.FirstBootHostKeyEnrollment {
+			root := config.GuestReadiness.FirstBootHostKeyEnrollmentRoot
+			if config.VMappleDisks == nil || !config.VMappleDisks.Qualification ||
+				(!config.VMappleDisks.QualificationProvisioning && !config.VMappleDisks.QualificationGuestReadiness) ||
+				!filepath.IsAbs(root) || filepath.Clean(root) != root || !pathIsWithin(root, credentials.KnownHostsFile) ||
+				config.QEMU.SerialPath == "" || !filepath.IsAbs(config.QEMU.SerialPath) {
+				return errors.New("supervisor config: first-boot host-key enrollment requires a qualification guest, private host-key path, and serial capture")
+			}
+			if err := requirePrivateDirectory(root); err != nil {
+				return fmt.Errorf("supervisor config: first-boot host-key root: %w", err)
+			}
+			validateInputs = guestprobe.ValidateIdentityInputs
+		} else if config.GuestReadiness.FirstBootHostKeyEnrollmentRoot != "" {
+			return errors.New("supervisor config: first-boot host-key root requires enrollment mode")
+		}
+		if err := validateInputs(config.GuestReadiness.SSHProgram, credentials); err != nil {
 			return fmt.Errorf("supervisor config: guest readiness inputs: %w", err)
 		}
 	}

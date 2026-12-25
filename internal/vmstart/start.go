@@ -274,12 +274,20 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	var credentials guestprobe.Credentials
 	var promotionCredentials guestprobe.Credentials
+	qualificationFirstBootHostKeyEnrollment := inputs.Qualification && inputs.QualificationCredentialRef != ""
 	if needsGuestReadiness {
 		if qualificationProvisioning || qualificationGuestReadiness {
-			credentials, err = secretrefs.ResolveBootstrapReferences(
-				inputs.QualificationCredentialRef, inputs.QualificationHostKeyRef,
-				inputs.SecretRoot, inputs.SecretIndexPath,
-			)
+			if qualificationFirstBootHostKeyEnrollment {
+				credentials, err = secretrefs.ResolveBootstrapReferencesForFirstBoot(
+					inputs.QualificationCredentialRef, inputs.QualificationHostKeyRef,
+					inputs.SecretRoot, inputs.SecretIndexPath,
+				)
+			} else {
+				credentials, err = secretrefs.ResolveBootstrapReferences(
+					inputs.QualificationCredentialRef, inputs.QualificationHostKeyRef,
+					inputs.SecretRoot, inputs.SecretIndexPath,
+				)
+			}
 		} else {
 			credentials, err = secretrefs.Resolve(manifest, inputs.SecretRoot, inputs.SecretIndexPath)
 		}
@@ -372,16 +380,17 @@ func Start(ctx context.Context, inputs Inputs) (Result, error) {
 	}
 	resolution, err := runconfig.Resolve(ctx, runconfig.Request{
 		Runtime: runtime, Qualification: inputs.Qualification, QualificationProvisioning: qualificationProvisioning,
-		QualificationGuestReadiness:         qualificationGuestReadiness,
-		QualificationDisplay:                inputs.QualificationDisplay,
-		QualificationVNCPort:                vncPort,
-		QualificationWriteBudgetBytes:       qualificationBudget,
-		QualificationJobArtifactBudgetBytes: inputs.QualificationJobArtifactBudgetBytes,
-		RangeBackedBaseManifestPath:         inputs.RangeBackedBaseManifestPath,
-		RangeBackedBaseStrict:               inputs.RangeBackedBaseStrict,
-		RangeBackedSourcePageCacheBytes:     inputs.RangeBackedSourcePageCacheBytes,
-		RangeBackedDeflateCacheBudgetBytes:  inputs.RangeBackedDeflateCacheBudgetBytes,
-		RunID:                               runID, RunRoot: inputs.RunRoot,
+		QualificationGuestReadiness:             qualificationGuestReadiness,
+		QualificationFirstBootHostKeyEnrollment: qualificationFirstBootHostKeyEnrollment,
+		QualificationDisplay:                    inputs.QualificationDisplay,
+		QualificationVNCPort:                    vncPort,
+		QualificationWriteBudgetBytes:           qualificationBudget,
+		QualificationJobArtifactBudgetBytes:     inputs.QualificationJobArtifactBudgetBytes,
+		RangeBackedBaseManifestPath:             inputs.RangeBackedBaseManifestPath,
+		RangeBackedBaseStrict:                   inputs.RangeBackedBaseStrict,
+		RangeBackedSourcePageCacheBytes:         inputs.RangeBackedSourcePageCacheBytes,
+		RangeBackedDeflateCacheBudgetBytes:      inputs.RangeBackedDeflateCacheBudgetBytes,
+		RunID:                                   runID, RunRoot: inputs.RunRoot,
 		NetworkMode: networkMode, ProvisioningHosts: provisioningHosts, ProvisioningInputBytes: provisioningBytes,
 		ImageStoreDir:   inputs.ImageStoreDir,
 		SecretRoot:      optionalCleanPath(inputs.SecretRoot, !needsGuestReadiness),

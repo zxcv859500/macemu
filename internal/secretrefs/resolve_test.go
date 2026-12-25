@@ -43,6 +43,44 @@ func TestResolveBootstrapReferencesForUnverifiedCandidate(t *testing.T) {
 	}
 }
 
+func TestResolveBootstrapReferencesForFirstBootAllowsOnlyMissingPrivatePin(t *testing.T) {
+	fixture := newFixture(t)
+	const reference = "hostkey://macemu/firstboot"
+	index := Index{
+		SchemaVersion: SchemaVersion,
+		Credentials: map[string]CredentialRecord{
+			credentialReference: {Username: "macemu", IdentityFile: "keys/bootstrap"},
+		},
+		HostKeys: map[string]string{reference: "hostkeys/firstboot"},
+	}
+	data, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.indexPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := ResolveBootstrapReferencesForFirstBoot(credentialReference, reference, fixture.root, fixture.indexPath)
+	if err != nil || credentials.KnownHostsFile != filepath.Join(fixture.root, "hostkeys", "firstboot") {
+		t.Fatalf("first-boot resolve=%+v error=%v", credentials, err)
+	}
+	if _, err := ResolveBootstrapReferences(credentialReference, reference, fixture.root, fixture.indexPath); err == nil {
+		t.Fatal("ordinary bootstrap resolution accepted a missing host-key pin")
+	}
+	if err := os.WriteFile(credentials.KnownHostsFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveBootstrapReferencesForFirstBoot(credentialReference, reference, fixture.root, fixture.indexPath); err != nil {
+		t.Fatalf("first-boot resolve rejected an empty private target: %v", err)
+	}
+	if err := os.Chmod(credentials.KnownHostsFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveBootstrapReferencesForFirstBoot(credentialReference, reference, fixture.root, fixture.indexPath); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Fatalf("first-boot resolve accepted a public host-key target: %v", err)
+	}
+}
+
 func TestResolveCredentialResolvesDistinctReplacementWithSameHostPin(t *testing.T) {
 	fixture := newFixture(t)
 	newReference := "secret://macemu/rotated"

@@ -61,6 +61,19 @@ func Resolve(manifest imagemanifest.Manifest, root, indexPath string) (guestprob
 // unverified candidate without adding bootstrap credentials to its immutable
 // image manifest. The index maps both references to private local files.
 func ResolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath string) (guestprobe.Credentials, error) {
+	return resolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath, false)
+}
+
+// ResolveBootstrapReferencesForFirstBoot permits the indexed host-key target
+// to be absent or empty while retaining all private-path checks. The
+// supervisor must enroll it from the guest's serial host-key proof before
+// attempting SSH. Existing nonempty pins are checked there and are never
+// overwritten.
+func ResolveBootstrapReferencesForFirstBoot(credentialRef, hostKeyRef, root, indexPath string) (guestprobe.Credentials, error) {
+	return resolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath, true)
+}
+
+func resolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath string, firstBootEnrollment bool) (guestprobe.Credentials, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(indexPath) {
 		return guestprobe.Credentials{}, errors.New("secret refs: root and index paths must be absolute")
 	}
@@ -100,19 +113,30 @@ func ResolveBootstrapReferences(credentialRef, hostKeyRef, root, indexPath strin
 	if err != nil {
 		return guestprobe.Credentials{}, fmt.Errorf("secret refs: identity file: %w", err)
 	}
-	knownHostsPath, err := resolvePrivateFile(root, hostKeyPath)
+	var knownHostsPath string
+	if firstBootEnrollment {
+		knownHostsPath, err = resolvePrivateHostKeyTarget(root, hostKeyPath)
+	} else {
+		knownHostsPath, err = resolvePrivateFile(root, hostKeyPath)
+	}
 	if err != nil {
 		return guestprobe.Credentials{}, fmt.Errorf("secret refs: host-key file: %w", err)
 	}
 	alias := guestprobe.HostKeyAlias(hostKeyRef)
-	if err := requireKnownHostAlias(knownHostsPath, alias); err != nil {
-		return guestprobe.Credentials{}, fmt.Errorf("secret refs: pinned host key: %w", err)
+	if !firstBootEnrollment {
+		if err := requireKnownHostAlias(knownHostsPath, alias); err != nil {
+			return guestprobe.Credentials{}, fmt.Errorf("secret refs: pinned host key: %w", err)
+		}
 	}
 	credentials := guestprobe.Credentials{
 		Username: credential.Username, IdentityFile: identityPath,
 		KnownHostsFile: knownHostsPath, HostKeyAlias: alias,
 	}
-	if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, credentials); err != nil {
+	validateInputs := guestprobe.ValidateInputs
+	if firstBootEnrollment {
+		validateInputs = guestprobe.ValidateIdentityInputs
+	}
+	if err := validateInputs(guestprobe.DefaultSSHProgram, credentials); err != nil {
 		return guestprobe.Credentials{}, fmt.Errorf("secret refs: SSH inputs: %w", err)
 	}
 	return credentials, nil
@@ -365,6 +389,43 @@ func resolvePrivateFile(root, relative string) (string, error) {
 		}
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() == 0 {
 			return "", errors.New("file must be non-empty, regular, private, and not a symlink")
+		}
+	}
+	return current, nil
+}
+
+// resolvePrivateHostKeyTarget validates every parent component and permits
+// only the final known_hosts file to be absent or empty for first-boot
+// enrollment. It never follows symlinks or accepts a public path component.
+func resolvePrivateHostKeyTarget(root, relative string) (string, error) {
+	if err := validateRelativePath(relative); err != nil {
+		return "", err
+	}
+	if err := requirePrivateDirectory(root); err != nil {
+		return "", err
+	}
+	current := filepath.Clean(root)
+	segments := strings.Split(filepath.FromSlash(relative), string(filepath.Separator))
+	for index, segment := range segments {
+		current = filepath.Join(current, segment)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && index == len(segments)-1 {
+				return current, nil
+			}
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("symlink paths are not permitted")
+		}
+		if index < len(segments)-1 {
+			if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+				return "", errors.New("parent path must be a private directory")
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return "", errors.New("file must be regular, private, and not a symlink")
 		}
 	}
 	return current, nil

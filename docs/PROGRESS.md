@@ -1,12 +1,18 @@
 # Implementation progress
 
+## 2026-12-25 · D-488 · Enroll first-boot SSH trust from private serial proof
+
+Qualification runs using explicit bootstrap references now allow a missing/empty indexed host-key target and have the supervisor enroll the Ed25519 key emitted by that run's QEMU serial capture before it probes SSH. The supervisor validates the OpenSSH wire-format key and host-key alias, checks private path containment, atomically creates an absent mode-0600 pin, fills only an existing empty private target, treats an exact existing pin as idempotent, and refuses conflicting pins. Host-key rejection is retried only in this explicit first-boot mode while serial proof is pending; all ordinary readiness stays pinned and fail-closed.
+
+Focused Go 1.26.5 tests passed for first-boot enrollment, conflicting/malformed proofs, guest readiness integration, private secret resolution, run configuration, guest probe, and vmstart. `cmd/macemu` tests and Linux builds for the CLI and supervisor passed. The full supervisor package run remains partially blocked by existing image-GC tests that cannot inspect `/proc/<pid>/fd` in this Cloud namespace (`permission denied`); focused tests for this change pass. The Cloud end-to-end supervisor requalification is pending.
+
 ## 2026-12-25 · D-486 · Fork retained EACS state into the VNC qualification backend
 
-The candidate QEMU 11.1.50 build lacks `reims-graphics-pci`, while the Reims VNC build supplies it under a separate backend ID. Added an explicit disposable-fork option for qualification runs. The supervisor requires matching root/AUX/ECID/macOS-build identity and keeps ordinary resume and AUX-seed backend checks strict. Fork admission now recovers a selected retained source journal before checking its overlay evidence.
+The candidate QEMU 11.1.50 build lacks `reims-graphics-pci`, while the Reims VNC build supplies it under a separate backend ID. Added an explicit disposable-fork option for qualification runs. The supervisor requires matching root/AUX/ECID/macOS-build identity and keeps ordinary resume and AUX-seed backend checks strict. Fork admission recovers a selected retained source journal before checking its overlay evidence.
 
-The focused CLI-argument and EACS-source identity tests passed, and Go 1.26.5 built both binaries. The full supervisor package suite was attempted; existing image-GC tests cannot inspect `/proc/583183/fd` in this Cloud namespace. A Cloud VNC fork (`run-20261225T014037Z-a4e749f6a53cb032`) loaded the 1920×1080 display and reached serial `Early boot complete`. At the recorded sample it remained `BOOTING`; a forwarded TCP connection did not return an SSH banner. Its child root allocated 1,458,176 bytes, and the 244,334,592-byte logical retained parent remained available. This is not authenticated SSH or `OS_READY` evidence.
+The Cloud VNC fork (`run-20261225T014037Z-a4e749f6a53cb032`) loaded a 1920×1080 framebuffer and reached serial `Early boot complete`; this was actual macOS 14.6.1/23G93 ARM64. First-boot created the `macemu` administrator (UID 501), and the guest emitted its Ed25519 host-key proof. Manual enrollment from that serial evidence enabled strict authenticated SSH; guest file create/read/hash/delete passed. Supervisor readiness did not pass because its configured host-key reference resolved to a stale conflicting pin. The guest then shut down through authenticated SSH, QMP recorded guest shutdown, QEMU exited 0, and `forced=false`. The disposable child's disks were removed; retained source `run-20261225T012832Z-4ec517712e0a2daf` remains available and unchanged. The visible VNC frame was black with tiny console text, so GUI usability is not claimed.
 
-Next: continue that same guest to account/bootstrap and authenticated SSH, run toolchain/native validation, then verify graceful shutdown and restart. Keep the complete SPEC and P0–P9 active. Private evidence: `../macemu-private/evidence/d486-cross-backend-vnc/README.md`.
+Next: retry with a fresh private host-key reference under the candidate headless backend, obtain supervisor-owned `OS_READY`, and continue native toolchain validation and same-root restart. Keep the complete SPEC and P0–P9 active. Private evidence: `../macemu-private/evidence/d486-cross-backend-vnc/README.md`.
 
 ## 2026-12-25 · D-485 · Reuse matching local-pack frames across fresh restore
 

@@ -563,12 +563,16 @@ func TestResolveQualificationProvisioningKeepsStrictSSHAndNativeReadiness(t *tes
 	moveGuestSSHCredentialsIntoSecretRoot(t, &fixture)
 	fixture.request.Qualification = true
 	fixture.request.QualificationProvisioning = true
+	fixture.request.QualificationFirstBootHostKeyEnrollment = true
 	fixture.request.QualificationWriteBudgetBytes = 2 << 20
 	fixture.request.Runtime.Readiness = runtimeconfig.Readiness{Profile: readiness.NativeSmokeV1ID, Version: readiness.NativeSmokeV1Version}
 	fixture.request.NetworkMode = supervisor.NetworkModeProvisioning
 	fixture.request.ProvisioningHosts = []string{"swcdn.apple.com"}
 	fixture.request.SSHHostPort = 22222
 	fixture.request.GuestSSH.Username = "root"
+	if err := os.Remove(fixture.request.GuestSSH.KnownHostsFile); err != nil {
+		t.Fatal(err)
+	}
 	resolved, err := Resolve(context.Background(), fixture.request)
 	if err != nil {
 		t.Fatal(err)
@@ -578,6 +582,7 @@ func TestResolveQualificationProvisioningKeepsStrictSSHAndNativeReadiness(t *tes
 		config.Network.Mode != supervisor.NetworkModeProvisioning || config.Network.SSHHostPort != 22222 ||
 		!reflect.DeepEqual(config.Network.ProvisioningHosts, fixture.request.ProvisioningHosts) ||
 		config.GuestReadiness == nil || config.GuestReadiness.Username != "root" ||
+		!config.GuestReadiness.FirstBootHostKeyEnrollment || config.GuestReadiness.FirstBootHostKeyEnrollmentRoot != fixture.request.SecretRoot ||
 		config.ValidationReadiness == nil || config.ValidationReadiness.Profile != readiness.NativeSmokeV1ID ||
 		config.JobSecretStore != nil || config.PromotionBootstrap != nil ||
 		config.Storage.Budget.RunWritableGrowthBytes.Bytes != 2<<20 {

@@ -68,14 +68,15 @@ type Backend struct {
 // runtime document into a private daemon config. RunRoot must already exist
 // as a private directory; the image store must contain the immutable tuple.
 type Request struct {
-	Runtime                             runtimeconfig.Runtime
-	Qualification                       bool
-	QualificationProvisioning           bool
-	QualificationGuestReadiness         bool
-	QualificationDisplay                string
-	QualificationVNCPort                int
-	QualificationWriteBudgetBytes       uint64
-	QualificationJobArtifactBudgetBytes uint64
+	Runtime                                 runtimeconfig.Runtime
+	Qualification                           bool
+	QualificationProvisioning               bool
+	QualificationGuestReadiness             bool
+	QualificationFirstBootHostKeyEnrollment bool
+	QualificationDisplay                    string
+	QualificationVNCPort                    int
+	QualificationWriteBudgetBytes           uint64
+	QualificationJobArtifactBudgetBytes     uint64
 	// RangeBackedBaseManifestPath identifies a prevalidated guest-LBA map.
 	// Strict mode lets the resolver validate the map and tuple metadata without
 	// reading the full striped root container.
@@ -350,7 +351,15 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		if request.SSHHostPort < 1024 || request.SSHHostPort > 65535 {
 			return Resolution{}, errors.New("run config: SSH host port must be between 1024 and 65535")
 		}
-		if err := guestprobe.ValidateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
+		validateInputs := guestprobe.ValidateInputs
+		if request.QualificationFirstBootHostKeyEnrollment {
+			if !request.Qualification || (!request.QualificationProvisioning && !request.QualificationGuestReadiness) || request.SecretRoot == "" ||
+				!runPathIsWithin(request.SecretRoot, request.GuestSSH.KnownHostsFile) {
+				return Resolution{}, errors.New("run config: first-boot host-key enrollment requires qualification and a private indexed host-key path")
+			}
+			validateInputs = guestprobe.ValidateIdentityInputs
+		}
+		if err := validateInputs(guestprobe.DefaultSSHProgram, request.GuestSSH); err != nil {
 			return Resolution{}, fmt.Errorf("run config: guest readiness credentials: %w", err)
 		}
 	}
@@ -636,6 +645,13 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 			SSHProgram: guestprobe.DefaultSSHProgram, Username: request.GuestSSH.Username,
 			IdentityFile: request.GuestSSH.IdentityFile, KnownHostsFile: request.GuestSSH.KnownHostsFile,
 			HostKeyAlias: request.GuestSSH.HostKeyAlias, TimeoutSeconds: guestReadinessTimeoutSeconds,
+			FirstBootHostKeyEnrollment: request.QualificationFirstBootHostKeyEnrollment,
+			FirstBootHostKeyEnrollmentRoot: func() string {
+				if request.QualificationFirstBootHostKeyEnrollment {
+					return request.SecretRoot
+				}
+				return ""
+			}(),
 		}
 	}
 	if request.SecretRoot != "" && !request.Qualification {

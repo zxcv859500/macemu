@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -186,6 +187,11 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 		if err := ctx.Err(); err != nil {
 			return OSReadyEvidence{}, guestReadinessContextError(err)
 		}
+		if config.GuestReadiness.FirstBootHostKeyEnrollment {
+			if _, err := enrollFirstBootHostKey(config); err != nil {
+				return OSReadyEvidence{}, fmt.Errorf("guest readiness: first-boot host-key enrollment failed: %w", err)
+			}
+		}
 		attemptCtx, cancel := context.WithTimeout(ctx, guestReadinessAttemptTimeout)
 		observation, probeErr := guestprobe.Probe(attemptCtx, request)
 		cancel()
@@ -202,7 +208,7 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 			}
 			return evidence, nil
 		}
-		if fatalGuestProbeFailure(probeErr) {
+		if fatalGuestProbeFailure(probeErr) && !retryFirstBootHostKeyProbe(config.GuestReadiness, probeErr) {
 			return OSReadyEvidence{}, sanitizedGuestProbeError(probeErr)
 		}
 		timer := time.NewTimer(retryInterval)
@@ -215,6 +221,24 @@ func waitForGuestReadiness(ctx context.Context, config DaemonConfig, retryInterv
 		case <-timer.C:
 		}
 	}
+}
+
+func retryFirstBootHostKeyProbe(config *GuestReadinessConfig, err error) bool {
+	if config == nil || !config.FirstBootHostKeyEnrollment {
+		return false
+	}
+	var probeErr *guestprobe.ProbeError
+	if !errors.As(err, &probeErr) {
+		return false
+	}
+	if probeErr.Code == "SSH_HOST_KEY_REJECTED" {
+		return true
+	}
+	if probeErr.Code != "SSH_CREDENTIAL_UNAVAILABLE" {
+		return false
+	}
+	info, statErr := os.Lstat(config.KnownHostsFile)
+	return errors.Is(statErr, os.ErrNotExist) || statErr == nil && info.Size() == 0
 }
 
 func validateGuestReadinessManifest(manifest imagemanifest.Manifest, disks VMappleDiskConfig) error {
