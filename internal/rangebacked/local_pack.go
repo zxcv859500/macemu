@@ -19,13 +19,18 @@ import (
 // LocalPackStats records the physical savings from independently compressing
 // verified local restore extents into a private packed file.
 type LocalPackStats struct {
-	InputExtents    int           `json:"input_extents"`
-	PackedExtents   int           `json:"packed_extents"`
-	InputBytes      uint64        `json:"input_bytes"`
-	CompressedBytes uint64        `json:"compressed_bytes"`
-	BytesSaved      uint64        `json:"bytes_saved"`
-	PackReused      bool          `json:"pack_reused,omitempty"`
-	Elapsed         time.Duration `json:"elapsed"`
+	InputExtents          int           `json:"input_extents"`
+	PackedExtents         int           `json:"packed_extents"`
+	InputBytes            uint64        `json:"input_bytes"`
+	CompressedBytes       uint64        `json:"compressed_bytes"`
+	BytesSaved            uint64        `json:"bytes_saved"`
+	PackReused            bool          `json:"pack_reused,omitempty"`
+	ReusedExtents         int           `json:"reused_extents,omitempty"`
+	ReusedBytes           uint64        `json:"reused_bytes,omitempty"`
+	ReusedCompressedBytes uint64        `json:"reused_compressed_bytes,omitempty"`
+	NewPackedExtents      int           `json:"new_packed_extents,omitempty"`
+	NewCompressedBytes    uint64        `json:"new_compressed_bytes,omitempty"`
+	Elapsed               time.Duration `json:"elapsed"`
 }
 
 // LocalVerifyStats records an on-device read and SHA-256 verification of each
@@ -301,10 +306,10 @@ func PackLocalExtents(ctx context.Context, inputManifestPath, outputManifestPath
 	return stats, nil
 }
 
-// ReusePackedLocalExtents binds a restore map to an existing pack when every
-// local logical extent has the same offset, length, and SHA-256. It verifies
-// both the raw restore extents and all reused compressed frames, then adds a
-// hard link in the restore directory. The remote source map remains unchanged.
+// ReusePackedLocalExtents reuses exact local extent frames from an immutable
+// packed map and zstd-packs only raw extents that changed. The existing pack
+// is hard-linked into the output directory; changed frames use a separate
+// bounded delta file. Every raw and reused extent is hash-verified.
 func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableManifestPath, outputManifestPath, outputPackPath string) (LocalPackStats, error) {
 	var stats LocalPackStats
 	started := time.Now()
@@ -331,10 +336,44 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 	if err != nil {
 		return stats, fmt.Errorf("resolve reusable packed local roots: %w", err)
 	}
+
+	type extentKey struct {
+		offset uint64
+		length uint64
+		sha256 string
+	}
+	keyFor := func(extent Extent) extentKey {
+		return extentKey{offset: extent.LogicalOffset, length: extent.Length, sha256: extent.SHA256}
+	}
+	reusableByKey := make(map[extentKey]Extent)
+	reusableLocalCount := 0
+	var reusableLocalBytes uint64
+	for _, extent := range reusable.Extents {
+		if extent.LocalPath == "" {
+			continue
+		}
+		if extent.LocalCompressionFormat != "zstd" || extent.LocalCompressedLength == 0 {
+			return stats, errors.New("range-backed disk: reusable pack contains a non-zstd local extent")
+		}
+		if extent.SHA256 == "" {
+			return stats, errors.New("range-backed disk: reusable pack contains an unhashed local extent")
+		}
+		key := keyFor(extent)
+		if _, exists := reusableByKey[key]; exists {
+			return stats, errors.New("range-backed disk: reusable pack contains duplicate local extent identities")
+		}
+		reusableByKey[key] = extent
+		reusableLocalCount++
+		if extent.Length > ^uint64(0)-reusableLocalBytes {
+			return stats, ErrInvalidManifest
+		}
+		reusableLocalBytes += extent.Length
+	}
 	inputIndexes := make([]int, 0)
-	packedIndexes := make([]int, 0)
 	selectedRoot := ""
 	selectedRootID := ""
+	reuseCount := 0
+	var sourcePackPath string
 	for index, extent := range input.Extents {
 		if extent.LocalPath == "" {
 			continue
@@ -352,73 +391,31 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 			return stats, errors.New("range-backed disk: reusable-pack input requires extents under one local root")
 		}
 		inputIndexes = append(inputIndexes, index)
+		if extent.SHA256 == "" {
+			return stats, errors.New("range-backed disk: raw local extent is missing SHA-256")
+		}
+		if packed, matched := reusableByKey[keyFor(extent)]; matched {
+			packedRoot, ok := reusableRoots[packed.LocalRootID]
+			if !ok {
+				return stats, ErrInvalidManifest
+			}
+			candidate := filepath.Join(packedRoot, filepath.FromSlash(packed.LocalPath))
+			if sourcePackPath == "" {
+				sourcePackPath = candidate
+			} else if sourcePackPath != candidate {
+				return stats, errors.New("range-backed disk: matching reusable extents span multiple packed files")
+			}
+			reuseCount++
+		}
 	}
-	for index, extent := range reusable.Extents {
-		if extent.LocalPath == "" {
-			continue
-		}
-		if extent.LocalCompressionFormat != "zstd" || extent.LocalCompressedLength == 0 {
-			return stats, errors.New("range-backed disk: reusable pack contains a non-zstd local extent")
-		}
-		packedIndexes = append(packedIndexes, index)
+	if len(inputIndexes) == 0 || filepath.Dir(outputPackPath) != selectedRoot {
+		return stats, errors.New("range-backed disk: reusable-pack input has no raw local extents or output root differs")
 	}
-	if len(inputIndexes) == 0 || len(inputIndexes) != len(packedIndexes) || filepath.Dir(outputPackPath) != selectedRoot {
-		return stats, errors.New("range-backed disk: raw and packed maps have different local extent counts or output root")
+	if reuseCount == 0 {
+		return PackLocalExtents(ctx, inputManifestPath, outputManifestPath, outputPackPath, 6)
 	}
-	var sourcePackPath string
-	for position, inputIndex := range inputIndexes {
-		if err := ctx.Err(); err != nil {
-			return stats, err
-		}
-		raw := input.Extents[inputIndex]
-		packed := reusable.Extents[packedIndexes[position]]
-		if raw.LogicalOffset != packed.LogicalOffset || raw.Length != packed.Length || raw.SHA256 == "" || raw.SHA256 != packed.SHA256 {
-			return stats, fmt.Errorf("range-backed disk: reusable pack local extent %d does not match the raw input", position)
-		}
-		root, exists := localRoots[raw.LocalRootID]
-		if !exists {
-			return stats, ErrInvalidManifest
-		}
-		rawPath := filepath.Join(root, filepath.FromSlash(raw.LocalPath))
-		file, openErr := os.Open(rawPath)
-		if openErr != nil {
-			return stats, fmt.Errorf("open raw local extent %d: %w", position, openErr)
-		}
-		info, statErr := file.Stat()
-		pathInfo, pathErr := inspectLocalExtent(root, raw.LocalPath)
-		if statErr != nil || pathErr != nil || !os.SameFile(info, pathInfo) || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 ||
-			raw.LocalOffset > uint64(info.Size()) || raw.Length > uint64(info.Size())-raw.LocalOffset || raw.Length > uint64(int(^uint(0)>>1)) {
-			_ = file.Close()
-			return stats, fmt.Errorf("raw local extent %d changed after validation", position)
-		}
-		data := make([]byte, int(raw.Length))
-		read, readErr := file.ReadAt(data, int64(raw.LocalOffset))
-		closeErr := file.Close()
-		if (readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data))) || read != len(data) || closeErr != nil {
-			return stats, errors.Join(fmt.Errorf("read raw local extent %d: got %d of %d bytes", position, read, len(data)), readErr, closeErr)
-		}
-		want, decodeErr := decodeDigest(raw.SHA256)
-		got := sha256.Sum256(data)
-		if decodeErr != nil || got != want {
-			return stats, fmt.Errorf("raw local extent %d SHA-256 mismatch", position)
-		}
-		packedRoot, exists := reusableRoots[packed.LocalRootID]
-		if !exists {
-			return stats, ErrInvalidManifest
-		}
-		candidate := filepath.Join(packedRoot, filepath.FromSlash(packed.LocalPath))
-		if sourcePackPath == "" {
-			sourcePackPath = candidate
-		} else if sourcePackPath != candidate {
-			return stats, errors.New("range-backed disk: reusable local extents span multiple packed files")
-		}
-		stats.InputExtents++
-		stats.PackedExtents++
-		stats.InputBytes += raw.Length
-		stats.CompressedBytes += packed.LocalCompressedLength
-	}
-	if stats.PackedExtents == 0 || sourcePackPath == "" {
-		return stats, errors.New("range-backed disk: reusable map has no packed local extents")
+	if sourcePackPath == "" {
+		return stats, ErrInvalidManifest
 	}
 	device, err := New(reusable, Options{LocalDir: filepath.Dir(reusableManifestPath), CacheBytes: maxExtentBytes})
 	if err != nil {
@@ -432,10 +429,12 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 	if closeErr != nil {
 		return stats, fmt.Errorf("close reusable packed map after verification: %w", closeErr)
 	}
-	if verifyStats.LocalExtents != stats.PackedExtents || verifyStats.LocalBytesVerified != stats.InputBytes {
-		return stats, errors.New("range-backed disk: reusable pack verification did not cover every matching local extent")
+	if verifyStats.LocalExtents != reusableLocalCount || verifyStats.LocalBytesVerified != reusableLocalBytes {
+		return stats, errors.New("range-backed disk: reusable pack verification did not cover every local extent")
 	}
-	outputRootInfo, err := os.Lstat(filepath.Dir(outputPackPath))
+
+	outputRoot := filepath.Dir(outputPackPath)
+	outputRootInfo, err := os.Lstat(outputRoot)
 	if err != nil || !outputRootInfo.IsDir() || outputRootInfo.Mode()&os.ModeSymlink != 0 || outputRootInfo.Mode().Perm()&0o077 != 0 {
 		return stats, errors.New("range-backed disk: reusable pack output root must be a private directory")
 	}
@@ -443,50 +442,191 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 	if err != nil || !outputManifestDirInfo.IsDir() || outputManifestDirInfo.Mode()&os.ModeSymlink != 0 || outputManifestDirInfo.Mode().Perm()&0o077 != 0 {
 		return stats, errors.New("range-backed disk: reusable map output root must be a private directory")
 	}
-	if filepath.Dir(outputManifestPath) != filepath.Dir(outputPackPath) {
+	if filepath.Dir(outputManifestPath) != outputRoot {
 		return stats, errors.New("range-backed disk: reusable map and packed output must share a directory")
 	}
-	if _, err := os.Lstat(outputManifestPath); !errors.Is(err, os.ErrNotExist) {
-		if err == nil {
-			return stats, errors.New("range-backed disk: reusable map output already exists")
+	deltaPath := outputPackPath + ".delta"
+	for _, path := range []string{outputManifestPath, outputPackPath, deltaPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err == nil {
+				return stats, fmt.Errorf("range-backed disk: reusable output already exists: %s", filepath.Base(path))
+			}
+			return stats, fmt.Errorf("inspect reusable output %q: %w", filepath.Base(path), err)
 		}
-		return stats, fmt.Errorf("inspect reusable map output: %w", err)
-	}
-	if _, err := os.Lstat(outputPackPath); !errors.Is(err, os.ErrNotExist) {
-		if err == nil {
-			return stats, errors.New("range-backed disk: reusable pack output already exists")
-		}
-		return stats, fmt.Errorf("inspect reusable pack output: %w", err)
 	}
 	packInfo, err := os.Lstat(sourcePackPath)
 	if err != nil || packInfo.Mode()&os.ModeSymlink != 0 || !packInfo.Mode().IsRegular() || packInfo.Mode().Perm()&0o077 != 0 {
 		return stats, errors.New("range-backed disk: reusable packed file must be a private regular file")
 	}
+
+	packed := input
+	packed.Extents = append([]Extent(nil), input.Extents...)
+	outputRootID := selectedRootID
+	if outputRootID == "" {
+		outputRootID = uniqueLocalRootID(packed.LocalRoots, "packed-local-extents")
+		packed.LocalRoots = append(packed.LocalRoots, LocalRoot{ID: outputRootID, Path: outputRoot})
+	}
+	for index := range packed.Sources {
+		member := packed.Sources[index].Deflate
+		if member != nil && member.IndexRootID == "" {
+			member.IndexRootID = outputRootID
+		}
+	}
+	deltaTemp, err := os.CreateTemp(outputRoot, ".macemu-local-pack-delta-*")
+	if err != nil {
+		return stats, fmt.Errorf("create reusable-pack delta: %w", err)
+	}
+	deltaTempPath := deltaTemp.Name()
+	if err := deltaTemp.Chmod(0o600); err != nil {
+		_ = deltaTemp.Close()
+		_ = os.Remove(deltaTempPath)
+		return stats, fmt.Errorf("secure reusable-pack delta: %w", err)
+	}
+	defer os.Remove(deltaTempPath)
+	var encoder *zstd.Encoder
+	encoderClosed := false
+	defer func() {
+		if encoder != nil && !encoderClosed {
+			_ = encoder.Close()
+		}
+	}()
+	var deltaOffset uint64
+	var deltaPublished bool
+	var packLinked bool
+	var manifestPublished bool
+	defer func() {
+		if !manifestPublished {
+			if packLinked {
+				_ = os.Remove(outputPackPath)
+			}
+			if deltaPublished {
+				_ = os.Remove(deltaPath)
+			}
+		}
+	}()
+
+	for _, inputIndex := range inputIndexes {
+		if err := ctx.Err(); err != nil {
+			_ = deltaTemp.Close()
+			return stats, err
+		}
+		raw := input.Extents[inputIndex]
+		root := localRoots[raw.LocalRootID]
+		rawPath := filepath.Join(root, filepath.FromSlash(raw.LocalPath))
+		file, openErr := os.Open(rawPath)
+		if openErr != nil {
+			_ = deltaTemp.Close()
+			return stats, fmt.Errorf("open raw local extent at %d: %w", raw.LogicalOffset, openErr)
+		}
+		info, statErr := file.Stat()
+		pathInfo, pathErr := inspectLocalExtent(root, raw.LocalPath)
+		if statErr != nil || pathErr != nil || !os.SameFile(info, pathInfo) || !info.Mode().IsRegular() ||
+			info.Mode().Perm()&0o077 != 0 || raw.LocalOffset > uint64(info.Size()) ||
+			raw.Length > uint64(info.Size())-raw.LocalOffset || raw.Length > uint64(int(^uint(0)>>1)) {
+			_ = file.Close()
+			_ = deltaTemp.Close()
+			return stats, fmt.Errorf("raw local extent at %d changed after validation", raw.LogicalOffset)
+		}
+		data := make([]byte, int(raw.Length))
+		read, readErr := file.ReadAt(data, int64(raw.LocalOffset))
+		closeErr := file.Close()
+		if (readErr != nil && !(errors.Is(readErr, io.EOF) && read == len(data))) || read != len(data) || closeErr != nil {
+			_ = deltaTemp.Close()
+			return stats, errors.Join(fmt.Errorf("read raw local extent at %d: got %d of %d bytes", raw.LogicalOffset, read, raw.Length), readErr, closeErr)
+		}
+		want, decodeErr := decodeDigest(raw.SHA256)
+		got := sha256.Sum256(data)
+		if decodeErr != nil || got != want {
+			_ = deltaTemp.Close()
+			return stats, fmt.Errorf("raw local extent at %d SHA-256 mismatch", raw.LogicalOffset)
+		}
+
+		to := &packed.Extents[inputIndex]
+		stats.InputExtents++
+		stats.PackedExtents++
+		stats.InputBytes += raw.Length
+		if from, matched := reusableByKey[keyFor(raw)]; matched {
+			to.LocalPath = filepath.Base(outputPackPath)
+			to.LocalRootID = outputRootID
+			to.LocalOffset = 0
+			to.LocalCompressionFormat = "zstd"
+			to.LocalCompressedOffset = from.LocalCompressedOffset
+			to.LocalCompressedLength = from.LocalCompressedLength
+			stats.ReusedExtents++
+			stats.ReusedBytes += raw.Length
+			stats.ReusedCompressedBytes += from.LocalCompressedLength
+			stats.CompressedBytes += from.LocalCompressedLength
+			continue
+		}
+		if encoder == nil {
+			encoder, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(6)))
+			if err != nil {
+				_ = deltaTemp.Close()
+				return stats, fmt.Errorf("create reusable-pack delta encoder: %w", err)
+			}
+		}
+		frame := encoder.EncodeAll(data, nil)
+		if uint64(len(frame)) > ^uint64(0)-deltaOffset {
+			_ = deltaTemp.Close()
+			return stats, ErrInvalidManifest
+		}
+		written, writeErr := deltaTemp.Write(frame)
+		if writeErr != nil || written != len(frame) {
+			_ = deltaTemp.Close()
+			return stats, errors.Join(fmt.Errorf("write reusable-pack delta: wrote %d of %d bytes", written, len(frame)), writeErr)
+		}
+		to.LocalPath = filepath.Base(deltaPath)
+		to.LocalRootID = outputRootID
+		to.LocalOffset = 0
+		to.LocalCompressionFormat = "zstd"
+		to.LocalCompressedOffset = deltaOffset
+		to.LocalCompressedLength = uint64(len(frame))
+		deltaOffset += uint64(len(frame))
+		stats.NewPackedExtents++
+		stats.NewCompressedBytes += uint64(len(frame))
+		stats.CompressedBytes += uint64(len(frame))
+	}
+	if encoder != nil {
+		closeErr := encoder.Close()
+		encoderClosed = true
+		if closeErr != nil {
+			_ = deltaTemp.Close()
+			return stats, fmt.Errorf("close reusable-pack delta encoder: %w", closeErr)
+		}
+	}
+	if stats.ReusedExtents != reuseCount {
+		_ = deltaTemp.Close()
+		return stats, errors.New("range-backed disk: reusable extent match count changed during packing")
+	}
+	if stats.NewPackedExtents > 0 {
+		if err := deltaTemp.Sync(); err != nil {
+			_ = deltaTemp.Close()
+			return stats, fmt.Errorf("sync reusable-pack delta: %w", err)
+		}
+		if err := deltaTemp.Close(); err != nil {
+			return stats, fmt.Errorf("close reusable-pack delta: %w", err)
+		}
+		if err := os.Link(deltaTempPath, deltaPath); err != nil {
+			return stats, fmt.Errorf("publish reusable-pack delta: %w", err)
+		}
+		deltaPublished = true
+		if err := os.Remove(deltaTempPath); err != nil {
+			return stats, fmt.Errorf("remove reusable-pack delta temporary link: %w", err)
+		}
+	} else {
+		if err := deltaTemp.Close(); err != nil {
+			return stats, fmt.Errorf("close empty reusable-pack delta: %w", err)
+		}
+	}
 	if err := os.Link(sourcePackPath, outputPackPath); err != nil {
 		return stats, fmt.Errorf("link reusable packed extents into restore output: %w", err)
 	}
-	manifestPublished := false
-	defer func() {
-		if !manifestPublished {
-			_ = os.Remove(outputPackPath)
-		}
-	}()
+	packLinked = true
 	linkedInfo, err := os.Lstat(outputPackPath)
 	if err != nil || !os.SameFile(packInfo, linkedInfo) {
 		return stats, errors.New("range-backed disk: reused pack hard link did not preserve source identity")
 	}
-	packed := input
-	packed.Extents = append([]Extent(nil), input.Extents...)
-	for position, inputIndex := range inputIndexes {
-		from := reusable.Extents[packedIndexes[position]]
-		to := &packed.Extents[inputIndex]
-		to.LocalPath = filepath.Base(outputPackPath)
-		to.LocalOffset = 0
-		to.LocalCompressionFormat = from.LocalCompressionFormat
-		to.LocalCompressedOffset = from.LocalCompressedOffset
-		to.LocalCompressedLength = from.LocalCompressedLength
-	}
-	if err := validateManifest(packed, Options{LocalDir: filepath.Dir(outputManifestPath), CacheBytes: maxExtentBytes}); err != nil {
+	if err := validateManifest(packed, Options{LocalDir: outputRoot, CacheBytes: maxExtentBytes}); err != nil {
 		return stats, fmt.Errorf("reused packed range map is invalid: %w", err)
 	}
 	encoded, err := json.MarshalIndent(packed, "", "  ")
@@ -504,10 +644,10 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 	if err := syncDirectory(filepath.Dir(outputManifestPath)); err != nil {
 		return stats, fmt.Errorf("sync reused packed range map directory: %w", err)
 	}
+	stats.PackReused = stats.ReusedExtents > 0
 	if stats.InputBytes > stats.CompressedBytes {
 		stats.BytesSaved = stats.InputBytes - stats.CompressedBytes
 	}
-	stats.PackReused = true
 	stats.Elapsed = time.Since(started)
 	return stats, nil
 }

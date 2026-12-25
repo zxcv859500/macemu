@@ -1,5 +1,11 @@
 # Implementation decisions
 
+## D-485 · Reuse exact local frames and pack only changed restore extents
+
+- **Decision:** when a fresh range-backed restore has local extents that match an existing immutable pack by logical offset, length, and SHA-256, hard-link that pack and reuse only those verified frames. Compress changed raw extents into a separate delta file. Keep one local root in the resulting map, move both files into the immutable tuple, and include the delta allocation in the importer budget.
+- **Evidence:** a Cloud 14.6.1/23G93 restore completed using conditional Apple IPSW ranges and TSS without saving the full IPSW. Of 36,767 local extents, 36,751 matched the D455 pack and 16 did not. The importer reused 247,857,891 compressed bytes and wrote a 46,377,446-byte delta. It verified the raw extents and existing compressed frames, then imported the mixed map successfully. The base Zstandard pack and all three Deflate indexes share the D455 device/inodes. Restore high-water was 2,346,807,296 allocated bytes including the EACS retry copy; helper peak RSS was 1,242,540 KiB. Workspace free space after import was 3,148,365,824 bytes.
+- **Boundary:** this establishes a real fresh restore and storage reuse, not a macOS boot. The imported tuple is unverified; first boot, EACS completion, account/SSH, native execution, graceful shutdown and restart remain open. TSS success does not establish Apple license applicability. See D-485 progress and private evidence ../macemu-private/evidence/d485-partial-local-pack-reuse-20261225/README.md.
+
 ## D-484 · Reuse verified local extents during range-backed restore
 
 - **Decision:** expose the importer’s existing verified local-pack reuse operation through `image restore` and `restoreorchestrator` as an opt-in reusable-manifest path.

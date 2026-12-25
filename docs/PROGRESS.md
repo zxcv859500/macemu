@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-25 · D-485 · Reuse matching local-pack frames across fresh restore
+
+A fresh macOS 14.6.1/23G93 Cloud restore completed through Apple TSS and conditional IPSW ranges. The 14.79 GB IPSW was never saved. The helper reported 2,346,807,296 allocated bytes at final restore progress, including its 1.1 GiB no-clone EACS retry copy, and a 1,073,741,824-byte retained-free floor. Its peak resident set was 1,242,540 KiB. Workspace free space after the successful image import was 3,148,365,824 bytes.
+
+The old all-or-nothing pack reuse rejected 16 local extent differences. The importer now matches by logical offset, length, and SHA-256, hard-links existing Zstandard frames for exact matches, and stores changed frames in disk.local.zst.delta. It verifies each raw local extent, all old packed frames, and the mixed output map. Of 36,767 local extents / 1,156,091,904 raw bytes, 36,751 / 1,093,365,760 bytes reused 247,857,891 compressed bytes; 16 changed extents / 62,726,144 raw bytes became a 46,377,446-byte delta. Total compressed bytes in the mapped image are 294,235,337. The base pack and three Deflate indexes have the same device/inode as the D455 files. The image directory reports 637,825,024 allocated bytes when shared files are counted; the hard-linked pack/index data are not second physical copies.
+
+Pinned Go 1.26.5 build and the actual importer succeeded. Storage preflight required 1,207,959,552 bytes against 2,049,474,560 available. The imported manifest remains unverified: no boot or account/SSH/native validation is claimed by D-485. Next: start the fresh tuple in qualification mode, finish the first-boot/EACS cycle, then continue the Cloud account/SSH and native build path. Private evidence: ../macemu-private/evidence/d485-partial-local-pack-reuse-20261225/README.md.
+
 ## 2026-12-24 · D-484 · Expose verified local-pack reuse to restore orchestration
 
 The range-backed importer already supports reusing a previously packed local-extent map, but the full restore orchestrator did not expose it. `image restore` now accepts `--reuse-local-pack-manifest`; the request is passed through to the importer. The importer verifies the ordered local extents' offsets, lengths, and SHA-256 values, reads and verifies raw data and existing compressed frames, then hard-links the pack only on an exact match. The option is rejected outside range-backed mode.

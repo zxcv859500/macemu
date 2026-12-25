@@ -153,6 +153,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	var originalRangeMapPath string
 	var generatedRangeMapPath string
 	var generatedLocalPackPath string
+	var generatedLocalPackDeltaPath string
 	generatedOutputsOwned := false
 	var rootBackupPath string
 	var rootAnchorPath string
@@ -178,7 +179,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 					}
 				}
 				if generatedOutputsOwned {
-					for _, path := range []string{generatedRangeMapPath, generatedLocalPackPath} {
+					for _, path := range []string{generatedRangeMapPath, generatedLocalPackPath, generatedLocalPackDeltaPath} {
 						if path != "" {
 							if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 								retErr = errors.Join(retErr, fmt.Errorf("image importer: remove generated range-backed output %q after rollback: %w", filepath.Base(path), err))
@@ -316,6 +317,7 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if request.RangeBackedManifestPath != "" {
 		generatedRangeMapPath = filepath.Join(sourceDir, "range-map.packed.json")
 		generatedLocalPackPath = filepath.Join(sourceDir, "disk.local.zst")
+		generatedLocalPackDeltaPath = generatedLocalPackPath + ".delta"
 		var stats rangebacked.LocalPackStats
 		var packErr error
 		if request.ReusablePackedManifestPath != "" {
@@ -342,6 +344,15 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 					return ImportResult{}, errors.New("image importer: derived range-backed storage bound overflows")
 				}
 				derivedLimit += packAllocated
+			} else if stats.NewPackedExtents > 0 {
+				deltaAllocated, measureErr := storage.AllocatedBytes(generatedLocalPackDeltaPath)
+				if measureErr != nil {
+					return ImportResult{}, fmt.Errorf("image importer: measure new local-pack delta for storage preflight: %w", measureErr)
+				}
+				if deltaAllocated > ^uint64(0)-derivedLimit {
+					return ImportResult{}, errors.New("image importer: derived range-backed storage bound overflows")
+				}
+				derivedLimit += deltaAllocated
 			}
 			if _, limitErr := request.StorageMonitor.SetUnstartedLimit(storage.ComponentBaseImageData, derivedLimit); limitErr != nil {
 				return ImportResult{}, fmt.Errorf("image importer: preflight measured range-backed storage: %w", limitErr)
@@ -467,6 +478,24 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			allocationProgress.addGrowthOnly(packTarget, packAllocated)
 		} else {
 			allocationProgress.add(packTarget)
+		}
+		if localPackStats != nil && localPackStats.NewPackedExtents > 0 {
+			deltaSourceInfo, deltaStatErr := os.Lstat(generatedLocalPackDeltaPath)
+			if deltaStatErr != nil {
+				return ImportResult{}, fmt.Errorf("image importer: inspect local-pack delta before move: %w", deltaStatErr)
+			}
+			deltaTarget := filepath.Join(imageDir, filepath.Base(generatedLocalPackDeltaPath))
+			deltaMoved, deltaMoveErr := moveRestoreOutput(sourceDir, filepath.Base(generatedLocalPackDeltaPath), deltaTarget, deltaSourceInfo, true, &movedOutputs)
+			if deltaMoveErr != nil {
+				return ImportResult{}, fmt.Errorf("image importer: move local-pack delta: %w", deltaMoveErr)
+			}
+			if !deltaMoved {
+				return ImportResult{}, errors.New("image importer: local-pack delta was not consumed")
+			}
+			if err := os.Chmod(deltaTarget, 0o400); err != nil {
+				return ImportResult{}, fmt.Errorf("image importer: make local-pack delta read-only: %w", err)
+			}
+			allocationProgress.add(deltaTarget)
 		}
 		mapSourceInfo, statErr := os.Lstat(generatedRangeMapPath)
 		if statErr != nil {
