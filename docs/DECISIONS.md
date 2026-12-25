@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-504 · Reach authenticated OS_READY from the strict range-backed M0 state
+
+- **Cloud evidence:** Run `run-20261225T175535Z-9763128f4cb99cc6` booted macOS 14.6.1 / 23G93 / arm64 under the Reims VNC TCG backend. At 18:41:18 UTC it reached supervisor `OS_READY` with authenticated SSH and guest file I/O verified. The firstboot host-key marker and stock `sshd` service were observed before readiness. QEMU launch to `OS_READY` took 45m43s on the x86_64 host without `/dev/kvm`.
+- **Storage and memory:** During 2,773 resource samples, the image-store-plus-run selected allocation peaked at 1,542,635,520 bytes and workspace free space bottomed at 2,044,391,424 bytes. The persistent source-page cache allocated 268,443,648 bytes. The strict range-backed guest root served 879,809,536 read bytes over 45,372 requests; the base access recorder reported zero writes. Sampled cgroup memory approached the 16 GiB limit, QEMU RSS peaked at 6,162,903,040 bytes, and supervisor RSS at 1,750,265,856 bytes. OOM counters remained unchanged at 13/4.
+- **Boundary and next:** This is authenticated firstboot evidence from retained strict-range EACS state. It does not establish fresh-restore simultaneous high-water, native toolchain execution, graceful shutdown/restart, all P0–P9, or full SPEC R-001/R-005. Next stream the pinned CLT/SDK into the guest, compile and run the ARM64 Swift smoke, reach `VALIDATION_READY`, then prove graceful shutdown and restart/revalidation.
+- **Private evidence:** `../macemu-private/evidence/m0-managed-eacs/boot-6/README.md` and `resources.jsonl`.
+
 ## D-502 · Give the post-OS_READY provisioning handoff its own deadline
 
 - **Cloud finding:** D501 booted actual macOS 14.6.1/23G93 ARM64 and reached authenticated `OS_READY` at 10:42:14 UTC. Its Swift cold prewarm was cancelled at 11:10:47 UTC, exactly one hour after QEMU launch. The supervisor's boot-to-OS_READY context also bounded the wait for `native_validation_start`, leaving only 28m33s after boot; the previously measured cold compile takes 29m25.96s. The guest provision request therefore received `context canceled` before the M3 handoff. Disk headroom remained above 1 GiB, the writable-overlay budget was not reached, and OOM counters did not increase.
