@@ -151,6 +151,9 @@ func probeValidationCode(err error) string {
 	if strings.Contains(message, "ssh program") {
 		return "SSH_CLIENT_UNAVAILABLE"
 	}
+	if strings.Contains(message, "pinned host-key file must not be empty") {
+		return "SSH_HOST_KEY_UNAVAILABLE"
+	}
 	if strings.Contains(message, "identity") || strings.Contains(message, "known-host") || strings.Contains(message, "private ssh input") {
 		return "SSH_CREDENTIAL_UNAVAILABLE"
 	}

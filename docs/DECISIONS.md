@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-506 · Treat an empty first-boot host-key pin as enrollment pending
+
+- **Decision:** classify a zero-byte pinned known-hosts file as `SSH_HOST_KEY_UNAVAILABLE`. The qualification first-boot enrollment path already retries this code while the guest emits its host-key proof over the private serial capture; it enrolls only the validated Ed25519 key and then performs normal strict-host-key SSH verification.
+- **Reason:** fresh M0 run `run-20261225T213634Z-e4c26570227f37df` passed the Cloud disk preflight and launched QEMU, but the supervisor immediately stopped because `guestprobe.Probe` mapped a zero-byte pin to generic `SSH_PROBE_INVALID`. A new pin file can exist before the guest has produced the serial proof. Treating this transient state as fatal prevented the firstboot enrollment loop from retrying. This was a technical readiness classification defect, not a disk-capacity or license finding.
+- **Verification:** the delayed serial-proof regression now starts with an empty host-key pin; focused Go 1.26.5 verification passed for `internal/supervisor`. `internal/guestprobe` compiled with no matching tests. A replacement Go 1.26.5 Linux supervisor binary built successfully; the existing old-binary Cloud run is still completing the EACS guest reset after graceful QMP powerdown.
+- **Boundary and next:** storage preflight planned 2,259,867,892 B against 2,416,205,824 B available with a 134,217,728 B retained floor. QEMU launched from the strict range-backed image, but the run did not reach authenticated OS_READY. Retry fresh M0 with the fixed supervisor, then verify the toolchain stream, native ARM64 compile/run, managed job, guest-requested shutdown, restart, and revalidation. Full SPEC R-001/R-005 and P0–P9 remain open.
+
+
 ## D-505 · Reclaim validated range cache after a clean retained-root stop
 
 - **Decision:** retain the strict on-demand range-backed image and the bounded 128 MiB persistent-page / 64 MiB Deflate cache profile for boot and native validation. After a proven guest-requested powerdown and QEMU exit 0, run the existing offline `vm compact --reclaim-source-cache` operation on the retained EACS root. Reclaim only reconstructable, validated range pages; then compact the writable QCOW2 root and require backing-identity preservation, allocated-range comparison, and `qemu-img check` before treating the compacted root as reusable.

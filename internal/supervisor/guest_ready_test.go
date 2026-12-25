@@ -40,7 +40,7 @@ func TestWaitForGuestReadinessEnrollsSerialProvenFirstBootHostKey(t *testing.T) 
 func TestWaitForGuestReadinessRetriesUntilSerialHostKeyProofArrives(t *testing.T) {
 	config := guestReadinessFixture(t, "printf '%s\\n' '14.6.1' '23G93' 'arm64' '{ sec = 123, usec = 0 }'\\n")
 	root := filepath.Dir(config.GuestReadiness.IdentityFile)
-	if err := os.Remove(config.GuestReadiness.KnownHostsFile); err != nil {
+	if err := os.WriteFile(config.GuestReadiness.KnownHostsFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	serialPath := filepath.Join(filepath.Dir(config.QEMU.QMPPath), "serial.log")
