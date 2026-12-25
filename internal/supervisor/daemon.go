@@ -22,6 +22,7 @@ import (
 const daemonShutdownMargin = 10 * time.Second
 const daemonStoragePollInterval = time.Second
 const controlFinalizationGrace = 30 * time.Second
+const provisionedNativeValidationStartTimeout = 3 * time.Hour
 
 type runOverlayCleanup interface {
 	RemoveAfterQEMUExit() error
@@ -1068,7 +1069,9 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 				probeErr = recordOSReady(evidence)
 			}
 			if probeErr == nil && nativeValidationCanBeStartedByControl(config) {
-				probeErr = waitForNativeValidationStart(readinessCtx, nativeValidationStart)
+				validationStartCtx, cancelValidationStart := nativeValidationStartContext(ctx, readinessCtx, config)
+				probeErr = waitForNativeValidationStart(validationStartCtx, nativeValidationStart)
+				cancelValidationStart()
 			}
 			if probeErr == nil && config.ValidationReadiness != nil {
 				validationCtx, validationDone, err := beginNativeValidation()
@@ -1562,6 +1565,15 @@ func waitForNativeValidationStart(ctx context.Context, start <-chan struct{}) er
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func nativeValidationStartContext(ctx, osReadyContext context.Context, config DaemonConfig) (context.Context, context.CancelFunc) {
+	if nativeValidationCanBeStartedByControl(config) {
+		// Cloud toolchain streaming and a cold Swift prewarm happen after OS_READY.
+		// Keep that provisioning window independent from the boot-to-OS_READY deadline.
+		return context.WithTimeout(ctx, provisionedNativeValidationStartTimeout)
+	}
+	return osReadyContext, func() {}
 }
 
 func nativeValidationCanBeStartedByControl(config DaemonConfig) bool {

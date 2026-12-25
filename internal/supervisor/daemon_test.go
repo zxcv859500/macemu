@@ -82,6 +82,40 @@ func TestWaitForNativeValidationStartUnblocksOnReadinessCancellation(t *testing.
 	}
 }
 
+func TestProvisionedNativeValidationWaitOutlivesOSReadyDeadline(t *testing.T) {
+	osReadyContext, cancelOSReady := context.WithCancel(context.Background())
+	cancelOSReady()
+	config := DaemonConfig{
+		Network:             NetworkConfig{Mode: NetworkModeOfflineValidation},
+		ValidationReadiness: &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60},
+		VMappleDisks:        &VMappleDiskConfig{Qualification: true, QualificationGuestReadiness: true},
+	}
+	waitContext, cancelWait := nativeValidationStartContext(context.Background(), osReadyContext, config)
+	defer cancelWait()
+	deadline, ok := waitContext.Deadline()
+	if !ok || time.Until(deadline) < 2*time.Hour+59*time.Minute {
+		t.Fatalf("provisioning validation-start deadline=%v, present=%t; want independent three-hour deadline", deadline, ok)
+	}
+
+	start := make(chan struct{})
+	result := make(chan error, 1)
+	go func() { result <- waitForNativeValidationStart(waitContext, start) }()
+	select {
+	case err := <-result:
+		t.Fatalf("validation-start wait ended with OS_READY context: %v", err)
+	case <-time.After(10 * time.Millisecond):
+	}
+	close(start)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("validation-start wait after explicit signal: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("validation-start wait did not observe the explicit signal")
+	}
+}
+
 func TestNativeValidationCanBeStartedByControlForProvisionedOrResumableCandidate(t *testing.T) {
 	base := DaemonConfig{
 		ValidationReadiness: &ValidationReadinessConfig{Profile: "native-smoke", Version: 1, TimeoutSeconds: 60},
