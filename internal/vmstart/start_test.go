@@ -64,8 +64,8 @@ func TestReserveQualificationVNCPortUsesExclusiveLoopbackPort(t *testing.T) {
 }
 
 func TestQualificationProvisioningUsesMeasuredColdPrewarmDeadline(t *testing.T) {
-	if nativeSmokeProvisioningTimeout < 2*time.Hour {
-		t.Fatalf("native smoke provisioning timeout=%s; want at least 2 hours for cold Swift module generation under Cloud TCG", nativeSmokeProvisioningTimeout)
+	if nativeSmokeProvisioningTimeout < 4*time.Hour {
+		t.Fatalf("native smoke provisioning timeout=%s; want at least 4 hours because a Cloud TCG compile remained active beyond 2 hours", nativeSmokeProvisioningTimeout)
 	}
 }
 

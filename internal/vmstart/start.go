@@ -39,7 +39,7 @@ const (
 	artifactAllocationSlack         = uint64(1) << 20
 	defaultQualificationWriteBudget = uint64(1) << 30
 	defaultNativeSmokeWriteBudget   = uint64(4) << 30
-	nativeSmokeProvisioningTimeout  = 2 * time.Hour
+	nativeSmokeProvisioningTimeout  = 4 * time.Hour
 )
 
 // Inputs names non-secret configuration for one run. SSH private keys remain
