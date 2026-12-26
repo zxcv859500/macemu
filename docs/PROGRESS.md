@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-26 · D-515 · Stream pinned CLT/SDK subsets to the Cloud guest
+
+The current D514 run completed the idempotent account and build-volume bootstrap. The existing `macemu` account is UID 501/admin; account setup reports `created=false`, managed-account SSH authentication passed, and the managed SSH service is ready. `systemsetup -getremotelogin` reports Off, so the successful path is the separately managed key-only SSH service rather than the macOS Remote Login toggle.
+
+The 2 GiB persistent guest-root APFS sparse build volume mounted at `/Volumes/MacEmuBuild`. The pinned stream record identifies CLT 16.4 / Swift 6.1.2 selected tree: 819,223,266 bytes, SHA-256 `ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461`; SDK 15.5 selected tree: 101,074,891 bytes, SHA-256 `98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b`. It records package digests and the pinned resource profile. The stream writes selected files to the guest over SSH; no full `.pkg` installer was staged in this run directory.
+
+At the 01:43Z sample, the Cloud supervisor was still running the fixed native-smoke prewarm. `vm status` remained `OS_READY`; no `VALIDATION_READY` or guest compile/run result is claimed. The root overlay allocated 1,518,739,456 bytes and workspace free space was 2,213,949,440 bytes. Continue prewarm, then run the managed Swift job and verify orderly shutdown/restart. Private evidence: `../macemu-private/r-d504/run-20261226T004753Z-c4fbaff31be66672/private/native-toolchain-stream.json`.
+
 ## 2026-12-26 · D-514 · Reach Cloud OS_READY and begin native toolchain provisioning
 
 The supervisor journal for `run-20261226T004753Z-c4fbaff31be66672` recorded authenticated `OS_READY` at `2026-12-26T01:17:48.584552236Z`, 29m35s after QEMU entered `BOOTING`. `vm status` reported guest macOS 14.6.1 / build 23G93 / ARM64, strict host-key-pinned SSH on the loopback forward, and verified guest file I/O. This closes M2 for this retained-root resume. It does not establish a fresh restore or M3.
