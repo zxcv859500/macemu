@@ -24,6 +24,7 @@ type BuildCacheGarbageCollectionResult struct {
 
 var regenerableBuildCachePaths = [][]string{
 	{"build-cache", "go"},
+	{"build-cache", "go-build"},
 	{"build-cache", "golang-modcache"},
 	{"build-cache", "reims-vgpu-cargo", "registry"},
 	{"build-cache", "reims-vgpu-cargo", "git"},

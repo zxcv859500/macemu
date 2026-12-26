@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-26 · D-524 · Fix the storage admission that stopped Cloud Swift validation
+
+The extended cold compile did not reach `VALIDATION_READY`. The supervisor storage monitor stopped the VM after run writable growth reached about 535 MiB against an effective 532 MiB bound, a 3.5 MiB overrun. It requested guest powerdown, waited 10 minutes, then recorded a forced QMP quit because macOS had not shut down. The EACS overlay remains retained for resumption. The guest's 2 GiB build volume was about 46% used, so this was the host writable-growth budget being exceeded, not a full guest volume.
+
+The private build-cache tree contains a regenerable Go cache at `build-cache/go-build`, but the supervisor's exact safe cleanup list covered `build-cache/go` and missed the configured cache directory. Added `build-cache/go-build` to that allowlist and added a focused test. `go test ./internal/supervisor -run '^TestReclaimRegenerableBuildCaches'` passed, and both updated Linux/amd64 CLI and supervisor binaries built successfully. The full supervisor suite also ran but had existing Cloud-sandbox failures from long temporary Unix-socket paths and restricted `/proc/<pid>/fd` inspection; those failures do not cover the changed allowlist tests. The next admission can reclaim the old cache after verifying there are no active build processes; this change does not delete source, images, run evidence, or credentials.
+
+**Next:** resume the retained EACS overlay so the streamed CLT/SDK tree is reused, let admission reclaim the stale Go cache if its budget check requires it, and set the new run's writable-growth budget from measured free space plus its reserved margin. Continue Swift compile/native execution under the 4-hour timeout, then require durable `VALIDATION_READY` before the managed job. This run did not provide graceful-shutdown evidence; M3, restart/revalidation, fresh-restore high-water, P0–P9, and R-001/R-005 remain open.
+
 ## 2026-12-26 · D-523 · Extend the Cloud Swift prewarm deadline from measured runtime
 
 The current Cloud guest remains at authenticated `OS_READY` on macOS 14.6.1 / 23G93 / ARM64, with pinned SSH and guest file I/O verified. The streamed Swift 6.1.2 / SDK 15.5 toolchain is present on the persistent 2 GiB logical APFS build volume; the last sample showed 933 MiB used. Its cold ARM64 smoke compile remained in `swift-frontend` for over 2 hours, so the former 2-hour host SSH deadline expired before the probe could return evidence. The guest process continued compiling after the host client exited. `libSwiftScan` is absent and Swift reports its dependency-scanner fallback, but an earlier successful Cloud native run emitted the same warning; this is not established as the cause.

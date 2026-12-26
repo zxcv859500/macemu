@@ -62,6 +62,31 @@ func TestReclaimRegenerableBuildCachesRemovesOnlyAllowlistedPaths(t *testing.T) 
 	}
 }
 
+func TestReclaimRegenerableBuildCachesRemovesConfiguredGoBuildCache(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(root, "build-cache", "go-build")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "cache.bin"), []byte("regenerable Go build cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := reclaimRegenerableBuildCaches(root, []string{root}, func() ([]string, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.BytesRemoved == 0 || len(result.PathsRemoved) != 1 || result.PathsRemoved[0] != "build-cache/go-build" {
+		t.Fatalf("result=%+v; want only the configured Go build cache reclaimed", result)
+	}
+	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+		t.Fatalf("configured Go build cache remains or could not be inspected: %v", err)
+	}
+}
+
 func TestReclaimRegenerableBuildCachesSkipsActiveBuildAndUnmonitoredRoot(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {
