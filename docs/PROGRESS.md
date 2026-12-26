@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-27 · D-527 · Keep Swift module cache in the bounded build volume
+
+Cloud run `run-20261226T195827Z-f72ba26cba437d8f` reached authenticated `OS_READY` on macOS 14.6.1/23G93/ARM64. Its private native-toolchain stream record proves the mounted 2 GiB `guest-ram-apfs` build volume and the pinned CLT/SDK package and selected-tree digests. The current CLI then streamed the SDK and started its ARM64 native-smoke prewarm. Inspection of the generated guest script showed that its module cache still wrote under the host-backed guest root, defeating part of the storage bound. Updated native-smoke to put the cache under `/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1`, sharing the bounded volume with the toolchain and temporary executable. `go test -count=1 -p=1 ./internal/guestprobe` passed using the official Go 1.26.5 archive in `/dev/shm`, SHA-256 verified; the environment's `/usr/bin/go` is a different program. The updated Linux/amd64 CLI built successfully to a 16,023,672-byte tmpfs binary. The active Cloud guest uses the previous CLI, so it cannot validate this change. Its native prewarm remains in progress; no `VALIDATION_READY` or managed job/artifact is claimed.
+
+At the current sample, the image tuple plus active run allocated about 3.18 GB, `/workspace` had about 964 MB free, cgroup memory was about 14.0/17.2 GB, and OOM counters remained 13/4. The measured guest-root growth is why the cache move is included before the next retained-root restart. The updated CLI is built; start with a 1 MiB artifact reservation, and prove native job/artifact, graceful shutdown, restart, and revalidation. Fresh M0 restore high-water, remaining P0–P9, and SPEC R-001/R-005 remain open.
+
 ## 2026-12-27 · D-526 · Prepare RAM-backed toolchain storage before reuse
 
 The D525 order could leave a cold Swift compile running against the guest-root sparse image for hours before choosing RAM. In strict-range run `run-20261226T152040Z-c9c831e873f860c7`, macOS 14.6.1/23G93 ARM64 reached authenticated `OS_READY`; the storage monitor then required 677,316,605 B of headroom while 653,938,688 B remained. After a 10-minute guest-powerdown wait, it recorded forced QMP quit and `guest_shutdown=false`. The EACS root remains protected for resumption.

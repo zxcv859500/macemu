@@ -107,7 +107,7 @@ func nativeSmokeScript(nonce string) string {
 	return "set -eu\n" +
 		"export LC_ALL=C\n" +
 		"umask 077\n" +
-		"if [ ! -d '/Volumes/MacEmuBuild' ] || [ ! -w '/Volumes/MacEmuBuild' ]; then printf '%s\\n' 'native-smoke persistent APFS build volume is unavailable or not writable' >&2; exit 1; fi\n" +
+		"if [ ! -d '/Volumes/MacEmuBuild' ] || [ ! -w '/Volumes/MacEmuBuild' ]; then printf '%s\\n' 'native-smoke APFS build volume is unavailable or not writable' >&2; exit 1; fi\n" +
 		"run_dir='" + dir + "'\n" +
 		"source='" + source + "'\n" +
 		"/bin/mkdir \"$run_dir\"\n" +
@@ -138,7 +138,7 @@ func nativeSmokeScript(nonce string) string {
 		"if sdk_identity=$(/usr/libexec/PlistBuddy -c 'Print :Version' \"$sdk_path/SDKSettings.plist\" 2>&1); then\n" +
 		"  if [ \"$sdk_identity\" != '" + readiness.NativeSmokeV1SDKVersion + "' ]; then sdk_status=1; sdk_error='pinned macOS SDK version mismatch'; fi\n" +
 		"else sdk_status=$?; sdk_error=$sdk_identity; sdk_identity=''; fi\n" +
-		"module_cache_root='/Users/macemu/Library/Caches/MacEmu/native-smoke-v1'\n" +
+		"module_cache_root='/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1'\n" +
 		"module_cache_path=\"$module_cache_root/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
 		"module_cache_status=0\n" +
 		"if /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then :; else module_cache_status=$?; fi\n" +

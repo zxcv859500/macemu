@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-527 · Keep native Swift caches inside the bounded APFS build volume
+
+- **Finding:** the D526 Cloud run `run-20261226T195827Z-f72ba26cba437d8f` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`; its pinned stream record proves the 2 GiB `guest-ram-apfs` volume and the verified CLT/SDK package/tree digests. Source inspection found the native-smoke module cache still targeted `/Users/macemu/Library/Caches/...`, allowing a cold Swift compile to grow the host-backed guest root even while its compiler temporary files and toolchain lived in RAM.
+- **Decision:** place the native-smoke module cache at `/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1`, alongside the pinned compiler, SDK, and temporary executable. This confines native-smoke writes to the existing 2 GiB APFS build-volume bound in both RAM and sparse modes; the RAM-mode cache is intentionally ephemeral across guest restart.
+- **Verification:** `go test -count=1 -p=1 ./internal/guestprobe` passed. The Cloud environment's `/usr/bin/go` is not the Go language tool, so verification used the official Go 1.26.5 Linux/amd64 archive downloaded to `/dev/shm` and checked against the published SHA-256. The updated Linux/amd64 CLI built successfully to a 16,023,672-byte tmpfs binary. D526's current guest was launched with the prior CLI, so this change does not affect its in-flight prewarm and has not yet been Cloud-validated.
+- **Next and boundary:** finish the current old-CLI prewarm without interrupting it. Use the updated CLI for the artifact-enabled retained-root restart and managed ARM64 job; verify the cache path, output, bounded host allocation, `VALIDATION_READY`, graceful shutdown, restart, and revalidation. Full P0–P9, fresh M0 restore high-water, and SPEC R-001/R-005 remain open.
+
 ## D-526 · Prepare RAM-backed toolchain storage before reuse
 
 - **Finding:** Cloud run `run-20261226T152040Z-c9c831e873f860c7` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, but native Swift prewarm remained on the guest-root sparse build volume for about three hours. The storage monitor required 677,316,605 B of headroom and measured 653,938,688 B, a 23,377,917 B shortfall. It waited ten minutes for guest powerdown and recorded forced QMP quit; guest shutdown was not proven. The prior adaptive path selected RAM only after the existing-tree probe failed, so it could use the available disk while waiting for that probe.

@@ -197,8 +197,8 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 	script := nativeSmokeScript(strings.Repeat("a", 24))
 	if strings.Contains(script, "/private/tmp") || !strings.Contains(script, "run_dir='/Volumes/MacEmuBuild/macemu-native-smoke-v1-") ||
 		!strings.Contains(script, "compiler_tmp_root='/Volumes/MacEmuBuild'") ||
-		!strings.Contains(script, "native-smoke persistent APFS build volume is unavailable or not writable") {
-		t.Fatalf("native smoke workspace must require the bounded persistent APFS build volume, script=%q", script)
+		!strings.Contains(script, "native-smoke APFS build volume is unavailable or not writable") {
+		t.Fatalf("native smoke workspace must require the bounded APFS build volume, script=%q", script)
 	}
 	for _, required := range []string{
 		"if /usr/bin/xcrun --toolchain '" + readiness.NativeSmokeV1ToolchainID + "' --find swiftc",
@@ -208,7 +208,7 @@ func TestNativeSmokeScriptSelectsPinnedToolchainAndKeepsDefaultFallback(t *testi
 		"xcrun_toolchain() { [ \"$1\" = swiftc ] || return 127; shift; \"$clt_swiftc\" \"$@\"; }",
 		"selected_toolchain='default'",
 		"sdk_path='" + readiness.NativeSmokeV1SDKPath + "'",
-		"module_cache_root='/Users/macemu/Library/Caches/MacEmu/native-smoke-v1'",
+		"module_cache_root='/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1'",
 		"module_cache_path=\"$module_cache_root/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"",
 		"/usr/sbin/chown -R macemu:staff \"$module_cache_root\"",
 		"/var/root/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion,
