@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-26 · D-519 · Measure the live strict-range boot working set
+
+The VNC-backed run `run-20261226T090807Z-f1d44fdfe59eb2d3` is still `BOOTING`. WindowServer started and the first-boot SSH bootstrap launched at 10:04:59Z; at the 10:09Z sample there was no account, host-key, or authenticated SSH proof. QEMU remained active. The 64 GiB logical range-backed tuple occupied 478,146,560 allocated bytes; tuple plus run directory was about 1.287 GB, with about 1.678 GB free in `/workspace`. At 10:09:26Z the guest had issued 38,913 base reads / 775,713,792 bytes; 175,869 unique 4 KiB blocks (720,363,264 bytes) were read, with zero base writes/trims and no unmapped reads. QEMU RSS was 5,874,274,304 bytes and cgroup memory was 15,255,375,872 of 17,179,869,184 bytes; OOM counters had not increased. This remains an in-progress boot sample, not full lifecycle high-water or M2/M3 acceptance. Continue the live boot and account/SSH verification before toolchain/native execution and graceful restart.
+
 ## 2026-12-26 · D-518 · EACS completion and strict-range firstboot path
 
 Cloud run `run-20261226T072444Z-901380b01ec0a051` created Data and completed EACS Template Migration/final fixup. Its reboot hit `BootPolicy: no policy nonces in NVRAM` and repeated QMP crash/reset. After a 600-second graceful-stop window, managed stop escalated to QMP `quit`: `forced=true`, QEMU exit 0, `guest_shutdown=false`; the EACS root/AUX pair remained retained. `vm finish-eacs` then succeeded with `ready_for_setup_assistant`. The root's 68,719,476,736-byte logical size occupied 225,476,608 bytes and normalized AUX allocated 40,960 bytes. Before the reboot, strict range telemetry recorded 1,425,373,696 read bytes, 698,822,656 unique bytes, zero base writes, and no unmapped reads. The complete IPSW archive was not saved.

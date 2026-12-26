@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-519 · Measure the live strict-range boot working set
+
+- **Date/status:** 2026-12-26; VNC-backed strict-range run `run-20261226T090807Z-f1d44fdfe59eb2d3` remains `BOOTING`. WindowServer started, and the first-boot SSH bootstrap launched at 10:04:59Z. At the 10:09Z sample, no first account, host-key proof, or authenticated SSH marker had appeared; QEMU remained active.
+- **Storage sample:** the 64 GiB logical range-backed image tuple occupied 478,146,560 allocated bytes. Image tuple plus active run directory occupied about 1.287 GB at the sample, with about 1.678 GB free in `/workspace`. Guest telemetry updated at 10:09:26Z recorded 38,913 reads / 775,713,792 bytes and 175,869 unique 4 KiB blocks (720,363,264 bytes). Base writes and trims were zero, and `range-map-unmapped.jsonl` remained empty. This is a live boot working set, not lifecycle high-water.
+- **Memory sample:** QEMU RSS was 5,874,274,304 bytes and task-cgroup `memory.current` was 15,255,375,872 of 17,179,869,184 bytes. `memory.events` remained at 13 OOM events / 4 kills, the same counters seen before this run.
+- **Boundary and next:** the range-backed image and current run remain below 3 GB combined, but this does not prove the full restore-to-native lifecycle target. Continue the active run; verify account creation, pinned SSH and guest I/O, then provision the streamed toolchain, run native ARM64 validation, and prove graceful shutdown/restart. Full P0–P9, R-001/R-005, and all SPEC gates remain open.
+- **Private evidence:** `../macemu-private/runs/run-20261226T090807Z-f1d44fdfe59eb2d3/`.
+
 ## D-518 · Finish EACS and stage the strict-range Cloud first boot
 
 - **Date/status:** 2026-12-26; Cloud-only strict range-backed restore reached EACS completion, the single-user shell, and macOS normal-mode `Early boot complete`. A headless normal-boot attempt reproduced WindowServer crashes; a VNC-backed retry reached `Early boot complete` without that crash so far. The firstboot host-key marker, verified account, authenticated SSH, toolchain provisioning, native execution, graceful shutdown/restart, and full SPEC remain open.
