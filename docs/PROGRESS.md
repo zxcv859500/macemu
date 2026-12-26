@@ -6,6 +6,8 @@ The current Cloud guest remains at authenticated `OS_READY` on macOS 14.6.1 / 23
 
 Raised the native prewarm and SSH upper bounds to 4 hours. `go test ./internal/guestprobe` passed. `go test ./internal/vmstart` initially hit Linux's Unix-socket pathname limit because its temporary root was too long; rerunning with a short `/dev/shm` temp root passed. The updated Linux/amd64 CLI built successfully as private artifact `macemu-cloud-20261226-r520` (15,956,560 bytes). Go cache and compiler temporaries were directed to tmpfs; overlay free space was about 482 MiB at the build snapshot and about 463 MiB after saving the private CLI.
 
+The latest live host sample allocated about 4.7 GiB across the full image store and active run directory, with about 0.45 GiB free in the overlay. This is a retained-root sample of the whole image store plus active run, not a single image tuple's fresh-restore or full-lifecycle high-water. The guest build volume remained about 46% used; no new host OOM event was recorded.
+
 **Boundary and next:** no `VALIDATION_READY` evidence exists for this active guest. Its orphaned Swift compile was still active after 2 hours 8 minutes. Let that process finish without starting a competing compile, then rerun `vm provision` with the 4-hour CLI so the native-smoke result can be recorded by the supervisor. If the cold probe still exceeds the new bound, measure and optimize the guest compile path before extending deadlines again. M3, the managed ARM64 job, graceful shutdown/restart, fresh-restore high-water, P0–P9, and R-001/R-005 remain open.
 
 ## 2026-12-26 · D-522 · Reach OS_READY on the retained range-backed root
