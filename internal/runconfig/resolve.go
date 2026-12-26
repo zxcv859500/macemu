@@ -34,6 +34,7 @@ const (
 	minimumAuxCopyBytes                        = uint64(32) << 20
 	maxProvisioningInputBytes                  = uint64(16) << 30
 	provisioningIdleTimeout                    = 4 * time.Hour
+	qualificationGuestReadinessTimeout         = 2 * time.Hour
 	qualificationNativeProbeTimeout            = time.Hour
 	qualificationProvisioningGrace             = time.Minute
 )
@@ -589,10 +590,10 @@ func Resolve(ctx context.Context, request Request) (Resolution, error) {
 		validationReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
 	} else if request.QualificationGuestReadiness && networkMode == supervisor.NetworkModeOfflineValidation &&
 		request.Runtime.Readiness.Profile == readiness.NativeSmokeV1ID {
-		// Cloud TCG boots can exceed the normal runtime boot deadline. Keep the
-		// detached readiness supervisor alive long enough to reach SSH before the
-		// separate vm provision operation begins native validation.
-		guestReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
+		// Cloud TCG first boots can spend over an hour reaching the guest's
+		// first-account/SSH bootstrap. Keep this boot deadline separate from the
+		// shorter native validation timeout used after OS_READY.
+		guestReadinessTimeoutSeconds = int(qualificationGuestReadinessTimeout.Seconds())
 		validationReadinessTimeoutSeconds = int(qualificationNativeProbeTimeout.Seconds())
 	}
 	config := supervisor.DaemonConfig{
