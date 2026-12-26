@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-521 · Resume retained firstboot state with the longer deadline
+
+- **Date/status:** 2026-12-26; the preceding run `run-20261226T090807Z-f1d44fdfe59eb2d3` finished `TIMED_OUT` at 10:18:29Z after forced QMP termination, with `guest_shutdown=false` and `eacs_overlay_retained=true`. Before termination, the guest created `macemu` UID 501 (`created=yes`), printed its firstboot SSH host-key marker, and reported the stock sshd service enabled. No authenticated SSH proof was recorded; the host-key pin file was not enrolled before the OS_READY deadline.
+- **Retry:** run `run-20261226T102016Z-ab1c655ed5dbc323` started at 10:20:16Z from the retained overlay using the D520 build. `daemon.json` confirms a 7,200-second guest-readiness timeout; native validation remains 3,600 seconds.
+- **Storage admission:** preflight passed with 669,404,716 bytes planned against 1,635,606,528 available and a 134,217,728-byte retained reserve. Planned writable growth was 532,012,288 bytes and range page-cache growth 3,174,700 bytes. Preflight compacted one completed access profile and reclaimed 5,566,464 allocated bytes. At 10:21Z the inherited root overlay allocated about 769 MB; the guest remained `BOOTING` with no new firstboot/SSH result yet.
+- **Boundary and next:** the prior run's account and root state are preserved, but no OS_READY or authenticated SSH has been proved. Continue the longer-deadline run; verify host-key enrollment, SSH/file I/O, then provision and run native ARM64 validation and prove graceful shutdown/restart. Full P0–P9 and SPEC R-001/R-005 remain open.
+- **Private evidence:** `../macemu-private/runs/run-20261226T090807Z-f1d44fdfe59eb2d3/` and `../macemu-private/runs/run-20261226T102016Z-ab1c655ed5dbc323/`.
+
 ## D-520 · Separate Cloud firstboot readiness timeout from native validation
 
 - **Date/status:** 2026-12-26; the active strict-range run `run-20261226T090807Z-f1d44fdfe59eb2d3` reached its configured 3,600-second guest-readiness deadline at 10:08:29Z. The guest had reached normal early boot and WindowServer, but its first-boot SSH bootstrap only started at 10:04:59Z; no account, host-key, or authenticated SSH proof arrived before the deadline. The supervisor requested `system_powerdown`; at 10:12Z QEMU was still in the managed graceful-stop window.

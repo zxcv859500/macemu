@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-26 · D-521 · Resume the retained firstboot state
+
+The 60-minute run ended `TIMED_OUT` with `guest_shutdown=false` and `eacs_overlay_retained=true`. Just before forced termination, the guest created `macemu` UID 501, printed its SSH host-key marker, and reported stock sshd enabled, but authenticated SSH was not proved and the host-key pin was not enrolled. The retry `run-20261226T102016Z-ab1c655ed5dbc323` started from that retained overlay with the D520 7,200-second guest-readiness deadline; the 3,600-second native validation limit is unchanged. Storage preflight passed: 669,404,716 planned bytes against 1,635,606,528 available, retaining 134,217,728 bytes. It reclaimed 5,566,464 bytes from one completed access profile. At the 10:21Z sample the inherited overlay allocated about 769 MB and the guest remained `BOOTING`. Continue the run through authenticated SSH and native ARM64 validation.
+
 ## 2026-12-26 · D-520 · Fix the Cloud firstboot readiness deadline
 
 The active D518 VNC run reached `OS_READY_TIMEOUT` at its 3,600-second guest-readiness deadline (10:08:29Z). Normal early boot and WindowServer were observed, but the firstboot SSH helper started only at 10:04:59Z and had no account, host-key, or authenticated SSH proof before timeout. The supervisor requested `system_powerdown`; QEMU was still within managed graceful shutdown at 10:12Z. In `internal/runconfig/resolve.go`, Cloud qualification guest readiness now has a 2-hour deadline, separate from the existing 1-hour native validation deadline. `go fmt` and Linux/amd64 builds of the CLI and supervisor passed; tests were not run. After the current retained run finishes stopping, resume its root using the new binaries and continue account/SSH and native validation.
