@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-526 · Prepare RAM-backed toolchain storage before reuse
+
+- **Finding:** Cloud run `run-20261226T152040Z-c9c831e873f860c7` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, but native Swift prewarm remained on the guest-root sparse build volume for about three hours. The storage monitor required 677,316,605 B of headroom and measured 653,938,688 B, a 23,377,917 B shortfall. It waited ten minutes for guest powerdown and recorded forced QMP quit; guest shutdown was not proven. The prior adaptive path selected RAM only after the existing-tree probe failed, so it could use the available disk while waiting for that probe.
+- **Decision:** read host memory before probing the existing toolchain. When measured headroom covers the full 2 GiB guest RAM build volume and 4 GiB runtime reserve, bootstrap the verified MacEmu APFS volume in RAM first. If this replaces the guest-root sparse image, stream only the pinned CLT/SDK subsets into RAM and run the native prewarm there. For unknown or lower memory, preserve reuse-first behavior and select sparse storage only when provisioning is needed. Continue to remove a sparse image only after the guest script validates its mounted marker and `hdiutil` backing identity.
+- **Verification:** `go test -count=1 -p=1 ./internal/vmstart ./internal/guestprobe` passed. Current-source `cmd/macemu` and `cmd/macemu-supervisor` built with Go 1.26.5. These are implementation checks; the new pre-probe RAM transition has not yet been validated in macOS.
+- **Next and boundary:** resume the retained EACS run above using the new CLI and prove guest mount, pinned toolchain stream, ARM64 compile/run, `VALIDATION_READY`, managed job/artifact, graceful shutdown, restart, and revalidation. Preserve the forced-stop run and do not compact it without recorded graceful shutdown. Full P0–P9, fresh M0 restore high-water, and SPEC R-001/R-005 remain open.
+
 ## D-524 · Reclaim the Go cache path used by this Cloud workspace
 
 - **Evidence:** the Cloud guest's streamed Swift compile remained active beyond 2 hours, then the storage monitor stopped QEMU when writable run growth reached about 535 MiB against an effective 532 MiB bound. The supervisor requested guest powerdown; macOS did not exit within 10 minutes, so QEMU required forced QMP termination. The EACS overlay was retained. The guest build volume was about 46% used, separating this host run-budget stop from guest-volume exhaustion.

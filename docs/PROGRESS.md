@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-526 · Prepare RAM-backed toolchain storage before reuse
+
+The D525 order could leave a cold Swift compile running against the guest-root sparse image for hours before choosing RAM. In strict-range run `run-20261226T152040Z-c9c831e873f860c7`, macOS 14.6.1/23G93 ARM64 reached authenticated `OS_READY`; the storage monitor then required 677,316,605 B of headroom while 653,938,688 B remained. After a 10-minute guest-powerdown wait, it recorded forced QMP quit and `guest_shutdown=false`. The EACS root remains protected for resumption.
+
+Cloud toolchain staging now reads measured host memory first. At or above the 2 GiB RAM build volume plus 4 GiB runtime reserve, it runs the verified MacEmu volume bootstrap in RAM mode before probing the installed toolchain. A known MacEmu sparse image is removed only after the guest script verifies its marker and `hdiutil` backing. If this clears the existing tree, pinned CLT/SDK subsets stream into RAM and the native prewarm runs there. Unknown or lower memory keeps the prior reuse-first sparse behavior. `go test -count=1 -p=1 ./internal/vmstart ./internal/guestprobe` passed; current-source CLI and supervisor also built on Cloud. This validates implementation and build, not the guest RAM mount.
+
+**Next:** resume the retained run above with the new CLI, validate RAM mount and toolchain provisioning in macOS, then finish `VALIDATION_READY`, the managed job/artifact, graceful shutdown, restart, and native revalidation. Keep fresh M0 high-water, remaining P0–P9, and SPEC R-001/R-005 open.
+
 ## 2026-12-26 · D-525 · Adapt toolchain storage to Cloud memory headroom
 
 Commit `ec150c5` added an adaptive guest build volume for streamed Cloud native toolchain provisioning. An existing working toolchain is reused first. If it must be provisioned, the host's measured available memory selects a 2 GiB RAM-backed APFS volume when at least 6 GiB is available, otherwise the persistent sparse APFS volume remains the fallback. Migration from sparse to RAM first validates the mounted APFS volume and MacEmu marker, unmounts it, then removes only the known MacEmu sparse image; the LaunchDaemon recreates the RAM volume on guest boot. Focused `go test -p=1 ./internal/guestprobe ./internal/vmstart` passed, along with shell syntax and `git diff --check`.

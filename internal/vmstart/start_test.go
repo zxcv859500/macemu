@@ -67,6 +67,41 @@ func TestSelectToolchainBuildVolumeModeUsesMemoryHeadroom(t *testing.T) {
 	}
 }
 
+func TestPlanToolchainBuildVolumePreparesRAMBeforeReuseOnlyWithHeadroom(t *testing.T) {
+	required := toolchainRAMDiskCapacityBytes + toolchainRAMDiskHostReserve
+	tests := []struct {
+		name       string
+		limits     runtimeconfig.HostLimits
+		wantMode   string
+		wantBefore bool
+	}{
+		{
+			name:       "measured RAM capacity avoids a cold compile on persistent storage",
+			limits:     runtimeconfig.HostLimits{AvailableMemoryBytes: required, Source: "cgroup v2 memory"},
+			wantMode:   guestprobe.MacOSBuildVolumeModeRAM,
+			wantBefore: true,
+		},
+		{
+			name:     "low memory keeps reuse-first sparse behavior",
+			limits:   runtimeconfig.HostLimits{AvailableMemoryBytes: required - 1, Source: "cgroup v2 memory"},
+			wantMode: guestprobe.MacOSBuildVolumeModeSparse,
+		},
+		{
+			name:     "unknown memory keeps reuse-first sparse behavior",
+			limits:   runtimeconfig.HostLimits{AvailableMemoryBytes: required},
+			wantMode: guestprobe.MacOSBuildVolumeModeSparse,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mode, prepareBeforeReuse := planToolchainBuildVolume(test.limits)
+			if mode != test.wantMode || prepareBeforeReuse != test.wantBefore {
+				t.Fatalf("planToolchainBuildVolume()=(%q,%t), want (%q,%t)", mode, prepareBeforeReuse, test.wantMode, test.wantBefore)
+			}
+		})
+	}
+}
+
 func TestReserveQualificationVNCPortUsesExclusiveLoopbackPort(t *testing.T) {
 	listener, port, err := reserveQualificationVNCPort()
 	if err != nil {

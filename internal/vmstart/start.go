@@ -149,6 +149,15 @@ func selectToolchainBuildVolumeMode(limits runtimeconfig.HostLimits) string {
 	return guestprobe.MacOSBuildVolumeModeSparse
 }
 
+func planToolchainBuildVolume(limits runtimeconfig.HostLimits) (mode string, prepareBeforeReuse bool) {
+	mode = selectToolchainBuildVolumeMode(limits)
+	// When Cloud has enough measured headroom, prepare RAM storage before
+	// probing an existing tree. A cold compile on the guest-root sparse image
+	// can spend hours and grow the retained QCOW2 overlay before we reach the
+	// storage-saving path. Below the RAM threshold, retain reuse-first behavior.
+	return mode, mode == guestprobe.MacOSBuildVolumeModeRAM
+}
+
 type nativeSmokePrewarmEvidence struct {
 	SourceSHA256        string               `json:"source_sha256"`
 	CompilerToolchainID string               `json:"compiler_toolchain_id"`
@@ -1160,26 +1169,17 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
 		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 	}
-	// Reuse a working installed tree before choosing storage. In particular,
-	// this leaves an existing sparse volume untouched and avoids re-downloading
-	// Apple packages on every retained-root restart.
-	prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
-	if prewarmErr == nil && prewarm.Evaluation.Passed {
-		stage.ExistingToolchainReused = true
-		stage.BuildVolumeMode = "existing"
+	buildVolumeMode := guestprobe.MacOSBuildVolumeModeSparse
+	prepareBeforeReuse := false
+	if limits, limitsErr := runtimeconfig.ReadHostLimits(); limitsErr == nil {
+		stage.HostMemoryAvailableBytes = limits.AvailableMemoryBytes
+		stage.HostMemorySource = limits.Source
+		buildVolumeMode, prepareBeforeReuse = planToolchainBuildVolume(limits)
 	} else {
-		// First-boot SSH setup creates the macemu account before OS_READY and
-		// deliberately skips the build volume there. Complete the root-owned
-		// build-volume bootstrap only when a new toolchain must be provisioned.
-		buildVolumeMode := guestprobe.MacOSBuildVolumeModeSparse
-		if limits, limitsErr := runtimeconfig.ReadHostLimits(); limitsErr == nil {
-			stage.HostMemoryAvailableBytes = limits.AvailableMemoryBytes
-			stage.HostMemorySource = limits.Source
-			buildVolumeMode = selectToolchainBuildVolumeMode(limits)
-		} else {
-			stage.HostMemorySource = "unavailable"
-		}
-		stage.BuildVolumeMode = buildVolumeMode
+		stage.HostMemorySource = "unavailable"
+	}
+	stage.BuildVolumeMode = buildVolumeMode
+	bootstrapBuildVolume := func() error {
 		accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
 			SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
 			Port: config.Network.SSHHostPort, Credentials: macOSAccountBootstrapCredentials(credentials), RunDir: runDir,
@@ -1187,14 +1187,37 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 			ExpectedArchitecture: expected.GuestArchitecture, BuildVolumeMode: buildVolumeMode, Timeout: 10 * time.Minute,
 		})
 		if bootstrapErr != nil {
-			return stage, fmt.Errorf("bootstrap Cloud guest account and selected APFS build volume: %w", bootstrapErr)
+			return bootstrapErr
 		}
 		stage.FirstBootAccountBootstrap = &accountBootstrap
+		return nil
+	}
+	if prepareBeforeReuse {
+		if err := bootstrapBuildVolume(); err != nil {
+			return stage, fmt.Errorf("prepare the measured-headroom RAM-backed APFS build volume before native toolchain reuse: %w", err)
+		}
+	}
+	prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
+	if prewarmErr == nil && prewarm.Evaluation.Passed {
+		stage.ExistingToolchainReused = true
+		if !prepareBeforeReuse {
+			stage.BuildVolumeMode = "existing"
+		}
+	} else {
+		// First-boot SSH setup creates the macemu account before OS_READY and
+		// deliberately skips the build volume there. Low-memory Cloud hosts
+		// retain reuse-first behavior and prepare storage only if provisioning is
+		// actually needed.
+		if stage.FirstBootAccountBootstrap == nil {
+			if err := bootstrapBuildVolume(); err != nil {
+				return stage, fmt.Errorf("bootstrap Cloud guest account and selected APFS build volume: %w", err)
+			}
+		}
 		stream, streamErr := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
 			SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
 			Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
 			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-			ExpectedArchitecture: expected.GuestArchitecture, BuildVolumeStorage: accountBootstrap.BuildVolumeStorage,
+			ExpectedArchitecture: expected.GuestArchitecture, BuildVolumeStorage: stage.FirstBootAccountBootstrap.BuildVolumeStorage,
 			Timeout: 20 * time.Minute,
 		})
 		if streamErr != nil {
