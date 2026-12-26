@@ -381,8 +381,8 @@ func TestReusePackedLocalExtentsHardlinksVerifiedFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := ReusePackedLocalExtents(context.Background(), mismatchPath, reusableMapPath,
-		filepath.Join(inputDir, "mismatch.packed.json"), filepath.Join(inputDir, "mismatch.zst")); err == nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("mismatched extent reuse error=%v, want extent identity rejection", err)
+		filepath.Join(inputDir, "mismatch.packed.json"), filepath.Join(inputDir, "mismatch.zst")); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatalf("mismatched extent reuse error=%v, want source-data integrity rejection", err)
 	}
 	if _, err := os.Lstat(filepath.Join(inputDir, "mismatch.zst")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("mismatch rejection retained a packed link: %v", err)

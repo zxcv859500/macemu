@@ -843,7 +843,11 @@ func reuseRestoreDeflateIndex(source *restoreImageProvenance, rawDiskPath string
 		return restoreDeflateIndexResult{}, false, nil
 	}
 	indexNameDigest := sha256.Sum256([]byte(source.ID))
-	indexName := fmt.Sprintf("restore-deflate-%x.idx", indexNameDigest[:16])
+	indexSuffix := ".idx"
+	if strings.HasSuffix(cached.IndexPath, ".zst") {
+		indexSuffix += ".zst"
+	}
+	indexName := fmt.Sprintf("restore-deflate-%x%s", indexNameDigest[:16], indexSuffix)
 	indexPath := filepath.Join(filepath.Dir(rawDiskPath), indexName)
 	if filepath.Clean(sourcePath) != filepath.Clean(indexPath) {
 		if err := os.Link(sourcePath, indexPath); err != nil {

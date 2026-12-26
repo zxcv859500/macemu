@@ -236,6 +236,50 @@ func TestImportSparseDeflateRestoreSourceMapBuildsPrivateIndex(t *testing.T) {
 	if err != nil || !os.SameFile(indexInfo, reusedIndexInfo) {
 		t.Fatalf("reused index is not a hard link to its verified source: candidate=%v reused=%v err=%v", indexInfo, reusedIndexInfo, err)
 	}
+	compressedManifestPath := filepath.Join(localDir, "compressed-range-backed.manifest.json")
+	compressedStats, err := CompressDeflateIndexes(context.Background(), manifestPath, compressedManifestPath, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compressedStats.IndexFiles != 1 || compressedStats.CompressedFiles != 1 {
+		t.Fatalf("compressed reusable Deflate index stats=%+v", compressedStats)
+	}
+	compressedManifest, err := readManifest(compressedManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressedIndexPath := filepath.Join(localDir, filepath.FromSlash(compressedManifest.Sources[0].Deflate.IndexPath))
+	compressedIndexInfo, err := os.Stat(compressedIndexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressedReuseDir := t.TempDir()
+	if err := os.Chmod(compressedReuseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	compressedReuseDiskPath := filepath.Join(compressedReuseDir, "disk.raw")
+	if err := os.WriteFile(compressedReuseDiskPath, make([]byte, diskSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compressedReuseMapPath := filepath.Join(compressedReuseDir, "restore-source-map.json")
+	writeRestoreSourceMapFixture(t, compressedReuseMapPath, provenance)
+	compressedReuseManifestPath := filepath.Join(compressedReuseDir, "range-backed.manifest.json")
+	compressedReusedStats, err := importRestoreSourceMapWithIndexManifest(context.Background(), compressedReuseMapPath,
+		compressedReuseDiskPath, compressedReuseManifestPath, compressedManifestPath, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compressedReusedStats.ReusedIndexFiles != 1 || compressedReusedStats.ReusedIndexBytes != uint64(compressedIndexInfo.Size()) ||
+		compressedReusedStats.DeflateIndexBytes != 0 || compressedReusedStats.IndexRangeRequests != 0 ||
+		compressedReusedStats.IndexRangeBytes != 0 || rangeRequests.Load() != requestsBeforeReuse {
+		t.Fatalf("reused compressed Deflate index stats=%+v requests=%d→%d", compressedReusedStats, requestsBeforeReuse, rangeRequests.Load())
+	}
+	compressedReusedIndexPath := filepath.Join(compressedReuseDir, filepath.FromSlash(reusedStatsPath(t, compressedReuseManifestPath)))
+	compressedReusedIndexInfo, err := os.Stat(compressedReusedIndexPath)
+	if err != nil || filepath.Ext(compressedReusedIndexPath) != ".zst" || !os.SameFile(compressedIndexInfo, compressedReusedIndexInfo) {
+		t.Fatalf("reused compressed index is not a .zst hard link to its verified source: candidate=%v reused=%v err=%v",
+			compressedIndexInfo, compressedReusedIndexInfo, err)
+	}
 	mismatchedCache, err := readManifest(manifestPath)
 	if err != nil {
 		t.Fatal(err)
