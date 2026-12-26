@@ -1,10 +1,18 @@
 # Implementation progress
 
+## 2026-12-26 · D-514 · Reach Cloud OS_READY and begin native toolchain provisioning
+
+The supervisor journal for `run-20261226T004753Z-c4fbaff31be66672` recorded authenticated `OS_READY` at `2026-12-26T01:17:48.584552236Z`, 29m35s after QEMU entered `BOOTING`. `vm status` reported guest macOS 14.6.1 / build 23G93 / ARM64, strict host-key-pinned SSH on the loopback forward, and verified guest file I/O. This closes M2 for this retained-root resume. It does not establish a fresh restore or M3.
+
+Started `vm provision` at 01:21:07Z using `profiles/toolchains/native-smoke-cloud-range-v1.json`. At the 01:24Z snapshot its authenticated SSH account/bootstrap operation was still active. The supervisor had not yet recorded `VALIDATION_READY`; no streamed toolchain digest, compiler identity, or native compile/run result is claimed. Continue the same provision operation, then run the managed ARM64 guest job and verify graceful shutdown and restart.
+
+Storage snapshot at 01:24Z: the run root overlay allocated 523,051,008 bytes and workspace free space was 3,213,877,248 bytes. Read-only GC previews identified five normal finalized/unreferenced runs totaling 13,066,240 allocated bytes and two failed EACS runs totaling 2,560,000 bytes; they were not deleted because this is immaterial to the capacity target. The other 411 managed runs are protected, referenced, or unfinished. The existing D512 backfill remains the material storage reclamation: 1,591,640,064 bytes from lossless access-profile compaction.
+
 ## 2026-12-26 · D-513 · Resume retained Cloud guest with serial-proven SSH pin
 
 The prior D511 run `run-20261226T000109Z-d0e05fecb56a1620` finalized with its EACS overlay retained after `OS_READY_FAILED`. New run `run-20261226T004753Z-c4fbaff31be66672` records that exact run as its EACS resume source and uses a new private host-key reference. Before probing SSH, the new pin was enrolled from the source run's first-boot Ed25519 proof; its private mode is 0600, its alias matches the run configuration, and the prior pin was not changed. This safely avoids trusting the stale pin that caused D511's conflict.
 
-The resumed QEMU guest remains running / BOOTING. Serial reached macOS `Early boot complete` and launchd `cache-tag`; the new run has not emitted another firstboot proof or an SSH banner yet. Data mounted, followed by `setup_rosv_data` error `c002` and a `tzinit` fallback. The root overlay is allocated at 519,012,352 bytes, the strict unmapped-range log is empty, and recent guest-root reads are progressing. These diagnostics do not yet establish the cause of the SSH delay. Next: keep observing this run until the supervisor records authenticated `OS_READY`, then provision the pinned CLT/SDK, compile/run ARM64 Swift, and validate graceful shutdown/restart.
+At D513's last pre-readiness observation, QEMU remained in `BOOTING`; serial had reached macOS `Early boot complete` and launchd `cache-tag`, with Data mounted and the observed `setup_rosv_data` `c002` / `tzinit` fallback diagnostics. The later D514 `OS_READY` record resolves the SSH-delay investigation for this retained-root resume; those boot diagnostics were not shown to cause the delay.
 
 ## 2026-12-26 · D-512 · Backfill-compress completed access profiles in Cloud
 
