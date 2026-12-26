@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-26 · D-525 · Adapt toolchain storage to Cloud memory headroom
+
+Commit `ec150c5` added an adaptive guest build volume for streamed Cloud native toolchain provisioning. An existing working toolchain is reused first. If it must be provisioned, the host's measured available memory selects a 2 GiB RAM-backed APFS volume when at least 6 GiB is available, otherwise the persistent sparse APFS volume remains the fallback. Migration from sparse to RAM first validates the mounted APFS volume and MacEmu marker, unmounts it, then removes only the known MacEmu sparse image; the LaunchDaemon recreates the RAM volume on guest boot. Focused `go test -p=1 ./internal/guestprobe ./internal/vmstart` passed, along with shell syntax and `git diff --check`.
+
+At the Cloud sample, `runtimeconfig.ReadHostLimits` reported 6,977,229,912 B available, enough for the 6,442,450,944 B RAM-volume admission threshold. The regular 8 GiB guest plus 4 GiB runtime reserve still required 12,884,901,888 B and was 5,907,671,976 B over the reported availability. This validates the selector decision only. The active D523 run began before the new code was built and has not exercised the RAM path. At 18:55Z it remained authenticated `OS_READY` with native prewarm in progress; its writable overlay allocated 2,404,331,520 B and `/workspace` had 223,432,704 B free. `VALIDATION_READY`, guest RAM-volume mount, native completion, and full lifecycle remain open.
+
 ## 2026-12-26 · D-524 · Fix the storage admission that stopped Cloud Swift validation
 
 The extended cold compile did not reach `VALIDATION_READY`. The supervisor storage monitor stopped the VM after run writable growth reached about 535 MiB against an effective 532 MiB bound, a 3.5 MiB overrun. It requested guest powerdown, waited 10 minutes, then recorded a forced QMP quit because macOS had not shut down. The EACS overlay remains retained for resumption. The guest's 2 GiB build volume was about 46% used, so this was the host writable-growth budget being exceeded, not a full guest volume.
