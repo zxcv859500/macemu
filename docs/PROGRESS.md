@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-26 · D-513 · Resume retained Cloud guest with serial-proven SSH pin
+
+The prior D511 run `run-20261226T000109Z-d0e05fecb56a1620` finalized with its EACS overlay retained after `OS_READY_FAILED`. New run `run-20261226T004753Z-c4fbaff31be66672` records that exact run as its EACS resume source and uses a new private host-key reference. Before probing SSH, the new pin was enrolled from the source run's first-boot Ed25519 proof; its private mode is 0600, its alias matches the run configuration, and the prior pin was not changed. This safely avoids trusting the stale pin that caused D511's conflict.
+
+The resumed QEMU guest remains running / BOOTING. Serial reached macOS `Early boot complete` and launchd `cache-tag`; the new run has not emitted another firstboot proof or an SSH banner yet. Data mounted, followed by `setup_rosv_data` error `c002` and a `tzinit` fallback. The root overlay is allocated at 519,012,352 bytes, the strict unmapped-range log is empty, and recent guest-root reads are progressing. These diagnostics do not yet establish the cause of the SSH delay. Next: keep observing this run until the supervisor records authenticated `OS_READY`, then provision the pinned CLT/SDK, compile/run ARM64 Swift, and validate graceful shutdown/restart.
+
 ## 2026-12-26 · D-512 · Backfill-compress completed access profiles in Cloud
 
 Ran the existing `macemu gc --compact-access-profiles --json` path against the idle private `/runs` root while the separate D504 run remained active. The completed profiles now consist of 303 guest and 14 base gzip files; no uncompressed profile remains in that run root. Streaming verification decompressed all 317 archives successfully: 1,680,634,644 logical bytes are represented by 5,789,360 compressed bytes. Measured `/runs` physical allocation decreased from 8,645,799,936 to 7,054,159,872 bytes (1,591,640,064 bytes reclaimed); Cloud free space rose from 1,551,216,640 to 3,221,889,024 bytes during the operation. The 64 GiB range-backed root anchor remains sparse; this work only removes redundant JSON telemetry allocation.
