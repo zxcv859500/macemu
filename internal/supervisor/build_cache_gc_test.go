@@ -87,6 +87,45 @@ func TestReclaimRegenerableBuildCachesRemovesConfiguredGoBuildCache(t *testing.T
 	}
 }
 
+func TestReclaimRegenerableBuildCachesRemovesAgentModuleCache(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(root, "build-cache", "go-mod-agent")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	moduleDir := filepath.Join(cache, "github.com", "vendor", "module@v1")
+	if err := os.MkdirAll(moduleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDir, "module.go"), []byte("regenerable Go module cache"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{
+		moduleDir,
+		filepath.Dir(moduleDir),
+		filepath.Dir(filepath.Dir(moduleDir)),
+		cache,
+	} {
+		if err := os.Chmod(directory, 0o500); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := reclaimRegenerableBuildCaches(root, []string{root}, func() ([]string, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.BytesRemoved == 0 || len(result.PathsRemoved) != 1 || result.PathsRemoved[0] != "build-cache/go-mod-agent" {
+		t.Fatalf("result=%+v; want only the configured agent module cache reclaimed", result)
+	}
+	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+		t.Fatalf("configured Go module cache remains or could not be inspected: %v", err)
+	}
+}
+
 func TestReclaimRegenerableBuildCachesSkipsActiveBuildAndUnmonitoredRoot(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {

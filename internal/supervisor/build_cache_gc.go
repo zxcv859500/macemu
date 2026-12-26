@@ -25,6 +25,7 @@ type BuildCacheGarbageCollectionResult struct {
 var regenerableBuildCachePaths = [][]string{
 	{"build-cache", "go"},
 	{"build-cache", "go-build"},
+	{"build-cache", "go-mod-agent"},
 	{"build-cache", "golang-modcache"},
 	{"build-cache", "reims-vgpu-cargo", "registry"},
 	{"build-cache", "reims-vgpu-cargo", "git"},
@@ -165,6 +166,10 @@ func reclaimRegenerableBuildCaches(root string, storageDirectories []string, ins
 			result.Failures = append(result.Failures, fmt.Sprintf("%s: measure: %v", strings.Join(parts, "/"), err))
 			continue
 		}
+		if err := makeOwnedCacheDirectoriesWritable(candidate, device); err != nil {
+			result.Failures = append(result.Failures, fmt.Sprintf("%s: prepare read-only cache directories: %v", strings.Join(parts, "/"), err))
+			continue
+		}
 		removeErr := os.RemoveAll(candidate)
 		remaining := uint64(0)
 		if _, statErr := os.Lstat(candidate); statErr == nil {
@@ -191,6 +196,53 @@ func reclaimRegenerableBuildCaches(root string, storageDirectories []string, ins
 		result.PathsRemoved = append(result.PathsRemoved, strings.Join(parts, "/"))
 	}
 	return result, nil
+}
+
+// makeOwnedCacheDirectoriesWritable prepares Go module-cache trees, which
+// intentionally mark extracted module directories read-only. It changes only
+// real directories on the measured filesystem that belong to the current
+// process; the caller has already rejected symlinks, nested mounts, and hard
+// links before using this helper.
+func makeOwnedCacheDirectoriesWritable(root string, expectedDevice uint64) error {
+	type directoryMode struct {
+		path string
+		mode fs.FileMode
+	}
+	var directories []directoryMode
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink inside cache candidate: %s", path)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || uint64(stat.Dev) != expectedDevice {
+			return fmt.Errorf("cache directory filesystem identity is unavailable or changed: %s", path)
+		}
+		if info.IsDir() {
+			if int(stat.Uid) != os.Geteuid() {
+				return fmt.Errorf("cache directory is not owned by the current user: %s", path)
+			}
+			directories = append(directories, directoryMode{path: path, mode: info.Mode().Perm()})
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, directory := range directories {
+		if directory.mode&0o700 == 0o700 {
+			continue
+		}
+		if err := os.Chmod(directory.path, directory.mode|0o700); err != nil {
+			return fmt.Errorf("make owned cache directory writable %s: %w", directory.path, err)
+		}
+	}
+	return nil
 }
 
 func activeBuildTools() ([]string, error) {
