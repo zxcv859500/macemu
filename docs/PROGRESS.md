@@ -1,8 +1,10 @@
 # Implementation progress
 
-## 2026-12-26 · D-522 · Reach normal early boot on the retained range-backed root
+## 2026-12-26 · D-522 · Reach firstboot host-key enrollment on the retained range-backed root
 
-Run `run-20261226T102016Z-ab1c655ed5dbc323` reached `Early boot complete. Continuing system boot.` at 10:30:17Z under the 7,200-second guest-readiness deadline. QEMU was still running at 10:30:48Z, with no WindowServer or firstboot/SSH evidence yet. At 10:30:34Z the 64 GiB logical range-backed image tuple allocated 478,146,560 bytes; tuple plus run directory allocated 1,256,034,304 bytes. The base served 231,707,648 read bytes across 52,313 unique 4 KiB blocks, with zero writes/trims and no unmapped reads. Workspace free space was 1,627,041,792 bytes and cgroup memory was 9,784,238,080 bytes. This is a live early-boot sample, not full lifecycle high-water or OS_READY. Continue through authenticated SSH, native execution, graceful stop, and restart.
+Run `run-20261226T102016Z-ab1c655ed5dbc323` reached early boot at 10:30:17Z under the 7,200-second guest-readiness deadline. At 11:24Z its firstboot SSH coordinator found the existing `macemu` UID 501 admin account (`created=no`), installed its authorized key, emitted the SSH host-key marker, and reported `stock_sshd_service=true`. The account bootstrap had reported `Remote Login: Off` and deferred SSH startup. The supervisor enrolled `d518-firstboot-20261226`; a direct comparison confirmed its key type and public-key bytes match the serial marker. At 11:28Z the run remained `BOOTING`; the host-forwarded port returned no SSH banner, so authenticated SSH/file I/O and OS_READY are still open. Rgfx WindowServer allocation records appeared, but VNC still showed stale firmware text and is not GUI-readiness evidence.
+
+At the 11:28Z sample, the 68,719,476,736-byte logical range-backed root tuple allocated 478,146,560 bytes; tuple plus run directory allocated 1,285,115,904 bytes. The base served 718,681,088 read bytes / 663,195,648 unique 4 KiB bytes, with zero writes/trims and no unmapped reads. Workspace free space was 1,597,132,800 bytes. Task-cgroup memory was 13,773,221,888 bytes and QEMU RSS was 5,555,220 KiB; OOM counters remained 13/4. This retained-root sample is not fresh-restore or full-lifecycle high-water. Continue through pinned authenticated SSH and guest file I/O, native toolchain/build/run, graceful shutdown, restart, and revalidation; P0–P9 and SPEC R-001/R-005 remain open.
 
 ## 2026-12-26 · D-521 · Resume the retained firstboot state
 
