@@ -22,8 +22,10 @@ const (
 	macOSAccountBootstrapTimeout = 10 * time.Minute
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "f29935064a6177b15a5e70e9d6a31057eea2f80e7ce3e640060017624c9f69b3"
-	macOSBuildVolumeScriptSHA256 = "bd155514228687c41371305202ab7dfcd166eac62f9e305ed82983a506178f0a"
+	macOSAccountScriptSHA256     = "11e922ca7a64097305702ae98fabfb71ae0c9dfd849cc7985ff322d5135ea9db"
+	macOSBuildVolumeScriptSHA256 = "85ea03b585cae6faf6caacceb3e4bf6b5f7c85e59b49805732a615df6f20def7"
+	MacOSBuildVolumeModeRAM      = "ram"
+	MacOSBuildVolumeModeSparse   = "sparse"
 )
 
 // MacOSAccountBootstrapRequest binds the first-account setup operation to the
@@ -37,6 +39,7 @@ type MacOSAccountBootstrapRequest struct {
 	ExpectedOSVersion    string
 	ExpectedOSBuild      string
 	ExpectedArchitecture string
+	BuildVolumeMode      string
 	Timeout              time.Duration
 }
 
@@ -57,7 +60,7 @@ type MacOSAccountBootstrapResult struct {
 
 // BootstrapMacOSAccount creates or verifies the macemu admin account,
 // installs the public half of the existing root bootstrap key, prepares the
-// guest's APFS sparse build volume, and verifies SSH login as the managed
+// guest's selected APFS build volume, and verifies SSH login as the managed
 // account. The SystemConfiguration Remote Login flag is reported separately. The scripts
 // and public key are streamed in one bounded tar archive over strict SSH; no
 // key file or package is materialized on the Cloud host.
@@ -74,6 +77,11 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if request.Timeout <= 0 || request.Timeout > macOSAccountBootstrapTimeout {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", fmt.Errorf("bootstrap timeout must be between 1ns and %s", macOSAccountBootstrapTimeout))
 	}
+	buildVolumeMode, err := normalizeMacOSBuildVolumeMode(request.BuildVolumeMode)
+	if err != nil {
+		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", err)
+	}
+	request.BuildVolumeMode = buildVolumeMode
 	sshRequest := Request{
 		SSHProgram: request.SSHProgram, Port: request.Port, Credentials: request.Credentials,
 		RunDir: request.RunDir, ExpectedOSVersion: request.ExpectedOSVersion,
@@ -132,7 +140,7 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_INVALID", errors.New("create private bootstrap workspace identity"))
 	}
 	workspace := "/Library/MacEmu/macemu-account-" + hex.EncodeToString(nonceBytes[:])
-	remoteCommand := macOSAccountBootstrapRemoteCommand(workspace)
+	remoteCommand := macOSAccountBootstrapRemoteCommand(workspace, request.BuildVolumeMode)
 	operation, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
 	consumer := exec.CommandContext(operation, request.SSHProgram, sshCommandArgs(sshRequest, remoteCommand)...)
@@ -183,11 +191,28 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	if err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
+	wantStorage := "guest-root-apfs-sparse-image"
+	if request.BuildVolumeMode == MacOSBuildVolumeModeRAM {
+		wantStorage = "guest-ram-apfs"
+	}
+	if result.BuildVolumeStorage != wantStorage {
+		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("guest did not create the requested build-volume storage mode"))
+	}
 	if err := verifyManagedMacOSAccountSSH(operation, sshRequest, result.UID); err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
 	result.ManagedAccountSSHAuthenticated = true
 	return result, nil
+}
+
+func normalizeMacOSBuildVolumeMode(mode string) (string, error) {
+	if mode == "" {
+		return MacOSBuildVolumeModeSparse, nil
+	}
+	if mode != MacOSBuildVolumeModeRAM && mode != MacOSBuildVolumeModeSparse {
+		return "", errors.New("build-volume mode must be ram or sparse")
+	}
+	return mode, nil
 }
 
 func verifyManagedMacOSAccountSSH(ctx context.Context, request Request, expectedUID int) error {
@@ -291,15 +316,16 @@ func writeMacOSAccountBootstrapArchive(destination io.Writer, accountScriptPath,
 	return nil
 }
 
-func macOSAccountBootstrapRemoteCommand(workspace string) string {
+func macOSAccountBootstrapRemoteCommand(workspace, buildVolumeMode string) string {
 	quotedWorkspace := shellQuote(workspace)
+	quotedBuildVolumeMode := shellQuote(buildVolumeMode)
 	return "set -eu; work=" + quotedWorkspace +
 		"; /bin/mkdir -m 0700 \"$work\"; trap '/bin/rm -rf \"$work\"' EXIT" +
 		"; /usr/bin/tar -xzf - -C \"$work\"" +
 		"; /bin/test -x \"$work/bootstrap-macos-account.sh\"" +
 		"; /bin/test -x \"$work/bootstrap-macos-toolchain-ramdisk.sh\"" +
 		"; /bin/test -s \"$work/macemu-bootstrap.pub\"" +
-		"; /bin/bash \"$work/bootstrap-macos-account.sh\" macemu 'MacEmu Cloud' \"$work/macemu-bootstrap.pub\" admin" +
+		"; /bin/bash \"$work/bootstrap-macos-account.sh\" macemu 'MacEmu Cloud' \"$work/macemu-bootstrap.pub\" admin " + quotedBuildVolumeMode +
 		"; /usr/bin/printf '%s\\n' " + shellQuote(macOSAccountBootstrapToken)
 }
 
@@ -323,7 +349,8 @@ func parseMacOSAccountBootstrapOutput(output string) (MacOSAccountBootstrapResul
 	if err != nil || uid < 500 || lastLine != macOSAccountBootstrapToken || fields["account"] != macOSAccountBootstrapName ||
 		(fields["created"] != "yes" && fields["created"] != "no") || fields["account_kind"] != "admin" ||
 		fields["volume"] != appleToolchainBuildVolume || fields["owner"] != macOSAccountBootstrapName ||
-		fields["max_bytes"] != "2147483648" || fields["storage"] != "guest-root-apfs-sparse-image" || !result.SSHServiceReady {
+		fields["max_bytes"] != "2147483648" ||
+		(fields["storage"] != "guest-root-apfs-sparse-image" && fields["storage"] != "guest-ram-apfs") || !result.SSHServiceReady {
 		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, SSH-service, and build-volume bootstrap")
 	}
 	result.Username, result.UID = macOSAccountBootstrapName, uid

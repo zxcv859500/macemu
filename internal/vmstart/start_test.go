@@ -43,6 +43,30 @@ func TestResolveBuildCacheRoot(t *testing.T) {
 	}
 }
 
+func TestSelectToolchainBuildVolumeModeUsesMemoryHeadroom(t *testing.T) {
+	required := toolchainRAMDiskCapacityBytes + toolchainRAMDiskHostReserve
+	for _, test := range []struct {
+		name      string
+		available uint64
+		source    string
+		want      string
+	}{
+		{name: "enough measured memory uses RAM disk", available: required, source: "cgroup v2 memory", want: guestprobe.MacOSBuildVolumeModeRAM},
+		{name: "low memory uses sparse fallback", available: required - 1, source: "cgroup v2 memory", want: guestprobe.MacOSBuildVolumeModeSparse},
+		{name: "unknown memory uses sparse fallback", available: required, want: guestprobe.MacOSBuildVolumeModeSparse},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := selectToolchainBuildVolumeMode(runtimeconfig.HostLimits{
+				AvailableMemoryBytes: test.available,
+				Source:               test.source,
+			})
+			if got != test.want {
+				t.Fatalf("selectToolchainBuildVolumeMode()=%q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestReserveQualificationVNCPortUsesExclusiveLoopbackPort(t *testing.T) {
 	listener, port, err := reserveQualificationVNCPort()
 	if err != nil {

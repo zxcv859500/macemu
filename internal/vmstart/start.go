@@ -40,6 +40,8 @@ const (
 	defaultQualificationWriteBudget = uint64(1) << 30
 	defaultNativeSmokeWriteBudget   = uint64(4) << 30
 	nativeSmokeProvisioningTimeout  = 4 * time.Hour
+	toolchainRAMDiskCapacityBytes   = uint64(2) << 30
+	toolchainRAMDiskHostReserve     = uint64(4) << 30
 )
 
 // Inputs names non-secret configuration for one run. SSH private keys remain
@@ -123,6 +125,9 @@ type Result struct {
 type ProvisioningStage struct {
 	PlanID                    string                                        `json:"plan_id"`
 	PlanSHA256                string                                        `json:"plan_sha256"`
+	BuildVolumeMode           string                                        `json:"build_volume_mode,omitempty"`
+	HostMemoryAvailableBytes  uint64                                        `json:"host_memory_available_bytes,omitempty"`
+	HostMemorySource          string                                        `json:"host_memory_source,omitempty"`
 	Downloads                 []provisioning.ArtifactResult                 `json:"downloads"`
 	Transfer                  guestprobe.ProvisioningArtifactTransferResult `json:"transfer"`
 	Packages                  []provisioning.Package                        `json:"packages,omitempty"`
@@ -132,6 +137,16 @@ type ProvisioningStage struct {
 	ExistingToolchainReused   bool                                          `json:"existing_toolchain_reused,omitempty"`
 	NativeSmokePrewarm        *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
 	NativeReadiness           *supervisor.NativeReadinessEvidence           `json:"-"`
+}
+
+func selectToolchainBuildVolumeMode(limits runtimeconfig.HostLimits) string {
+	// Reserve the full bounded RAM disk plus the runtime's existing 4 GiB
+	// headroom. An unknown reading keeps the persistent sparse fallback.
+	required := toolchainRAMDiskCapacityBytes + toolchainRAMDiskHostReserve
+	if limits.Source != "" && limits.AvailableMemoryBytes >= required {
+		return guestprobe.MacOSBuildVolumeModeRAM
+	}
+	return guestprobe.MacOSBuildVolumeModeSparse
 }
 
 type nativeSmokePrewarmEvidence struct {
@@ -1145,34 +1160,42 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		Username: config.GuestReadiness.Username, IdentityFile: config.GuestReadiness.IdentityFile,
 		KnownHostsFile: config.GuestReadiness.KnownHostsFile, HostKeyAlias: config.GuestReadiness.HostKeyAlias,
 	}
-	// First-boot SSH setup creates the macemu account before OS_READY and
-	// deliberately skips the build volume there. Always use the same pinned
-	// identity through its root authorized_keys entry to finish the root-owned
-	// account/build-volume bootstrap, even when subsequent guest work uses the
-	// managed macemu account.
-	accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
-		SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
-		Port: config.Network.SSHHostPort, Credentials: macOSAccountBootstrapCredentials(credentials), RunDir: runDir,
-		ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-		ExpectedArchitecture: expected.GuestArchitecture, Timeout: 10 * time.Minute,
-	})
-	if bootstrapErr != nil {
-		return stage, fmt.Errorf("bootstrap Cloud guest account, SSH service, and persistent APFS build volume: %w", bootstrapErr)
-	}
-	stage.FirstBootAccountBootstrap = &accountBootstrap
-	// A retained EACS root may already contain the exact Swift/SDK toolchain.
-	// Prove that first with the fixed ARM64 compile/run probe; re-streaming the
-	// large package can fail a conservative free-space check even when reuse is
-	// safe, and needlessly replaces data on the persistent build volume.
+	// Reuse a working installed tree before choosing storage. In particular,
+	// this leaves an existing sparse volume untouched and avoids re-downloading
+	// Apple packages on every retained-root restart.
 	prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
 	if prewarmErr == nil && prewarm.Evaluation.Passed {
 		stage.ExistingToolchainReused = true
+		stage.BuildVolumeMode = "existing"
 	} else {
+		// First-boot SSH setup creates the macemu account before OS_READY and
+		// deliberately skips the build volume there. Complete the root-owned
+		// build-volume bootstrap only when a new toolchain must be provisioned.
+		buildVolumeMode := guestprobe.MacOSBuildVolumeModeSparse
+		if limits, limitsErr := runtimeconfig.ReadHostLimits(); limitsErr == nil {
+			stage.HostMemoryAvailableBytes = limits.AvailableMemoryBytes
+			stage.HostMemorySource = limits.Source
+			buildVolumeMode = selectToolchainBuildVolumeMode(limits)
+		} else {
+			stage.HostMemorySource = "unavailable"
+		}
+		stage.BuildVolumeMode = buildVolumeMode
+		accountBootstrap, bootstrapErr := guestprobe.BootstrapMacOSAccount(ctx, guestprobe.MacOSAccountBootstrapRequest{
+			SSHProgram: config.GuestReadiness.SSHProgram, ResourceRoot: resourceRoot,
+			Port: config.Network.SSHHostPort, Credentials: macOSAccountBootstrapCredentials(credentials), RunDir: runDir,
+			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+			ExpectedArchitecture: expected.GuestArchitecture, BuildVolumeMode: buildVolumeMode, Timeout: 10 * time.Minute,
+		})
+		if bootstrapErr != nil {
+			return stage, fmt.Errorf("bootstrap Cloud guest account and selected APFS build volume: %w", bootstrapErr)
+		}
+		stage.FirstBootAccountBootstrap = &accountBootstrap
 		stream, streamErr := guestprobe.StreamAppleToolchain(ctx, guestprobe.AppleToolchainStreamRequest{
 			SSHProgram: config.GuestReadiness.SSHProgram, PythonProgram: "/usr/bin/python3", ResourceRoot: resourceRoot,
 			Port: config.Network.SSHHostPort, Credentials: credentials, RunDir: runDir,
 			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
-			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 20 * time.Minute,
+			ExpectedArchitecture: expected.GuestArchitecture, BuildVolumeStorage: accountBootstrap.BuildVolumeStorage,
+			Timeout: 20 * time.Minute,
 		})
 		if streamErr != nil {
 			if prewarmErr != nil {

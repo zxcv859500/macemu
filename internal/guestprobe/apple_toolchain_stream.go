@@ -45,6 +45,7 @@ type AppleToolchainStreamRequest struct {
 	ExpectedOSVersion    string
 	ExpectedOSBuild      string
 	ExpectedArchitecture string
+	BuildVolumeStorage   string
 	Timeout              time.Duration
 }
 
@@ -65,7 +66,7 @@ type AppleToolchainStreamResult struct {
 }
 
 // StreamAppleToolchain validates the pinned local streamer/profile resources,
-// requires the prepared guest APFS sparse build volume, and streams both
+// requires the selected guest APFS build volume, and streams both
 // selected Apple package subsets directly into that volume over strict SSH.
 func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamRequest) (AppleToolchainStreamResult, error) {
 	if ctx == nil {
@@ -74,6 +75,12 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 	var err error
 	if err := ctx.Err(); err != nil {
 		return AppleToolchainStreamResult{}, err
+	}
+	if request.BuildVolumeStorage == "" {
+		request.BuildVolumeStorage = appleToolchainBuildVolumeStorage
+	}
+	if request.BuildVolumeStorage != "guest-root-apfs-sparse-image" && request.BuildVolumeStorage != "guest-ram-apfs" {
+		return AppleToolchainStreamResult{}, probeError("APPLE_TOOLCHAIN_STREAM_INVALID", errors.New("build-volume storage mode is invalid"))
 	}
 	if request.Timeout <= 0 || request.Timeout > appleToolchainStreamTimeout {
 		return AppleToolchainStreamResult{}, probeError("APPLE_TOOLCHAIN_STREAM_INVALID", fmt.Errorf("stream timeout must be between 1ns and %s", appleToolchainStreamTimeout))
@@ -169,7 +176,7 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 		CompilerTreeBytes: 819223266, SDKPackageSHA256: appleSDKArtifactSHA256,
 		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101074891,
 		BuildVolume: appleToolchainBuildVolume, BuildVolumeMaxBytes: appleToolchainBuildVolumeMaxBytes,
-		BuildVolumeStorage: appleToolchainBuildVolumeStorage,
+		BuildVolumeStorage: request.BuildVolumeStorage,
 	}, nil
 }
 

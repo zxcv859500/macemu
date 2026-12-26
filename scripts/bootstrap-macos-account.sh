@@ -19,14 +19,15 @@ if [[ "$(/usr/bin/id -u)" != "0" ]]; then
 	fail 'must run as root inside the macOS guest'
 fi
 
-if [[ $# -lt 3 || $# -gt 4 ]]; then
-	fail 'usage: bootstrap-macos-account.sh <username> <full-name> <public-key-file> [admin|standard]'
+if [[ $# -lt 3 || $# -gt 5 ]]; then
+	fail 'usage: bootstrap-macos-account.sh <username> <full-name> <public-key-file> [admin|standard] [ram|sparse]'
 fi
 
 username="$1"
 full_name="$2"
 public_key_file="$3"
 account_kind="${4:-admin}"
+build_volume_mode="${5:-sparse}"
 
 if [[ ! "$username" =~ ^[a-z][a-z0-9_-]{0,30}$ ]]; then
 	fail 'username must use lowercase ASCII letters, digits, underscore, or hyphen'
@@ -36,6 +37,9 @@ if [[ "$username" == 'root' || -z "$full_name" ]]; then
 fi
 if [[ "$account_kind" != 'admin' && "$account_kind" != 'standard' ]]; then
 	fail 'account type must be admin or standard'
+fi
+if [[ "$build_volume_mode" != 'ram' && "$build_volume_mode" != 'sparse' ]]; then
+	fail 'toolchain build-volume mode must be ram or sparse'
 fi
 if [[ ! -f "$public_key_file" || ! -r "$public_key_file" ]]; then
 	fail 'public key file is missing or unreadable'
@@ -129,7 +133,7 @@ if [[ ! -x "$ramdisk_script" ]]; then
 	fail 'toolchain RAM disk bootstrap script is missing or not executable'
 fi
 if [[ "${MACEMU_SKIP_TOOLCHAIN_RAMDISK:-false}" != 'true' ]]; then
-	"$ramdisk_script" "$username"
+	"$ramdisk_script" "$username" "$build_volume_mode"
 fi
 
 remote_login_status="$(/usr/sbin/systemsetup -getremotelogin 2>&1 || true)"

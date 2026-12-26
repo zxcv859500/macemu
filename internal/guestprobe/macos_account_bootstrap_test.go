@@ -37,8 +37,9 @@ func TestMacOSAccountBootstrapArchiveContainsOnlyPinnedScriptsAndPublicKey(t *te
 		"guest-root-apfs-sparse-image",
 		"ram://4194304",
 		".macemu-build-volume-v1",
-		"the existing unmarked build mount is not the known 2 GiB legacy RAM disk",
-		"the sparse APFS build image did not mount at the pinned path",
+		"if [[ \"$current_storage\" == 'sparse' && \"$mode\" == 'ram' ]]; then",
+		"The mounted marker and hdiutil path proved this is MacEmu's own",
+		"the selected APFS build volume did not mount at the pinned path",
 		"<key>RunAtLoad</key>",
 		"<string>$installed_script</string>",
 		"<key>SuccessfulExit</key>",
@@ -130,8 +131,13 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "SSH service: On", "SSH service: Off", 1)); err == nil {
 		t.Fatal("account bootstrap accepted an unavailable SSH service")
 	}
+	ramOutput := strings.Replace(output, "storage=guest-root-apfs-sparse-image", "storage=guest-ram-apfs", 1)
+	ramResult, err := parseMacOSAccountBootstrapOutput(ramOutput)
+	if err != nil || ramResult.BuildVolumeStorage != "guest-ram-apfs" {
+		t.Fatalf("account bootstrap rejected the verified RAM-backed build volume: result=%+v err=%v", ramResult, err)
+	}
 	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "storage=guest-root-apfs-sparse-image", "storage=guest-ramdisk", 1)); err == nil {
-		t.Fatal("account bootstrap accepted a RAM-backed build volume")
+		t.Fatal("account bootstrap accepted an unknown build-volume storage type")
 	}
 	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "max_bytes=2147483648", "max_bytes=4294967296", 1)); err == nil {
 		t.Fatal("account bootstrap accepted a build volume above its 2 GiB bound")
@@ -164,13 +170,14 @@ func TestVerifyManagedMacOSAccountSSHRequiresExpectedUID(t *testing.T) {
 }
 
 func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) {
-	command := macOSAccountBootstrapRemoteCommand("/Library/MacEmu/macemu-account-0123")
+	command := macOSAccountBootstrapRemoteCommand("/Library/MacEmu/macemu-account-0123", MacOSBuildVolumeModeRAM)
 	for _, expected := range []string{
 		"/bin/mkdir -m 0700",
 		"trap '/bin/rm -rf",
 		"/usr/bin/tar -xzf - -C",
 		"/bin/bash",
 		"macemu-bootstrap.pub",
+		"admin 'ram'",
 		"MACEMU_FIRST_BOOT_ACCOUNT_V1_OK",
 	} {
 		if !strings.Contains(command, expected) {
@@ -179,6 +186,25 @@ func TestMacOSAccountBootstrapRemoteCommandCleansPrivateWorkspace(t *testing.T) 
 	}
 	if strings.Contains(command, "/private/tmp") {
 		t.Fatalf("bootstrap workspace depends on /private/tmp, which is absent during early guest boot: %q", command)
+	}
+}
+
+func TestNormalizeMacOSBuildVolumeMode(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: MacOSBuildVolumeModeSparse},
+		{input: MacOSBuildVolumeModeRAM, want: MacOSBuildVolumeModeRAM},
+		{input: MacOSBuildVolumeModeSparse, want: MacOSBuildVolumeModeSparse},
+	} {
+		got, err := normalizeMacOSBuildVolumeMode(test.input)
+		if err != nil || got != test.want {
+			t.Errorf("normalizeMacOSBuildVolumeMode(%q)=(%q,%v), want %q", test.input, got, err, test.want)
+		}
+	}
+	if _, err := normalizeMacOSBuildVolumeMode("tmpfs"); err == nil {
+		t.Fatal("accepted unsupported build-volume mode")
 	}
 }
 

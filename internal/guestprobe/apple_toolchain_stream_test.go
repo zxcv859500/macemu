@@ -123,6 +123,15 @@ func TestAppleToolchainStreamResultReportsSparseBuildVolumeStorage(t *testing.T)
 	}
 }
 
+func TestStreamAppleToolchainRejectsUnsupportedBuildVolumeStorage(t *testing.T) {
+	_, err := StreamAppleToolchain(context.Background(), AppleToolchainStreamRequest{
+		BuildVolumeStorage: "unbounded-host-disk",
+	})
+	if err == nil || !strings.Contains(err.Error(), "build-volume storage mode is invalid") {
+		t.Fatalf("StreamAppleToolchain error=%v; want unsupported build-volume mode rejection", err)
+	}
+}
+
 func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T) {
 	command := appleToolchainExtractCommand(
 		appleToolchainBuildVolume, "Library/Developer/CommandLineTools", ".",
