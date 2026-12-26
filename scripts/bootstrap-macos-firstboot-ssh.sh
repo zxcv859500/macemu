@@ -148,6 +148,8 @@ fi
 # QEMU user networking uses 10.0.2.2 as the guest gateway. The interface can
 # come up after this RunAtLoad job starts. Retry briefly; restrict=on still
 # filters guest egress at the QEMU boundary.
+printf 'requesting DHCP on en0 for QEMU user networking\n'
+/usr/sbin/ipconfig set en0 DHCP 2>&1 || true
 route_ready=false
 attempt=0
 while (( attempt < 30 )); do
@@ -206,6 +208,11 @@ if [[ "$sshd_banner" != SSH-2.0-* ]]; then
 	# before a client socket is attached, so refresh the conventional foreground
 	# LaunchDaemon from the staged plist, including after a previous failed run.
 	if [[ -f "$direct_sshd_plist" ]]; then
+		# The socket-activated stock service can retain TCP/22 even when it has no
+		# sshd process or useful banner. Release that listener before starting the
+		# standalone daemon, otherwise sshd -D fails with EADDRINUSE.
+		/bin/launchctl disable system/com.openssh.sshd || true
+		/bin/launchctl bootout system/com.openssh.sshd >/dev/null 2>&1 || true
 		if /bin/launchctl print system/com.macemu.sshd >/dev/null 2>&1; then
 			/bin/launchctl bootout system/com.macemu.sshd || true
 		fi
