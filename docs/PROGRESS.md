@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-26 · D-512 · Backfill-compress completed access profiles in Cloud
+
+Ran the existing `macemu gc --compact-access-profiles --json` path against the idle private `/runs` root while the separate D504 run remained active. The completed profiles now consist of 303 guest and 14 base gzip files; no uncompressed profile remains in that run root. Streaming verification decompressed all 317 archives successfully: 1,680,634,644 logical bytes are represented by 5,789,360 compressed bytes. Measured `/runs` physical allocation decreased from 8,645,799,936 to 7,054,159,872 bytes (1,591,640,064 bytes reclaimed); Cloud free space rose from 1,551,216,640 to 3,221,889,024 bytes during the operation. The 64 GiB range-backed root anchor remains sparse; this work only removes redundant JSON telemetry allocation.
+
+The active D504 run `run-20261226T004753Z-c4fbaff31be66672` is still BOOTING. It has not yet emitted first-boot host-key proof or accepted an SSH banner, so authenticated OS_READY, toolchain provisioning, ARM64 Swift execution, graceful stop/restart, and full SPEC completion remain open. Continue observing that run; storage-profile backfill alone does not satisfy the project goal.
+
 ## 2026-12-25 · D-509 · Compact completed guest-access profiles before storage admission
 
 A physical-allocation inventory found 309 `root-guest.access.json` profiles using 1,636,814,848 allocated bytes (1.64 GB / 1.52 GiB), plus 20 `root-base.access.json` profiles using 111,910,912 bytes. Together they account for 1,748,725,760 allocated bytes (1.75 GB / 1.63 GiB). A representative 5,592,776-byte guest profile compressed losslessly to 33,725 bytes with gzip level 1.
