@@ -2890,7 +2890,7 @@ At 23:38:28Z, strict root access was 26,625 reads / 511,939,584 requested bytes 
 
 The supervisor is continuing native readiness. A prebuilt private Darwin/ARM64 guest job is configured to submit once the run reaches `VALIDATION_READY`, then collect its ARM64 Swift compile/run artifact. Job completion, graceful shutdown, a second restart/revalidation, fresh-root account setup, the complete restore-to-run 3–5 GiB lifecycle measurement, remaining P0–P9, and the full SPEC are still open. Private evidence: `../macemu-private/runs/run-20261223T231012Z-f4b56072049e2290/` and `../macemu-private/evidence/d456-managed-job-20261223/request/`. No IPSW, guest root data, or credentials were committed.
 
-## 2026-12-26 · D-487 · Preserve compressed Deflate index format during restore import
+## 2026-12-26 · D-510 · Preserve compressed Deflate index format during restore import
 
 The range-backed Cloud restore completed in 1h25m19s without saving a complete IPSW archive. Across 2,560 samples, selected restore-path allocation reached 1,261,527,040 bytes; sampled cgroup `memory.current` peaked at 8,643,358,720 bytes of 17,179,869,184, and OOM counters did not increase. Interface RX grew by 36,008,263,140 bytes during the interval; this is aggregate interface traffic, not an exact IPSW payload counter.
 
