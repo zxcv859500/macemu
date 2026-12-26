@@ -6,7 +6,9 @@ import importlib.util
 import json
 import os
 import plistlib
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,7 +171,13 @@ class SingleUserImageTests(unittest.TestCase):
             source.mkdir(mode=0o700)
             destination.mkdir(mode=0o700)
             config = fixture_cpio()
+            zstd = shutil.which("zstd")
+            if zstd is None:
+                self.skipTest("the zstd executable is required for the compressed-index fixture")
             index_bytes = b"immutable indexed-deflate checkpoint fixture"
+            compressed_index = subprocess.run(
+                [zstd, "--quiet", "--stdout"], input=index_bytes, check=True, capture_output=True
+            ).stdout
             index_digest = hashlib.sha256(index_bytes).hexdigest()
             range_map_bytes = json.dumps(
                 {
@@ -180,7 +188,7 @@ class SingleUserImageTests(unittest.TestCase):
                             "id": "cryptex-system",
                             "deflate": {
                                 "index_root_id": "restore-source",
-                                "index_path": "restore-deflate-cryptex.idx",
+                                "index_path": "restore-deflate-cryptex.idx.zst",
                                 "index_sha256": index_digest,
                             },
                         }
@@ -193,9 +201,9 @@ class SingleUserImageTests(unittest.TestCase):
             private_write(source / "config.cpio", config, 0o400)
             private_write(source / "disk.raw", b"immutable-root-fixture", 0o400)
             private_write(source / "range-map.json", range_map_bytes, 0o600)
-            private_write(source / "restore-deflate-cryptex.idx", index_bytes, 0o600)
+            private_write(source / "restore-deflate-cryptex.idx.zst", compressed_index, 0o600)
             private_write(shared / "range-map.json", range_map_bytes, 0o600)
-            private_write(shared / "restore-deflate-cryptex.idx", index_bytes, 0o600)
+            private_write(shared / "restore-deflate-cryptex.idx.zst", compressed_index, 0o600)
             manifest = {
                 "image_id": "source-image",
                 "root": {
@@ -212,7 +220,7 @@ class SingleUserImageTests(unittest.TestCase):
             canonical_sources = {
                 "disk.raw": source / "disk.raw",
                 "range-map.json": shared / "range-map.json",
-                "restore-deflate-cryptex.idx": shared / "restore-deflate-cryptex.idx",
+                "restore-deflate-cryptex.idx.zst": shared / "restore-deflate-cryptex.idx.zst",
             }
             for name, canonical_source in canonical_sources.items():
                 source_info = os.stat(canonical_source)
@@ -221,7 +229,7 @@ class SingleUserImageTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(source_info.st_mode), 0o400)
                 self.assertEqual(stat.S_IMODE(target_info.st_mode), 0o400)
             self.assertEqual(stat.S_IMODE((source / "range-map.json").stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE((source / "restore-deflate-cryptex.idx").stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE((source / "restore-deflate-cryptex.idx.zst").stat().st_mode), 0o600)
             result = json.loads((destination / "manifest.json").read_text())
             self.assertEqual(result["root"]["range_backed_manifest_sha256"], range_map_digest)
 

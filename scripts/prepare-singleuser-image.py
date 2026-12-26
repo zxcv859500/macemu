@@ -11,6 +11,7 @@ import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -86,6 +87,68 @@ def verified_private_file(source: Path, relative: str, expected_sha256: str, *, 
     if chunks is not None:
         content = b"".join(chunks)
     return content, before
+
+
+def verified_private_index(source: Path, relative: str, expected_sha256: str) -> os.stat_result:
+    """Verify the decoded binary digest for raw or Zstandard Deflate indexes."""
+    if not SHA256_RE.fullmatch(expected_sha256):
+        raise ValueError("immutable Deflate index has an invalid SHA-256 digest")
+    path = safe_manifest_path(source, relative)
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode) or before.st_mode & 0o077:
+        raise ValueError(f"immutable Deflate index is not a private regular file: {relative}")
+    if before.st_size > MAX_DEFLATE_INDEX_BYTES:
+        raise ValueError(f"immutable Deflate index exceeds its size limit: {relative}")
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    digest = hashlib.sha256()
+    total = 0
+    with os.fdopen(descriptor, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise ValueError(f"immutable Deflate index changed while opening: {relative}")
+        if relative.endswith(".zst"):
+            zstd = shutil.which("zstd")
+            if zstd is None:
+                raise ValueError("the zstd executable is required to verify compressed Deflate indexes")
+            process = subprocess.Popen(
+                [zstd, "--quiet", "--decompress", "--stdout"],
+                stdin=stream,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                if process.stdout is None:
+                    raise ValueError("could not read decompressed Deflate index")
+                while chunk := process.stdout.read(1 << 20):
+                    total += len(chunk)
+                    if total > MAX_DEFLATE_INDEX_BYTES:
+                        process.kill()
+                        process.wait()
+                        raise ValueError(f"decompressed Deflate index exceeds its size limit: {relative}")
+                    digest.update(chunk)
+                if process.wait() != 0:
+                    raise ValueError(f"compressed Deflate index could not be decoded: {relative}")
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                raise
+            finally:
+                process.stdout.close()
+        else:
+            while chunk := stream.read(1 << 20):
+                total += len(chunk)
+                if total > MAX_DEFLATE_INDEX_BYTES:
+                    raise ValueError(f"Deflate index exceeds its size limit: {relative}")
+                digest.update(chunk)
+    after = path.lstat()
+    if (after.st_dev, after.st_ino, after.st_size) != (before.st_dev, before.st_ino, before.st_size):
+        raise ValueError(f"immutable Deflate index changed while reading: {relative}")
+    if digest.hexdigest() != expected_sha256:
+        raise ValueError(f"immutable Deflate index failed SHA-256 verification: {relative}")
+    return before
 
 
 def verified_hashed_metadata(source: Path, manifest: dict[str, object]) -> dict[str, tuple[str, os.stat_result, Path]]:
@@ -171,7 +234,7 @@ def verified_hashed_metadata(source: Path, manifest: dict[str, object]) -> dict[
         index_relative = index_name.as_posix()
         index_root = root_paths.get(root_id, source)
         index_file = safe_manifest_path(index_root, index_relative)
-        _, index_info = verified_private_file(index_root, index_relative, index_digest, max_bytes=MAX_DEFLATE_INDEX_BYTES)
+        index_info = verified_private_index(index_root, index_relative, index_digest)
         previous = artifacts.get(index_relative)
         if previous is not None and previous[0] != index_digest:
             raise ValueError("range-backed source map assigns conflicting digests to one index")
@@ -413,7 +476,12 @@ def copy_tuple(
                     link_info = link_source.lstat()
                     if link_info.st_mode & 0o222:
                         os.chmod(link_source, stat.S_IMODE(link_info.st_mode) & ~0o222)
-                    _, immutable_info = verified_private_file(link_source.parent, link_source.name, expected_digest, max_bytes=verified_info.st_size)
+                    if link_source.name.endswith(".zst"):
+                        immutable_info = verified_private_index(link_source.parent, link_source.name, expected_digest)
+                    else:
+                        _, immutable_info = verified_private_file(
+                            link_source.parent, link_source.name, expected_digest, max_bytes=verified_info.st_size
+                        )
                 else:
                     raise ValueError(f"verified immutable metadata source is unavailable: {relative_file.as_posix()}")
                 if (immutable_info.st_dev, immutable_info.st_ino, immutable_info.st_size) != (verified_info.st_dev, verified_info.st_ino, verified_info.st_size) or immutable_info.st_mode & 0o222:
