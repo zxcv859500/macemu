@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-26 · D-522 · Reach normal early boot on the retained range-backed root
+
+Run `run-20261226T102016Z-ab1c655ed5dbc323` reached `Early boot complete. Continuing system boot.` at 10:30:17Z under the 7,200-second guest-readiness deadline. QEMU was still running at 10:30:48Z, with no WindowServer or firstboot/SSH evidence yet. At 10:30:34Z the 64 GiB logical range-backed image tuple allocated 478,146,560 bytes; tuple plus run directory allocated 1,256,034,304 bytes. The base served 231,707,648 read bytes across 52,313 unique 4 KiB blocks, with zero writes/trims and no unmapped reads. Workspace free space was 1,627,041,792 bytes and cgroup memory was 9,784,238,080 bytes. This is a live early-boot sample, not full lifecycle high-water or OS_READY. Continue through authenticated SSH, native execution, graceful stop, and restart.
+
 ## 2026-12-26 · D-521 · Resume the retained firstboot state
 
 The 60-minute run ended `TIMED_OUT` with `guest_shutdown=false` and `eacs_overlay_retained=true`. Just before forced termination, the guest created `macemu` UID 501, printed its SSH host-key marker, and reported stock sshd enabled, but authenticated SSH was not proved and the host-key pin was not enrolled. The retry `run-20261226T102016Z-ab1c655ed5dbc323` started from that retained overlay with the D520 7,200-second guest-readiness deadline; the 3,600-second native validation limit is unchanged. Storage preflight passed: 669,404,716 planned bytes against 1,635,606,528 available, retaining 134,217,728 bytes. It reclaimed 5,566,464 bytes from one completed access profile. At the 10:21Z sample the inherited overlay allocated about 769 MB and the guest remained `BOOTING`. Continue the run through authenticated SSH and native ARM64 validation.

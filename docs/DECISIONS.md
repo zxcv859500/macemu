@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-522 · Reach macOS normal early boot on the retained range-backed root
+
+- **Date/status:** 2026-12-26; run `run-20261226T102016Z-ab1c655ed5dbc323` reached `Early boot complete. Continuing system boot.` at 10:30:17Z under the D520 7,200-second guest-readiness deadline. QEMU remained running at 10:30:48Z. No WindowServer, loginwindow, firstboot, account, host-key, or authenticated SSH marker had appeared in this run.
+- **Storage sample (10:30:34Z):** the 68,719,476,736-byte logical range-backed root image tuple allocated 478,146,560 bytes; image tuple plus run directory allocated 1,256,034,304 bytes. The base served 10,540 reads / 231,707,648 bytes, with 52,313 unique 4 KiB blocks (214,274,048 bytes); base writes and trims were zero and the unmapped-read log was empty. `/workspace` had 1,627,041,792 bytes free; the root overlay allocated 769,122,304 bytes. Task-cgroup memory was 9,784,238,080 bytes.
+- **Boundary and next:** `Early boot complete` proves normal kernel/userspace boot progression, not OS_READY or interactive GUI readiness. The run still needs WindowServer, firstboot account/host-key enrollment, authenticated SSH and guest file I/O, toolchain provisioning, native ARM64 execution, graceful shutdown, and restart/revalidation. The 1.256 GB sample is not full lifecycle high-water; P0–P9 and SPEC R-001/R-005 remain open.
+- **Private evidence:** `../macemu-private/runs/run-20261226T102016Z-ab1c655ed5dbc323/`.
+
 ## D-521 · Resume retained firstboot state with the longer deadline
 
 - **Date/status:** 2026-12-26; the preceding run `run-20261226T090807Z-f1d44fdfe59eb2d3` finished `TIMED_OUT` at 10:18:29Z after forced QMP termination, with `guest_shutdown=false` and `eacs_overlay_retained=true`. Before termination, the guest created `macemu` UID 501 (`created=yes`), printed its firstboot SSH host-key marker, and reported the stock sshd service enabled. No authenticated SSH proof was recorded; the host-key pin file was not enrolled before the OS_READY deadline.

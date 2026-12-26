@@ -1,5 +1,6 @@
 # macemu work plan
-**D521 resumed the retained firstboot state with the 2-hour OS_READY deadline.** The previous run timed out after 60 minutes, but before forced termination the guest created `macemu` UID 501 and printed its SSH host-key marker; authenticated SSH was not proved. The retained overlay was reused. New run `run-20261226T102016Z-ab1c655ed5dbc323` passed storage preflight with 669,404,716 B planned against 1,635,606,528 B available and a 134,217,728 B retained reserve. It remains `BOOTING`; continue host-key enrollment, authenticated SSH/file I/O, toolchain provisioning, native ARM64 execution, graceful restart, and full P0–P9/SPEC completion. See D-521 in `docs/DECISIONS.md` and `docs/PROGRESS.md`.
+**D522 reached `Early boot complete` on the 2-hour range-backed retry.** Run `run-20261226T102016Z-ab1c655ed5dbc323` is still `BOOTING`, without WindowServer or firstboot/SSH evidence. At the 10:30Z sample, the 64 GiB logical image tuple plus run directory allocated 1,256,034,304 B; 231,707,648 base bytes were read across 52,313 unique 4 KiB blocks, with zero base writes/trims and no unmapped reads. Workspace free space was 1,627,041,792 B. Continue through account/SSH, toolchain, native ARM64 execution, graceful shutdown/restart, and P0–P9/SPEC completion; this is not full lifecycle high-water. See D-522 in `docs/DECISIONS.md` and `docs/PROGRESS.md`.
+
 
 
 
