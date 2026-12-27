@@ -29,9 +29,8 @@ EARLY_BOOT_EXTRA_DATA_PATHS = (
 	# dirhelper has populated this tree on a pristine restored Data volume.
 	"private/var/folders",
 	"private/var/tmp",
-	# macOS reserves /private/var/empty. On a pristine Data volume, direct
-	# mkdir/rename of that exact path is rejected even though sibling paths are
-	# writable. Leave it to normal system boot instead of blocking staging here.
+	# On this restored Data volume, mkdir and rename of this exact path return
+	# EPERM even though sibling paths are writable. Defer it to normal boot.
 	"private/var/run",
 	"private/var/log/com.apple.xpc.launchd",
 	# Fresh EACS Data lacked this nested tree; seed it before logd's UUID harvest.
