@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-528 · Reject source archives that omit or redirect the requested working directory
+
+- **Finding:** the corrected D-527 managed-job archive exposed a guest-runner gap. Source extraction could return a success receipt even when the job's declared `working_directory` was absent. Later command resolution then failed with `GUEST_RUNNER_PATH_INVALID`, leaving the managed job outcome `RESULT_UNKNOWN` although the source layout error was already knowable at extraction time. A working-directory symlink escaping the extracted job root also needed to be rejected before issuing a success receipt.
+- **Decision:** after archive extraction, require the declared working directory to resolve to an existing directory within the real extracted job root. Return extraction failure without a success receipt if it is missing, not a directory, or resolves outside the job root.
+- **Verification:** Go 1.26.5 `go test -count=1 -p=1 ./cmd/macemu-guest-runner` passed, including regressions for missing and escaping working directories. A Darwin/ARM64 guest-runner build is being prepared for Cloud job execution. This host-side test and cross-build do not establish a managed macOS job result.
+- **Next and boundary:** use the updated helper and an archive containing `project/Main.swift` in the active Cloud run after authenticated SSH and native toolchain provisioning. Require native compile/run, artifact collection, graceful shutdown, and restart/revalidation. The fresh M0 restore, complete P0–P9 storage high-water, M4/M5, and SPEC R-001/R-005 remain open.
+
 ## D-527 · Keep native Swift caches inside the bounded APFS build volume
 
 - **Finding:** the D526 Cloud run `run-20261226T195827Z-f72ba26cba437d8f` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`; its pinned stream record proves the 2 GiB `guest-ram-apfs` volume and the verified CLT/SDK package/tree digests. Source inspection found the native-smoke module cache still targeted `/Users/macemu/Library/Caches/...`, allowing a cold Swift compile to grow the host-backed guest root even while its compiler temporary files and toolchain lived in RAM.

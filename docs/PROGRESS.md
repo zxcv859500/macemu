@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-528 · Validate managed-job working directories during extraction
+
+The first corrected D-527 managed job returned `RESULT_UNKNOWN` with `GUEST_RUNNER_PATH_INVALID`: the source archive placed `Main.swift` at archive root while the job declared `working_directory: project`. The guest runner resolved the working directory before any command and could not start `/bin/mkdir`, so the problem was the job archive layout. Source extraction had already returned a success receipt without checking that the declared directory existed.
+
+The guest runner now checks that the requested working directory exists as a directory inside the extracted job root before returning extraction success. It rejects missing paths and symlinks that resolve outside the job tree. `go test -count=1 -p=1 ./cmd/macemu-guest-runner` passed with the missing-directory and escaping-symlink regressions. The retry archive now contains `project/Main.swift` and its SHA-256 matches the job specification. The active Reims VNC Cloud run `run-20261227T040748Z-7b0db093195c6d70` is still in `BOOTING`; no authenticated SSH, toolchain, job, or shutdown result is claimed yet.
+
+**Next:** finish this guest boot and authenticated SSH path, complete the D-527 RAM-backed toolchain/native prewarm, run the corrected managed job with the updated Darwin/ARM64 helper, collect its artifact, and prove graceful shutdown/restart. M0 fresh-restore storage high-water, remaining P0–P9, M4/M5, and SPEC R-001/R-005 remain open.
+
 ## 2026-12-27 · D-527 · Keep Swift module cache in the bounded build volume
 
 Cloud run `run-20261226T195827Z-f72ba26cba437d8f` reached authenticated `OS_READY` on macOS 14.6.1/23G93/ARM64. Its private native-toolchain stream record proves the mounted 2 GiB `guest-ram-apfs` build volume and the pinned CLT/SDK package and selected-tree digests. The older r526 CLI completed the actual Swift 6.1.2 / SDK 15.5 guest compile and ARM64 execution for `arm64-apple-macosx14.0`. Journal state `VALIDATION_READY` passed all 15 assertions with exact stdout `MACEMU_NATIVE_SMOKE_V1_OK` and Mach-O SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. The D527 source change moving module cache to `/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1` was not exercised by this older binary; it remains pending Cloud verification. The updated Linux/amd64 r527 CLI is built, and `go test -count=1 -p=1 ./internal/guestprobe` passed with the checksum-verified Go 1.26.5 archive in `/dev/shm`.

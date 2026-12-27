@@ -344,6 +344,10 @@ func extractSourceWithArchiveExtractor(runRoot string, input io.Reader, output, 
 		fmt.Fprintln(diagnostics, "guest runner source extraction failed")
 		return 4
 	}
+	if err := validateExtractedWorkingDirectory(jobRoot, spec.WorkingDirectory); err != nil {
+		fmt.Fprintln(diagnostics, "guest runner source extraction failed")
+		return 4
+	}
 	response := guestprotocol.SourceExtractResult{
 		Version: guestprotocol.Version, RunID: request.RunID, JobID: request.JobID,
 		RequestID: request.RequestID, Nonce: request.Nonce, SpecDigest: request.SpecDigest,
@@ -359,6 +363,36 @@ func extractSourceWithArchiveExtractor(runRoot string, input io.Reader, output, 
 		return 4
 	}
 	return 0
+}
+
+func validateExtractedWorkingDirectory(jobRoot, workingDirectory string) error {
+	rootInfo, err := os.Lstat(jobRoot)
+	if err != nil {
+		return err
+	}
+	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("guest runner: extracted job root is not a real directory")
+	}
+	root, err := filepath.EvalSymlinks(jobRoot)
+	if err != nil {
+		return err
+	}
+	workDir, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(workingDirectory)))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, workDir)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("guest runner: extracted working directory escapes the job root")
+	}
+	info, err := os.Stat(workDir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("guest runner: extracted working directory is not a directory")
+	}
+	return nil
 }
 
 func readSourceExtractRequest(input io.Reader) ([]byte, error) {

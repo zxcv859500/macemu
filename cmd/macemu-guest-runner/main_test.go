@@ -124,6 +124,9 @@ func TestGuestRunnerSourceExtractionModeEmitsArchiveResult(t *testing.T) {
 		if got.Source.SHA256 != spec.Source.SHA256 || got.Source.Archive != spec.Source.Archive {
 			t.Fatalf("extract spec=%+v", got)
 		}
+		if err := os.MkdirAll(filepath.Join(destination, got.WorkingDirectory), 0o700); err != nil {
+			t.Fatalf("create extracted working directory: %v", err)
+		}
 		return job.ArchiveResult{SHA256: spec.Source.SHA256, ArchiveBytes: int64(len(archiveBytes)), Files: 1}, nil
 	}
 	if code := extractSourceWithArchiveExtractor(root, bytes.NewReader(requestLine), &stdout, &stderr, extract); code != 0 {
@@ -139,6 +142,52 @@ func TestGuestRunnerSourceExtractionModeEmitsArchiveResult(t *testing.T) {
 	if result.JobRoot != filepath.Join(root, guestprotocol.GuestJobRootName) || result.Archive.SHA256 != spec.Source.SHA256 || result.Archive.ArchiveBytes != int64(len(archiveBytes)) {
 		t.Fatalf("extraction result=%+v", result)
 	}
+}
+
+func TestGuestRunnerSourceExtractionRejectsMissingOrEscapingWorkingDirectory(t *testing.T) {
+	archiveBytes := sourceExtractionTestArchive(t)
+	t.Run("missing", func(t *testing.T) {
+		root := privateSourceRoot(t, archiveBytes)
+		spec := sourceExtractionTestSpec(archiveBytes)
+		archive := job.ArchiveResult{SHA256: spec.Source.SHA256, ArchiveBytes: int64(len(archiveBytes)), Files: 1}
+		requestLine := sourceExtractionRequestLine(t, spec)
+		var stdout, stderr bytes.Buffer
+		extract := func(_ context.Context, _, destination string, _ job.Spec) (job.ArchiveResult, error) {
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				return job.ArchiveResult{}, err
+			}
+			return archive, nil
+		}
+		if code := extractSourceWithArchiveExtractor(root, bytes.NewReader(requestLine), &stdout, &stderr, extract); code != 4 {
+			t.Fatalf("missing working directory exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("missing working directory produced a success response: %q", stdout.String())
+		}
+	})
+	t.Run("symlink escapes root", func(t *testing.T) {
+		root := privateSourceRoot(t, archiveBytes)
+		spec := sourceExtractionTestSpec(archiveBytes)
+		archive := job.ArchiveResult{SHA256: spec.Source.SHA256, ArchiveBytes: int64(len(archiveBytes)), Files: 1}
+		requestLine := sourceExtractionRequestLine(t, spec)
+		outside := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		extract := func(_ context.Context, _, destination string, _ job.Spec) (job.ArchiveResult, error) {
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				return job.ArchiveResult{}, err
+			}
+			if err := os.Symlink(outside, filepath.Join(destination, spec.WorkingDirectory)); err != nil {
+				return job.ArchiveResult{}, err
+			}
+			return archive, nil
+		}
+		if code := extractSourceWithArchiveExtractor(root, bytes.NewReader(requestLine), &stdout, &stderr, extract); code != 4 {
+			t.Fatalf("escaping working directory exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("escaping working directory produced a success response: %q", stdout.String())
+		}
+	})
 }
 
 func TestGuestRunnerSourceExtractionRejectsTicketMismatchAndReservedPath(t *testing.T) {
