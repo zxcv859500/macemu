@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	maximumNativeSmokeSSHOutput   = 3 << 20
-	maximumNativeSmokeText        = 128 << 10
-	maximumNativeSmokeSSHFailure  = 4 << 10
-	MaxNativeSmokeExecutableBytes = 2 << 20
-	maximumNativeSmokeSSHTimeout  = 4 * time.Hour
+	maximumNativeSmokeSSHOutput          = 3 << 20
+	maximumNativeSmokeText               = 128 << 10
+	maximumNativeSmokeSSHFailure         = 4 << 10
+	MaxNativeSmokeExecutableBytes        = 2 << 20
+	maximumNativeSmokeSSHTimeout         = 4 * time.Hour
+	maximumNativeSmokeModuleCacheSeedKiB = 128 << 10
 )
 
 // NativeSmokeResult holds the fixed-profile observation and the guest-built
@@ -142,6 +143,17 @@ func nativeSmokeScript(nonce string) string {
 		"module_cache_path=\"$module_cache_root/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
 		"module_cache_status=0\n" +
 		"if /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then :; else module_cache_status=$?; fi\n" +
+		"module_cache_seed_root='/Users/macemu/Library/Caches/MacEmu/native-smoke-v1-seed'\n" +
+		"module_cache_seed_path=\"$module_cache_seed_root/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"\n" +
+		"if [ \"$module_cache_status\" -eq 0 ] && [ -d \"$module_cache_seed_root\" ] && [ ! -L \"$module_cache_seed_root\" ] && [ -d \"$module_cache_seed_path\" ] && [ ! -L \"$module_cache_seed_path\" ]; then\n" +
+		"  module_cache_files=$(/usr/bin/find \"$module_cache_path\" -type f -print -quit 2>/dev/null || true)\n" +
+		"  seed_bytes=$(/usr/bin/du -sk \"$module_cache_seed_path\" 2>/dev/null | /usr/bin/awk 'NR == 1 { print $1 }')\n" +
+		"  case \"$seed_bytes\" in ''|*[!0-9]*) seed_bytes=" + strconv.Itoa(maximumNativeSmokeModuleCacheSeedKiB+1) + " ;; esac\n" +
+		"  seed_unsafe=$(/usr/bin/find \"$module_cache_seed_path\" ! -type d ! -type f -print -quit 2>/dev/null || true)\n" +
+		"  if [ -z \"$module_cache_files\" ] && [ -z \"$seed_unsafe\" ] && [ \"$seed_bytes\" -le " + strconv.Itoa(maximumNativeSmokeModuleCacheSeedKiB) + " ]; then\n" +
+		"    if ! /bin/cp -R \"$module_cache_seed_path\"/. \"$module_cache_path\"/ 2> \"$run_dir/module-cache-seed.stderr\"; then if /bin/rm -rf \"$module_cache_path\"; then /bin/mkdir -p \"$module_cache_path\" || true; fi; fi\n" +
+		"  fi\n" +
+		"fi\n" +
 		"compile_target='" + readiness.NativeSmokeV1Target + "'\n" +
 		"compile_status=0\n" +
 		": > \"$run_dir/compile.stdout\"\n" +
@@ -152,7 +164,7 @@ func nativeSmokeScript(nonce string) string {
 		"elif xcrun_toolchain swiftc -module-cache-path \"$module_cache_path\" -sdk \"$sdk_path\" -target \"$compile_target\" \"$source\" -o \"$executable\" > \"$run_dir/compile.stdout\" 2> \"$run_dir/compile.stderr\"; then compile_status=0; else\n" +
 		"  compile_status=$?\n" +
 		"  if /usr/bin/grep -Fq 'PCH was compiled with module cache path' \"$run_dir/compile.stderr\"; then\n" +
-		"    if /bin/rm -rf \"$module_cache_path\" && /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then\n" +
+		"    if /bin/rm -rf \"$module_cache_path\" \"$module_cache_seed_path\" && /bin/mkdir -p \"$module_cache_path\" 2> \"$run_dir/module-cache.stderr\"; then\n" +
 		"      /bin/cp \"$run_dir/compile.stdout\" \"$run_dir/compile.retry-1.stdout\" 2>/dev/null || true\n" +
 		"      /bin/cp \"$run_dir/compile.stderr\" \"$run_dir/compile.retry-1.stderr\" 2>/dev/null || true\n" +
 		"      /bin/rm -f \"$executable\"\n" +
@@ -164,6 +176,15 @@ func nativeSmokeScript(nonce string) string {
 		"fi\n" +
 		"if [ \"$compile_status\" -eq 0 ]; then\n" +
 		"  if /usr/sbin/chown -R macemu:staff \"$module_cache_root\" 2> \"$run_dir/module-cache-owner.stderr\"; then\n" +
+		"    seed_stage=''\n" +
+		"    if /bin/mkdir -p \"$module_cache_seed_root\" && [ -d \"$module_cache_seed_root\" ] && [ ! -L \"$module_cache_seed_root\" ] && seed_stage=$(/usr/bin/mktemp -d \"$module_cache_seed_root/.stage.XXXXXX\" 2>/dev/null); then\n" +
+		"      if /bin/cp -R \"$module_cache_path\"/. \"$seed_stage\"/ 2>/dev/null; then\n" +
+		"        seed_bytes=$(/usr/bin/du -sk \"$seed_stage\" 2>/dev/null | /usr/bin/awk 'NR == 1 { print $1 }')\n" +
+		"        case \"$seed_bytes\" in ''|*[!0-9]*) seed_bytes=" + strconv.Itoa(maximumNativeSmokeModuleCacheSeedKiB+1) + " ;; esac\n" +
+		"        if [ \"$seed_bytes\" -le " + strconv.Itoa(maximumNativeSmokeModuleCacheSeedKiB) + " ]; then if /bin/rm -rf \"$module_cache_seed_path\" && /bin/mv \"$seed_stage\" \"$module_cache_seed_path\"; then seed_stage=''; fi; fi\n" +
+		"      fi\n" +
+		"      if [ -n \"$seed_stage\" ]; then /bin/rm -rf \"$seed_stage\" 2>/dev/null || true; fi\n" +
+		"    fi\n" +
 		"    for legacy_cache_path in \"/var/root/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/shared/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\" \"/Users/macemu/Library/Caches/MacEmu/native-smoke-v1/${selected_toolchain}-sdk-" + readiness.NativeSmokeV1SDKVersion + "\"; do\n" +
 		"      if [ \"$legacy_cache_path\" != \"$module_cache_path\" ] && [ -d \"$legacy_cache_path\" ]; then /bin/rm -rf \"$legacy_cache_path\" 2>/dev/null || true; fi\n" +
 		"    done\n" +

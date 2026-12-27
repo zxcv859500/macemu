@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-531 · Reuse the bounded Swift module cache across retained-root restarts
+
+- **Finding:** the D529 Cloud run `run-20261227T040748Z-7b0db093195c6d70` remains at authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` while the Swift 6.1.2 / SDK 15.5 native-smoke compile runs under TCG. A guest stack sample placed time in `ImplicitModuleInterfaceBuilder` for the SDK's 1.93 MB ARM64e Swift interface. At the latest storage sample, the image store and run used 2,609,246,208 bytes, `/workspace` had 4,032,770,048 bytes free, and OOM counters were zero. Root access was 1,316,320,256 read bytes with no writes or trims and an empty strict-unmapped log. The observed delay is a cold standard-library module build; it is not a demonstrated host-disk shortage.
+- **Decision and implementation:** keep the active module cache on the 2 GiB guest APFS build volume. After a successful compile, save a bounded seed (128 MiB maximum) in the retained guest root. On a later boot, copy only a small, regular-file-only seed for the selected compiler and SDK into the APFS build volume before compiling. If the compiler rejects a cached module path, discard the seed and retry cold once. Seed failure remains optional and does not invalidate a successful native compile.
+- **Verification:** Go 1.26.5 `go test -count=1 -p=1 ./internal/guestprobe` and `go vet ./internal/guestprobe` passed; the generated guest shell script passes its syntax check. The implementation change is isolated from the active VM.
+- **Boundary and next:** the current run still uses the older r528 supervisor, and `VALIDATION_READY` has not been recorded. Preserve its first successful module cache as a seed before shutdown, then use the updated code on the retained-root restart to verify cache reuse and D530's actual PPM screenshot fallback. Continue the managed job, graceful shutdown/restart, full restore high-water, P0–P9, and SPEC R-001/R-005; no external Mac is a prerequisite.
+- **Affected contracts:** SPEC R-001/R-005; M3; P0/P1/P2/P9; bounded toolchain storage, native ARM64 execution, restart latency, and Cloud storage accounting.
+
 ## D-530 · Capture QEMU displays without a libpng build
 
 - **Finding:** the active Reims QEMU accepts the owned QMP `screendump` operation but returns `Enable PNG support with libpng for screendump` for PNG output. The binary includes QEMU's built-in PPM writer, so this blocks the screenshot path without establishing a guest or VNC boot failure.

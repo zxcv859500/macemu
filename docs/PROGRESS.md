@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-531 · Keep Swift module reuse inside the bounded Cloud build volume
+
+The active D529 run `run-20261227T040748Z-7b0db093195c6d70` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` but is still compiling the native Swift smoke under TCG. A stack sample showed the compiler spending time building the SDK Swift module interface. At 06:33Z, image-store plus run allocation measured 2,609,246,208 bytes and workspace free space was 4,032,770,048 bytes; OOM counters were zero. Guest root access had 1,316,320,256 read bytes and zero writes/trims, with no unmapped reads. The current delay has not shown a host storage shortfall.
+
+The native-smoke script now keeps its live module cache on the 2 GiB APFS build volume and seeds a copy under the retained guest root after a successful compile. It accepts only a non-symlink directory containing regular files and caps the seed at 128 MiB. A later boot copies that seed back to the same APFS cache path; a path mismatch removes it and permits one cold retry. Go 1.26.5 `go test -count=1 -p=1 ./internal/guestprobe` and `go vet ./internal/guestprobe` passed. The active run uses the older r528 supervisor and is unaffected; Cloud reuse verification remains pending.
+
+Next, keep the active native compile running, verify `VALIDATION_READY`, execute the prepared managed ARM64 job, and confirm artifact collection plus guest-initiated shutdown. Before that shutdown, preserve the new APFS module cache as the D531 seed. Then restart with the current supervisor to validate the cache path and D530's real PPM capture. Fresh-restore high-water, first-account bootstrap, full P0–P9, and SPEC R-001/R-005 remain open.
+
 ## 2026-12-27 · D-530 · Add PPM fallback to Cloud screenshot capture
 
 QMP screen capture on the current Reims QEMU failed with `Enable PNG support with libpng for screendump`. Inspecting the QEMU binary confirmed its built-in PPM writer is present. The supervisor now retries as PPM only for that specific PNG-support error, removes any incomplete PNG first, keeps screenshots in the private run directory, and applies the existing bounded-file and private-mode checks.
