@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-529 · Reach Cloud M2 and measure strict range reads
+
+Cloud run `run-20261227T040748Z-7b0db093195c6d70` reached authenticated `OS_READY` at 04:35:19 UTC: macOS 14.6.1 / build 23G93 / ARM64, pinned loopback SSH, and guest file I/O verified. QEMU entered `BOOTING` at 04:08:08 UTC, so this retained-root boot took 27m11s. It uses the strict range-backed D501 image and Reims VNC backend; its empty unmapped-read log is preserved. The run passed storage preflight with a 1,564,346,924-byte plan, 4,390,428,672 bytes available, and a 134,217,728-byte retained margin. Near readiness, root access was 25,268 requests / 545,260,544 bytes with no guest disk writes or trims. Runtime samples showed about 4.36 GB workspace free and no OOM events. This does not measure pristine restore or whole-lifecycle high-water.
+
+Two finalized runs of the same D501 image under the default 8 MiB persistent source-page cache recorded zero persistent hits, about 10,000 evictions, and 10.43–10.59 GB of source-range bytes for 786–790 MB of guest disk reads. A separate 256 MiB run used a different image root and cannot establish the cache-size effect. The active run retains the 8 MiB baseline and has started D-527 streamed-toolchain/native prewarm. Its private range counters will be saved at close.
+
+**Next:** finish `VALIDATION_READY`, run the corrected managed ARM64 job and collect its artifact, then prove guest-initiated shutdown. Restart the same D501 lineage with a 256 MiB persistent page-cache cap and unchanged 64 MiB Deflate cache. Compare same-image guest reads, range bytes, cache hits/evictions, physical allocation, boot time, and native completion before changing defaults. Fresh M0 restore high-water, full P0–P9, M4/M5, and SPEC R-001/R-005 remain open.
+
 ## 2026-12-27 · D-528 · Validate managed-job working directories during extraction
 
 The first corrected D-527 managed job returned `RESULT_UNKNOWN` with `GUEST_RUNNER_PATH_INVALID`: the source archive placed `Main.swift` at archive root while the job declared `working_directory: project`. The guest runner resolved the working directory before any command and could not start `/bin/mkdir`, so the problem was the job archive layout. Source extraction had already returned a success receipt without checking that the declared directory existed.
