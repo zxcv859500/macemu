@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-535 · Complete retained-root native job and restart validation
+
+Cloud run `run-20261227T145202Z-e3a2cb578277d8e1` resumed the verified D501 range-backed root/AUX lineage and completed the previously pending lifecycle. Authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` and guest file I/O passed. The run used the existing `macemu` UID 501 admin account (`created=false`), so it does not prove initial account creation. The pinned CLT Swift 6.1.2 subset (819,223,266 B) and SDK 15.5 subset (101,074,891 B) streamed over SSH into the 2 GiB guest RAM APFS build volume. Native ARM64 compilation and execution passed all 15 assertions and emitted `MACEMU_NATIVE_SMOKE_V1_OK`; executable SHA-256 is `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`.
+
+Managed job `job-ca2ac8860d11121d326416b3726d812a` / request `request-macemu-d534-native-job-20261227-03` ran three commands with exit 0 and collected `project/macemu-job` (35,704 B, SHA-256 `0c496c70b44f2177a5f59f3aac4bee784696869ea92a370191a3233ced9b7d66`). `VALIDATION_READY` and job finalization passed. Guest-initiated powerdown then exited QEMU 0 with `guest_shutdown=true`, `forced=false`; process and port cleanup passed. The retained root was compacted from 989,974,528 to 847,847,424 allocated bytes (142,127,104 B reclaimed); 2,148,372,480 B across 36 ranges matched, backing remained intact, and `qemu-img check` passed.
+
+Across 437 private samples, selected image-store plus run allocation peaked at 3,186,647,040 B; workspace free space bottomed at 3,309,928,448 B; cgroup memory peaked at 10,113,830,912 of 17,179,869,184 B with zero OOM events. Range-backed unmapped reads remained zero. These are resumed-root lifecycle measurements, not a fresh M0 restore high-water result. Post-run profile compaction reclaimed 5,570,560 allocated B; no protected EACS or evidence was deleted. The final PPM frame remains black with a cursor, so GUI readiness is unknown. First-account creation, a fresh restore high-water measurement, M4/M5 GUI completion, P0–P9 evidence, and full SPEC R-001/R-005 remain open. Private run evidence is under `../macemu-private/runs/run-20261227T145202Z-e3a2cb578277d8e1/`.
+
 ## 2026-12-27 · D-534 · Revalidate retained D501 with the exact Reims QEMU
 
 The retry from D529 run `run-20261227T040748Z-7b0db093195c6d70` could not proceed because that run's EACS ancestry points to `run-20261227T033355Z-ae91c36e49dd3a94`, where `aux.img.trimmed` is absent. No AUX was reconstructed or substituted. The retained D533 run `run-20261227T071647Z-cd4f60def1a193f7` still had its private root overlay and AUX, so run `run-20261227T111421Z-fae8e5733318032e` resumed directly from that verified pair.
