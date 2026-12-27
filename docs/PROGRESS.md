@@ -1,5 +1,17 @@
 # Implementation progress
 
+## 2026-12-27 · D-534 · Revalidate retained D501 with the exact Reims QEMU
+
+The retry from D529 run `run-20261227T040748Z-7b0db093195c6d70` could not proceed because that run's EACS ancestry points to `run-20261227T033355Z-ae91c36e49dd3a94`, where `aux.img.trimmed` is absent. No AUX was reconstructed or substituted. The retained D533 run `run-20261227T071647Z-cd4f60def1a193f7` still had its private root overlay and AUX, so run `run-20261227T111421Z-fae8e5733318032e` resumed directly from that verified pair.
+
+The exact Reims VNC QEMU (`6a103b55a52151e7784f492b547018c236e89415ee553dba53a73b81e607c373`) passed the pinned guest-poweroff probe: normal guest shutdown exited 0 with the test write persisted; injected flush failure emitted the diagnostic, exited 1, and also persisted the write. A private mode-0600 backend profile binds that report to the same QEMU. The resumed run reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` at 11:55:25 UTC; SSH verified guest file I/O.
+
+Cloud preflight required 3,210,187,052 bytes with 4,198,289,408 available. At a later sample, `/workspace` had 4,164,923,392 bytes free, the 64 GiB logical root overlay had 1,234,739,200 allocated bytes, and the 32 MiB AUX had 1,069,056 allocated bytes. The strict range-map unmapped-read log remained empty. Guest `/` reported 42,900,028 KiB available. Cgroup memory was 9,731,006,464 of 17,179,869,184 bytes and OOM counters were zero.
+
+The host is x86_64 without `/dev/kvm`; this ARM64 guest uses QEMU TCG `thread=multi` with a 4-vCPU quota. Run creation to `OS_READY` took 40 minutes 55 seconds (the `BOOTING` event to `OS_READY` took 40 minutes 38 seconds). After `OS_READY`, the provisioning streamer was active over SSH; at 4m05s its process counters showed 493,334,081 bytes read and 233,204,736 bytes written, with 143,360 bytes of disk reads and 77,824 bytes of disk writes. A later guest process check found `tar` extracting the streamed package; Swift/Clang had not started yet. `WindowServer` and `loginwindow` were present, while the VNC frame still showed the Apple boot progress screen, so desktop readiness is open. QMP screendump/status requests later timed out under load; direct loopback VNC capture still worked.
+
+Native prewarm, managed ARM64 job and artifact, graceful shutdown, restart/revalidation, fresh M0 restore high-water, M4/M5 desktop completion, the full P0–P9 evidence, and SPEC R-001/R-005 remain open. No external Mac is a prerequisite. Private run evidence is under `../macemu-private/evidence/d534-reims-vnc-flush-contract/` and `../macemu-private/runs/run-20261227T111421Z-fae8e5733318032e/`.
+
 ## 2026-12-27 · D-533 · Preserve failed native-prewarm diagnostics
 
 Run `run-20261227T071647Z-cd4f60def1a193f7` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` and streamed the pinned Swift 6.1.2/SDK 15.5 subsets into the guest. A guest `swift-frontend` process was observed running under TCG for more than two hours, but the native prewarm ended with `NATIVE_SMOKE_FAILED`; the run did not write `private/native-smoke-prewarm.json`, so its compiler/SSH detail was not retained. The result is `BLOCKED`, with no native readiness evidence.
