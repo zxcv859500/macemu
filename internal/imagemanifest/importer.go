@@ -136,19 +136,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if err := os.Mkdir(imageDir, 0o700); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: create immutable image directory: %w", err)
 	}
-	if request.RangeBackedManifestPath != "" {
-		sameFS, err := sameFilesystem(sourceDir, imageDir)
-		if err != nil {
-			_ = os.Remove(imageDir)
-			return ImportResult{}, fmt.Errorf("image importer: compare restore and image filesystems: %w", err)
-		}
-		if !sameFS {
-			_ = os.Remove(imageDir)
-			return ImportResult{}, errors.New("image importer: range-backed import requires restore output and image tuple on the same filesystem to avoid materializing the sparse root")
-		}
-	}
 	committed := false
 	var movedOutputs []movedRestoreOutput
+	var copiedRestoreOutputs []string
 	var originalRangeMap []byte
 	var originalRangeMapPath string
 	var generatedRangeMapPath string
@@ -372,11 +362,14 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		}
 		rootBackupPath = filepath.Join(imageDir, ".disk.raw.restore-source")
 		movedRoot, moveErr := moveRestoreOutput(sourceDir, "disk.img", rootBackupPath, rootInfo, true, &movedOutputs)
-		if moveErr != nil || !movedRoot {
-			if moveErr == nil {
-				moveErr = errors.New("restore root disk was not consumed")
-			}
+		if moveErr != nil {
 			return ImportResult{}, fmt.Errorf("image importer: retain root for rollback: %w", moveErr)
+		}
+		if !movedRoot {
+			// Keep a cross-filesystem raw root only in the temporary restore area.
+			// The durable tuple gets a sparse identity anchor and a verified local
+			// extent pack, so copying the whole virtual disk would add no value.
+			rootBackupPath = ""
 		}
 		rootHash, err = hashOpenedRegularFile(ctx, rootFile, rootInfo)
 		if err != nil {
@@ -446,12 +439,18 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 				return ImportResult{}, fmt.Errorf("image importer: move restore Deflate index %q: %w", name, moveErr)
 			}
 			if !moved {
-				return ImportResult{}, fmt.Errorf("image importer: restore Deflate index %q was not consumed", name)
+				allocationProgress.add(indexTarget)
+				if err := copyRestoreOutput(ctx, sourceDir, name, indexTarget, indexInfo, allocationProgress.callback()); err != nil {
+					return ImportResult{}, fmt.Errorf("image importer: copy restore Deflate index %q: %w", name, err)
+				}
+				copiedRestoreOutputs = append(copiedRestoreOutputs, indexSourcePath)
 			}
 			if err := os.Chmod(indexTarget, 0o400); err != nil {
 				return ImportResult{}, fmt.Errorf("image importer: make restore Deflate index read-only: %w", err)
 			}
-			allocationProgress.addGrowthOnly(indexTarget, indexAllocated)
+			if moved {
+				allocationProgress.addGrowthOnly(indexTarget, indexAllocated)
+			}
 		}
 		rangeMapPath = "range-map.json"
 		rangeMapTarget := filepath.Join(imageDir, rangeMapPath)
@@ -469,15 +468,21 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			return ImportResult{}, fmt.Errorf("image importer: move packed local extents: %w", moveErr)
 		}
 		if !moved {
-			return ImportResult{}, errors.New("image importer: packed local extents were not consumed")
+			allocationProgress.add(packTarget)
+			if err := copyRestoreOutput(ctx, sourceDir, filepath.Base(generatedLocalPackPath), packTarget, packSourceInfo, allocationProgress.callback()); err != nil {
+				return ImportResult{}, fmt.Errorf("image importer: copy packed local extents: %w", err)
+			}
+			copiedRestoreOutputs = append(copiedRestoreOutputs, generatedLocalPackPath)
 		}
 		if err := os.Chmod(packTarget, 0o400); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: make packed local extents read-only: %w", err)
 		}
-		if localPackStats != nil && localPackStats.PackReused {
-			allocationProgress.addGrowthOnly(packTarget, packAllocated)
-		} else {
-			allocationProgress.add(packTarget)
+		if moved {
+			if localPackStats != nil && localPackStats.PackReused {
+				allocationProgress.addGrowthOnly(packTarget, packAllocated)
+			} else {
+				allocationProgress.add(packTarget)
+			}
 		}
 		if localPackStats != nil && localPackStats.NewPackedExtents > 0 {
 			deltaSourceInfo, deltaStatErr := os.Lstat(generatedLocalPackDeltaPath)
@@ -490,12 +495,18 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 				return ImportResult{}, fmt.Errorf("image importer: move local-pack delta: %w", deltaMoveErr)
 			}
 			if !deltaMoved {
-				return ImportResult{}, errors.New("image importer: local-pack delta was not consumed")
+				allocationProgress.add(deltaTarget)
+				if err := copyRestoreOutput(ctx, sourceDir, filepath.Base(generatedLocalPackDeltaPath), deltaTarget, deltaSourceInfo, allocationProgress.callback()); err != nil {
+					return ImportResult{}, fmt.Errorf("image importer: copy local-pack delta: %w", err)
+				}
+				copiedRestoreOutputs = append(copiedRestoreOutputs, generatedLocalPackDeltaPath)
 			}
 			if err := os.Chmod(deltaTarget, 0o400); err != nil {
 				return ImportResult{}, fmt.Errorf("image importer: make local-pack delta read-only: %w", err)
 			}
-			allocationProgress.add(deltaTarget)
+			if deltaMoved {
+				allocationProgress.add(deltaTarget)
+			}
 		}
 		mapSourceInfo, statErr := os.Lstat(generatedRangeMapPath)
 		if statErr != nil {
@@ -510,7 +521,11 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			return ImportResult{}, fmt.Errorf("image importer: move packed range map: %w", moveErr)
 		}
 		if !moved {
-			return ImportResult{}, errors.New("image importer: packed range map was not consumed")
+			allocationProgress.add(rangeMapTarget)
+			if err := copyRestoreOutput(ctx, sourceDir, filepath.Base(generatedRangeMapPath), rangeMapTarget, mapSourceInfo, allocationProgress.callback()); err != nil {
+				return ImportResult{}, fmt.Errorf("image importer: copy packed range map: %w", err)
+			}
+			copiedRestoreOutputs = append(copiedRestoreOutputs, generatedRangeMapPath)
 		}
 		restoreRangeMap.SourceRootSHA256 = rootHash
 		for index := range restoreRangeMap.LocalRoots {
@@ -540,7 +555,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if _, err := rangebacked.InspectManifest(rangeMapTarget, rangebacked.Options{CacheBytes: 64 << 20}); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: verify tuple range map after move: %w", err)
 		}
-		allocationProgress.addGrowthOnly(rangeMapTarget, mapAllocated)
+		if moved {
+			allocationProgress.addGrowthOnly(rangeMapTarget, mapAllocated)
+		}
 	}
 	if stripedRoot {
 		if err := copyStripedRootDescriptor(sourceDir, imageDir, stripedDescriptorName); err != nil {
@@ -568,6 +585,8 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		}
 	} else if _, err := copyCreate(ctx, auxFile, auxInfo, auxTarget, allocationProgress.callback()); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: preserve original aux image: %w", err)
+	} else if request.ConsumeRestoreOutput {
+		copiedRestoreOutputs = append(copiedRestoreOutputs, filepath.Join(sourceDir, "aux.img"))
 	}
 	if err := allocationProgress.report(); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: report aux allocation: %w", err)
@@ -636,6 +655,9 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 	if err := writeCreate(filepath.Join(imageDir, "machine-identifier.bin"), identifierBytes); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: preserve machine identifier: %w", err)
 	}
+	if request.ConsumeRestoreOutput {
+		copiedRestoreOutputs = append(copiedRestoreOutputs, filepath.Join(sourceDir, "machine-identifier.bin"))
+	}
 	if err := allocationProgress.report(); err != nil {
 		return ImportResult{}, fmt.Errorf("image importer: report machine identifier allocation: %w", err)
 	}
@@ -666,6 +688,8 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 			allocationProgress.exclude("config.cpio")
 		} else if _, err := copyCreate(ctx, configFile, configInfo, configTarget, allocationProgress.callback()); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: import restore config bundle: %w", err)
+		} else if request.ConsumeRestoreOutput {
+			copiedRestoreOutputs = append(copiedRestoreOutputs, filepath.Join(sourceDir, "config.cpio"))
 		}
 		if err := os.Chmod(configTarget, 0o400); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: make restore config bundle read-only: %w", err)
@@ -728,9 +752,20 @@ func ImportRestoreOutput(ctx context.Context, request ImportRequest) (result Imp
 		if err := os.Remove(originalRangeMapPath); err != nil {
 			return ImportResult{}, fmt.Errorf("image importer: remove consumed uncompressed range map: %w", err)
 		}
-		if err := os.Remove(rootBackupPath); err != nil {
-			return ImportResult{}, fmt.Errorf("image importer: reclaim uncompressed restore root: %w", err)
+		if rootBackupPath != "" {
+			if err := os.Remove(rootBackupPath); err != nil {
+				return ImportResult{}, fmt.Errorf("image importer: reclaim uncompressed restore root: %w", err)
+			}
+		} else if request.ConsumeRestoreOutput {
+			if err := os.Remove(filepath.Join(sourceDir, "disk.img")); err != nil {
+				return ImportResult{}, fmt.Errorf("image importer: remove temporary range-backed restore root: %w", err)
+			}
 		}
+		committed = true
+		for _, path := range copiedRestoreOutputs {
+			_ = os.Remove(path)
+		}
+		return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest, LocalPack: localPackStats}, nil
 	}
 	committed = true
 	return ImportResult{Directory: imageDir, ManifestPath: manifestPath, Manifest: manifest, LocalPack: localPackStats}, nil
@@ -925,21 +960,28 @@ func moveRestoreOutput(sourceDir, name, target string, expected os.FileInfo, con
 	return true, nil
 }
 
-func sameFilesystem(left, right string) (bool, error) {
-	leftInfo, err := os.Stat(left)
+func copyRestoreOutput(ctx context.Context, sourceDir, name, target string, expected os.FileInfo, progress func() error) error {
+	if ctx == nil || name == "" || filepath.Base(name) != name || strings.ContainsAny(name, "\\/\r\n") || expected == nil {
+		return errors.New("restore output copy requires a context and clean regular filename")
+	}
+	sourcePath := filepath.Join(sourceDir, name)
+	current, err := os.Lstat(sourcePath)
 	if err != nil {
-		return false, err
+		return err
 	}
-	rightInfo, err := os.Stat(right)
+	if current.Mode()&os.ModeSymlink != 0 || !current.Mode().IsRegular() || !os.SameFile(expected, current) {
+		return fmt.Errorf("restore output %q changed before it could be copied", name)
+	}
+	source, err := os.Open(sourcePath)
 	if err != nil {
-		return false, err
+		return err
 	}
-	leftStat, leftOK := leftInfo.Sys().(*syscall.Stat_t)
-	rightStat, rightOK := rightInfo.Sys().(*syscall.Stat_t)
-	if !leftOK || !rightOK {
-		return false, errors.New("filesystem identity is unavailable")
+	opened, err := source.Stat()
+	if err != nil || !os.SameFile(expected, opened) || opened.Size() != expected.Size() {
+		return errors.Join(errors.New("restore output changed while opening for copy"), err, source.Close())
 	}
-	return leftStat.Dev == rightStat.Dev, nil
+	_, copyErr := copyCreate(ctx, source, expected, target, progress)
+	return errors.Join(copyErr, source.Close())
 }
 
 func rollbackRestoreOutputs(moved []movedRestoreOutput) error {

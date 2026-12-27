@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/zxcv859500/macemu/internal/auxnormalize"
@@ -308,6 +309,78 @@ func TestImportRestoreOutputConsumesSparseRootAndPinsRangeMap(t *testing.T) {
 	}
 	if _, err := monitor.ReportAllocated(storage.ComponentBaseImageData, 0); !errors.Is(err, storage.ErrInvalidProgress) {
 		t.Fatalf("monitor accepted writes after successful range-backed import completion: %v", err)
+	}
+}
+
+func TestImportRangeBackedConsumesTemporaryOutputAcrossFilesystems(t *testing.T) {
+	tmpfs := "/dev/shm"
+	if info, err := os.Stat(tmpfs); err != nil || !info.IsDir() {
+		t.Skip("/dev/shm is unavailable")
+	}
+	restoreDir, err := os.MkdirTemp(tmpfs, "macemu-range-import-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(restoreDir)
+	storeDir := t.TempDir()
+	restoreInfo, err := os.Stat(restoreDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeInfoStat, err := os.Stat(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreStat, restoreOK := restoreInfo.Sys().(*syscall.Stat_t)
+	storeStat, storeOK := storeInfoStat.Sys().(*syscall.Stat_t)
+	if !restoreOK || !storeOK || restoreStat.Dev == storeStat.Dev {
+		t.Skip("/dev/shm and the test directory do not use different filesystems")
+	}
+
+	rootBytes := bytes.Repeat([]byte("range-backed temporary root"), 4096)
+	rootPath := filepath.Join(restoreDir, "disk.img")
+	if err := os.WriteFile(rootPath, rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "aux.img"), importerAuxFixture(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "machine-identifier.bin"), machineIdentifierPlist(77, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mapBytes, err := json.Marshal(rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		AllowedHosts: []string{"example.invalid"},
+		LocalRoots:   []rangebacked.LocalRoot{{ID: "restore-source", Path: restoreDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
+			LocalRootID: "restore-source", SHA256: sha256Hex(rootBytes),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreDir, "range-map.json"), mapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "cross-filesystem-range-image",
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rootPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary raw root was not reclaimed: %v", err)
+	}
+	if _, err := VerifyFiles(context.Background(), result.Directory, result.Manifest); err != nil {
+		t.Fatalf("verify cross-filesystem imported tuple: %v", err)
+	}
+	for _, name := range []string{"aux.img", "machine-identifier.bin", "range-map.json", "disk.local.zst"} {
+		if _, err := os.Stat(filepath.Join(restoreDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("temporary restore output %q was not reclaimed: %v", name, err)
+		}
 	}
 }
 

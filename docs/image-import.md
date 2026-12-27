@@ -41,9 +41,9 @@ The output and image store must be private directories on the same filesystem. T
 
 ## Cloud sparse restore with an on-demand root
 
-`macemu image restore --range-backed` selects the sparse raw restore path. The pinned restore writes source-backed aligned ranges as holes and records their IPSW byte extents in a provenance sidecar; the Go importer builds bounded private Deflate indexes, moves the raw root/map/index files into the immutable tuple on the same filesystem, and pins the map hash in the image manifest. It does not store the full IPSW or materialize omitted source ranges during import. At first boot, the tuple-pinned map is served through strict read-only NBD under the normal writable QCOW2 overlay. Missing or invalid ranges fail reads instead of silently returning zeros.
+`macemu image restore --range-backed` selects the sparse raw restore path. The pinned restore writes source-backed aligned ranges as holes and records their IPSW byte extents in a provenance sidecar; the Go importer builds bounded private Deflate indexes, packs verified local extents, and pins the map hash in the image manifest. It does not store the full IPSW or materialize omitted source ranges during import. Restore output and the image tuple may be on different filesystems: the importer creates the sparse root identity anchor and durable pack in the image store, copies only the compressed local pack and required metadata across the filesystem boundary, then reclaims the temporary raw root after the tuple is published. This allows the range-backed restore output to live on session-local `/dev/shm` while the immutable tuple stays on durable storage. At first boot, the tuple-pinned map is served through strict read-only NBD under the normal writable QCOW2 overlay. Missing or invalid ranges fail reads instead of silently returning zeros.
 
-The restore output and image store must be private, non-overlapping directories on the same filesystem. A typical invocation is:
+The restore output and image store must be private, non-overlapping directories. They may use separate filesystems for `--range-backed`; the image store must be durable if the imported tuple will survive the Cloud session. A typical invocation is:
 
 ```sh
 macemu image restore \
