@@ -18,7 +18,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/job"
 )
 
-const guestSourceCleanupTimeout = 5 * time.Second
+const guestSourceCleanupTimeout = 2 * time.Minute
 
 // GuestSourceTransferRequest supplies the canonical dispatch ticket, verified
 // source archive, and deployed runner needed to extract a job in the guest.
@@ -118,8 +118,10 @@ func TransferAndExtractGuestSource(ctx context.Context, request GuestSourceTrans
 		cleanupPartialGuestSourceArchive(request, transport, remoteArchivePath)
 		return GuestSourceTransferResult{}, guestCommandProtocolError("guest source extraction result does not match its dispatch ticket or archive")
 	}
+	cleanupTransport := transport
+	cleanupTransport.Timeout = guestSourceCleanupTimeout
 	cleanupContext, cancelCleanup := context.WithTimeout(ctx, guestSourceCleanupTimeout)
-	cleanupErr := cleanupGuestSourceArchiveContext(cleanupContext, request, transport, remoteArchivePath)
+	cleanupErr := cleanupGuestSourceArchiveContext(cleanupContext, request, cleanupTransport, remoteArchivePath)
 	cancelCleanup()
 	if cleanupErr != nil {
 		cleanupPartialGuestSourceArchive(request, transport, remoteArchivePath)
@@ -314,6 +316,7 @@ func cleanupGuestSourceArchiveContext(ctx context.Context, request GuestSourceTr
 func cleanupPartialGuestSourceArchive(request GuestSourceTransferRequest, transport Request, remoteArchivePath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), guestSourceCleanupTimeout)
 	defer cancel()
+	transport.Timeout = guestSourceCleanupTimeout
 	_ = cleanupGuestSourceArchiveContextMode(ctx, request, transport, remoteArchivePath, true)
 }
 

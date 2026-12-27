@@ -67,6 +67,17 @@ func TestTransferAndExtractGuestSourceOverStrictSFTP(t *testing.T) {
 	}
 }
 
+func TestTransferAndExtractGuestSourceAllowsSlowCleanup(t *testing.T) {
+	request := guestSourceFixture(t, "slow-cleanup")
+	result, err := TransferAndExtractGuestSource(context.Background(), request)
+	if err != nil {
+		t.Fatalf("TransferAndExtractGuestSource with delayed guest cleanup: %v", err)
+	}
+	if result.JobRoot != request.Deployment.RemoteDirectory+"/"+guestprotocol.GuestJobRootName {
+		t.Fatalf("source transfer result=%+v", result)
+	}
+}
+
 func TestTransferAndExtractGuestSourceRejectsLocalDigestMismatchBeforeSFTP(t *testing.T) {
 	request := guestSourceFixture(t, "ok")
 	if err := os.WriteFile(request.SourceArchivePath, []byte("tampered local source"), 0o600); err != nil {
@@ -153,7 +164,11 @@ func guestSourceFixture(t *testing.T, mode string) GuestSourceTransferRequest {
 	if mode == "upload-fail" {
 		failFirstBatch = "if [ \"$n\" -eq 1 ]; then printf 'simulated partial upload\\n' >&2; exit 1; fi\n"
 	}
-	sftpShim := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" > \"$PWD/source-sftp-args\"\nn=1\nwhile [ -e \"$PWD/source-sftp-batch-$n\" ]; do n=$((n+1)); done\ncat > \"$PWD/source-sftp-batch-$n\"\n" + failFirstBatch + "printf 'SFTP completed\\n'\n"
+	cleanupDelay := ""
+	if mode == "slow-cleanup" {
+		cleanupDelay = "if [ \"$n\" -eq 2 ]; then sleep 6; fi\n"
+	}
+	sftpShim := "#!/bin/sh\nset -eu\nprintf '%s\\0' \"$@\" > \"$PWD/source-sftp-args\"\nn=1\nwhile [ -e \"$PWD/source-sftp-batch-$n\" ]; do n=$((n+1)); done\ncat > \"$PWD/source-sftp-batch-$n\"\n" + failFirstBatch + cleanupDelay + "printf 'SFTP completed\\n'\n"
 	if err := os.WriteFile(sftpPath, []byte(sftpShim), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,20 @@
 # Implementation progress
 
+## 2026-12-27 · D-532 · Bound guest-source cleanup for slow TCG SSH/SFTP
+
+The D529 Cloud run `run-20261227T040748Z-7b0db093195c6d70` reached `VALIDATION_READY` after authenticated macOS 14.6.1/23G93 ARM64 boot. All 15 native-smoke assertions passed: Swift 6.1.2/SDK 15.5, ARM64 compile and execution, with the exact success token. The first managed job was rejected because its run reserved 0 bytes for artifacts. A no-artifact job then failed before guest commands with `GUEST_SOURCE_CLEANUP_FAILED`; the pre-run source archive removal used a 5-second context and 10-second SFTP process limit. The guest shut down through `guest-powerdown`, QEMU exit 0, `forced=false`. Offline overlay compaction reduced allocated run-root storage from 1,469,177,856 to 780,800,000 bytes, reclaiming 688,377,856 bytes with a 134,217,728-byte scratch reserve. Host workspace had 4,665,368,576 bytes free after compaction.
+
+Guest source archive cleanup now receives a 2-minute context and SFTP process timeout, including best-effort cleanup after partial failures. A focused test delays cleanup by 6 seconds and passes. Go 1.26.5 `go test -count=1 -p=1 ./internal/guestprobe` passed in 12.096 seconds; `go vet ./internal/guestprobe` and `git diff --check` passed. The completed run used the older r528 supervisor, so this fix has not yet been exercised in the guest.
+
+Next: build the updated CLI and supervisor, start a retained D501 lineage run with a 1 MiB qualification artifact reservation, repeat native prewarm so D531 can persist its module-cache seed, and execute the managed job. Verify artifact collection, graceful shutdown, restart, cache reuse, and screenshot fallback. Fresh-restore high-water, first-account bootstrap evidence, full P0–P9, M4/M5, and SPEC R-001/R-005 remain open; no external Mac is required.
+
 ## 2026-12-27 · D-531 · Keep Swift module reuse inside the bounded Cloud build volume
 
-The active D529 run `run-20261227T040748Z-7b0db093195c6d70` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` but is still compiling the native Swift smoke under TCG. A stack sample showed the compiler spending time building the SDK Swift module interface. At 06:33Z, image-store plus run allocation measured 2,609,246,208 bytes and workspace free space was 4,032,770,048 bytes; OOM counters were zero. Guest root access had 1,316,320,256 read bytes and zero writes/trims, with no unmapped reads. The current delay has not shown a host storage shortfall.
+The D529 Cloud run `run-20261227T040748Z-7b0db093195c6d70` reached `VALIDATION_READY` on macOS 14.6.1/23G93 ARM64 after a long cold Swift SDK module build under TCG. All 15 assertions passed. Host storage and OOM measurements showed no shortage during the compile. The bounded cache-seed implementation is committed, but the older r528 run ended before D531 could preserve its cache in the guest root; cache-reuse verification remains pending.
 
 The native-smoke script now keeps its live module cache on the 2 GiB APFS build volume and seeds a copy under the retained guest root after a successful compile. It accepts only a non-symlink directory containing regular files and caps the seed at 128 MiB. A later boot copies that seed back to the same APFS cache path; a path mismatch removes it and permits one cold retry. Go 1.26.5 `go test -count=1 -p=1 ./internal/guestprobe` and `go vet ./internal/guestprobe` passed. The active run uses the older r528 supervisor and is unaffected; Cloud reuse verification remains pending.
 
-Next, keep the active native compile running, verify `VALIDATION_READY`, execute the prepared managed ARM64 job, and confirm artifact collection plus guest-initiated shutdown. Before that shutdown, preserve the new APFS module cache as the D531 seed. Then restart with the current supervisor to validate the cache path and D530's real PPM capture. Fresh-restore high-water, first-account bootstrap, full P0–P9, and SPEC R-001/R-005 remain open.
+Next, rerun native prewarm using the updated supervisor so D531 can save a cache seed under the retained guest root. Then verify the managed job, restart-time cache reuse, and D530's PPM screenshot fallback.
 
 ## 2026-12-27 · D-530 · Add PPM fallback to Cloud screenshot capture
 
