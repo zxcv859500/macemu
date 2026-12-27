@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-27 · D-533 · Preserve failed native-prewarm diagnostics
+
+Run `run-20261227T071647Z-cd4f60def1a193f7` reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` and streamed the pinned Swift 6.1.2/SDK 15.5 subsets into the guest. A guest `swift-frontend` process was observed running under TCG for more than two hours, but the native prewarm ended with `NATIVE_SMOKE_FAILED`; the run did not write `private/native-smoke-prewarm.json`, so its compiler/SSH detail was not retained. The result is `BLOCKED`, with no native readiness evidence.
+
+Storage was not exhausted in this run. Preflight planned 3,653,660,972 bytes against 4,670,033,920 available with a 134,217,728-byte margin. Across 2,542 host samples from 07:19 to 10:51 UTC, workspace free space bottomed at 4,215,668,736 bytes, root overlay allocation peaked at 1,224,179,712 bytes, QEMU RSS at 5,997,035,520 bytes, and cgroup memory at 11,335,868,416 bytes; OOM and OOM-kill counters stayed zero. The strict range unmapped-read log remained empty. QMP powerdown did not produce guest shutdown within the 10-minute window; QMP quit exited QEMU with `guest_shutdown=false`, `forced=true`. The EACS overlay was retained.
+
+D533 writes a private, 16 KiB-bounded native-prewarm failure record with the stable probe code and observed error detail before the run enters shutdown. The record uses mode 0600 and is synced with its private directory. Focused Go tests and `go vet` pass, and the updated CLI and supervisor binaries build. Next: retry from the clean retained D501 lineage, inspect the private failure record if prewarm fails, and then complete the managed ARM64 job and graceful restart. M0 fresh-restore high-water, first-account bootstrap, P0–P9, M4/M5, and full SPEC R-001/R-005 remain open.
+
 ## 2026-12-27 · D-532 · Bound guest-source cleanup for slow TCG SSH/SFTP
 
 The D529 Cloud run `run-20261227T040748Z-7b0db093195c6d70` reached `VALIDATION_READY` after authenticated macOS 14.6.1/23G93 ARM64 boot. All 15 native-smoke assertions passed: Swift 6.1.2/SDK 15.5, ARM64 compile and execution, with the exact success token. The first managed job was rejected because its run reserved 0 bytes for artifacts. A no-artifact job then failed before guest commands with `GUEST_SOURCE_CLEANUP_FAILED`; the pre-run source archive removal used a 5-second context and 10-second SFTP process limit. The guest shut down through `guest-powerdown`, QEMU exit 0, `forced=false`. Offline overlay compaction reduced allocated run-root storage from 1,469,177,856 to 780,800,000 bytes, reclaiming 688,377,856 bytes with a 134,217,728-byte scratch reserve. Host workspace had 4,665,368,576 bytes free after compaction.

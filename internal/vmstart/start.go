@@ -175,6 +175,16 @@ type nativeSmokePrewarmEvidence struct {
 	Evaluation          readiness.Evaluation `json:"evaluation"`
 }
 
+type nativeSmokePrewarmFailureRecord struct {
+	SchemaVersion int    `json:"schema_version"`
+	RunID         string `json:"run_id"`
+	ErrorCode     string `json:"error_code"`
+	Error         string `json:"error"`
+	ObservedAtUTC string `json:"observed_at_utc"`
+}
+
+const maximumNativeSmokePrewarmFailureErrorBytes = 16 << 10
+
 // StartError carries the SPEC CLI exit code separately from its safe reason.
 type StartError struct {
 	Code     string
@@ -1128,8 +1138,12 @@ func stageProvisioningArtifacts(ctx context.Context, inputs Inputs, config super
 	if config.ValidationReadiness != nil {
 		prewarm, prewarmErr := runNativeSmokePrewarm(ctx, config, expected)
 		if prewarmErr != nil {
+			recordErr := writeNativeSmokePrewarmFailureRecord(runDir, config.RunID, prewarmErr)
 			_ = guestprobe.CleanupProvisioningArtifacts(context.Background(), session, transfer)
 			_ = guestprobe.CleanupDeployedGuestRunner(context.Background(), session)
+			if recordErr != nil {
+				return stage, errors.Join(fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", prewarmErr), fmt.Errorf("persist private native-smoke failure evidence: %w", recordErr))
+			}
 			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", prewarmErr)
 		}
 		if err := attachNativeSmokePrewarm(runDir, config.RunID, stage, prewarm); err != nil {
@@ -1232,6 +1246,10 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 		}
 		prewarm, err = runNativeSmokePrewarm(ctx, config, expected)
 		if err != nil {
+			recordErr := writeNativeSmokePrewarmFailureRecord(runDir, config.RunID, err)
+			if recordErr != nil {
+				return stage, errors.Join(fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err), fmt.Errorf("persist private native-smoke failure evidence: %w", recordErr))
+			}
 			return stage, fmt.Errorf("prewarm the pinned Swift module cache in the Cloud guest: %w", err)
 		}
 	}
@@ -1467,6 +1485,62 @@ func writeNativeSmokePrewarmRecord(runDir, runID string, evidence nativeSmokePre
 	}
 	data = append(data, '\n')
 	path := filepath.Join(privateDir, "native-smoke-prewarm.json")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	dir, err := os.Open(privateDir)
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func writeNativeSmokePrewarmFailureRecord(runDir, runID string, cause error) error {
+	if cause == nil {
+		return errors.New("native-smoke prewarm failure is missing")
+	}
+	privateDir := filepath.Join(runDir, "private")
+	if err := ensurePrivateRunDirectory(privateDir); err != nil {
+		return err
+	}
+	errorCode := "NATIVE_SMOKE_PREWARM_FAILED"
+	var probeFailure *guestprobe.ProbeError
+	if errors.As(cause, &probeFailure) && probeFailure.Code != "" {
+		errorCode = probeFailure.Code
+	}
+	detail := cause.Error()
+	if len(detail) > maximumNativeSmokePrewarmFailureErrorBytes {
+		detail = strings.ToValidUTF8(detail[:maximumNativeSmokePrewarmFailureErrorBytes], "") + "…"
+	}
+	data, err := json.MarshalIndent(nativeSmokePrewarmFailureRecord{
+		SchemaVersion: 1, RunID: runID, ErrorCode: errorCode, Error: detail,
+		ObservedAtUTC: time.Now().UTC().Format(time.RFC3339Nano),
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(privateDir, "native-smoke-prewarm-failure.json")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

@@ -867,6 +867,39 @@ func TestWriteNativeSmokePrewarmRecordUsesPrivateDurableShape(t *testing.T) {
 	}
 }
 
+func TestWriteNativeSmokePrewarmFailureRecordIsPrivateBoundedAndDurable(t *testing.T) {
+	root := t.TempDir()
+	cause := &guestprobe.ProbeError{
+		Code: "NATIVE_SMOKE_FAILED",
+		Err:  errors.New(strings.Repeat("compiler diagnostic ", maximumNativeSmokePrewarmFailureErrorBytes)),
+	}
+	if err := writeNativeSmokePrewarmFailureRecord(root, "run-prewarm-failed-001", cause); err != nil {
+		t.Fatalf("write native-smoke prewarm failure record: %v", err)
+	}
+	path := filepath.Join(root, "private", "native-smoke-prewarm-failure.json")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("failure record info=%v err=%v; want private mode 0600", info, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record nativeSmokePrewarmFailureRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.SchemaVersion != 1 || record.RunID != "run-prewarm-failed-001" ||
+		record.ErrorCode != "NATIVE_SMOKE_FAILED" || record.Error == "" ||
+		len(record.Error) > maximumNativeSmokePrewarmFailureErrorBytes+len("…") ||
+		!strings.HasSuffix(record.Error, "…") || record.ObservedAtUTC == "" {
+		t.Fatalf("failure record=%+v", record)
+	}
+	if err := writeNativeSmokePrewarmFailureRecord(root, "run-prewarm-failed-001", cause); err == nil {
+		t.Fatal("failure record writer overwrote existing evidence")
+	}
+}
+
 func TestWriteNativeSmokePrewarmRecordCreatesPrivateDirectory(t *testing.T) {
 	root := t.TempDir()
 	compileExitCode, executionExitCode := 0, 0
