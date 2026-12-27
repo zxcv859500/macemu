@@ -29,10 +29,10 @@ EARLY_BOOT_EXTRA_DATA_PATHS = (
 	# dirhelper has populated this tree on a pristine restored Data volume.
 	"private/var/folders",
 	"private/var/tmp",
-	# OpenSSH's privilege-separation sandbox requires this path before sshd starts.
-	"private/var/empty",
+	# macOS reserves /private/var/empty. On a pristine Data volume, direct
+	# mkdir/rename of that exact path is rejected even though sibling paths are
+	# writable. Leave it to normal system boot instead of blocking staging here.
 	"private/var/run",
-	"private/var/db/timezone",
 	"private/var/log/com.apple.xpc.launchd",
 	# Fresh EACS Data lacked this nested tree; seed it before logd's UUID harvest.
 	"Library/Preferences/Logging/Subsystems",
@@ -113,6 +113,10 @@ def parse_firmlink_targets(data: bytes) -> tuple[str, ...]:
 		fields = line.split()
 		if not fields or fields[0].startswith("#"):
 			continue
+		# APFS can print vnode lookup diagnostics into serial immediately before
+		# cat emits this file. Those console lines are not firmlink records.
+		if not fields[0].startswith("/"):
+			continue
 		if len(fields) != 2:
 			raise RuntimeError("guest firmlink table contains an unexpected row")
 		target = fields[1]
@@ -152,7 +156,7 @@ def run_marked_guest_command(
 
 
 def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_log: Path) -> None:
-	"""Seed Data firmlink targets and timezone links before first-boot migration."""
+	"""Seed writable Data firmlink targets before first-boot migration."""
 	token = secrets.token_hex(12).upper()
 	table_begin = f"MACEMU_BOOTPATHS_{token}_BEGIN".encode("ascii")
 	table_end = f"MACEMU_BOOTPATHS_{token}_END".encode("ascii")
@@ -191,7 +195,6 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 		("private/tmp", "1777"),
 		("private/var/tmp", "1777"),
 		("private/var/folders", "755"),
-		("private/var/empty", "755"),
 		("private/var/run", "755"),
 		("private/var/log/com.apple.xpc.launchd", "755"),
 	):
@@ -203,87 +206,6 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 			f"cd /System/Volumes/Data && chmod {mode} {directory}",
 			"MODE_SET",
 		)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"test -f /usr/share/zoneinfo.default/America/Los_Angeles",
-		"ZONEINFO_SOURCE_READY",
-	)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"cd /System/Volumes/Data/private/var/db/timezone && "
-		"(test -e zoneinfo || ln -s /usr/share/zoneinfo.default zoneinfo)",
-		"ZONEINFO_CREATED",
-	)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"cd /System/Volumes/Data/private/var/db/timezone && "
-		"test -L zoneinfo && test \"$(readlink zoneinfo)\" = /usr/share/zoneinfo.default",
-		"ZONEINFO_READY",
-	)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"cd /System/Volumes/Data/private/etc && "
-		"(test -e localtime || ln -s /var/db/timezone/zoneinfo/America/Los_Angeles localtime)",
-		"LOCALTIME_CREATED",
-	)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"cd /System/Volumes/Data/private/etc && "
-		"test -L localtime && readlink localtime | grep -E -q '^/var/db/timezone/zoneinfo/'",
-		"LOCALTIME_TARGET",
-	)
-	run_marked_guest_command(
-		cli,
-		run_id,
-		run_root,
-		serial_log,
-		"test -f \"$(readlink /System/Volumes/Data/private/etc/localtime)\"",
-		"LOCALTIME_READY",
-	)
-
-
-def dslocal_copy_command() -> str:
-	"""Build an idempotent command that seeds macOS's default local node."""
-	source = "/System/Library/DirectoryServices/DefaultLocalDB/Default"
-	destination = GUEST_ROOT / "private/var/db/dslocal/nodes/Default"
-	return (
-		f"s={source}; d={destination}; "
-		'if test -e "$d"; then :; '
-		'else /bin/cp -pR "$s" "$d"; fi'
-	)
-
-
-def unmount_data_command() -> str:
-	"""Flush staged Data writes, then let normal boot mount the Data volume."""
-	return f"sync && /sbin/umount {GUEST_ROOT}"
-
-
-def ensure_early_boot_dslocal_node(cli: str, run_id: str, run_root: Path, serial_log: Path) -> None:
-	"""Copy sealed system defaults to Data when the writable local node is absent."""
-	nodes = GUEST_ROOT / "private/var/db/dslocal/nodes"
-	destination = nodes / "Default"
-	run_marked_guest_command(cli, run_id, run_root, serial_log, f"mkdir -p {nodes}", "DSP")
-	run_marked_guest_command(cli, run_id, run_root, serial_log, dslocal_copy_command(), "DSC")
-	verify = (
-		f"d={destination}; test -f \"$d/users/root.plist\" && "
-		"test -f \"$d/groups/admin.plist\""
-	)
-	run_marked_guest_command(cli, run_id, run_root, serial_log, verify, "DSV")
 
 
 def clear_stale_completion_marker(cli: str, run_id: str, run_root: Path, serial_log: Path) -> str:
@@ -413,7 +335,6 @@ def main() -> int:
 	start = vm_input(args.cli, args.run_id, args.run_root, serial_log, mount_command)
 	wait_for_either(serial_log, mount_ready, mount_missing, start, timeout_seconds=30.0)
 	ensure_early_boot_data_paths(args.cli, args.run_id, args.run_root, serial_log)
-	ensure_early_boot_dslocal_node(args.cli, args.run_id, args.run_root, serial_log)
 	macemu_dir = GUEST_ROOT / "Library/MacEmu"
 	launch_daemons = GUEST_ROOT / "Library/LaunchDaemons"
 	dir_token = secrets.token_hex(12).upper()
