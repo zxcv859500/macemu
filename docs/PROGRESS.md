@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-27 · D-530 · Add PPM fallback to Cloud screenshot capture
+
+QMP screen capture on the current Reims QEMU failed with `Enable PNG support with libpng for screendump`. Inspecting the QEMU binary confirmed its built-in PPM writer is present. The supervisor now retries as PPM only for that specific PNG-support error, removes any incomplete PNG first, keeps screenshots in the private run directory, and applies the existing bounded-file and private-mode checks.
+
+Go 1.26.5 `go test -count=1 -p=1 ./internal/supervisor` passed. After formatting, the focused `go test -run 'ScreenDump' -count=1 -p=1 ./internal/supervisor` tests passed. They cover PNG success, the missing-libpng fallback, partial-PNG cleanup, and private output. The active VM still uses the prior supervisor binary, so real QEMU PPM capture remains unverified and GUI evidence remains open. Continue the guest's native prewarm, then verify the screenshot path with the rebuilt supervisor.
+
 ## 2026-12-27 · D-529 · Reach Cloud M2 and measure strict range reads
 
 Cloud run `run-20261227T040748Z-7b0db093195c6d70` reached authenticated `OS_READY` at 04:35:19 UTC: macOS 14.6.1 / build 23G93 / ARM64, pinned loopback SSH, and guest file I/O verified. QEMU entered `BOOTING` at 04:08:08 UTC, so this retained-root boot took 27m11s. It uses the strict range-backed D501 image and Reims VNC backend; its empty unmapped-read log is preserved. The run passed storage preflight with a 1,564,346,924-byte plan, 4,390,428,672 bytes available, and a 134,217,728-byte retained margin. Near readiness, root access was 25,268 requests / 545,260,544 bytes with no guest disk writes or trims. Runtime samples showed about 4.36 GB workspace free and no OOM events. This does not measure pristine restore or whole-lifecycle high-water.

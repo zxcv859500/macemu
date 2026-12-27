@@ -209,7 +209,20 @@ func TestQEMUHelperProcess(t *testing.T) {
 			if err := json.Unmarshal(request.Arguments["filename"], &filename); err != nil || filename == "" {
 				return
 			}
-			if err := os.WriteFile(filename, []byte("test-png"), 0o600); err != nil {
+			var format string
+			if err := json.Unmarshal(request.Arguments["format"], &format); err != nil || format == "" {
+				return
+			}
+			if os.Getenv("MACEMU_QEMU_HELPER_MODE") == "screendump-no-png" && format == "png" {
+				if err := os.WriteFile(filename, []byte("partial-png"), 0o600); err != nil {
+					return
+				}
+				if err := encoder.Encode(map[string]any{"error": map[string]string{"class": "GenericError", "desc": "Enable PNG support with libpng for screendump"}, "id": request.ID}); err != nil {
+					return
+				}
+				continue
+			}
+			if err := os.WriteFile(filename, []byte("test-"+format), 0o600); err != nil {
 				return
 			}
 			if err := encoder.Encode(map[string]any{"return": map[string]any{}, "id": request.ID}); err != nil {
@@ -265,6 +278,33 @@ func TestProcessScreenDumpUsesOwnedQMPAndPrivatePath(t *testing.T) {
 	}
 	if trace := readFile(process.conf.QMPLogPath); !strings.Contains(trace, `"execute":"screendump"`) || !strings.Contains(trace, `"format":"png"`) {
 		t.Fatalf("QMP screen dump request was not logged: %s", trace)
+	}
+}
+
+func TestProcessScreenDumpFallsBackToPPMWithoutLibpng(t *testing.T) {
+	process := newHelperProcess(t, "screendump-no-png")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	path, err := process.ScreenDump(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(path) != filepath.Dir(process.conf.QMPPath) || filepath.Ext(path) != ".ppm" {
+		t.Fatalf("screen dump path %q is outside the private run directory or not PPM", path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		t.Fatalf("screen dump mode=%s size=%d, want a nonempty mode-0600 regular file", info.Mode(), info.Size())
+	}
+	trace := readFile(process.conf.QMPLogPath)
+	if !strings.Contains(trace, `"execute":"screendump"`) || !strings.Contains(trace, `"format":"png"`) || !strings.Contains(trace, `"format":"ppm"`) {
+		t.Fatalf("QMP screen dump did not try PNG then PPM: %s", trace)
+	}
+	if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*.png")); err != nil || len(matches) != 0 {
+		t.Fatalf("failed PNG screen capture files=%v err=%v; want no partial PNG", matches, err)
 	}
 }
 

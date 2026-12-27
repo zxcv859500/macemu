@@ -507,9 +507,10 @@ func (p *Process) Status(ctx context.Context) (Status, error) {
 	return decodeQEMUStatus(data)
 }
 
-// ScreenDump asks QEMU to capture its primary display as PNG in the private
-// run directory. The supervisor owns the sole QMP connection, so display
-// clients must request captures through the run control socket.
+// ScreenDump asks QEMU to capture its primary display in the private run
+// directory. It prefers PNG and falls back to QEMU's built-in PPM writer when
+// the binary was built without libpng. The supervisor owns the sole QMP
+// connection, so display clients must request captures through run control.
 func (p *Process) ScreenDump(ctx context.Context) (string, error) {
 	if ctx == nil {
 		return "", errors.New("supervisor: nil context")
@@ -519,32 +520,42 @@ func (p *Process) ScreenDump(ctx context.Context) (string, error) {
 	if p.stopped || p.exited() {
 		return "", errors.New("supervisor: cannot capture a stopped or exited QEMU process")
 	}
-	path := filepath.Join(filepath.Dir(p.conf.QMPPath), "screen-"+time.Now().UTC().Format("20060102T150405.000000000Z")+".png")
-	if _, err := os.Lstat(path); err == nil {
-		return "", fmt.Errorf("supervisor: screen capture path already exists: %s", path)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("supervisor: inspect screen capture path: %w", err)
-	}
+	base := "screen-" + time.Now().UTC().Format("20060102T150405.000000000Z")
 	p.commandMu.Lock()
 	defer p.commandMu.Unlock()
 	if p.stopped || p.exited() {
 		return "", errors.New("supervisor: QEMU stopped before screen capture")
 	}
-	_, err := p.executeLocked(ctx, "screendump", map[string]string{"filename": path, "format": "png"})
-	if err != nil {
-		return "", fmt.Errorf("supervisor: QMP screendump: %w", err)
+	for _, format := range []string{"png", "ppm"} {
+		path := filepath.Join(filepath.Dir(p.conf.QMPPath), base+"."+format)
+		if _, err := os.Lstat(path); err == nil {
+			return "", fmt.Errorf("supervisor: screen capture path already exists: %s", path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("supervisor: inspect screen capture path: %w", err)
+		}
+		_, err := p.executeLocked(ctx, "screendump", map[string]string{"filename": path, "format": format})
+		if err != nil {
+			if format == "png" && strings.Contains(err.Error(), "Enable PNG support with libpng for screendump") {
+				if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					return "", fmt.Errorf("supervisor: remove incomplete PNG screen capture: %w", removeErr)
+				}
+				continue
+			}
+			return "", fmt.Errorf("supervisor: QMP screendump: %w", err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return "", fmt.Errorf("supervisor: inspect QMP screen capture: %w", err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 64<<20 {
+			return "", fmt.Errorf("supervisor: QMP screen capture is not a bounded regular file: mode=%s size=%d", info.Mode(), info.Size())
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			return "", fmt.Errorf("supervisor: make QMP screen capture private: %w", err)
+		}
+		return path, nil
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", fmt.Errorf("supervisor: inspect QMP screen capture: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 64<<20 {
-		return "", fmt.Errorf("supervisor: QMP screen capture is not a bounded regular file: mode=%s size=%d", info.Mode(), info.Size())
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return "", fmt.Errorf("supervisor: make QMP screen capture private: %w", err)
-	}
-	return path, nil
+	return "", errors.New("supervisor: QEMU screen capture format fallback exhausted")
 }
 
 // Resume continues a paused guest. It is idempotent while QEMU is running and

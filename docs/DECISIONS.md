@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-530 · Capture QEMU displays without a libpng build
+
+- **Finding:** the active Reims QEMU accepts the owned QMP `screendump` operation but returns `Enable PNG support with libpng for screendump` for PNG output. The binary includes QEMU's built-in PPM writer, so this blocks the screenshot path without establishing a guest or VNC boot failure.
+- **Decision:** keep PNG as the preferred format and fall back to PPM only for QEMU's explicit missing-libpng error. Remove a partial PNG before retrying, retain the private run directory and 64 MiB file-size checks, and return the actual `.ppm` path to callers.
+- **Verification:** Go 1.26.5 `go test -count=1 -p=1 ./internal/supervisor` passed; focused `go test -run 'ScreenDump' -count=1 -p=1 ./internal/supervisor` passed. The regression simulates a partial PNG followed by the libpng error and verifies the private PPM result and cleanup. `git diff --check` passed.
+- **Next and boundary:** the current VM still runs the previous supervisor binary, so its real PPM capture is pending. Rebuild and use the updated supervisor after this guest run is safely finalized, then inspect the captured frame. This change does not claim GUI evidence or close M5, M0 restore, full P0–P9, or SPEC R-001/R-005.
+
 ## D-529 · Record Cloud M2 and isolate the source-page cache bottleneck
 
 - **Cloud evidence:** run `run-20261227T040748Z-7b0db093195c6d70` reached `OS_READY` at 2026-12-27 04:35:19 UTC after 27m11s in `BOOTING`. The strict range-backed D501 tuple (`macos-14.6.1-23G93-d501-zstd-index`) ran under `ambrosia-vmapple-tcg-reims-vnc`. The supervisor recorded authenticated loopback SSH using the run-pinned host key, macOS 14.6.1/build 23G93/ARM64, and verified guest file I/O. The unmapped-read log remains empty. This is retained-root M2 evidence, not a fresh restore or pristine first-account result. D-527 toolchain/native validation remains active in the same run.
