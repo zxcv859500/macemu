@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -308,8 +309,9 @@ func PackLocalExtents(ctx context.Context, inputManifestPath, outputManifestPath
 
 // ReusePackedLocalExtents reuses exact local extent frames from an immutable
 // packed map and zstd-packs only raw extents that changed. The existing pack
-// is hard-linked into the output directory; changed frames use a separate
-// bounded delta file. Every raw and reused extent is hash-verified.
+// is hard-linked when the output shares its filesystem, or copied with a
+// bounded buffer across filesystems; changed frames use a separate bounded
+// delta file. Every raw and reused extent is hash-verified.
 func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableManifestPath, outputManifestPath, outputPackPath string) (LocalPackStats, error) {
 	var stats LocalPackStats
 	started := time.Now()
@@ -618,12 +620,16 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 			return stats, fmt.Errorf("close empty reusable-pack delta: %w", err)
 		}
 	}
-	if err := os.Link(sourcePackPath, outputPackPath); err != nil {
-		return stats, fmt.Errorf("link reusable packed extents into restore output: %w", err)
+	linked, err := linkOrCopyReusablePack(ctx, sourcePackPath, outputPackPath, packInfo)
+	if err != nil {
+		return stats, fmt.Errorf("publish reusable packed extents into restore output: %w", err)
 	}
 	packLinked = true
 	linkedInfo, err := os.Lstat(outputPackPath)
-	if err != nil || !os.SameFile(packInfo, linkedInfo) {
+	if err != nil || !linkedInfo.Mode().IsRegular() || linkedInfo.Mode().Perm()&0o077 != 0 || linkedInfo.Size() != packInfo.Size() {
+		return stats, errors.New("range-backed disk: published reused pack is not a private file with the source size")
+	}
+	if linked && !os.SameFile(packInfo, linkedInfo) {
 		return stats, errors.New("range-backed disk: reused pack hard link did not preserve source identity")
 	}
 	if err := validateManifest(packed, Options{LocalDir: outputRoot, CacheBytes: maxExtentBytes}); err != nil {
@@ -650,6 +656,68 @@ func ReusePackedLocalExtents(ctx context.Context, inputManifestPath, reusableMan
 	}
 	stats.Elapsed = time.Since(started)
 	return stats, nil
+}
+
+type contextCopyReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextCopyReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
+}
+
+func linkOrCopyReusablePack(ctx context.Context, sourcePath, outputPath string, expected os.FileInfo) (bool, error) {
+	if err := os.Link(sourcePath, outputPath); err == nil {
+		return true, nil
+	} else if !errors.Is(err, syscall.EXDEV) {
+		return false, err
+	}
+
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return false, err
+	}
+	defer source.Close()
+	sourceInfo, err := source.Stat()
+	if err != nil || !os.SameFile(expected, sourceInfo) || !sourceInfo.Mode().IsRegular() || sourceInfo.Mode().Perm()&0o077 != 0 {
+		return false, errors.New("range-backed disk: reusable packed file changed before cross-filesystem copy")
+	}
+
+	directory := filepath.Dir(outputPath)
+	temporary, err := os.CreateTemp(directory, ".macemu-reused-pack-*")
+	if err != nil {
+		return false, err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return false, err
+	}
+	copied, copyErr := io.CopyBuffer(temporary, contextCopyReader{ctx: ctx, reader: source}, make([]byte, 1<<20))
+	if copyErr != nil {
+		_ = temporary.Close()
+		return false, copyErr
+	}
+	if copied != sourceInfo.Size() {
+		_ = temporary.Close()
+		return false, fmt.Errorf("range-backed disk: copied %d of %d reusable packed bytes", copied, sourceInfo.Size())
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return false, err
+	}
+	if err := temporary.Close(); err != nil {
+		return false, err
+	}
+	if err := os.Link(temporaryPath, outputPath); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 func absoluteCleanPath(path string) bool {

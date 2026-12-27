@@ -364,12 +364,64 @@ func TestImportRangeBackedConsumesTemporaryOutputAcrossFilesystems(t *testing.T)
 		t.Fatal(err)
 	}
 
-	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
-		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "cross-filesystem-range-image",
-		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+	reusableDir := filepath.Join(storeDir, "reusable")
+	if err := os.Mkdir(reusableDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(reusableDir, "disk.img"), rootBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reusableInputBytes, err := json.Marshal(rangebacked.Manifest{
+		SchemaVersion: 1, SizeBytes: uint64(len(rootBytes)), BlockBytes: 4096,
+		LocalRoots: []rangebacked.LocalRoot{{ID: "reusable-source", Path: reusableDir}},
+		Extents: []rangebacked.Extent{{
+			LogicalOffset: 0, Length: uint64(len(rootBytes)), LocalPath: "disk.img",
+			LocalRootID: "reusable-source", SHA256: sha256Hex(rootBytes),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	reusableInputPath := filepath.Join(reusableDir, "input-map.json")
+	if err := os.WriteFile(reusableInputPath, reusableInputBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reusableManifestPath := filepath.Join(reusableDir, "range-map.json")
+	reusablePackPath := filepath.Join(reusableDir, "disk.local.zst")
+	if _, err := rangebacked.PackLocalExtents(context.Background(), reusableInputPath, reusableManifestPath, reusablePackPath, 6); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := ImportRestoreOutput(context.Background(), ImportRequest{
+		RestoreOutputDir: restoreDir, ImageStoreDir: storeDir, ImageID: "cross-filesystem-range-image",
+		GuestVersion: "14.6.1", ConsumeRestoreOutput: true, RangeBackedManifestPath: "range-map.json",
+		ReusablePackedManifestPath: reusableManifestPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.LocalPack == nil || !result.LocalPack.PackReused {
+		t.Fatalf("cross-filesystem local pack stats=%+v, want a reused pack", result.LocalPack)
+	}
+	importedPackPath := filepath.Join(result.Directory, "disk.local.zst")
+	importedPack, err := os.Stat(importedPackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusablePack, err := os.Stat(reusablePackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(importedPack, reusablePack) {
+		t.Fatal("cross-filesystem reused pack unexpectedly shares the source inode")
+	}
+	importedPackBytes, err := os.ReadFile(importedPackPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusablePackBytes, err := os.ReadFile(reusablePackPath)
+	if err != nil || !bytes.Equal(importedPackBytes, reusablePackBytes) {
+		t.Fatalf("cross-filesystem reused pack copy differs from source: err=%v", err)
 	}
 	if _, err := os.Stat(rootPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("temporary raw root was not reclaimed: %v", err)

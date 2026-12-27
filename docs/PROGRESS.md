@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-27 · D-536 · Complete a fresh cross-filesystem M0 restore import
+
+The pinned Cloud restore helper had completed a range-backed macOS 14.6.1/23G93 restore in `/dev/shm`, but the parent importer failed when reusing the prior private local pack across filesystems. Linux rejected the hard-link with `EXDEV`; storage still had 4.4 GB free, TSS and the restore helper had succeeded, and no full IPSW body was saved.
+
+The importer now hard-links on the same filesystem and falls back to a cancellable 1 MiB buffered copy across filesystems. The new integration case creates the reusable pack on durable storage and imports from tmpfs. Go 1.26.5 `go test ./internal/rangebacked ./internal/imagemanifest -count=1` passed. Re-running import against the preserved restore output succeeded; a 64 MiB allocation bound correctly rejected the 67.6 MB Deflate index copy, and a 1 GiB bound completed within the measured 4.36 GB available capacity while retaining 1 GiB.
+
+The imported tuple has a 64 GiB logical raw root anchor with 0 allocated bytes and 637,693,952 bytes allocated across the complete tuple. The local pack contains 36,767 extents / 1,156,091,904 raw bytes compressed to 294,235,288 bytes, reusing 36,751 exact extents / 1,093,365,760 bytes from the prior pack. `range-map-verify-local` read and verified all 36,767 extents and 294,235,288 compressed bytes. Across the original 623 restore samples, tmpfs output reached 1,513,160,704 allocated bytes, workspace free space bottomed at 4,396,732,416 bytes, `/dev/shm` free space bottomed at 6,873,489,408 bytes, cgroup memory peaked at 4,091,817,984 / 17,179,869,184 bytes, and no OOM event occurred.
+
+This closes the EXDEV import failure and proves a fresh Cloud M0 restore can be imported without reserving 64 GiB of physical root storage. The tuple is still `unverified` and has not been booted. Next boot this fresh tuple and test account/SSH provisioning; continue M0–M5, P0–P9, and SPEC R-001/R-005. No external Mac is a prerequisite. Private evidence: `../macemu-private/evidence/d536-crossfs-m0-restore/`.
+
 ## 2026-12-27 · D-535 · Complete retained-root native job and restart validation
 
 Cloud run `run-20261227T145202Z-e3a2cb578277d8e1` resumed the verified D501 range-backed root/AUX lineage and completed the previously pending lifecycle. Authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` and guest file I/O passed. The run used the existing `macemu` UID 501 admin account (`created=false`), so it does not prove initial account creation. The pinned CLT Swift 6.1.2 subset (819,223,266 B) and SDK 15.5 subset (101,074,891 B) streamed over SSH into the 2 GiB guest RAM APFS build volume. Native ARM64 compilation and execution passed all 15 assertions and emitted `MACEMU_NATIVE_SMOKE_V1_OK`; executable SHA-256 is `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`.

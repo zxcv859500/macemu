@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-536 · Import fresh range-backed restore output across filesystems
+
+- **Finding:** the Cloud restore helper completed macOS 14.6.1/23G93 restore in tmpfs without saving the full IPSW, but import stopped when the reusable local pack was hard-linked from the durable image store to `/dev/shm`; Linux returned `EXDEV`. This was an importer filesystem-boundary bug, not a disk-capacity or Apple TSS failure.
+- **Implementation:** keep the zero-copy hard-link path on a shared filesystem and use a context-aware 1 MiB buffered copy when the source and destination filesystems differ. Publish the temporary copy atomically within the destination filesystem, then validate its type, mode, and size. The integration test now exercises reuse from durable storage into tmpfs.
+- **Verification:** Go 1.26.5 `go test ./internal/rangebacked ./internal/imagemanifest -count=1` passed. Actual Cloud import succeeded from tmpfs to the durable store, and `range-map-verify-local` verified all 36,767 local extents / 1,156,091,904 bytes. The tuple reused 36,751 extents / 1,093,365,760 bytes and packed only 16 new extents. The 64 GiB raw root identity anchor allocates 0 bytes; the complete imported tuple allocates 637,693,952 bytes (about 609 MiB). The first import retry correctly hit the 64 MiB declared allocation bound while copying Deflate indexes; raising the explicit bound to 1 GiB allowed completion with 4,355,809,280 bytes available and a 1 GiB retained-free floor.
+- **Measured restore working set:** across 623 samples, tmpfs restore output peaked at 1,513,160,704 allocated bytes, `/workspace` free space bottomed at 4,396,732,416 bytes, `/dev/shm` free space bottomed at 6,873,489,408 bytes, and cgroup memory peaked at 4,091,817,984 / 17,179,869,184 bytes. OOM counters stayed zero.
+- **Boundary and next:** the imported tuple remains `unverified`; local extent verification is not boot evidence. Boot this fresh tuple in Cloud, then establish repeatable first-account/SSH provisioning and continue the remaining M0–M5 and P0–P9 evidence. Private evidence is `../macemu-private/evidence/d536-crossfs-m0-restore/`.
+- **Affected contracts:** SPEC R-001/R-005; M0 restore/import; P0–P9; storage working-set bounds, immutable range-backed tuple validation, and avoiding full IPSW materialization.
+
 ## D-535 · Complete the retained-root Cloud native job and restart
 
 - **Finding:** run `run-20261227T145202Z-e3a2cb578277d8e1` resumed the D501 strict range-backed lineage, reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY`, and verified guest file I/O. The existing `macemu` UID 501 admin account was used (`created=false`); initial account creation remains unproven by this run.
