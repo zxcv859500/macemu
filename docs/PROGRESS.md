@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-28 · D-549 · Repeat Cloud boot and keep Foundation compile alive
+
+Run `run-20261228T200835Z-3d7076836e713756` resumed the retained EACS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 20:36:49Z. The managed UID 501 guest account authenticated over pinned SSH. Pinned Swift 6.1.2/CLT and SDK 15.5 subsets were streamed into the 2 GiB guest-RAM APFS volume and validated against the recorded package/tree digests: compiler tree `ab014873…b2a461` (819,223,266 bytes), SDK tree `b9c8890e…3235f6f` (101,476,716 bytes).
+
+At 20:58:04Z the actual guest passed all 15 native-smoke assertions for `arm64-apple-macosx14.0`. The 60,368-byte ARM64 Mach-O ran with exact token `MACEMU_NATIVE_SMOKE_V1_OK`; SHA-256 is `d5d6aef0…6647a7a`. Swift emitted the same non-fatal SwiftScan fallback and optional library search-path warnings as the prior successful run. This is another non-promotable qualification run, not image qualification evidence.
+
+Foundation request `request-macemu-d550-foundation-cache-20261228-12` was accepted as job `job-a4f71b90a76953c14ddc777b07fc0306` at 20:58:14Z using `/dev/shm/macemu-d550`, with a 3,600-second job timeout and 3,590-second compile timeout. It is currently `JOB_RUNNING`; the actual guest `swift-frontend` has continued beyond the previous 1,763.9-second failure point. The module cache is present and about 61 MiB. No success token, compiler diagnostic, guest exit code, or artifact has been recorded yet. Continue this job until its durable result, then diagnose and retry only if that result requires it. `/workspace` remains above 1.3 GiB free with no host cgroup OOM events at this checkpoint. R-001/R-005 and the remaining M0–M5/P0–P9 evidence remain open.
+
 ## 2026-12-28 · D-548 · Continue actual Cloud macOS boot through Foundation verification
 
 Run `run-20261228T185129Z-f20fd213ef0aacb1` resumed the retained strict-range EACS root in Codex Cloud and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 19:16:02Z. The supervisor verified pinned SSH authentication and guest file I/O. Account bootstrap confirmed existing UID 501 and an active MacEmu-managed SSH service; Remote Login remained off. The pinned Swift 6.1.2/CLT and SDK 15.5 subsets streamed to `/Volumes/MacEmuBuild`, a 2 GiB guest-RAM APFS volume, with the pinned compiler tree `ab014873…b2a461` and SDK tree `b9c8890e…3235f6f`.
