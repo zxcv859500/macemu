@@ -49,6 +49,21 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 	}
 }
 
+func TestRunGuestCommandIgnoresEmptyStderrHeartbeatFrames(t *testing.T) {
+	fixture := guestCommandFixture(t, "heartbeat")
+	var stdout, stderr strings.Builder
+	termination, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, &stdout, &stderr, func(context.Context, guestprotocol.Ack) error { return nil })
+	if err != nil {
+		t.Fatalf("RunGuestCommand: %v", err)
+	}
+	if termination.Kind != job.TerminationExited || termination.ExitCode == nil || *termination.ExitCode != 17 {
+		t.Fatalf("termination=%+v", termination)
+	}
+	if stdout.String() != "compiled output\n" || stderr.String() != "guest warning\n" {
+		t.Fatalf("heartbeat changed command output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
 func TestRunGuestCommandClassifiesLocalPreflightFailures(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -357,6 +372,13 @@ func serveGuestCommandSSHShim(mode string) error {
 	}
 	if control != guestprotocol.ControlCommit {
 		return fmt.Errorf("guest command received control %d; want commit", control)
+	}
+	if mode == "heartbeat" {
+		for range 3 {
+			if err := guestprotocol.WriteFrame(os.Stdout, guestprotocol.FrameStderr, nil); err != nil {
+				return err
+			}
+		}
 	}
 	if mode == "valid" || mode == "secret" {
 		if _, err := os.Stat(filepath.Join(mustGetwd(), "ack-marker")); err != nil {

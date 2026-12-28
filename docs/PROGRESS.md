@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-28 · D-541 · Keep long guest commands alive with runner heartbeats
+
+The D540 Foundation probe spent 1,477 seconds in `swift-frontend` before the guest-runner channel ended as `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR`. The compiler had no captured exit code, so the cause is not confirmed; a long silent SSH command is one plausible contributor.
+
+The guest runner now emits an empty `FrameStderr` every 15 seconds while a command runs. The existing host treats the zero-length frame as a no-op, so heartbeat traffic does not change command output or captured-byte accounting and does not change the frame set/version. Tests verify that the runner emits heartbeats for a silent child and that the host accepts heartbeat frames without altering stdout/stderr. Go 1.26.5 focused tests, race tests, and `go vet` passed for `internal/guestprotocol` and `internal/guestprobe`. The updated Darwin/arm64 guest runner built successfully; its SHA-256 is `631f7a2ea1bace3e0d3d8f4281ac54c1cc4f787dfed918133789bfaf28ec9de0`. Live Cloud verification with this runner remains pending.
+
+Next resume the retained EACS lineage with the updated runner and repeat the managed Foundation probe. If the compiler still reaches the command deadline, the new keepalive frames will distinguish silent-channel loss from a true guest compile timeout; then address module-cache persistence or Foundation import cost. No external Mac is a prerequisite.
+
 ## 2026-12-28 · D-540 · Confirm Cloud native execution and isolate Foundation runner timeout
 
 Run `run-20261228T045017Z-3907238fc0361d7c` resumed the retained EACS lineage, authenticated to macOS 14.6.1 / 23G93 / ARM64, streamed the pinned 819,223,266-byte Swift 6.1.2 CLT subset and 101,074,891-byte SDK 15.5 subset into the 2 GiB guest-RAM APFS build volume, and reached `VALIDATION_READY`. All 15 native-smoke assertions passed. The native ARM64 executable was 60,368 bytes, SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`, and printed `MACEMU_NATIVE_SMOKE_V1_OK`.

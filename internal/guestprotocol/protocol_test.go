@@ -124,6 +124,50 @@ func TestProtocolDeadlineTerminatesCommandGroup(t *testing.T) {
 	}
 }
 
+func TestProtocolRunnerSendsHeartbeatsDuringSilentCommands(t *testing.T) {
+	root := runnerRoot(t, "sleep 1\n")
+	request := validRequest()
+	request.TimeoutSeconds = 5
+	project := filepath.Join(root, "project")
+	stdinReader, stdinWriter := io.Pipe()
+	stdoutReader, stdoutWriter := io.Pipe()
+	defer stdinWriter.Close()
+	done := make(chan error, 1)
+	go func() {
+		done <- runCommandWithHeartbeat(context.Background(), root, project, filepath.Join(project, "tool"), request, nil, stdinReader, stdoutWriter, 10*time.Millisecond)
+	}()
+
+	heartbeats := 0
+	for {
+		frameType, payload, err := ReadFrame(stdoutReader)
+		if err != nil {
+			t.Fatalf("ReadFrame: %v", err)
+		}
+		switch frameType {
+		case FrameStderr:
+			if len(payload) != 0 {
+				t.Fatalf("heartbeat payload=%q, want empty", payload)
+			}
+			heartbeats++
+		case FrameResult:
+			result, err := DecodeResult(payload)
+			if err != nil || result.Status != "exited" || result.CapturedBytes != 0 {
+				t.Fatalf("result=%+v decode error=%v", result, err)
+			}
+			if heartbeats < 2 {
+				t.Fatalf("received %d heartbeats, want at least 2", heartbeats)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("runCommandWithHeartbeat: %v", err)
+			}
+			_ = stdoutReader.Close()
+			return
+		default:
+			t.Fatalf("unexpected frame type %d", frameType)
+		}
+	}
+}
+
 func TestProtocolRejectsUnsafeAndUnresolvedRequests(t *testing.T) {
 	cases := []struct {
 		name string

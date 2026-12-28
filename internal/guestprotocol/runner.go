@@ -102,6 +102,10 @@ func Serve(parent context.Context, root string, stdin io.Reader, stdout io.Write
 }
 
 func runCommand(parent context.Context, root, workDir, executable string, request Request, secretValues map[string][]byte, stdin io.Reader, stdout io.Writer) error {
+	return runCommandWithHeartbeat(parent, root, workDir, executable, request, secretValues, stdin, stdout, 15*time.Second)
+}
+
+func runCommandWithHeartbeat(parent context.Context, root, workDir, executable string, request Request, secretValues map[string][]byte, stdin io.Reader, stdout io.Writer, heartbeatInterval time.Duration) error {
 	tempDir, err := os.MkdirTemp(root, ".macemu-tmp-")
 	if err != nil {
 		return writeJSONFrame(stdout, FrameError, map[string]string{"reason_code": "GUEST_RUNNER_TEMP_UNAVAILABLE"})
@@ -180,7 +184,26 @@ func runCommand(parent context.Context, root, workDir, executable string, reques
 			cancel()
 		}
 	}()
+	heartbeatStop := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-heartbeatStop:
+				return
+			case <-ticker.C:
+				if err := output.heartbeat(); err != nil {
+					return
+				}
+			}
+		}
+	}()
 	waitErr := command.Wait()
+	close(heartbeatStop)
+	<-heartbeatDone
 	commandContextErr := ctx.Err()
 	cancel()
 	<-controlDone
@@ -246,6 +269,19 @@ type outputMux struct {
 	captured  int64
 	discarded int64
 	err       error
+}
+
+func (m *outputMux) heartbeat() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return m.err
+	}
+	if err := WriteFrame(m.writer, FrameStderr, nil); err != nil {
+		m.err = err
+		return err
+	}
+	return nil
 }
 
 type streamWriter struct {
