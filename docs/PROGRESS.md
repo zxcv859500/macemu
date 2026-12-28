@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-28 · D-547 · Capture private guest-source transfer diagnostics
+
+Run `run-20261228T112513Z-6430ad31bb5a1dc2` resumed the retained EACS overlay and reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` after 20m19s. Pinned Swift 6.1.2/CLT and SDK 15.5 subsets streamed into the 2 GiB guest-RAM APFS build volume. The SDK package/tree pins were `ba3453d6…76e24a` / `b9c8890e…3235f6f`; the compiler tree pin was `ab014873…b2a461`. Native smoke compiled and ran the 60,368-byte ARM64 Mach-O (`d5d6aef0…6647a7a`) with exact output `MACEMU_NATIVE_SMOKE_V1_OK`; all 15 assertions passed.
+
+The 3,600-second Foundation job request `request-macemu-d546-foundation-job-20261228-03` reached durable `JOB_RUNNING`, then completed in 24.5 seconds with `GUEST_SOURCE_TRANSFER_FAILED`; all eight guest commands remained `not_started`, artifact collection was unavailable, and no Foundation result was produced. The job deadline was accepted, so this is a transfer-stage failure rather than the earlier 31-minute session-cap rejection. The guest shut down by guest-initiated powerdown, QEMU exited 0, and the EACS overlay was retained. Source archive `source-v1.tar.gz` is 607 bytes and matches the spec SHA-256 `abf80a87…aa65b0`; host storage remained available (about 1.7 GiB).
+
+The supervisor previously reduced unknown source-transfer failures to a reason code and discarded whether SFTP upload or SSH extraction failed. `ProbeError` now carries a bounded private diagnostic separate from its public error string, and the supervisor persists it as mode-0600 `private/job-pre-dispatch-failure.json`. Focused tests pass: `go test -count=1 ./internal/guestprobe ./internal/supervisor`. Private host/supervisor binaries d548 were built for the next run. The next step is to resume the retained EACS overlay, inspect this private diagnostic on a fresh retry, repair the transfer stage, and rerun the Foundation job; M3 and the remaining SPEC work stay active.
+
 ## 2026-12-28 · D-546 · Allow the measured Foundation build time
 
 Managed job `job-601ca06b0a1029ff34e1a89c39314868` completed its first six commands on the actual macOS guest: the Foundation-free Swift compile/run, 45-second silent keepalive, and Objective-C Foundation compile/run all exited 0. Its final explicit-resource Swift Foundation command then ran `swift-frontend` for 1,675.5 seconds at high CPU, without compiler output or stderr. The job's overall 1,800-second deadline expired before that command returned. The command record is `unknown`, `transport_error=false`, and artifact collection was cancelled; this is a job timeout, not a compiler diagnostic or a transport failure. The job result is `TIMED_OUT` / `JOB_TIMEOUT`.

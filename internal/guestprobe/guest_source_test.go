@@ -75,6 +75,21 @@ func TestTransferAndExtractGuestSourceAllowsOneHourJobBudget(t *testing.T) {
 	}
 }
 
+func TestClassifyGuestSourceFailureKeepsTransportDetailPrivate(t *testing.T) {
+	stderr := "sftp: remote path rejected by server"
+	err := classifyGuestSourceFailure(context.Background(), context.Background(), "SFTP", stderr, errors.New("exit status 1"))
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) || probeErr.Code != "GUEST_SOURCE_TRANSFER_FAILED" {
+		t.Fatalf("classified error=%v, want source transfer failure", err)
+	}
+	if strings.Contains(probeErr.Error(), stderr) {
+		t.Fatalf("public error leaked transport stderr: %q", probeErr.Error())
+	}
+	if detail := probeErr.PrivateDiagnostic(); !strings.Contains(detail, "SFTP phase failed") || !strings.Contains(detail, stderr) {
+		t.Fatalf("private diagnostic=%q, want bounded SFTP phase detail", detail)
+	}
+}
+
 func TestTransferAndExtractGuestSourceAllowsSlowCleanup(t *testing.T) {
 	request := guestSourceFixture(t, "slow-cleanup")
 	result, err := TransferAndExtractGuestSource(context.Background(), request)

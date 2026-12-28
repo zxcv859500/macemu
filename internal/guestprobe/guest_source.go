@@ -367,5 +367,28 @@ func classifyGuestSourceFailure(parent, operation context.Context, phase, stderr
 	if strings.Contains(message, "connection refused") || strings.Contains(message, "connection timed out") || strings.Contains(message, "no route to host") {
 		return probeError("SSH_UNAVAILABLE", errors.New("loopback SSH forwarding is not reachable"))
 	}
-	return probeError("GUEST_SOURCE_TRANSFER_FAILED", fmt.Errorf("%s phase failed", phase))
+	failure := probeError("GUEST_SOURCE_TRANSFER_FAILED", fmt.Errorf("%s phase failed", phase))
+	failure.privateDiagnostic = guestSourceTransferPrivateDiagnostic(phase, stderr, err)
+	return failure
+}
+
+const maximumGuestSourcePrivateDiagnosticBytes = 4096
+
+func guestSourceTransferPrivateDiagnostic(phase, stderr string, err error) string {
+	parts := []string{phase + " phase failed"}
+	if err != nil {
+		rootErr := err
+		for errors.Unwrap(rootErr) != nil {
+			rootErr = errors.Unwrap(rootErr)
+		}
+		parts = append(parts, "process_error="+rootErr.Error())
+	}
+	if stderr = strings.TrimSpace(stderr); stderr != "" {
+		parts = append(parts, "stderr="+stderr)
+	}
+	diagnostic := strings.Join(parts, "; ")
+	if len(diagnostic) > maximumGuestSourcePrivateDiagnosticBytes {
+		diagnostic = strings.ToValidUTF8(diagnostic[:maximumGuestSourcePrivateDiagnosticBytes], "")
+	}
+	return diagnostic
 }

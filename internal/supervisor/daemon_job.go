@@ -692,6 +692,9 @@ func (service *daemonGuestJobService) preDispatchFailure(spec job.Spec, ctx cont
 	var probeErr *guestprobe.ProbeError
 	if errors.As(cause, &probeErr) && validJobReasonCode(probeErr.Code) {
 		fallback = probeErr.Code
+		if detail := probeErr.PrivateDiagnostic(); detail != "" {
+			_ = writeGuestJobPreDispatchFailure(service.runDir, service.config.RunID, spec.RequestID, probeErr.Code, probeErr.Error(), detail)
+		}
 	}
 	return notStartedExecution(spec, fallback), nil
 }

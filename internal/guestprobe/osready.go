@@ -65,8 +65,9 @@ type Observation struct {
 // ProbeError has a stable machine-readable reason code while keeping key
 // material, remote command output, and arbitrary SSH diagnostics out of errors.
 type ProbeError struct {
-	Code string
-	Err  error
+	Code              string
+	Err               error
+	privateDiagnostic string
 }
 
 func (e *ProbeError) Error() string {
@@ -80,6 +81,16 @@ func (e *ProbeError) Error() string {
 }
 
 func (e *ProbeError) Unwrap() error { return e.Err }
+
+// PrivateDiagnostic may contain bounded transport stderr and is only for
+// mode-0600 records under a private run directory. It must not be returned by
+// Error or serialized into public job results.
+func (e *ProbeError) PrivateDiagnostic() string {
+	if e == nil {
+		return ""
+	}
+	return e.privateDiagnostic
+}
 
 // ReasonCode exposes only the stable diagnostic identifier to job records.
 // The wrapped error remains private because it may contain transport details.
