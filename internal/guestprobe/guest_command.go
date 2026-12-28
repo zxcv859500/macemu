@@ -20,7 +20,10 @@ import (
 )
 
 const guestCommandCancelGrace = 3 * time.Second
-const maximumGuestCommandSessionTimeout = 31 * time.Minute
+
+// A job may run for one hour, with a small host-side margin for cancellation
+// and source extraction. Keep the SSH session bound above that full budget.
+const maximumGuestCommandSessionTimeout = 61 * time.Minute
 
 // GuestCommandSession binds one authenticated SSH session to a previously
 // deployed runner. The job root is the private nonce directory created during

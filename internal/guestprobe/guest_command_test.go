@@ -86,6 +86,14 @@ func TestRunGuestCommandClassifiesLocalPreflightFailures(t *testing.T) {
 	}
 }
 
+func TestGuestCommandSessionAllowsOneHourJobBudget(t *testing.T) {
+	fixture := guestCommandFixture(t, "valid")
+	fixture.session.Timeout = 60*time.Minute + 8*time.Second
+	if err := validateGuestCommandSession(fixture.session); err != nil {
+		t.Fatalf("one-hour guest command session rejected: %v", err)
+	}
+}
+
 func TestGuestCommandTerminationPreservesStartFailureCategory(t *testing.T) {
 	for _, code := range []string{
 		"GUEST_COMMAND_NOT_FOUND",

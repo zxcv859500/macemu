@@ -67,6 +67,14 @@ func TestTransferAndExtractGuestSourceOverStrictSFTP(t *testing.T) {
 	}
 }
 
+func TestTransferAndExtractGuestSourceAllowsOneHourJobBudget(t *testing.T) {
+	request := guestSourceFixture(t, "ok")
+	request.Timeout = 60*time.Minute + 5*time.Second
+	if _, err := TransferAndExtractGuestSource(context.Background(), request); err != nil {
+		t.Fatalf("one-hour source transfer timeout rejected: %v", err)
+	}
+}
+
 func TestTransferAndExtractGuestSourceAllowsSlowCleanup(t *testing.T) {
 	request := guestSourceFixture(t, "slow-cleanup")
 	result, err := TransferAndExtractGuestSource(context.Background(), request)
