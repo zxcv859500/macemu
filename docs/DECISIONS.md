@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-538 · Stage first-boot provisioning through single-user mode
+
+- **Finding:** the normal Reims-VNC D537 resume reached Darwin early boot, but its framebuffer remained on static boot output and serial input did not provide a shell. Run `run-20261228T011403Z-c2a7291e2ff9838c` was stopped after the guest ignored powerdown; QEMU exited 0 without `SHUTDOWN guest=true`, and the supervisor retained EACS state.
+- **Decision:** continue the same fresh tuple through its known single-user profile, stage first-boot files on the real Data volume, and switch back to the normal boot profile. Keep the GUI limitation separate from account/SSH provisioning.
+- **Cloud evidence:** run `run-20261228T014536Z-3aeb8a1695af8a58` resumed the EACS root/AUX with `serial=3 -v -s` and reached the Darwin `-sh-3.2#` shell. The staging helper mounted Data and installed the account/bootstrap and SSH files plus the root public key; guest-executed completion markers confirmed the staged files. `/sbin/shutdown -h +0` produced `SHUTDOWN guest=true`, QEMU exit 0, `forced=false`, and retained EACS. Run `run-20261228T015322Z-403f874ca18149e1` resumed the state with the first-boot SSH references, unlocked Data, and reached `Early boot complete. Continuing system boot.`
+- **Current boundary:** the normal run remains `BOOTING`; the host-forward port accepted TCP but had not emitted an SSH banner at the last sample. First account creation, authenticated SSH, native toolchain/build/run, managed job, and restart are not yet proven. `/workspace` had about 2.5 GB free; cgroup memory was about 5.2 GB / 16 GiB with zero OOM events.
+- **Next:** keep the normal boot active, inspect first-boot and host-key serial proof, and resolve authenticated `OS_READY`. Continue native ARM64 validation, managed job/artifact, graceful shutdown, restart, and the full M0–M5/P0–P9/SPEC path. This is Cloud technical evidence only; Apple software-use applicability remains undetermined and no external Mac is a prerequisite.
+- **Private evidence:** `../macemu-private/runs/run-20261228T011403Z-c2a7291e2ff9838c/`, `../macemu-private/runs/run-20261228T014536Z-3aeb8a1695af8a58/`, and `../macemu-private/runs/run-20261228T015322Z-403f874ca18149e1/`.
+
 ## D-537 · Finish the fresh EACS reset and continue the Cloud boot
 
 - **Finding:** fresh strict range-backed run `run-20261228T005009Z-f9fda4098e2c78b2` created encrypted APFS Data and completed Template Migration/final fixup. Its automatic reboot reproduced `BootPolicy: no policy nonces in NVRAM` and the forwarded-root-hash assertion panic at `boop.c:7414`. The supervisor waited its configured 600-second graceful-shutdown window, then used QMP quit; QEMU exited 0, `guest_shutdown=false`, and the EACS root/AUX pair was retained.

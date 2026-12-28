@@ -1,5 +1,17 @@
 # Implementation progress
 
+## 2026-12-28 · D-538 · Stage fresh first-boot SSH and resume normal boot
+
+The D537 normal Reims-VNC resume reached launchd's `Early boot complete`, but the VNC framebuffer stayed on static boot output and serial input did not reach a shell. Managed stop of `run-20261228T011403Z-c2a7291e2ff9838c` recorded `guest_shutdown=false`; its EACS root/AUX pair was retained.
+
+Run `run-20261228T014536Z-3aeb8a1695af8a58` resumed that same tuple with the single-user profile. Serial confirmed `boot-args = serial=3 -v -s` and a real `-sh-3.2#` prompt. `scripts/stage-macos-firstboot-ssh.py` mounted the guest Data volume and staged the account bootstrap, RAM-build-volume bootstrap, SSH bootstrap, LaunchDaemons, SSH configuration, and root public key. The helper verified each file through guest-executed completion markers and synced the final staging. `/sbin/shutdown -h +0` then unmounted the APFS volumes and produced QMP `SHUTDOWN guest=true`; QEMU exited 0, `forced=false`, and EACS retention remained true.
+
+Normal-boot run `run-20261228T015322Z-403f874ca18149e1` resumed that state with the first-boot credential and an empty host-key pin. It unlocked Data and reached `Early boot complete. Continuing system boot.` At the latest sample it remained `BOOTING`; the forwarded SSH port accepted TCP but had not emitted an SSH banner, and there was no account or authenticated SSH evidence yet. QEMU remained active without a kernel panic. `/workspace` had about 2.5 GB free, cgroup memory was about 5.2 GB of 16 GiB, and OOM counters were zero.
+
+Next, keep the normal boot active and inspect first-boot/account and host-key proof until supervisor-owned authenticated `OS_READY` succeeds. Then continue pinned CLT/Swift/SDK streaming, native ARM64 compile/run, managed job/artifact, graceful shutdown, restart, and revalidation. The GUI framebuffer limitation remains isolated from this serial/bootstrap path. This is Cloud technical evidence only; Apple software-use applicability remains undetermined and no external Mac is a prerequisite.
+
+Private run evidence: `../macemu-private/runs/run-20261228T011403Z-c2a7291e2ff9838c/`, `../macemu-private/runs/run-20261228T014536Z-3aeb8a1695af8a58/`, and `../macemu-private/runs/run-20261228T015322Z-403f874ca18149e1/`.
+
 ## 2026-12-28 · D-537 · Repair fresh M0 EACS state and reach normal Darwin boot
 
 Fresh strict range-backed run `run-20261228T005009Z-f9fda4098e2c78b2` booted the D536 tuple into its first EACS reset. The guest created encrypted APFS Data, completed Template Migration and final fixup, then its automatic reboot hit the known AppleVPBootPolicy missing-nonce / forwarded-root-hash panic (`boop.c:7414`). The managed stop waited 600 seconds, escalated to QMP quit, and preserved the EACS root/AUX pair.
