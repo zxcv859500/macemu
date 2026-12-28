@@ -124,6 +124,22 @@ func TestProtocolDeadlineTerminatesCommandGroup(t *testing.T) {
 	}
 }
 
+func TestProtocolCommandTimeoutMatchesJobPolicy(t *testing.T) {
+	maximum := job.DefaultPolicy().MaxCommandTimeoutSeconds
+	if maximum != MaxCommandTimeoutSeconds {
+		t.Fatalf("protocol timeout maximum=%d, job policy maximum=%d", MaxCommandTimeoutSeconds, maximum)
+	}
+	request := validRequest()
+	request.TimeoutSeconds = maximum
+	if err := request.Validate(); err != nil {
+		t.Fatalf("request rejected the job policy's maximum command timeout: %v", err)
+	}
+	request.TimeoutSeconds = maximum + 1
+	if err := request.Validate(); err == nil {
+		t.Fatal("request accepted a command timeout above the job policy maximum")
+	}
+}
+
 func TestProtocolRunnerSendsHeartbeatsDuringSilentCommands(t *testing.T) {
 	root := runnerRoot(t, "sleep 1\n")
 	request := validRequest()

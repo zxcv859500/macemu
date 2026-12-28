@@ -15,23 +15,24 @@ import (
 )
 
 const (
-	Version                   = 1
-	Preamble                  = "MACEMU-GUEST-RUNNER/1\n"
-	FrameStdout          byte = 1
-	FrameStderr          byte = 2
-	FrameAck             byte = 3
-	FrameResult          byte = 4
-	FrameError           byte = 5
-	FrameSecrets         byte = 6
-	ControlCommit        byte = 1
-	ControlAbort         byte = 2
-	ControlCancel        byte = 3
-	MaxRequestBytes           = 1 << 20
-	MaxFrameBytes             = 64 << 10
-	MaxSecretFrameBytes       = 128 << 10
-	MaxSecretValueBytes       = 16 << 10
-	MaxSecretValuesBytes      = 64 << 10
-	MaxOutputBytes            = 64 << 20
+	Version                       = 1
+	Preamble                      = "MACEMU-GUEST-RUNNER/1\n"
+	FrameStdout              byte = 1
+	FrameStderr              byte = 2
+	FrameAck                 byte = 3
+	FrameResult              byte = 4
+	FrameError               byte = 5
+	FrameSecrets             byte = 6
+	ControlCommit            byte = 1
+	ControlAbort             byte = 2
+	ControlCancel            byte = 3
+	MaxRequestBytes               = 1 << 20
+	MaxFrameBytes                 = 64 << 10
+	MaxSecretFrameBytes           = 128 << 10
+	MaxSecretValueBytes           = 16 << 10
+	MaxSecretValuesBytes          = 64 << 10
+	MaxOutputBytes                = 64 << 20
+	MaxCommandTimeoutSeconds      = 60 * 60
 )
 
 type Request struct {
@@ -298,7 +299,7 @@ func (r Request) Validate() error {
 	if !hexValue(r.Nonce, 64) || !strings.HasPrefix(r.SpecDigest, "sha256:") || !hexValue(strings.TrimPrefix(r.SpecDigest, "sha256:"), 64) {
 		return errors.New("guest protocol: invalid nonce or specification digest")
 	}
-	if r.Index < 0 || r.Index >= 64 || r.TimeoutSeconds < 1 || r.TimeoutSeconds > 1800 {
+	if r.Index < 0 || r.Index >= 64 || r.TimeoutSeconds < 1 || r.TimeoutSeconds > MaxCommandTimeoutSeconds {
 		return errors.New("guest protocol: command index or timeout is out of range")
 	}
 	if len(r.Argv) == 0 || len(r.Argv) > 128 {
