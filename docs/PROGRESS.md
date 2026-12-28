@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-28 · D-537 · Repair fresh M0 EACS state and reach normal Darwin boot
+
+Fresh strict range-backed run `run-20261228T005009Z-f9fda4098e2c78b2` booted the D536 tuple into its first EACS reset. The guest created encrypted APFS Data, completed Template Migration and final fixup, then its automatic reboot hit the known AppleVPBootPolicy missing-nonce / forwarded-root-hash panic (`boop.c:7414`). The managed stop waited 600 seconds, escalated to QMP quit, and preserved the EACS root/AUX pair.
+
+The pinned in-Cloud `vm finish-eacs` path exited 0 with `ready_for_setup_assistant`. The 64 GiB logical root allocation changed from 223,518,720 to 222,502,912 bytes; trimmed AUX changed from 33,558,528 to 40,960 allocated bytes. No whole IPSW or logical root copy was created. A VNC-backed range-strict resume, `run-20261228T011403Z-c2a7291e2ff9838c`, then validated the root hashes for System (`disk3s1`) and Recovery BaseSystem (`disk5s1`), unlocked Data, and logged `Early boot complete. Continuing system boot.` The BootPolicy panic did not recur. `tzinit` reported that Data timezone content was unavailable and reset to the system partition, but launchd continued.
+
+At 01:29 UTC, the resumed run was still `BOOTING` and its framebuffer remained on the boot image; WindowServer, loginwindow, Setup Assistant, first-account creation, authenticated SSH, and native execution are not yet proven. QEMU was actively using CPU, its RSS was about 4.9 GiB, and the root overlay allocated 372,781,056 bytes. `/workspace` had 2,616,094,720 bytes free; cgroup memory was 8,258,199,552/17,179,869,184 bytes and OOM counters were zero. Keep this run active while normal services settle. If the GUI path does not start, preserve EACS state, resume with the single-user tuple, stage the existing first-boot account/SSH job, and return to normal boot. Continue M0→M2→M3 and the complete SPEC R-001/R-005, M0–M5, and P0–P9. These are Cloud technical findings only; Apple software-use applicability remains separate and undetermined.
+
+Private run evidence: `../macemu-private/runs/run-20261228T005009Z-f9fda4098e2c78b2/` and `../macemu-private/runs/run-20261228T011403Z-c2a7291e2ff9838c/`.
+
 ## 2026-12-27 · D-536 · Complete a fresh cross-filesystem M0 restore import
 
 The pinned Cloud restore helper had completed a range-backed macOS 14.6.1/23G93 restore in `/dev/shm`, but the parent importer failed when reusing the prior private local pack across filesystems. Linux rejected the hard-link with `EXDEV`; storage still had 4.4 GB free, TSS and the restore helper had succeeded, and no full IPSW body was saved.
