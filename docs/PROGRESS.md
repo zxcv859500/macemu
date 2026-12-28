@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-28 · D-540 · Confirm Cloud native execution and isolate Foundation runner timeout
+
+Run `run-20261228T045017Z-3907238fc0361d7c` resumed the retained EACS lineage, authenticated to macOS 14.6.1 / 23G93 / ARM64, streamed the pinned 819,223,266-byte Swift 6.1.2 CLT subset and 101,074,891-byte SDK 15.5 subset into the 2 GiB guest-RAM APFS build volume, and reached `VALIDATION_READY`. All 15 native-smoke assertions passed. The native ARM64 executable was 60,368 bytes, SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`, and printed `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+Managed job `job-180f3e50696b5da36f2629065373fb47` compiled and ran its Foundation-free Swift program in the guest with exact output `MACEMU_D527_NATIVE_JOB_OK arm64`. The 34,712-byte ARM64 artifact was collected with SHA-256 `6e1dd5a4b21e3f269fe839b2f237a28a880028722ec70134233e8782680ddddc`. Its separate Foundation probe printed that `/Library/Developer/CommandLineTools/usr/lib/clang/17/include/stdarg.h` exists. `swiftc -print-resource-dir` returned no path, so the probe explicitly supplied that Clang 17 resource and include path. `swift-frontend` then consumed CPU for 1,477 seconds without producing compiler diagnostics or a result; the runner returned `GUEST_RUNNER_PROTOCOL_ERROR`, transport error, and job outcome `RESULT_UNKNOWN`. This is not a captured Foundation compiler failure or success. Artifact collection remained complete.
+
+The run finalized with guest powerdown, QEMU exit 0, `forced=false`, verified process/port cleanup, and retained EACS overlay. `/workspace` had about 2.4 GB free after shutdown. Current Cloud environment status was `running` / `connected`; the earlier “failed to query executor configuration capabilities” message has no provider diagnostic or confirmed cause in the available status snapshot. Next determine why the long Foundation command loses runner transport under TCG and make module-cache/import work bounded and reusable, then verify Foundation compilation and managed artifact execution. Private evidence: `../macemu-private/runs/run-20261228T045017Z-3907238fc0361d7c/`.
+
 ## 2026-12-28 · D-539 · Complete fresh Cloud M2 and start native provisioning
 
 The normal-boot run `run-20261228T015322Z-403f874ca18149e1` launched the staged first-boot SSH job. It created the `macemu` admin account as UID 501, generated an Ed25519 SSH host key, and emitted the guest's public host-key proof on the private serial console. The supervisor enrolled the empty first-boot pin, authenticated SSH, checked macOS 14.6.1 / build 23G93 / ARM64, and verified guest file I/O. `vm status` now records `OS_READY`.
