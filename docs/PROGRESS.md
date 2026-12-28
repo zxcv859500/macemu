@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-28 · D-543 · Stream the CoreGraphics headers required by Foundation
+
+Run `run-20261228T072356Z-b4a46f16c10deed9` reached authenticated macOS 14.6.1 / build 23G93 / ARM64 `OS_READY`, streamed the pinned 819,223,266-byte Swift 6.1.2 CLT subset and 101,074,891-byte SDK 15.5 subset into the bounded 2 GiB guest-RAM APFS volume, and passed `VALIDATION_READY` with all 15 native-smoke assertions. A managed job then compiled and ran the Foundation-free Swift program and completed a 45-second silent command with no transport error. The Objective-C Foundation compile stopped at missing `CoreGraphics/CGBase.h`; the long Swift Foundation compile was not started. This is a concrete SDK-subset dependency gap.
+
+Added CoreGraphics framework headers to the streamed SDK selection and its profile description. The subset self-test now includes and asserts `CGBase.h`; `python3 scripts/stream-macos-sdk-subset.py --self-test`, Python byte-compilation, and `git diff --check` pass. Retry the managed Foundation job from this retained Cloud state with the corrected subset, then record the Objective-C/Foundation execution and the long Swift Foundation compile result. The previous long Foundation transport failure is not resolved by this header fix. Private run evidence: `../macemu-private/runs/run-20261228T072356Z-b4a46f16c10deed9/`.
+
 ## 2026-12-28 · D-542 · Add client-side SSH keepalives for long guest commands
 
 Live run `run-20261228T055418Z-19f11f6b0ab30784` used the heartbeat-enabled Darwin/arm64 runner. Its Foundation-free Swift managed job completed with exact output `MACEMU_D527_NATIVE_JOB_OK arm64`; the 45-second silent command also completed. The Foundation probe again ended `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR` after 1,477.587 seconds, with 134 bytes captured and no compiler diagnostics or exit status. At 24:02 elapsed, the guest `swift-frontend` was still active at about 89% CPU and 1,012 MiB RSS. Guest runner heartbeats alone did not prevent the channel ending; the run then powered down and finalized cleanly.

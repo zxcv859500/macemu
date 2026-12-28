@@ -54,6 +54,7 @@ TARGET_MODULE_NAMES = ("arm64-apple-macos", "arm64e-apple-macos")
 HEADER_FRAMEWORKS = {
     "CFNetwork.framework",
     "CoreFoundation.framework",
+    "CoreGraphics.framework",
     "CoreServices.framework",
     "DiskArbitration.framework",
     "Foundation.framework",
@@ -710,6 +711,7 @@ def self_test():
         + make_odc_entry(SDK_CPIO_ROOT + "/System", mode=0o040755)
         + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/Foundation.framework/Foundation.tbd", contents=b"--- !tapi-tbd\n")
         + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/Foundation.framework/Versions/C/Modules/Foundation.swiftmodule/arm64e-apple-macos.swiftinterface", contents=b"public struct Data {}\n")
+        + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/CoreGraphics.framework/Headers/CGBase.h", contents=b"typedef double CGFloat;\n")
         + make_odc_entry(SDK_CPIO_ROOT + "/System/Library/Frameworks/DiskArbitration.framework/Headers/DADisk.h", contents=b"typedef struct DADisk DADiskRef;\n")
         + make_odc_entry(SDK_CPIO_ROOT + "/usr/include/stdio.h", contents=b"int printf(const char *, ...);\n")
         + make_odc_entry(SDK_CPIO_ROOT + "/usr/share/man/man1/readme.1", contents=b"excluded")
@@ -740,11 +742,13 @@ def self_test():
     assert SDK_TAR_ROOT + "/SDKSettings.plist" in names
     assert SDK_TAR_ROOT + "/System/Library/Frameworks/Foundation.framework/Foundation.tbd" in names
     assert SDK_TAR_ROOT + "/System/Library/Frameworks/Foundation.framework/Versions/C/Modules/Foundation.swiftmodule/arm64e-apple-macos.swiftinterface" in names
+    assert SDK_TAR_ROOT + "/System/Library/Frameworks/CoreGraphics.framework/Headers/CGBase.h" in names
     assert SDK_TAR_ROOT + "/System/Library/Frameworks/DiskArbitration.framework/Headers/DADisk.h" in names
     assert not any("usr/share" in name for name in names)
     assert selected_regular("usr/include/stdio.h")
     assert selected_regular("System/Library/Frameworks/Foundation.framework/Foundation.tbd")
     assert selected_regular("System/Library/Frameworks/Foundation.framework/Versions/C/Modules/Foundation.swiftmodule/arm64e-apple-macos.swiftinterface")
+    assert selected_regular("System/Library/Frameworks/CoreGraphics.framework/Headers/CGBase.h")
     assert selected_regular("System/Library/Frameworks/DiskArbitration.framework/Headers/DADisk.h")
     assert selected_regular("System/Library/Frameworks/Foundation.framework/Modules/Foundation.swiftmodule/arm64-apple-macos.swiftinterface")
     assert not selected_regular("usr/share/man/man1/readme.1")
