@@ -257,6 +257,10 @@ func sshCommandArgs(request Request, remoteCommand string) []string {
 		"-o", "CheckHostIP=no",
 		"-o", "LogLevel=ERROR",
 		"-o", fmt.Sprintf("ConnectTimeout=%d", connectTimeout),
+		// Keep client-to-guest traffic flowing during long, CPU-bound guest
+		// commands whose stdout and stderr are otherwise silent.
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=4",
 		"-i", request.Credentials.IdentityFile,
 		"-p", fmt.Sprintf("%d", request.Port),
 		request.Credentials.Username + "@127.0.0.1",

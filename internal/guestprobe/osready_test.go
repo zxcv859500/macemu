@@ -36,6 +36,7 @@ func TestCommandArgsPinSSHIdentityAndDisableAmbientAuthentication(t *testing.T) 
 		"PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "PreferredAuthentications=publickey",
 		"ForwardAgent=no", "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "HostKeyAlias=" + request.Credentials.HostKeyAlias, "-T",
 		"GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + request.Credentials.KnownHostsFile,
+		"ServerAliveInterval=15", "ServerAliveCountMax=4",
 		"-i", request.Credentials.IdentityFile, "-p", "10022", "macemu@127.0.0.1",
 	} {
 		if !strings.Contains(joined, required) {

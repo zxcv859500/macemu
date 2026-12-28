@@ -1,12 +1,18 @@
 # Implementation progress
 
+## 2026-12-28 · D-542 · Add client-side SSH keepalives for long guest commands
+
+Live run `run-20261228T055418Z-19f11f6b0ab30784` used the heartbeat-enabled Darwin/arm64 runner. Its Foundation-free Swift managed job completed with exact output `MACEMU_D527_NATIVE_JOB_OK arm64`; the 45-second silent command also completed. The Foundation probe again ended `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR` after 1,477.587 seconds, with 134 bytes captured and no compiler diagnostics or exit status. At 24:02 elapsed, the guest `swift-frontend` was still active at about 89% CPU and 1,012 MiB RSS. Guest runner heartbeats alone did not prevent the channel ending; the run then powered down and finalized cleanly.
+
+Added OpenSSH `ServerAliveInterval=15` and `ServerAliveCountMax=4` to the pinned SSH argument builder and asserted both options in its existing argument test. Go 1.26.5 `go test ./internal/guestprobe ./internal/guestprotocol` passes. This is another transport hypothesis, not a confirmed root cause; live Cloud verification with both heartbeat directions and a Foundation probe remains pending. Continue investigating the runner completion path and a bounded, reusable Foundation module cache. Private evidence: `../macemu-private/runs/run-20261228T055418Z-19f11f6b0ab30784/`.
+
 ## 2026-12-28 · D-541 · Keep long guest commands alive with runner heartbeats
 
-The D540 Foundation probe spent 1,477 seconds in `swift-frontend` before the guest-runner channel ended as `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR`. The compiler had no captured exit code, so the cause is not confirmed; a long silent SSH command is one plausible contributor.
+The D540 Foundation probe spent 1,477 seconds in `swift-frontend` before the guest-runner channel ended as `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR`. The compiler had no captured exit code, so the cause is not confirmed; a long silent SSH command was one plausible contributor. D542's Cloud retry shows guest-side heartbeats alone did not prevent the failure.
 
 The guest runner now emits an empty `FrameStderr` every 15 seconds while a command runs. The existing host treats the zero-length frame as a no-op, so heartbeat traffic does not change command output or captured-byte accounting and does not change the frame set/version. Tests verify that the runner emits heartbeats for a silent child and that the host accepts heartbeat frames without altering stdout/stderr. Go 1.26.5 focused tests, race tests, and `go vet` passed for `internal/guestprotocol` and `internal/guestprobe`. The updated Darwin/arm64 guest runner built successfully; its SHA-256 is `631f7a2ea1bace3e0d3d8f4281ac54c1cc4f787dfed918133789bfaf28ec9de0`. Live Cloud verification with this runner remains pending.
 
-Next resume the retained EACS lineage with the updated runner and repeat the managed Foundation probe. If the compiler still reaches the command deadline, the new keepalive frames will distinguish silent-channel loss from a true guest compile timeout; then address module-cache persistence or Foundation import cost. No external Mac is a prerequisite.
+Next use D542's client-side SSH keepalives with the guest runner heartbeat and repeat the managed Foundation probe. If the channel still ends before a result, record the precise SSH and runner completion path and address module-cache persistence or Foundation import cost. No external Mac is a prerequisite.
 
 ## 2026-12-28 · D-540 · Confirm Cloud native execution and isolate Foundation runner timeout
 
