@@ -28,7 +28,7 @@ const (
 	appleCLTArtifactSHA256                    = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
 	appleSDKArtifactSHA256                    = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
 	appleCLTTreeSHA256                        = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"
-	appleSDKTreeSHA256                        = "98447a97651fa64538eaaa8d9852ac1cf86a2902b6b7f2f1434a9fc514dd043b"
+	appleSDKTreeSHA256                        = "b9c8890e393104735c7df3f0ae6f24a4f86feba27a1ab52606292ce7c3235f6f"
 )
 
 // AppleToolchainStreamRequest identifies the trusted in-repository range
@@ -174,7 +174,7 @@ func StreamAppleToolchain(ctx context.Context, request AppleToolchainStreamReque
 		CompilerToolchainID:   "apple-cltools-swift-6.1.2-macos15.5",
 		CompilerPackageSHA256: appleCLTArtifactSHA256, CompilerTreeSHA256: appleCLTTreeSHA256,
 		CompilerTreeBytes: 819223266, SDKPackageSHA256: appleSDKArtifactSHA256,
-		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101074891,
+		SDKTreeSHA256: appleSDKTreeSHA256, SDKTreeBytes: 101476716,
 		BuildVolume: appleToolchainBuildVolume, BuildVolumeMaxBytes: appleToolchainBuildVolumeMaxBytes,
 		BuildVolumeStorage: request.BuildVolumeStorage,
 	}, nil
