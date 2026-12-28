@@ -207,6 +207,11 @@ def ensure_early_boot_data_paths(cli: str, run_id: str, run_root: Path, serial_l
 		)
 
 
+def unmount_data_command() -> str:
+	"""Flush staged Data writes, then let normal boot mount the Data volume."""
+	return f"sync && /sbin/umount {GUEST_ROOT}"
+
+
 def clear_stale_completion_marker(cli: str, run_id: str, run_root: Path, serial_log: Path) -> str:
 	"""Make a newly staged SSH identity eligible for the one-shot bootstrap."""
 	marker_dir = GUEST_ROOT / "Library/MacEmu"
