@@ -27,8 +27,8 @@ const (
 	maxEnvironmentBytesHard      = 64 << 10
 	maxSecretReferencesHard      = 32
 	maxArtifactsHard             = 128
-	maxJobTimeoutSecondsHard     = 1800
-	maxCommandTimeoutSecondsHard = 1800
+	maxJobTimeoutSecondsHard     = 60 * 60
+	maxCommandTimeoutSecondsHard = 60 * 60
 	maxArtifactLimitMiBHard      = 512
 	maxArchiveBytesHard          = int64(4) << 30
 	maxExpandedBytesHard         = int64(8) << 30

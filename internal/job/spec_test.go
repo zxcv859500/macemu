@@ -42,6 +42,18 @@ func TestDecodeValidSpecAndCanonicalIdentity(t *testing.T) {
 	}
 }
 
+func TestDecodeAcceptsOneHourJobAndCommandTimeouts(t *testing.T) {
+	data := strings.Replace(validJobJSON, `"timeout_seconds": 180`, `"timeout_seconds": 3600`, 1)
+	data = strings.Replace(data, `"timeout_seconds": 300`, `"timeout_seconds": 3600`, 1)
+	spec, err := Decode([]byte(data))
+	if err != nil {
+		t.Fatalf("Decode one-hour timeouts: %v", err)
+	}
+	if spec.TimeoutSeconds != 3600 || spec.Commands[0].TimeoutSeconds != 3600 {
+		t.Fatalf("decoded timeouts job=%d command=%d, want both 3600", spec.TimeoutSeconds, spec.Commands[0].TimeoutSeconds)
+	}
+}
+
 func TestCanonicalIdentityIgnoresJSONWhitespaceAndObjectKeyOrder(t *testing.T) {
 	first := `{"schema_version":1,"request_id":"request-001","profile":{"name":"native-cli","version":1},"source":{"archive":"source.tar","sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"working_directory":"project","commands":[{"argv":["/usr/bin/xcrun","swiftc","Smoke.swift","-o","smoke"],"timeout_seconds":180}],"environment":{"Z":"2","LANG":"en_US.UTF-8","A":"1"},"secret_refs":[],"artifacts":[],"artifact_limit_mib":512,"timeout_seconds":300}`
 	second := `{
@@ -125,6 +137,7 @@ func TestValidateRejectsUnsafeOrUnboundedFields(t *testing.T) {
 		{name: "NUL argument", mutate: func(s *Spec) { s.Commands[0].Argv[1] = "bad\x00arg" }, want: "contains NUL"},
 		{name: "zero command timeout", mutate: func(s *Spec) { s.Commands[0].TimeoutSeconds = 0 }, want: "command 0 timeout_seconds"},
 		{name: "excessive job timeout", mutate: func(s *Spec) { s.TimeoutSeconds = maxJobTimeoutSecondsHard + 1 }, want: "timeout_seconds"},
+		{name: "excessive command timeout", mutate: func(s *Spec) { s.Commands[0].TimeoutSeconds = maxCommandTimeoutSecondsHard + 1 }, want: "command 0 timeout_seconds"},
 		{name: "excessive artifact limit", mutate: func(s *Spec) { s.ArtifactLimitMiB = maxArtifactLimitMiBHard + 1 }, want: "artifact_limit_mib"},
 		{name: "invalid environment name", mutate: func(s *Spec) { s.Environment["BAD-NAME"] = "x" }, want: "invalid environment name"},
 		{name: "environment NUL", mutate: func(s *Spec) { s.Environment["LANG"] = "bad\x00value" }, want: "contains NUL"},
