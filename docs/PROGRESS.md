@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-28 · D-548 · Continue actual Cloud macOS boot through Foundation verification
+
+Run `run-20261228T185129Z-f20fd213ef0aacb1` resumed the retained strict-range EACS root in Codex Cloud and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 19:16:02Z. The supervisor verified pinned SSH authentication and guest file I/O. Account bootstrap confirmed existing UID 501 and an active MacEmu-managed SSH service; Remote Login remained off. The pinned Swift 6.1.2/CLT and SDK 15.5 subsets streamed to `/Volumes/MacEmuBuild`, a 2 GiB guest-RAM APFS volume, with the pinned compiler tree `ab014873…b2a461` and SDK tree `b9c8890e…3235f6f`.
+
+At 19:30:42Z the fixed native-smoke profile passed all 15 assertions in the actual guest. It compiled for `arm64-apple-macosx14.0`, ran the 60,368-byte ARM64 Mach-O, and printed exact token `MACEMU_NATIVE_SMOKE_V1_OK`; executable SHA-256 is `d5d6aef0…6647a7a`. Swift used its fallback dependency scanner because `libSwiftScan` was unavailable; an optional Swift library search path warning also appeared. Both warnings were non-fatal. This run remains a non-promotable qualification run and does not qualify the image.
+
+Foundation request `request-macemu-d550-foundation-cache-20261228-11` was dispatched as job `job-3565eca6ba1cd089a9e520fc04654cbc` with a 1,800-second job limit and 1,790-second compile-command limit. The previous 3,600-second request was rejected before dispatch by the runtime's 1,800-second timeout bound. The request was submitted from its private input directory so the relative source archive resolved correctly. It is currently `JOB_RUNNING`; no compiler exit status, output token, or collected artifact exists yet. The persistent module cache increased from 14 files/28,880 KiB to 34 files/30,008 KiB during the live compile, while the guest remained CPU-active and host cgroup OOM counters stayed at zero. Continue monitoring through the job deadline; if it times out, retain this EACS state/cache evidence and make the next retry use the accumulated modules. M3 Foundation verification and the remaining M0–M5/SPEC gates remain open.
+
 ## 2026-12-28 · D-547 · Capture private guest-source transfer diagnostics
 
 Run `run-20261228T112513Z-6430ad31bb5a1dc2` resumed the retained EACS overlay and reached authenticated macOS 14.6.1/23G93 ARM64 `OS_READY` after 20m19s. Pinned Swift 6.1.2/CLT and SDK 15.5 subsets streamed into the 2 GiB guest-RAM APFS build volume. The SDK package/tree pins were `ba3453d6…76e24a` / `b9c8890e…3235f6f`; the compiler tree pin was `ab014873…b2a461`. Native smoke compiled and ran the 60,368-byte ARM64 Mach-O (`d5d6aef0…6647a7a`) with exact output `MACEMU_NATIVE_SMOKE_V1_OK`; all 15 assertions passed.
