@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-539 · Confirm fresh Cloud M2 and continue native provisioning
+
+- **Finding:** the D538 first-boot LaunchDaemon created the fresh `macemu` admin account as UID 501. The guest emitted an Ed25519 host-key proof over serial; the supervisor enrolled the empty host-key pin and authenticated SSH with guest file I/O.
+- **Cloud evidence:** run `run-20261228T015322Z-403f874ca18149e1` reached supervisor-owned `OS_READY` for macOS 14.6.1 / 23G93 / ARM64. The guest mounted `MacEmuBuild` as a 2 GiB APFS build volume, and `vm provision` started with `native-smoke-stream-d348` (CLT 16.4 / Swift 6.1.2 / SDK 15.5). Native `VALIDATION_READY` and compile/run assertions remain pending.
+- **Storage and runtime:** at the latest sample, strict root access was 29,447 reads / 628,237,312 bytes; the overlay allocated 402,411,520 bytes; workspace free space was about 2.4 GB; cgroup memory was 8,640,319,488 / 17,179,869,184 bytes; OOM counters were unchanged at zero.
+- **Boundary and next:** headless WindowServer crash-loop evidence remains separate from the now working SSH provisioning path. Complete native ARM64 compile/run, then the managed job/artifact, guest-initiated shutdown, retained restart, and revalidation. M2 is proven for this fresh tuple; the full SPEC and P0–P9 remain open. Cloud technical findings do not determine Apple software-use applicability, and no external Mac is a prerequisite.
+- **Private evidence:** `../macemu-private/runs/run-20261228T015322Z-403f874ca18149e1/`.
+
 ## D-538 · Stage first-boot provisioning through single-user mode
 
 - **Finding:** the normal Reims-VNC D537 resume reached Darwin early boot, but its framebuffer remained on static boot output and serial input did not provide a shell. Run `run-20261228T011403Z-c2a7291e2ff9838c` was stopped after the guest ignored powerdown; QEMU exited 0 without `SHUTDOWN guest=true`, and the supervisor retained EACS state.

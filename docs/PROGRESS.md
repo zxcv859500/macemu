@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-28 · D-539 · Complete fresh Cloud M2 and start native provisioning
+
+The normal-boot run `run-20261228T015322Z-403f874ca18149e1` launched the staged first-boot SSH job. It created the `macemu` admin account as UID 501, generated an Ed25519 SSH host key, and emitted the guest's public host-key proof on the private serial console. The supervisor enrolled the empty first-boot pin, authenticated SSH, checked macOS 14.6.1 / build 23G93 / ARM64, and verified guest file I/O. `vm status` now records `OS_READY`.
+
+`vm provision` is running from the pinned `native-smoke-stream-d348` manifest (CLT 16.4 / Swift 6.1.2 / SDK 15.5). The guest mounted the 2 GiB `MacEmuBuild` APFS volume, keeping the active build path in guest RAM. The run has not yet recorded `VALIDATION_READY` or a native ARM64 compile/run result. WindowServer still crash-loops in the headless graphics path; authenticated SSH and the provisioning channel are working independently.
+
+At the latest sample, strict range-backed root access had 29,447 reads / 628,237,312 bytes and the root overlay allocated 402,411,520 bytes. `/workspace` had about 2.4 GB free, cgroup memory was 8,640,319,488 / 17,179,869,184 bytes, and OOM counters were zero. Continue provisioning and wait for native assertions; then run the managed job/artifact and prove graceful shutdown, restart, and revalidation. This closes fresh M2 only, not the full SPEC or P0–P9. No external Mac is a prerequisite; Apple software-use applicability remains undetermined.
+
+Private run evidence: `../macemu-private/runs/run-20261228T015322Z-403f874ca18149e1/`.
+
 ## 2026-12-28 · D-538 · Stage fresh first-boot SSH and resume normal boot
 
 The D537 normal Reims-VNC resume reached launchd's `Early boot complete`, but the VNC framebuffer stayed on static boot output and serial input did not reach a shell. Managed stop of `run-20261228T011403Z-c2a7291e2ff9838c` recorded `guest_shutdown=false`; its EACS root/AUX pair was retained.
