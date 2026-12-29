@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-29 · D-556 · Begin three independent Cloud lifecycle runs
+
+The first valid T18 child fork, `run-20261229T171540Z-cd8c2dcdc2244bd1`, started from retained parent `run-20261229T142734Z-79ae6c0859de7d62`. It reached authenticated macOS 14.6.1/23G93/ARM64 and `VALIDATION_READY`; all 15 native-smoke assertions passed. Swift 6.1.2 / SDK 15.5 compiled and ran an ARM64 Mach-O for `arm64-apple-macosx14.0`, with compile and execution exit 0, exact stdout `MACEMU_NATIVE_SMOKE_V1_OK`, empty stderr, and SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. The run used authenticated loopback SSH on host port 34047 and kept guest egress disabled.
+
+After validation, `vm stop` requested guest powerdown. The guest shut down, QEMU exited 0, `forced=false`, and process/port cleanup passed. The final journal says `CANCELLED / CONTROL_STOPPED` because this validation-only run submitted no separate guest job; the native-smoke result is still a pass. Startup preflight planned 861,786,412 bytes against 1,289,945,088 available with a 134,217,728-byte reserve. The misconfigured earlier fork `run-20261229T154847Z-456bfad4af10eaee` omitted both qualification SSH refs, ran offline without guest readiness, and is excluded.
+
+The retained source is the same D-555 run ID for each independent child. `ReopenRetained` runs `qemu-img rebase -u` to refresh the QCOW2 parent's temporary NBD backing URI, so the parent file's SHA changes when its backing metadata is refreshed; this is not evidence of guest data writes, but this run did not record a post-stop backing content comparison. The second fork `run-20261229T181340Z-94569d9178ecb714` has launched and is booting. T18 remains open until two more independent children pass native validation and clean process/port shutdown.
+
 ## 2026-12-29 · D-551 · Fix guest cancellation and timeout result framing
 
 D-550 v21 (`run-20261229T081008Z-25fbab7694a7afb3`) reached authenticated macOS 14.6.1/23G93/ARM64 and passed all 15 native-smoke assertions. Foundation job `job-3b60ea0ab093af140450dbbf1194e1cc` ran its compile command for 1,679.25 seconds and ended `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR`; stdout was empty, stderr contained only the 100-byte SwiftScan fallback warning, and no guest exit code was established. The managed run did not prove compiler success or failure.
