@@ -5157,3 +5157,12 @@ This file records consequential implementation choices. Each decision lists its 
 - **Operational correction:** the first provisioning retry for run two defaulted `ToolchainResourceRoot` to the unrelated AeroDesk CWD. Passing `MACEMU_TOOLCHAIN_RESOURCE_ROOT=/workspace/zxcv859500/macemu` fixed the host resource path without restarting the guest; the two bootstrap scripts matched their pinned digests. The third run used the explicit root from the start.
 - **Integrity boundary:** `vm stop` reports `base_integrity_verified=null` for these disposable COW runs. `ReopenRetained` refreshes the retained QCOW2 parent's temporary NBD backing metadata with `qemu-img rebase -u`; do not claim whole-file hash invariance. T17's immutable image hash/reset test remains separate and open.
 - **Next:** audit and complete the remaining applicable T01–T17 and T19–T27 tests, then continue the remaining M0–M5 and R-001/R-005 gates. Passing T18 alone does not close M4 or the full SPEC.
+
+## D-559 · Keep snapshot accounting tests independent of Cloud host free space
+
+- **Date/status:** 2026-12-29; full Go package tests and `go vet` pass with pinned Go 1.26.5.
+- **Finding:** the full suite initially failed the range-backed snapshot storage test because the workspace filesystem had 1,111,171,072 free bytes while its valid preflight required 1,213,203,456. A separate runconfig test expected the offline guest boot deadline (2 hours) to match the shorter native validation deadline (1 hour).
+- **Decision:** run that storage-accounting fixture under `/dev/shm` when available and fall back to the platform temp directory. Keep the production 1 GiB retained-space floor unchanged. Assert guest boot and native validation timeout fields independently.
+- **Implementation:** the snapshot test now uses a temporary tmpfs image store on Cloud Linux; the runconfig test expects `qualificationGuestReadinessTimeout` for guest readiness while retaining `qualificationNativeProbeTimeout` for validation readiness.
+- **Verification:** pinned Go 1.26.5 `go test -count=1 -p=1 ./...` passed; pinned `go vet -p=1 ./...` passed. Focused `internal/imagesnapshot` and `internal/runconfig` package tests passed. `GOCACHE` was directed to `/dev/shm` so testing did not add build cache to the workspace disk.
+- **Boundary and next:** this closes the observed Go suite failures and gives controller/test evidence; it does not establish all T01–T27 integration outcomes or close M4. Continue the remaining T01–T17 and T19–T27 audit and Cloud evidence.

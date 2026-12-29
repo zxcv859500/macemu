@@ -140,7 +140,12 @@ func TestRunQEMUImgWithProgressStopsProcessOnProgressFailure(t *testing.T) {
 }
 
 func TestRangeBackedSnapshotStorageReservesOnlyDeltaAUXAndMapMetadata(t *testing.T) {
-	imageStore := t.TempDir()
+	imageStore, err := os.MkdirTemp("/dev/shm", "macemu-range-snapshot-storage-test-")
+	if err != nil {
+		imageStore = t.TempDir()
+	} else {
+		t.Cleanup(func() { _ = os.RemoveAll(imageStore) })
+	}
 	const deltaUpper, auxBytes = uint64(4 << 20), int64(1 << 20)
 	progress, err := newRangeBackedSnapshotStorageProgress(imageStore, deltaUpper, auxBytes)
 	if err != nil {

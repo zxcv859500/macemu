@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-29 · D-559 · Make host tests pass under the Cloud storage limit
+
+The first full pinned Go 1.26.5 suite run exposed two independent issues. `TestRangeBackedSnapshotStorageReservesOnlyDeltaAUXAndMapMetadata` attempted to reserve 1,213,203,456 bytes on the `/workspace` filesystem, which had 1,111,171,072 available (short by 102,032,384); this was the test host's current capacity, not a storage-accounting assertion failure. The test now creates its temporary image store under `/dev/shm` when available, and falls back to `t.TempDir()` elsewhere. The production 1 GiB retained-space reserve remains unchanged.
+
+`TestResolveQualificationGuestReadinessUsesOfflineSSHOnlyNetwork` expected the guest readiness timeout to equal the native probe timeout. The intended configuration gives offline guest boot two hours and post-OS_READY native validation one hour; the assertion now checks those independent values.
+
+Verification passed: `go test -count=1 -p=1 ./...` with the pinned Go 1.26.5 toolchain, and `go vet -p=1 ./...`. Both focused packages (`internal/imagesnapshot`, `internal/runconfig`) passed before the full suite. The Go build cache stayed in `/dev/shm`. This is host/controller test evidence only; it does not close remaining T01–T17 or T19–T27 integration evidence, M4, or the full SPEC.
+
 ## 2026-12-29 · D-558 · Pass all three independent T18 runs
 
 Third independent child `run-20261229T190558Z-591ff3bb6c1a8d5a` forked from the same retained D-555 parent as the first two runs, `run-20261229T142734Z-79ae6c0859de7d62`. It reached authenticated macOS 14.6.1/23G93/ARM64 OS_READY on host SSH port 37793. The pinned Apple Swift 6.1.2 / CLT 16.4 / SDK 15.5 subset was streamed to the 2 GiB guest-RAM APFS volume; the guest compiled and executed the ARM64 native smoke with exit 0, exact `MACEMU_NATIVE_SMOKE_V1_OK`, empty stderr, and executable SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. All 15 VALIDATION_READY assertions passed.
