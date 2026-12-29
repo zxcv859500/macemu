@@ -29,7 +29,7 @@ type rangeMapEndpoint struct {
 	err           error
 }
 
-const rangeMapSourceReadTimeout = 2 * time.Minute
+const rangeMapSourceReadTimeout = 3 * time.Minute
 
 // ReclaimRangeBackedSourcePageCache releases reproducible compressed source
 // pages from the image store's shared private cache. Callers must hold the

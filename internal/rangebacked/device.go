@@ -38,6 +38,7 @@ const (
 	maxManifestFileBytes          = 64 << 20
 	defaultCacheBytes             = 64 << 20
 	defaultRequestTimeout         = 30 * time.Second
+	defaultRangeAttemptTimeout    = 45 * time.Second
 	defaultRetries                = 2
 	defaultMaxFetches             = 2
 	defaultMaxReads               = 8
@@ -168,8 +169,11 @@ type Options struct {
 	CacheBytes              uint64
 	MaxConcurrentFetches    int
 	MaxConcurrentReads      int
-	RequestTimeout          time.Duration
-	Retries                 int
+	// RequestTimeout bounds one full disk read; RangeAttemptTimeout bounds
+	// each individual remote HTTP range attempt within that request.
+	RequestTimeout      time.Duration
+	RangeAttemptTimeout time.Duration
+	Retries             int
 }
 
 // Stats is a point-in-time view of disk reads and range-cache activity.
@@ -288,6 +292,9 @@ func New(manifest Manifest, options Options) (*Device, error) {
 	if options.RequestTimeout == 0 {
 		options.RequestTimeout = defaultRequestTimeout
 	}
+	if options.RangeAttemptTimeout == 0 {
+		options.RangeAttemptTimeout = defaultRangeAttemptTimeout
+	}
 	if options.MaxConcurrentFetches == 0 {
 		options.MaxConcurrentFetches = defaultMaxFetches
 	}
@@ -298,7 +305,7 @@ func New(manifest Manifest, options Options) (*Device, error) {
 		options.Retries = defaultRetries
 	}
 	if options.CacheBytes == 0 || options.CacheBytes > maxAllowedCacheBytes ||
-		options.DeflateCacheBudgetBytes > MaxDeflateCacheBudgetBytes || options.RequestTimeout <= 0 ||
+		options.DeflateCacheBudgetBytes > MaxDeflateCacheBudgetBytes || options.RequestTimeout <= 0 || options.RangeAttemptTimeout <= 0 ||
 		options.MaxConcurrentFetches < 1 || options.MaxConcurrentFetches > maxConcurrentFetches ||
 		options.MaxConcurrentReads < 1 || options.MaxConcurrentReads > maxConcurrentReads ||
 		options.Retries < 0 || options.Retries > maxRequestRetries ||
@@ -1163,8 +1170,10 @@ func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, d
 		if err := requestContext.Err(); err != nil {
 			return err
 		}
-		request, err := http.NewRequestWithContext(requestContext, http.MethodGet, source.URL, nil)
+		attemptContext, cancelAttempt := context.WithTimeout(requestContext, d.options.RangeAttemptTimeout)
+		request, err := http.NewRequestWithContext(attemptContext, http.MethodGet, source.URL, nil)
 		if err != nil {
+			cancelAttempt()
 			return errors.New("range-backed disk: build source range request")
 		}
 		request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", extent.SourceOffset, end))
@@ -1176,6 +1185,7 @@ func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, d
 		d.rangeRequests.Add(1)
 		response, err := d.client.Do(request)
 		if err != nil {
+			cancelAttempt()
 			lastErr = err
 			if !retryableTransportError(err) || attempt == d.options.Retries {
 				break
@@ -1188,6 +1198,7 @@ func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, d
 		if response.StatusCode != http.StatusPartialContent {
 			status := response.StatusCode
 			_ = response.Body.Close()
+			cancelAttempt()
 			lastErr = fmt.Errorf("range-backed disk: source returned HTTP %d for a byte range", status)
 			if !retryableStatus(status) || attempt == d.options.Retries {
 				break
@@ -1199,6 +1210,7 @@ func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, d
 		}
 		if response.Request == nil || !allowedURL(response.Request.URL, d.allowed) {
 			_ = response.Body.Close()
+			cancelAttempt()
 			return errors.New("range-backed disk: final response violates source host policy")
 		}
 		if !validContentRange(response.Header.Get("Content-Range"), extent.SourceOffset, end, source.SizeBytes) ||
@@ -1206,12 +1218,14 @@ func (d *Device) fetchRange(ctx context.Context, source Source, extent Extent, d
 			(source.ETag != "" && response.Header.Get("ETag") != source.ETag) ||
 			!identityEncoding(response.Header.Get("Content-Encoding")) {
 			_ = response.Body.Close()
+			cancelAttempt()
 			return errors.New("range-backed disk: source range metadata failed validation")
 		}
 		read, readErr := io.ReadFull(io.LimitReader(response.Body, int64(extent.Length)+1), destination)
 		var extra [1]byte
 		extraRead, extraErr := response.Body.Read(extra[:])
 		closeErr := response.Body.Close()
+		cancelAttempt()
 		d.rangeBytes.Add(uint64(read + extraRead))
 		if readErr != nil || read != len(destination) || extraRead != 0 || (extraErr != nil && !errors.Is(extraErr, io.EOF)) {
 			lastErr = errors.Join(errors.New("range-backed disk: source returned a truncated or oversized range"), readErr, closeErr)

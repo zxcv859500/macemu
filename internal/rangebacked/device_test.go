@@ -741,6 +741,38 @@ func TestRetriesTransientHTTPRangeFailure(t *testing.T) {
 	}
 }
 
+func TestRetriesHTTPRangeAfterAttemptDeadline(t *testing.T) {
+	data := patternedBytes(4096, 72)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if requests.Add(1) == 1 {
+			<-request.Context().Done()
+			return
+		}
+		writer.Header().Set("ETag", `"fixture-v1"`)
+		writer.Header().Set("Content-Range", "bytes 0-4095/4096")
+		writer.WriteHeader(http.StatusPartialContent)
+		_, _ = writer.Write(data)
+	}))
+	defer server.Close()
+	manifest := fixtureManifest(server.URL, uint64(len(data)), []Extent{
+		{LogicalOffset: 0, Length: 4096, SourceID: "ipsw", SHA256: digest(data)},
+	})
+	device, err := New(manifest, Options{
+		CacheBytes: 4096, RequestTimeout: time.Second, RangeAttemptTimeout: 50 * time.Millisecond, Retries: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 512)
+	if n, err := device.ReadAt(buffer, 0); err != nil || n != len(buffer) || !bytes.Equal(buffer, data[:len(buffer)]) {
+		t.Fatalf("retried timed-out range read=(%d,%v)", n, err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("HTTP range attempts=%d, want one timeout and one successful retry", got)
+	}
+}
+
 func TestReadAtContextHonorsCancelAndEOF(t *testing.T) {
 	manifest := Manifest{
 		SchemaVersion: manifestVersion,
