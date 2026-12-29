@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-29 · D-558 · Pass all three independent T18 runs
+
+Third independent child `run-20261229T190558Z-591ff3bb6c1a8d5a` forked from the same retained D-555 parent as the first two runs, `run-20261229T142734Z-79ae6c0859de7d62`. It reached authenticated macOS 14.6.1/23G93/ARM64 OS_READY on host SSH port 37793. The pinned Apple Swift 6.1.2 / CLT 16.4 / SDK 15.5 subset was streamed to the 2 GiB guest-RAM APFS volume; the guest compiled and executed the ARM64 native smoke with exit 0, exact `MACEMU_NATIVE_SMOKE_V1_OK`, empty stderr, and executable SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. All 15 VALIDATION_READY assertions passed.
+
+`vm stop` observed guest powerdown, QEMU exit 0, `forced=false`, and verified process/port cleanup. Port 37793 refused connections after stop, the supervisor PID had exited, and the disposable child overlay was removed. As with the first two validation-only forks, the result journal says `CANCELLED / CONTROL_STOPPED` because no separate managed job was submitted; this does not reverse the native-smoke pass. The three independent run IDs are `run-20261229T171540Z-cd8c2dcdc2244bd1`, `run-20261229T181340Z-94569d9178ecb714`, and `run-20261229T190558Z-591ff3bb6c1a8d5a`; all share the D-555 retained parent ID and the same toolchain, native artifact digest, and clean shutdown result. T18 is complete. M4 remains open until every applicable T01–T27 case passes; the full SPEC, M0–M5, and P0–P9 remain active.
+
 ## 2026-12-29 · D-557 · Complete the second independent T18 lifecycle run
 
 Second child `run-20261229T181340Z-94569d9178ecb714`, forked from retained D-555 parent `run-20261229T142734Z-79ae6c0859de7d62`, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` over host port 36691. Its host preflight passed with a planned 861,786,412-byte peak, 1,289,588,736 bytes available, and a 134,217,728-byte reserve. The guest account/bootstrap check succeeded (existing admin UID 501, managed SSH authenticated), and the 2 GiB `guest-ram-apfs` build volume was prepared. Pinned Swift 6.1.2 / CLT 16.4 and SDK 15.5 were streamed and verified.
