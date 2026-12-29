@@ -417,6 +417,9 @@ func hexValue(s string, n int) bool {
 }
 
 func safeRelativePath(s string) bool {
+	if s == "." {
+		return true
+	}
 	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsRune(s, 0) || strings.Contains(s, "\\") {
 		return false
 	}

@@ -37,6 +37,23 @@ func TestProtocolServeRunsArgvAfterMatchingAckAndCommit(t *testing.T) {
 	}
 }
 
+func TestProtocolServeRunsArgvFromJobRoot(t *testing.T) {
+	root := runnerRoot(t, "exit 99\n")
+	if err := os.WriteFile(filepath.Join(root, "tool"), []byte("#!/bin/sh\nprintf 'root-ok'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := validRequest()
+	request.WorkingDirectory = "."
+	frames, err := serveAndCollect(t, root, request, ControlCommit)
+	if err != nil {
+		t.Fatalf("Serve from job root: %v", err)
+	}
+	result := decodeFrame[Result](t, frames.result)
+	if result.Status != "exited" || result.ExitCode == nil || *result.ExitCode != 0 || frames.stdout != "root-ok" {
+		t.Fatalf("result=%+v stdout=%q", result, frames.stdout)
+	}
+}
+
 func TestProtocolAbortAcknowledgedCommandWithoutStartingIt(t *testing.T) {
 	root := runnerRoot(t, "echo started > marker\n")
 	frames, err := serveAndCollect(t, root, validRequest(), ControlAbort)
@@ -263,6 +280,14 @@ func TestProtocolRejectsUnsafeAndUnresolvedRequests(t *testing.T) {
 				t.Fatal("Validate unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestProtocolAllowsJobRootWorkingDirectory(t *testing.T) {
+	request := validRequest()
+	request.WorkingDirectory = "."
+	if err := request.Validate(); err != nil {
+		t.Fatalf("Validate rejected the job root as working directory: %v", err)
 	}
 }
 
