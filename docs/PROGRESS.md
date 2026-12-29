@@ -1,12 +1,18 @@
 # Implementation progress
 
+## 2026-12-29 · D-550 · Reuse retained Foundation cache after the guest-runner result loss
+
+Run `run-20261229T033243Z-c7bcb862112b4c1e` resumed authenticated macOS 14.6.1/23G93/ARM64 and passed all 15 native-smoke assertions. Foundation job `job-0e19b46718f6e92b424e949eaf982fa1` ran its Swift compile command for 3,544 seconds, then completed as `RESULT_UNKNOWN`: the command record has no guest exit code, stdout is empty, stderr contains only the non-fatal SwiftScan fallback warning, and the required artifact was not collected. The runner reported `GUEST_RUNNER_PROTOCOL_ERROR` and `transport_error=true`. This is not evidence of a Swift compile failure or success.
+
+The guest then shut down cleanly: QMP requested powerdown at 05:04:37Z, macOS confirmed shutdown at 05:05:20Z, and QEMU exited 0 with `forced=false`. Supervisor finalization completed at 05:07:09Z. The retry resumed this same EACS lineage as `run-20261229T050728Z-d48710d9b9f39e1d`, reached authenticated `OS_READY` at 05:30:49Z, streamed the pinned CLT/SDK subsets to the 2 GiB guest-RAM APFS build volume, and passed all 15 native-smoke assertions at 05:46:00Z. Foundation request 19 (`request-macemu-d550-foundation-diagnostic-20261229-19`, job `job-1938bf31f7589d53bb3198221af2ff0b`) was accepted at 05:46:01Z. It uses the same `foundation-diagnostic-v5` module-cache path and is currently running; its durable compile result remains pending. Host OOM counters remain zero and `/workspace` has about 1.3 GiB free. Keep the run active until its durable result, then continue toward the complete SPEC; this checkpoint does not close M0–M5, P0–P9, R-001, or R-005.
+
 ## 2026-12-28 · D-549 · Repeat Cloud boot and keep Foundation compile alive
 
 Run `run-20261228T200835Z-3d7076836e713756` resumed the retained EACS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 20:36:49Z. The managed UID 501 guest account authenticated over pinned SSH. Pinned Swift 6.1.2/CLT and SDK 15.5 subsets were streamed into the 2 GiB guest-RAM APFS volume and validated against the recorded package/tree digests: compiler tree `ab014873…b2a461` (819,223,266 bytes), SDK tree `b9c8890e…3235f6f` (101,476,716 bytes).
 
 At 20:58:04Z the actual guest passed all 15 native-smoke assertions for `arm64-apple-macosx14.0`. The 60,368-byte ARM64 Mach-O ran with exact token `MACEMU_NATIVE_SMOKE_V1_OK`; SHA-256 is `d5d6aef0…6647a7a`. Swift emitted the same non-fatal SwiftScan fallback and optional library search-path warnings as the prior successful run. This is another non-promotable qualification run, not image qualification evidence.
 
-Foundation request `request-macemu-d550-foundation-cache-20261228-12` was accepted as job `job-a4f71b90a76953c14ddc777b07fc0306` at 20:58:14Z using `/dev/shm/macemu-d550`, with a 3,600-second job timeout and 3,590-second compile timeout. It is currently `JOB_RUNNING`; the actual guest `swift-frontend` has continued beyond the previous 1,763.9-second failure point. The module cache is present and about 61 MiB. No success token, compiler diagnostic, guest exit code, or artifact has been recorded yet. Continue this job until its durable result, then diagnose and retry only if that result requires it. `/workspace` remains above 1.3 GiB free with no host cgroup OOM events at this checkpoint. R-001/R-005 and the remaining M0–M5/P0–P9 evidence remain open.
+Foundation request 12 (`request-macemu-d550-foundation-cache-20261228-12`, job `job-a4f71b90a76953c14ddc777b07fc0306`) was accepted at 20:58:14Z using `/dev/shm/macemu-d550`, with a 3,600-second job limit. It later ended without a durable Foundation compile result; the subsequent same-lineage attempt and its transport outcome are recorded in D-550. R-001/R-005 and the remaining M0–M5/P0–P9 evidence remain open.
 
 ## 2026-12-28 · D-548 · Continue actual Cloud macOS boot through Foundation verification
 
