@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-30 · D-561 · Preserve private guest-auth rotation diagnostics
+
+The D-560 native validation passed, but T20's managed job stopped before command dispatch with `GUEST_AUTH_ROTATION_FAILED`; the private response only carried a stable reason code. Added authentication-rotation phase names and bounded OpenSSH process/stderr detail to `ProbeError.PrivateDiagnostic()`. The existing supervisor writes that detail only to the mode-0600 private pre-dispatch record, while public job results remain code-only. Go 1.26.5 `go test -count=1 ./internal/guestprobe ./internal/supervisor` passed. Next rebuild the host and Darwin/ARM64 guest runner, retry T20, and use the private record to repair the exact failed phase.
+
+## 2026-12-30 · D-560 · Reach native validation and exercise T20
+
+The first T20 attempt rejected the job-root working directory `.` in guest-protocol validation before dispatch. The protocol now permits exactly `.` as the job root, with tests covering acceptance and actual argv execution from that directory. The corrected run `run-20261229T223645Z-6e5e58a6b34f929d` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, streamed the pinned CLT/SDK subsets onto the 2 GiB guest APFS build volume, and passed all 15 `VALIDATION_READY` assertions. Swift 6.1.2 compiled and ran a real ARM64 Mach-O with exact output `MACEMU_NATIVE_SMOKE_V1_OK`. T20 was then accepted, but authentication rotation failed before command 0 after 18.7 seconds. The run finalized with the QEMU process stopped; guest-initiated shutdown was not observed. No external egress outcome or clean guest shutdown is claimed. Retry after D-561 diagnostics are included in rebuilt binaries.
+
 ## 2026-12-29 · D-559 · Make host tests pass under the Cloud storage limit
 
 The first full pinned Go 1.26.5 suite run exposed two independent issues. `TestRangeBackedSnapshotStorageReservesOnlyDeltaAUXAndMapMetadata` attempted to reserve 1,213,203,456 bytes on the `/workspace` filesystem, which had 1,111,171,072 available (short by 102,032,384); this was the test host's current capacity, not a storage-accounting assertion failure. The test now creates its temporary image store under `/dev/shm` when available, and falls back to `t.TempDir()` elsewhere. The production 1 GiB retained-space reserve remains unchanged.

@@ -46,6 +46,22 @@ func TestAuthRotationEvidenceStrictlyBindsSuccessfulRotation(t *testing.T) {
 	}
 }
 
+func TestAuthRotationPrivateDiagnosticIsBoundedAndNotPublic(t *testing.T) {
+	probeErr := &ProbeError{Code: "GUEST_AUTH_ROTATION_FAILED"}
+	appendAuthRotationPrivateDiagnostic(probeErr, "auth_rotation_stage=install_per_run_authorization; ssh_stderr=private detail")
+	if got := probeErr.PrivateDiagnostic(); !strings.Contains(got, "auth_rotation_stage=install_per_run_authorization") || !strings.Contains(got, "ssh_stderr=private detail") {
+		t.Fatalf("private diagnostic=%q; want rotation stage and bounded SSH detail", got)
+	}
+	if strings.Contains(probeErr.Error(), "private detail") {
+		t.Fatalf("public error exposed private diagnostic: %q", probeErr.Error())
+	}
+
+	appendAuthRotationPrivateDiagnostic(probeErr, strings.Repeat("x", maximumAuthRotationPrivateDiagnosticBytes+256))
+	if got := probeErr.PrivateDiagnostic(); len(got) > maximumAuthRotationPrivateDiagnosticBytes {
+		t.Fatalf("private diagnostic has %d bytes; limit=%d", len(got), maximumAuthRotationPrivateDiagnosticBytes)
+	}
+}
+
 func TestAuthRotationEvidencePersistenceIsPrivateAndCreateOnly(t *testing.T) {
 	runDir := t.TempDir()
 	if err := os.Chmod(runDir, 0o700); err != nil {

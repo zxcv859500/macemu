@@ -5166,3 +5166,20 @@ This file records consequential implementation choices. Each decision lists its 
 - **Implementation:** the snapshot test now uses a temporary tmpfs image store on Cloud Linux; the runconfig test expects `qualificationGuestReadinessTimeout` for guest readiness while retaining `qualificationNativeProbeTimeout` for validation readiness.
 - **Verification:** pinned Go 1.26.5 `go test -count=1 -p=1 ./...` passed; pinned `go vet -p=1 ./...` passed. Focused `internal/imagesnapshot` and `internal/runconfig` package tests passed. `GOCACHE` was directed to `/dev/shm` so testing did not add build cache to the workspace disk.
 - **Boundary and next:** this closes the observed Go suite failures and gives controller/test evidence; it does not establish all T01–T27 integration outcomes or close M4. Continue the remaining T01–T17 and T19–T27 audit and Cloud evidence.
+
+
+## D-560 · Correct the job-root path and run T20 on Cloud macOS
+
+- **Date/status:** 2026-12-30; the path fix is committed and pushed. Cloud `VALIDATION_READY` and actual ARM64 Swift compile/run passed; T20 authentication rotation remains open.
+- **Observation:** the first T20 job request used `working_directory: "."`, which the job spec accepted but the guest protocol rejected before dispatch. The rejection happened in under 100 microseconds and did not reach the guest.
+- **Decision and implementation:** permit exactly `.` as a safe job-root path. Keep other traversal and absolute-path checks unchanged. Rebuild the Darwin/ARM64 guest runner from the same source as the Linux controller.
+- **Verification:** focused `guestprotocol` and `job` tests passed. Retried as `run-20261229T223645Z-6e5e58a6b34f929d`, which reached authenticated macOS 14.6.1/23G93/ARM64, streamed the pinned CLT/SDK subsets to the 2 GiB guest APFS build volume, and passed all 15 native-smoke assertions. Swift 6.1.2 compiled and ran a real ARM64 Mach-O, printing `MACEMU_NATIVE_SMOKE_V1_OK`.
+- **Open issue:** the managed T20 job failed before command 0 with `GUEST_AUTH_ROTATION_FAILED` after 18.7 seconds. QEMU stopped and the run finalized, but guest-initiated shutdown was not observed; no egress result or graceful-shutdown claim is made. D-561 adds private phase diagnostics. M0–M5 and the full SPEC remain open.
+
+
+## D-561 · Record private guest-auth rotation diagnostics
+
+- **Date/status:** 2026-12-30; focused Go 1.26.5 `guestprobe` and `supervisor` tests pass; the diagnostic has not yet been exercised by a new Cloud run.
+- **Finding:** the D-560 job result retained only `GUEST_AUTH_ROTATION_FAILED`; the per-run rotation failed before its success evidence was written, leaving no safe way to distinguish local identity setup from remote key installation or verification.
+- **Decision and implementation:** attach a bounded phase identifier and, for failed SSH calls, bounded process error and stderr to `ProbeError.PrivateDiagnostic()`. The supervisor already stores private diagnostics in a mode-0600 pre-dispatch record; public job results continue to expose only stable reason codes.
+- **Verification and next:** `go test -count=1 ./internal/guestprobe ./internal/supervisor` passed with Go 1.26.5. Rebuild the host and Darwin/ARM64 runner, retry T20, inspect the private pre-dispatch record, fix the failing rotation phase, and repeat the managed job plus shutdown/restart gates.

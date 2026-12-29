@@ -18,9 +18,10 @@ import (
 const DefaultSSHKeygenProgram = "/usr/bin/ssh-keygen"
 
 const (
-	maximumAuthRotationTimeout = maximumGuestCommandSessionTimeout
-	maximumAuthRotationConnect = 10 * time.Second
-	maximumPublicKeyBytes      = 16 << 10
+	maximumAuthRotationTimeout                = maximumGuestCommandSessionTimeout
+	maximumAuthRotationConnect                = 10 * time.Second
+	maximumAuthRotationPrivateDiagnosticBytes = 4 << 10
+	maximumPublicKeyBytes                     = 16 << 10
 )
 
 // AuthRotationRequest names the already-enrolled baseline bootstrap identity
@@ -126,26 +127,36 @@ func RotateToPerRunCredentials(ctx context.Context, request AuthRotationRequest)
 	if request.SSHKeygenProgram == "" {
 		request.SSHKeygenProgram = DefaultSSHKeygenProgram
 	}
+	stage := "validate_request"
+	defer func() {
+		if resultErr != nil {
+			appendAuthRotationPrivateDiagnostic(resultErr, "auth_rotation_stage="+stage)
+		}
+	}()
 	if err := validateAuthRotationRequest(request); err != nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_INVALID", err)
 	}
 	rotationCtx, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
 
+	stage = "verify_pinned_guest_host_key"
 	knownHostsSHA, err := secureFileSHA256(request.Bootstrap.KnownHostsFile)
 	if err != nil {
 		return nil, probeError("SSH_HOST_KEY_UNAVAILABLE", errors.New("could not verify pinned guest host key"))
 	}
+	stage = "read_bootstrap_public_key"
 	bootstrapPublic, err := readSSHIdentityPublicKey(rotationCtx, request)
 	if err != nil {
 		return nil, err
 	}
 	bootstrapSHA := publicKeySHA256(bootstrapPublic)
 
+	stage = "create_private_identity_directory"
 	privateDirectory, err := os.MkdirTemp(request.RunDir, ".guest-auth-")
 	if err != nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not create a private per-run key directory"))
 	}
+	stage = "protect_private_identity_directory"
 	if err := os.Chmod(privateDirectory, 0o700); err != nil {
 		_ = os.RemoveAll(privateDirectory)
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not protect the per-run key directory"))
@@ -166,39 +177,48 @@ func RotateToPerRunCredentials(ctx context.Context, request AuthRotationRequest)
 	}()
 
 	identityPath := filepath.Join(privateDirectory, "id_ed25519")
+	stage = "generate_per_run_identity"
 	if err := createPerRunIdentity(rotationCtx, request, identityPath); err != nil {
 		return nil, err
 	}
+	stage = "read_per_run_public_key"
 	perRunPublic, err := readGeneratedPublicKey(identityPath + ".pub")
 	if err != nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("generated per-run public key is invalid"))
 	}
 	rotation.Credentials.IdentityFile = identityPath
 	rotation.PerRunPublicKeySHA256 = publicKeySHA256(perRunPublic)
+	stage = "validate_per_run_identity"
 	if err := ValidateInputs(request.SSHProgram, rotation.Credentials); err != nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("generated per-run SSH identity is not private and usable"))
 	}
 
+	stage = "install_per_run_authorization"
 	installCommand := installPerRunPublicKeyCommand(bootstrapPublic, perRunPublic)
 	if _, err := runAuthRotationSSH(rotationCtx, request, request.Bootstrap, installCommand); err != nil {
 		return nil, wrapAuthRotationSSHError("could not install the per-run public key with the bootstrap identity", err)
 	}
+	stage = "verify_per_run_authorization"
 	if err := verifyPerRunSSH(rotationCtx, request, rotation.Credentials); err != nil {
 		return nil, err
 	}
+	stage = "revoke_bootstrap_authorization"
 	revokeCommand := revokeBootstrapPublicKeyCommand(bootstrapPublic, perRunPublic)
 	if _, err := runAuthRotationSSH(rotationCtx, request, rotation.Credentials, revokeCommand); err != nil {
 		return nil, wrapAuthRotationSSHError("could not remove bootstrap authorization from the run clone", err)
 	}
+	stage = "reverify_per_run_authorization"
 	if err := verifyPerRunSSH(rotationCtx, request, rotation.Credentials); err != nil {
 		return nil, err
 	}
+	stage = "verify_bootstrap_authorization_revoked"
 	if _, err := runAuthRotationSSH(rotationCtx, request, request.Bootstrap, "printf '%s\\n' MACEMU_BOOTSTRAP_AUTH_MUST_BE_REVOKED"); err == nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("bootstrap identity remains authorized after key rotation"))
 	} else if !hasProbeErrorCode(err, "SSH_AUTHENTICATION_FAILED") {
 		return nil, wrapAuthRotationSSHError("could not verify bootstrap authorization was revoked", err)
 	}
 
+	stage = "verify_pinned_guest_host_key_unchanged"
 	finalKnownHostsSHA, err := secureFileSHA256(request.Bootstrap.KnownHostsFile)
 	if err != nil || finalKnownHostsSHA != knownHostsSHA {
 		return nil, probeError("SSH_HOST_KEY_REJECTED", errors.New("guest host-key enrollment changed during authentication rotation"))
@@ -210,6 +230,7 @@ func RotateToPerRunCredentials(ctx context.Context, request AuthRotationRequest)
 		BootstrapAuthorizationRemoved: true, BootstrapAuthorizationRejected: true,
 		KnownHostsUnchanged: true,
 	}
+	stage = "persist_success_evidence"
 	auditPath := filepath.Join(request.RunDir, "auth-rotation.json")
 	if err := writeAuthRotationEvidence(auditPath, rotation.evidence, false); err != nil {
 		return nil, probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not persist private authentication-rotation evidence"))
@@ -706,12 +727,46 @@ func runAuthRotationSSH(ctx context.Context, request AuthRotationRequest, creden
 	stderr := &boundedBuffer{limit: maximumOutputSize}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
-		return "", classifySSHFailure(ctx, commandCtx, err, stderr.String())
+		failure := classifySSHFailure(ctx, commandCtx, err, stderr.String())
+		appendAuthRotationPrivateDiagnostic(failure, authRotationSSHPrivateDiagnostic(stderr.String(), err))
+		return "", failure
 	}
 	if stdout.Overflow || stderr.Overflow {
 		return "", probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("SSH authentication-rotation output exceeded its limit"))
 	}
 	return stdout.String(), nil
+}
+
+func authRotationSSHPrivateDiagnostic(stderr string, processErr error) string {
+	parts := make([]string, 0, 2)
+	if processErr != nil {
+		rootErr := processErr
+		for errors.Unwrap(rootErr) != nil {
+			rootErr = errors.Unwrap(rootErr)
+		}
+		parts = append(parts, "ssh_process_error="+rootErr.Error())
+	}
+	if stderr = strings.TrimSpace(stderr); stderr != "" {
+		parts = append(parts, "ssh_stderr="+stderr)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func appendAuthRotationPrivateDiagnostic(err error, detail string) {
+	if err == nil || detail == "" {
+		return
+	}
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) {
+		return
+	}
+	if existing := probeErr.privateDiagnostic; existing != "" {
+		detail = existing + "; " + detail
+	}
+	if len(detail) > maximumAuthRotationPrivateDiagnosticBytes {
+		detail = strings.ToValidUTF8(detail[:maximumAuthRotationPrivateDiagnosticBytes], "")
+	}
+	probeErr.privateDiagnostic = detail
 }
 
 func wrapAuthRotationSSHError(action string, err error) error {
