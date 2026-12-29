@@ -117,6 +117,19 @@ func TestGuestCommandTerminationPreservesStartFailureCategory(t *testing.T) {
 	}
 }
 
+func TestGuestCommandTerminationAcceptsCanonicalTimeoutSignals(t *testing.T) {
+	for _, signal := range []string{"SIGTERM", "SIGKILL"} {
+		t.Run(signal, func(t *testing.T) {
+			result := guestprotocol.Request{Version: guestprotocol.Version}.Result("timed_out")
+			result.Signal = signal
+			termination, err := guestCommandTermination(result)
+			if err != nil || termination.Kind != job.TerminationSignaled || termination.Signal != signal {
+				t.Fatalf("termination=%+v error=%v, want canonical %s", termination, err, signal)
+			}
+		})
+	}
+}
+
 func TestDecodeGuestRunnerErrorPreservesPrivateDirectoryFailure(t *testing.T) {
 	for code, message := range map[string]string{
 		"GUEST_RUNNER_ROOT_INVALID":     "rejected the private job root",

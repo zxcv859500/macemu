@@ -5077,3 +5077,13 @@ This file records consequential implementation choices. Each decision lists its 
 - **Verification:** Go 1.26.5 focused checks for EACS source identity and CLI flag restrictions passed; CLI and supervisor binaries built. The full supervisor package run was attempted but existing image-GC tests failed because Cloud denied access to `/proc/583183/fd`; the focused EACS test passed after fixing its fixture setup. Private evidence: `../macemu-private/evidence/d486-cross-backend-vnc/README.md`.
 - **Next:** continue this Cloud run through authenticated SSH and first-account/bootstrap verification, then provision and execute ARM64 Swift, reach `VALIDATION_READY`, shut down gracefully, restart, and revalidate. Continue P0–P9 and full-SPEC evidence independently; this qualification fork does not qualify the destination backend or settle Apple software-use terms.
 - **Affected contracts:** SPEC R-001/R-005; EACS retention safety, qualification-only cross-backend diagnostics, M2 actual boot, first-account/SSH bootstrap, and Cloud storage measurement.
+
+
+## D-551 · Canonicalize guest timeout results and honor cancellation
+
+- **Date/status:** 2026-12-29; focused host tests and Darwin/ARM64 build pass; Cloud guest verification pending.
+- **Observation:** D-550 v21 reached the guest Swift compile, then produced `RESULT_UNKNOWN` after 1,679.25 seconds. The durable command record has no guest exit code, only the SwiftScan fallback warning, and `GUEST_RUNNER_PROTOCOL_ERROR`. Go's Darwin `syscall.Signal.String()` table returns display prose such as `killed` and `terminated`, but the host parser requires `SIG...` values. Separately, the guest runner's control goroutine did not invoke cancellation when it read `ControlCancel`.
+- **Decision:** keep the host's strict signal validation and emit canonical signal names from the guest; always stop the child process group when the post-commit control stream cancels, closes, or becomes invalid.
+- **Implementation:** added portable POSIX signal-name serialization and fixed post-commit control handling. Added a guest protocol regression for immediate `ControlCancel` result delivery, strengthened the timeout signal assertion, and added host acceptance checks for canonical timeout signals.
+- **Verification:** Go 1.26.5 `go test ./internal/guestprotocol ./internal/guestprobe` and `go test -race -count=1 ./internal/guestprotocol ./internal/guestprobe` passed. Darwin/ARM64 guest-runner build passed with SHA-256 `dfb4a334cea38d4ba32b64106b310b87817d6f58606105a7da24ae717b1c067f`.
+- **Next:** use the patched runner in Cloud, confirm success and cancellation results from actual macOS, and continue shutdown/restart validation.

@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-29 · D-551 · Fix guest cancellation and timeout result framing
+
+D-550 v21 (`run-20261229T081008Z-25fbab7694a7afb3`) reached authenticated macOS 14.6.1/23G93/ARM64 and passed all 15 native-smoke assertions. Foundation job `job-3b60ea0ab093af140450dbbf1194e1cc` ran its compile command for 1,679.25 seconds and ended `RESULT_UNKNOWN` / `GUEST_RUNNER_PROTOCOL_ERROR`; stdout was empty, stderr contained only the 100-byte SwiftScan fallback warning, and no guest exit code was established. The managed run did not prove compiler success or failure.
+
+The guest shut down cleanly (`guest_shutdown=true`, `forced=false`), and supervisor finalization completed. EACS compaction retained the backing, passed its internal `qemu-img check`, and compared 1,941,303,296 allocated-range bytes over 39 ranges; it reclaimed 235,704,320 bytes.
+
+Source inspection found that the Darwin guest runner serialized `syscall.Signal.String()` prose such as `killed`/`terminated`, while the host accepts canonical `SIG...` values. It also failed to call its child-process cancel function after receiving `ControlCancel`. Both paths are fixed: the runner emits canonical signal names and honors the cancellation control. Go 1.26.5 `go test ./internal/guestprotocol ./internal/guestprobe` and `go test -race -count=1 ./internal/guestprotocol ./internal/guestprobe` passed, including new timeout-signal and post-commit cancellation regressions. The Darwin/ARM64 guest runner built successfully at `../macemu-private/build/d550/macemu-guest-runner-darwin-arm64`, SHA-256 `dfb4a334cea38d4ba32b64106b310b87817d6f58606105a7da24ae717b1c067f`.
+
+Cloud verification of the patched runner is pending. Resume the v21 EACS lineage, run a small native Swift compile/run and a bounded timeout/cancellation command, inspect the durable result and signal, then verify graceful shutdown and restart. M0–M3 evidence and the full SPEC remain open.
+
 ## 2026-12-29 · D-550 · Retain Foundation work and diagnose run limits
 
 Run `run-20261229T033243Z-c7bcb862112b4c1e` resumed authenticated macOS 14.6.1/23G93/ARM64 and passed all 15 native-smoke assertions. Foundation job `job-0e19b46718f6e92b424e949eaf982fa1` ran its Swift compile command for 3,544 seconds, then completed as `RESULT_UNKNOWN`: the command record has no guest exit code, stdout is empty, stderr contains only the non-fatal SwiftScan fallback warning, and the required artifact was not collected. The runner reported `GUEST_RUNNER_PROTOCOL_ERROR` and `transport_error=true`. This is not evidence of a Swift compile failure or success.

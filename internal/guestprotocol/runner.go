@@ -179,10 +179,8 @@ func runCommandWithHeartbeat(parent context.Context, root, workDir, executable s
 	controlDone := make(chan struct{})
 	go func() {
 		defer close(controlDone)
-		control, readErr := readControl(bufio.NewReader(stdin), ctx)
-		if readErr != nil || control != ControlCancel {
-			cancel()
-		}
+		_, _ = readControl(bufio.NewReader(stdin), ctx)
+		cancel()
 	}()
 	heartbeatStop := make(chan struct{})
 	heartbeatDone := make(chan struct{})
@@ -222,7 +220,7 @@ func runCommandWithHeartbeat(parent context.Context, root, workDir, executable s
 		if errors.As(waitErr, &exitErr) {
 			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
 				if status.Signaled() {
-					result.Signal = status.Signal().String()
+					result.Signal = protocolSignalName(status.Signal())
 					if result.Status == "exited" {
 						result.Status = "signaled"
 					}
@@ -247,6 +245,69 @@ func runCommandWithHeartbeat(parent context.Context, root, workDir, executable s
 		return fmt.Errorf("guest protocol: write result: %w", err)
 	}
 	return nil
+}
+
+func protocolSignalName(signal syscall.Signal) string {
+	switch signal {
+	case syscall.SIGHUP:
+		return "SIGHUP"
+	case syscall.SIGINT:
+		return "SIGINT"
+	case syscall.SIGQUIT:
+		return "SIGQUIT"
+	case syscall.SIGILL:
+		return "SIGILL"
+	case syscall.SIGTRAP:
+		return "SIGTRAP"
+	case syscall.SIGABRT:
+		return "SIGABRT"
+	case syscall.SIGBUS:
+		return "SIGBUS"
+	case syscall.SIGFPE:
+		return "SIGFPE"
+	case syscall.SIGKILL:
+		return "SIGKILL"
+	case syscall.SIGUSR1:
+		return "SIGUSR1"
+	case syscall.SIGSEGV:
+		return "SIGSEGV"
+	case syscall.SIGUSR2:
+		return "SIGUSR2"
+	case syscall.SIGPIPE:
+		return "SIGPIPE"
+	case syscall.SIGALRM:
+		return "SIGALRM"
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	case syscall.SIGCHLD:
+		return "SIGCHLD"
+	case syscall.SIGCONT:
+		return "SIGCONT"
+	case syscall.SIGSTOP:
+		return "SIGSTOP"
+	case syscall.SIGTSTP:
+		return "SIGTSTP"
+	case syscall.SIGTTIN:
+		return "SIGTTIN"
+	case syscall.SIGTTOU:
+		return "SIGTTOU"
+	case syscall.SIGURG:
+		return "SIGURG"
+	case syscall.SIGXCPU:
+		return "SIGXCPU"
+	case syscall.SIGXFSZ:
+		return "SIGXFSZ"
+	case syscall.SIGVTALRM:
+		return "SIGVTALRM"
+	case syscall.SIGPROF:
+		return "SIGPROF"
+	case syscall.SIGWINCH:
+		return "SIGWINCH"
+	case syscall.SIGSYS:
+		return "SIGSYS"
+	default:
+		return fmt.Sprintf("SIG%d", int(signal))
+	}
 }
 
 func commandStartFailureReason(err error) string {

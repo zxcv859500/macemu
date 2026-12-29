@@ -122,6 +122,63 @@ func TestProtocolDeadlineTerminatesCommandGroup(t *testing.T) {
 	if result.Status != "timed_out" || time.Since(started) > 4*time.Second {
 		t.Fatalf("result=%+v elapsed=%s", result, time.Since(started))
 	}
+	if result.Signal != "SIGTERM" && result.Signal != "SIGKILL" {
+		t.Fatalf("timeout signal=%q, want canonical SIGTERM or SIGKILL", result.Signal)
+	}
+}
+
+func TestProtocolControlCancelTerminatesRunningCommand(t *testing.T) {
+	root := runnerRoot(t, "sleep 5\n")
+	request := validRequest()
+	request.TimeoutSeconds = 10
+	inReader, inWriter := io.Pipe()
+	defer inReader.Close()
+	defer inWriter.Close()
+	var output bytes.Buffer
+	finished := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		finished <- runCommandWithHeartbeat(
+			context.Background(), root, filepath.Join(root, "project"), filepath.Join(root, "project", "tool"),
+			request, nil, inReader, &output, 25*time.Millisecond,
+		)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := inWriter.Write([]byte{ControlCancel}); err != nil {
+		t.Fatalf("send cancellation control: %v", err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("runCommandWithHeartbeat after cancellation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not stop after ControlCancel")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("cancellation took %s", elapsed)
+	}
+	reader := bufio.NewReader(bytes.NewReader(output.Bytes()))
+	for {
+		frameType, payload, err := ReadFrame(reader)
+		if err != nil {
+			t.Fatalf("read cancellation result frame: %v", err)
+		}
+		if frameType == FrameStderr && len(payload) == 0 {
+			continue
+		}
+		if frameType != FrameResult {
+			t.Fatalf("unexpected frame %d during cancellation", frameType)
+		}
+		result, err := DecodeResult(payload)
+		if err != nil {
+			t.Fatalf("decode cancellation result: %v", err)
+		}
+		if result.Status != "cancelled" || result.Signal != "SIGTERM" {
+			t.Fatalf("cancellation result=%+v, want cancelled SIGTERM", result)
+		}
+		break
+	}
 }
 
 func TestProtocolCommandTimeoutMatchesJobPolicy(t *testing.T) {
