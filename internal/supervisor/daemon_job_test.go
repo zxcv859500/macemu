@@ -499,6 +499,34 @@ func TestDaemonGuestJobServiceExplicitCancelIsDurable(t *testing.T) {
 	}
 }
 
+func TestDaemonGuestJobServicePreservesStorageInterruptionReason(t *testing.T) {
+	fixture := newDaemonGuestJobServiceFixture(t, true)
+	response, err := fixture.service.submit(context.Background(), fixture.request)
+	if err != nil || response.JobID == "" {
+		t.Fatalf("submit response=%+v err=%v", response, err)
+	}
+	select {
+	case <-fixture.commandStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("guest command did not start")
+	}
+	cause := &storage.ComponentLimitExceededError{
+		Component: storage.ComponentRunWritableGrowth, LimitBytes: 100, AllocatedBytes: 101,
+	}
+	fixture.service.cancelAndWait(cause)
+	status, err := fixture.service.status(context.Background(), response.JobID)
+	if err != nil || status.State != string(job.StateResultUnknown) {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+	var result job.JobResultDocument
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != job.OutcomeResultUnknown || result.PrimaryReasonCode != "RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED" || result.TransportError {
+		t.Fatalf("storage-interrupted result=%+v", result)
+	}
+}
+
 func TestDaemonGuestJobServiceRejectsUnresolvedSecretsBeforeAccept(t *testing.T) {
 	for _, test := range []struct {
 		name   string

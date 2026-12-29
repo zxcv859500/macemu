@@ -961,7 +961,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 	}
 	stopHandler := func() (StopResult, error) {
 		if jobService != nil {
-			jobService.cancelAndWait()
+			jobService.cancelAndWait(nil)
 		}
 		stopMu.Lock()
 		defer stopMu.Unlock()
@@ -1274,7 +1274,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		validationCancel()
 	}
 	if jobService != nil {
-		jobService.cancelAndWait()
+		jobService.cancelAndWait(storageCapacityError)
 	}
 	if readinessPending != nil {
 		<-readinessPending

@@ -60,7 +60,7 @@ type daemonGuestJobService struct {
 	promotionAuditOnce    sync.Once
 	promotionAuditErr     error
 	activeID              string
-	cancel                context.CancelFunc
+	cancel                context.CancelCauseFunc
 	done                  chan struct{}
 }
 
@@ -463,7 +463,7 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 			return ControlJobResponse{}, err
 		}
 	}
-	jobContext, cancel := context.WithCancel(service.ctx)
+	jobContext, cancel := context.WithCancelCause(service.ctx)
 	service.activeID = ticket.JobID
 	service.cancel = cancel
 	service.done = make(chan struct{})
@@ -471,7 +471,7 @@ func (service *daemonGuestJobService) submit(ctx context.Context, request Contro
 	go service.execute(jobContext, cancel, request, spec, ticket, resolvedSecrets)
 	record, _, err := service.store.Get()
 	if err != nil {
-		cancel()
+		cancel(context.Canceled)
 		return ControlJobResponse{}, err
 	}
 	return controlJobResponseForRecord(record), nil
@@ -509,7 +509,7 @@ func (service *daemonGuestJobService) reserveJobSourceArchiveStorage(sourcePath 
 	return nil
 }
 
-func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket, resolvedSecrets map[string][]byte) {
+func (service *daemonGuestJobService) execute(ctx context.Context, cancel context.CancelCauseFunc, request ControlJobRequest, spec job.Spec, ticket job.DispatchTicket, resolvedSecrets map[string][]byte) {
 	started := time.Now()
 	jobTimeout := time.Duration(spec.TimeoutSeconds) * time.Second
 	jobDeadline := started.Add(jobTimeout)
@@ -518,7 +518,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	}
 	jobContext, cancelDeadline := context.WithDeadline(ctx, jobDeadline)
 	defer cancelDeadline()
-	defer cancel()
+	defer cancel(nil)
 	defer wipeSecretValueMap(resolvedSecrets)
 
 	var execution job.CommandExecutionSummary
@@ -557,6 +557,14 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	wipeSecretValueMap(resolvedSecrets)
 	if executionErr != nil {
 		execution = notStartedExecution(spec, service.executionInterruption(jobContext, executionErr))
+	}
+	if reason, interruptedBySupervisor := supervisorInterruptionReason(jobContext); interruptedBySupervisor {
+		// A supervisor storage/resource stop may make the guest command result
+		// unknowable. Preserve that cause in the durable job result instead of
+		// labeling the run-owned cancellation as a user cancellation.
+		execution.State = job.ExecutionResultUnknown
+		execution.PrimaryReasonCode = reason
+		execution.InfrastructureReasons = appendUniqueString(execution.InfrastructureReasons, reason)
 	}
 	cleanupReasons := []string{}
 	sourceCleanupErr := job.RemoveStagedSourceArchive(service.runDir, spec.RequestID)
@@ -703,10 +711,23 @@ func (service *daemonGuestJobService) executionInterruption(ctx context.Context,
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return job.ExecutionReasonJobTimeout
 	}
+	if reason, interruptedBySupervisor := supervisorInterruptionReason(ctx); interruptedBySupervisor {
+		return reason
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return job.ExecutionReasonCancelled
 	}
 	return job.ExecutionReasonTransportError
+}
+
+func supervisorInterruptionReason(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+		return storageReasonCode(cause), true
+	}
+	return "", false
 }
 
 func notStartedExecution(spec job.Spec, reason string) job.CommandExecutionSummary {
@@ -784,24 +805,27 @@ func (service *daemonGuestJobService) cancelJob(ctx context.Context, jobID strin
 		return ControlJobResponse{}, job.ErrJobNotFound
 	}
 	if activeID == jobID && cancel != nil {
-		cancel()
+		cancel(context.Canceled)
 	}
 	return controlJobResponseForRecord(record), nil
 }
 
-func (service *daemonGuestJobService) cancelAndWait() {
+func (service *daemonGuestJobService) cancelAndWait(cause error) {
 	service.mu.Lock()
 	cancel, done := service.cancel, service.done
 	service.mu.Unlock()
 	if cancel == nil || done == nil {
 		return
 	}
-	cancel()
+	if cause == nil {
+		cause = context.Canceled
+	}
+	cancel(cause)
 	<-done
 }
 
 func (service *daemonGuestJobService) close() error {
-	service.cancelAndWait()
+	service.cancelAndWait(nil)
 	service.mu.Lock()
 	store := service.store
 	service.store = nil
