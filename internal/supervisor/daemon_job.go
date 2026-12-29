@@ -625,7 +625,7 @@ func (service *daemonGuestJobService) execute(ctx context.Context, cancel contex
 	}
 	var guestTreeCleanupErr error
 	if guestSession != nil {
-		cleanupContext, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cleanupContext, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		guestTreeCleanupErr = service.ops.cleanup(cleanupContext, *guestSession, ticket)
 		cleanupCancel()
 		if guestTreeCleanupErr != nil {

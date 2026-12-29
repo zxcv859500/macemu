@@ -55,7 +55,7 @@ func TestCleanupGuestJobTreeRunsTicketedSSHAndRemovesRunnerOverConfiguredSFTP(t 
 		t.Fatal(err)
 	}
 	remoteArgs := strings.Split(strings.TrimSuffix(string(sshArgs), "\x00"), "\x00")
-	if !containsString(remoteArgs, "StrictHostKeyChecking=yes") || remoteArgs[len(remoteArgs)-2] != "macemu@127.0.0.1" ||
+	if !containsString(remoteArgs, "StrictHostKeyChecking=yes") || !containsString(remoteArgs, "ConnectTimeout=45") || remoteArgs[len(remoteArgs)-2] != "macemu@127.0.0.1" ||
 		remoteArgs[len(remoteArgs)-1] != "exec "+fixture.session.Deployment.RemoteRunnerPath+" --cleanup-job-tree "+fixture.session.Deployment.RemoteDirectory {
 		t.Fatalf("unexpected SSH cleanup arguments: %q", remoteArgs)
 	}

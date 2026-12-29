@@ -5081,9 +5081,19 @@ This file records consequential implementation choices. Each decision lists its 
 
 ## D-551 · Canonicalize guest timeout results and honor cancellation
 
-- **Date/status:** 2026-12-29; focused host tests and Darwin/ARM64 build pass; Cloud guest verification pending.
+- **Date/status:** 2026-12-29; focused host tests and Darwin/ARM64 build pass; v22 verified canonical guest timeout reporting, while successful managed job execution remains pending.
 - **Observation:** D-550 v21 reached the guest Swift compile, then produced `RESULT_UNKNOWN` after 1,679.25 seconds. The durable command record has no guest exit code, only the SwiftScan fallback warning, and `GUEST_RUNNER_PROTOCOL_ERROR`. Go's Darwin `syscall.Signal.String()` table returns display prose such as `killed` and `terminated`, but the host parser requires `SIG...` values. Separately, the guest runner's control goroutine did not invoke cancellation when it read `ControlCancel`.
 - **Decision:** keep the host's strict signal validation and emit canonical signal names from the guest; always stop the child process group when the post-commit control stream cancels, closes, or becomes invalid.
 - **Implementation:** added portable POSIX signal-name serialization and fixed post-commit control handling. Added a guest protocol regression for immediate `ControlCancel` result delivery, strengthened the timeout signal assertion, and added host acceptance checks for canonical timeout signals.
 - **Verification:** Go 1.26.5 `go test ./internal/guestprotocol ./internal/guestprobe` and `go test -race -count=1 ./internal/guestprotocol ./internal/guestprobe` passed. Darwin/ARM64 guest-runner build passed with SHA-256 `dfb4a334cea38d4ba32b64106b310b87817d6f58606105a7da24ae717b1c067f`.
-- **Next:** use the patched runner in Cloud, confirm success and cancellation results from actual macOS, and continue shutdown/restart validation.
+- **Cloud follow-up:** v22 reached VALIDATION_READY and passed native-smoke 15/15. Its separate managed Swift job durably reported the 120-second timeout as SIGTERM with transport_error=false; successful managed compile/run and cleanup are tracked by D-552.
+
+
+## D-552 · Allow bounded guest job cleanup time under TCG latency
+
+- **Date/status:** 2026-12-29; timeout budgets expanded; focused Go 1.26.5 tests pass; Cloud retry pending.
+- **Observation:** v22 reached actual macOS 14.6.1/23G93/ARM64 VALIDATION_READY and passed all 15 native-smoke assertions. A Swift native job exceeded its 120-second command limit and was durably recorded as TIMED_OUT with SIGTERM and transport_error=false. The later guest-tree cleanup reported GUEST_JOB_TREE_CLEANUP_FAILED. QMP still observed a graceful POWERDOWN/guest SHUTDOWN with forced=false. The run's EACS compaction passed qemu-img check, backing preservation, and range comparison (1,941,483,520 bytes across 39 ranges), reclaiming 154,464,256 bytes. The persisted job result exposes only the cleanup reason code, so the underlying cleanup failure phase is not established.
+- **Decision:** allow 45 seconds for each guest cleanup operation, 90 seconds for the two-step job-tree/runner cleanup, and two minutes at the supervisor boundary. This keeps cleanup bounded while giving slow TCG guests time to answer the authenticated SSH/SFTP requests.
+- **Implementation:** increased the cleanup command/connect budgets, gave the sequential job-tree and runner cleanup operations a shared 90-second budget, and expanded the supervisor cleanup context. The guest-probe test now checks the resulting SSH connect timeout.
+- **Verification:** Go 1.26.5 `go test ./internal/guestprobe ./internal/supervisor -count=1` passed.
+- **Next:** launch a same-lineage Cloud run, compile and execute the native job with the prewarmed module cache and a 3,000-second command limit, then run the separate one-second timeout command. Verify cleanup result, EACS shutdown/compaction, and restart/revalidation. The native job success and full SPEC remain open.

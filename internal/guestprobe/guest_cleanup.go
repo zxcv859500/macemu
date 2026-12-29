@@ -13,7 +13,10 @@ import (
 	"github.com/zxcv859500/macemu/internal/job"
 )
 
-const guestJobCleanupTimeout = 15 * time.Second
+const (
+	guestJobCleanupTimeout     = 45 * time.Second
+	guestJobTreeCleanupTimeout = 2 * guestJobCleanupTimeout
+)
 
 // CleanupDeployedGuestRunner removes the verified per-session helper directory
 // when a provisioning operation fails before it can reuse the runner.
@@ -29,7 +32,7 @@ func CleanupDeployedGuestRunner(ctx context.Context, session GuestCommandSession
 	}
 	cleanupCtx, cancel := context.WithTimeout(ctx, guestJobCleanupTimeout)
 	defer cancel()
-	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: 10 * time.Second}
+	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: guestJobCleanupTimeout}
 	deployment := RunnerDeploymentRequest{
 		SSHProgram: session.SSHProgram, SFTPProgram: session.SFTPProgram,
 		Port: session.Port, Credentials: session.Credentials, RunDir: session.RunDir,
@@ -58,9 +61,9 @@ func CleanupGuestJobTree(ctx context.Context, session GuestCommandSession, ticke
 	if err != nil {
 		return probeError("GUEST_JOB_TREE_CLEANUP_INVALID", err)
 	}
-	cleanupCtx, cancel := context.WithTimeout(ctx, guestJobCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(ctx, guestJobTreeCleanupTimeout)
 	defer cancel()
-	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: 10 * time.Second}
+	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: guestJobCleanupTimeout}
 	treeErr := cleanupRemoteJobTree(cleanupCtx, session, target, request, encoded)
 	if treeErr != nil {
 		return treeErr
