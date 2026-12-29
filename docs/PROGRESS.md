@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-29 · D-557 · Complete the second independent T18 lifecycle run
+
+Second child `run-20261229T181340Z-94569d9178ecb714`, forked from retained D-555 parent `run-20261229T142734Z-79ae6c0859de7d62`, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` over host port 36691. Its host preflight passed with a planned 861,786,412-byte peak, 1,289,588,736 bytes available, and a 134,217,728-byte reserve. The guest account/bootstrap check succeeded (existing admin UID 501, managed SSH authenticated), and the 2 GiB `guest-ram-apfs` build volume was prepared. Pinned Swift 6.1.2 / CLT 16.4 and SDK 15.5 were streamed and verified.
+
+`VALIDATION_READY` passed all 15 native-smoke assertions. The ARM64 Mach-O for `arm64-apple-macosx14.0` compiled and ran with exit 0, exact stdout `MACEMU_NATIVE_SMOKE_V1_OK`, empty stderr, and SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. SwiftScan fallback and missing optional library search-path warnings were non-fatal.
+
+The first `vm provision` attempt failed before guest bootstrap because the CLI defaulted `ToolchainResourceRoot` to the unrelated `/workspace/zxcv859500/aerodesk` CWD. Retrying the still-running VM with `MACEMU_TOOLCHAIN_RESOURCE_ROOT=/workspace/zxcv859500/macemu` passed; both bootstrap script SHA-256 values matched their pinned constants. `vm stop` then observed guest powerdown, QEMU exit 0, `forced=false`, verified process/port cleanup, and removal of the disposable child overlay. The port refused connections after stop. The jobless validation run is journaled `CANCELLED / CONTROL_STOPPED`; no managed job was submitted, but native readiness passed. T18 needs one more independent child run.
+
 ## 2026-12-29 · D-556 · Begin three independent Cloud lifecycle runs
 
 The first valid T18 child fork, `run-20261229T171540Z-cd8c2dcdc2244bd1`, started from retained parent `run-20261229T142734Z-79ae6c0859de7d62`. It reached authenticated macOS 14.6.1/23G93/ARM64 and `VALIDATION_READY`; all 15 native-smoke assertions passed. Swift 6.1.2 / SDK 15.5 compiled and ran an ARM64 Mach-O for `arm64-apple-macosx14.0`, with compile and execution exit 0, exact stdout `MACEMU_NATIVE_SMOKE_V1_OK`, empty stderr, and SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. The run used authenticated loopback SSH on host port 34047 and kept guest egress disabled.
