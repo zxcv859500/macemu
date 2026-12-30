@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-30 · D-566 · Reboot retained EACS root and repeat native execution
+
+Run `run-20261230T033628Z-bed96abd844d0743` resumed the retained D-565 EACS root. It reached authenticated macOS 14.6.1 / build 23G93 / ARM64 `OS_READY`, then streamed the pinned Swift 6.1.2 CLT tree (819,223,266 bytes) and SDK 15.5 tree (101,476,716 bytes) into the guest build volume. `VALIDATION_READY` passed all 15 native-smoke assertions. The guest compiled and executed a 60,368-byte ARM64 Mach-O for `arm64-apple-macosx14.0`, with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+The run completed in 36m 37s. It shut down by guest powerdown (`guest_shutdown=true`, `forced=false`, QEMU exit 0), with process and port cleanup verified and the EACS overlay retained. Across 73 samples, image tuple plus run allocation peaked at 1,740,480,512 bytes; `/workspace` free space bottomed at 942,284,800 bytes; QEMU RSS peaked at 5,514,989,568 bytes; cgroup memory peaked at 10,386,657,280 bytes; OOM counters remained zero. The root overlay allocated 1,102,782,464 bytes at shutdown. This completes the retained-root restart and native-smoke gate, but no managed job or Foundation result was recorded in D-566. Next resume the retained root for M3's managed Foundation compile/run gate, while measuring and preserving storage headroom. M0–M5, R-001/R-005, and the remaining T01–T27 remain open; no external Mac is a prerequisite.
+
 ## 2026-12-30 · D-565 · Pass T20 and retain the same root for restart
 
 Run `run-20261230T025448Z-a3f3793e09a91038` resumed the retained D-555 EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, and passed `VALIDATION_READY` with all 15 Swift 6.1.2 / SDK 15.5 native-smoke assertions. The guest compiled and ran the ARM64 Mach-O with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
@@ -8,7 +14,7 @@ With a 180-second job deadline, managed T20 passed in 66.3 seconds. Command 0 ex
 
 The guest shut down by guest powerdown (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and the EACS overlay was retained. Root compaction preserved backing, passed a 1,942,540,288-byte content comparison and QCOW2 check, and reduced allocated bytes from 1,072,336,896 to 925,478,912 (reclaiming 146,857,984). One of 77 resource samples reported 0 workspace bytes free while the temporary compaction copy existed; after cleanup, free space returned to about 1.11 GB. Across the run, image tuple plus run allocation peaked at 2,722,414,592 bytes, QEMU RSS at 5,527,220,224 bytes, and cgroup memory at 11,066,839,040 bytes. This is a measured high-water concern, despite successful completion.
 
-Run `run-20261230T033628Z-bed96abd844d0743` has now resumed that retained root and is `BOOTING`. Its post-restart OS_READY and native-smoke evidence remain pending.
+Run `run-20261230T033628Z-bed96abd844d0743` independently booted this retained root, passed all 15 native-smoke assertions again with an ARM64 compile/run, and shut down cleanly. This confirms post-restart native readiness for that EACS lineage.
 
 
 ## 2026-12-30 · D-564 · Reach native readiness and measure the T20 timeout
