@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2026-12-30 · D-567 · Compact the stopped D-566 root and measure the high-water
+
+After D-566 finalized, `vm compact` ran against its retained EACS root with 941,383,680 bytes available at compaction start. The operation passed `qemu-img check`, preserved the backing, and compared 1,956,581,376 bytes across 36 root-owned ranges. Allocated root storage fell from 1,096,224,768 to 920,526,848 bytes, reclaiming 175,697,920 bytes.
+
+The 55-sample compaction trace reached 0 free workspace bytes once at 04:18:52Z while the source root, 128 MiB scratch reservation, and new compacted output coexisted. The source remained intact; after atomic replacement and cleanup, workspace free space returned to 1,117,081,600 bytes. This improved retained-root allocation and kept EACS usable, but the transient zero-free high-water remains a storage problem to eliminate. Next continue M3's managed Foundation compile/run gate from the compacted retained root. The full M0–M5 / R-001 / R-005 objective remains open; no external Mac is a prerequisite.
+
 ## 2026-12-30 · D-566 · Reboot retained EACS root and repeat native execution
 
 Run `run-20261230T033628Z-bed96abd844d0743` resumed the retained D-565 EACS root. It reached authenticated macOS 14.6.1 / build 23G93 / ARM64 `OS_READY`, then streamed the pinned Swift 6.1.2 CLT tree (819,223,266 bytes) and SDK 15.5 tree (101,476,716 bytes) into the guest build volume. `VALIDATION_READY` passed all 15 native-smoke assertions. The guest compiled and executed a 60,368-byte ARM64 Mach-O for `arm64-apple-macosx14.0`, with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
