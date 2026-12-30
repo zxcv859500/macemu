@@ -1,5 +1,16 @@
 # Implementation progress
 
+## 2026-12-30 · D-565 · Pass T20 and retain the same root for restart
+
+Run `run-20261230T025448Z-a3f3793e09a91038` resumed the retained D-555 EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, and passed `VALIDATION_READY` with all 15 Swift 6.1.2 / SDK 15.5 native-smoke assertions. The guest compiled and ran the ARM64 Mach-O with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+With a 180-second job deadline, managed T20 passed in 66.3 seconds. Command 0 exited 0 in 25.4 seconds, with no transport error. Its output reported denied public TCP HTTPS, public TCP DNS, UDP DNS, and host-local control probes, followed by `MACEMU_T20_OFFLINE_EGRESS_BLOCKED`. This is a complete offline-egress result.
+
+The guest shut down by guest powerdown (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and the EACS overlay was retained. Root compaction preserved backing, passed a 1,942,540,288-byte content comparison and QCOW2 check, and reduced allocated bytes from 1,072,336,896 to 925,478,912 (reclaiming 146,857,984). One of 77 resource samples reported 0 workspace bytes free while the temporary compaction copy existed; after cleanup, free space returned to about 1.11 GB. Across the run, image tuple plus run allocation peaked at 2,722,414,592 bytes, QEMU RSS at 5,527,220,224 bytes, and cgroup memory at 11,066,839,040 bytes. This is a measured high-water concern, despite successful completion.
+
+Run `run-20261230T033628Z-bed96abd844d0743` has now resumed that retained root and is `BOOTING`. Its post-restart OS_READY and native-smoke evidence remain pending.
+
+
 ## 2026-12-30 · D-564 · Reach native readiness and measure the T20 timeout
 
 Run `run-20261230T020605Z-7708b2f6d9678613` resumed the retained D-555 EACS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, with guest file I/O verified. The pinned Swift 6.1.2 and macOS SDK 15.5 subsets streamed onto the 2 GiB APFS build volume; all 15 native-smoke assertions passed and an ARM64 Mach-O compiled and ran with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
