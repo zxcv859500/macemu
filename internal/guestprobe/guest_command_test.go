@@ -38,7 +38,7 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 		t.Fatalf("durable ACK=%+v", acknowledged)
 	}
 	args := readJSONArgs(t, filepath.Join(fixture.session.RunDir, "guest-command-ssh-args.json"))
-	for _, required := range []string{"/dev/null", "StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "IdentityFile=none", "HostKeyAlias=" + fixture.session.Credentials.HostKeyAlias, fixture.session.Credentials.IdentityFile, "macemu@127.0.0.1"} {
+	for _, required := range []string{"/dev/null", "StrictHostKeyChecking=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "IdentityFile=none", "ConnectTimeout=60", "HostKeyAlias=" + fixture.session.Credentials.HostKeyAlias, fixture.session.Credentials.IdentityFile, "macemu@127.0.0.1"} {
 		if !containsString(args, required) {
 			t.Errorf("SSH arguments omit %q: %q", required, args)
 		}
@@ -46,6 +46,15 @@ func TestRunGuestCommandCommitsOnlyAfterDurableAcknowledgment(t *testing.T) {
 	remote := args[len(args)-1]
 	if remote != "exec "+fixture.session.Deployment.RemoteRunnerPath+" --run "+fixture.session.Deployment.RemoteDirectory+"/"+guestprotocol.GuestJobRootName || strings.Contains(remote, "argument with spaces") || strings.Contains(remote, ";") {
 		t.Fatalf("SSH remote command includes job values: %q", remote)
+	}
+}
+
+func TestRunGuestCommandClassifiesSSHFailureBeforePreamble(t *testing.T) {
+	fixture := guestCommandFixture(t, "connect-timeout")
+	_, err := RunGuestCommand(context.Background(), fixture.session, fixture.request, io.Discard, io.Discard, func(context.Context, guestprotocol.Ack) error { return nil })
+	var probeErr *ProbeError
+	if !errors.As(err, &probeErr) || probeErr.Code != "SSH_UNAVAILABLE" {
+		t.Fatalf("pre-preamble SSH failure=%v, want SSH_UNAVAILABLE", err)
 	}
 }
 
@@ -330,6 +339,10 @@ func serveGuestCommandSSHShim(mode string) error {
 	}
 	if !strings.Contains(args[len(args)-1], " --run ") {
 		return fmt.Errorf("unexpected remote command %q", args[len(args)-1])
+	}
+	if mode == "connect-timeout" {
+		fmt.Fprintln(os.Stderr, "ssh: connect to host 127.0.0.1 port 2222: Connection timed out")
+		return errors.New("synthetic SSH connection timeout")
 	}
 	reader := bufio.NewReader(os.Stdin)
 	if _, err := io.WriteString(os.Stdout, guestprotocol.Preamble); err != nil {

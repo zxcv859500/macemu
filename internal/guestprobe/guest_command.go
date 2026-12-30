@@ -19,7 +19,10 @@ import (
 	"github.com/zxcv859500/macemu/internal/job"
 )
 
-const guestCommandCancelGrace = 3 * time.Second
+const (
+	guestCommandCancelGrace    = 3 * time.Second
+	guestCommandConnectTimeout = 60 * time.Second
+)
 
 // A job may run for one hour, with a small host-side margin for cancellation
 // and source extraction. Keep the SSH session bound above that full budget.
@@ -117,8 +120,8 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 	commandContext, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	connectTimeout := session.Timeout
-	if connectTimeout > 10*time.Second {
-		connectTimeout = 10 * time.Second
+	if connectTimeout > guestCommandConnectTimeout {
+		connectTimeout = guestCommandConnectTimeout
 	}
 	target := Request{Port: session.Port, Credentials: session.Credentials, Timeout: connectTimeout}
 	remoteCommand := "exec " + session.Deployment.RemoteRunnerPath + " --run " + session.Deployment.RemoteDirectory + "/" + guestprotocol.GuestJobRootName
@@ -188,7 +191,15 @@ func RunGuestCommand(ctx context.Context, session GuestCommandSession, request j
 
 	reader := bufio.NewReader(remoteStdout)
 	preamble := make([]byte, len(guestprotocol.Preamble))
-	if _, err := io.ReadFull(reader, preamble); err != nil || string(preamble) != guestprotocol.Preamble {
+	if _, err := io.ReadFull(reader, preamble); err != nil {
+		_ = remoteStdin.Close()
+		waitErr := waitProcess()
+		if waitErr != nil {
+			return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandTransportError(ctx, commandContext, remoteStderr.String(), waitErr)
+		}
+		return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("guest runner preamble is missing")
+	}
+	if string(preamble) != guestprotocol.Preamble {
 		_ = remoteStdin.Close()
 		_ = waitProcess()
 		return job.CommandTermination{Kind: job.TerminationUnknown}, guestCommandProtocolError("guest runner preamble is missing or invalid")
