@@ -1409,9 +1409,10 @@ func TestRunDaemonRetainsRunDisksOnlyAfterPassingNativeSmokeJobAndGuestExit(t *t
 	waitDaemonJobRunIntegration(t, fixture, "run disk retention")
 	select {
 	case request := <-shutdownRequests:
-		if fixture.config.PromotionBootstrap == nil || request.Credentials.IdentityFile != fixture.config.PromotionBootstrap.IdentityFile ||
+		if fixture.config.GuestReadiness == nil || request.Credentials.Username != "root" ||
+			request.Credentials.IdentityFile != fixture.config.GuestReadiness.IdentityFile ||
 			request.Port != fixture.config.Network.SSHHostPort || request.ExpectedOSBuild != validTestOSReadyEvidence().GuestOSBuild {
-			t.Fatalf("guest shutdown request=%+v, want authenticated replacement identity and validated guest endpoint", request)
+			t.Fatalf("guest shutdown request=%+v, want pinned bootstrap root identity and validated guest endpoint", request)
 		}
 	default:
 		t.Fatal("job completion did not request authenticated guest shutdown")

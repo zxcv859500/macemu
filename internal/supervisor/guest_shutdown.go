@@ -8,7 +8,7 @@ import (
 	"github.com/zxcv859500/macemu/internal/guestprobe"
 )
 
-func guestShutdownRequestForRun(config DaemonConfig, ready *OSReadyEvidence, handoff *guestprobe.BaselineAuthRotationEvidence, jobCredentials *guestprobe.Credentials) (guestprobe.Request, error) {
+func guestShutdownRequestForRun(config DaemonConfig, ready *OSReadyEvidence) (guestprobe.Request, error) {
 	if ready == nil || config.GuestReadiness == nil {
 		return guestprobe.Request{}, errors.New("supervisor: authenticated guest readiness is unavailable for shutdown")
 	}
@@ -20,17 +20,11 @@ func guestShutdownRequestForRun(config DaemonConfig, ready *OSReadyEvidence, han
 	}
 	readiness := config.GuestReadiness
 	credentials := guestprobe.Credentials{
-		Username: readiness.Username, IdentityFile: readiness.IdentityFile,
+		// Account bootstrap leaves the pinned bootstrap key on root for the
+		// privileged halt request. Per-run and replacement keys are installed
+		// for the macemu account and cannot authenticate this root SSH request.
+		Username: "root", IdentityFile: readiness.IdentityFile,
 		KnownHostsFile: readiness.KnownHostsFile, HostKeyAlias: readiness.HostKeyAlias,
-	}
-	if jobCredentials != nil {
-		credentials = *jobCredentials
-	}
-	if handoff != nil {
-		if config.PromotionBootstrap == nil || config.PromotionBootstrap.IdentityFile == "" {
-			return guestprobe.Request{}, errors.New("supervisor: replacement baseline SSH identity is unavailable for shutdown")
-		}
-		credentials.IdentityFile = config.PromotionBootstrap.IdentityFile
 	}
 	return guestprobe.Request{
 		SSHProgram:           readiness.SSHProgram,

@@ -4,11 +4,9 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-
-	"github.com/zxcv859500/macemu/internal/guestprobe"
 )
 
-func TestGuestShutdownRequestUsesCurrentOrReplacementJobIdentity(t *testing.T) {
+func TestGuestShutdownRequestUsesPinnedBootstrapRootIdentity(t *testing.T) {
 	ready := validTestOSReadyEvidence()
 	config := DaemonConfig{
 		QEMU:    Config{QMPPath: filepath.Join(t.TempDir(), "run", "qmp.sock")},
@@ -19,21 +17,10 @@ func TestGuestShutdownRequestUsesCurrentOrReplacementJobIdentity(t *testing.T) {
 		},
 		PromotionBootstrap: &PromotionBootstrapConfig{IdentityFile: "/run/replacement-key"},
 	}
-	perRun := guestprobe.Credentials{
-		Username: "macemu", IdentityFile: "/run/per-run-key",
-		KnownHostsFile: "/run/known-hosts", HostKeyAlias: "macemu-guest",
-	}
-
-	request, err := guestShutdownRequestForRun(config, &ready, nil, &perRun)
-	if err != nil || request.Credentials.IdentityFile != perRun.IdentityFile || request.Port != ready.Port ||
+	request, err := guestShutdownRequestForRun(config, &ready)
+	if err != nil || request.Credentials.Username != "root" || request.Credentials.IdentityFile != config.GuestReadiness.IdentityFile || request.Port != ready.Port ||
 		request.ExpectedOSBuild != ready.GuestOSBuild || request.RunDir != filepath.Dir(config.QEMU.QMPPath) {
-		t.Fatalf("per-run shutdown request=%+v error=%v", request, err)
-	}
-
-	handoff := &guestprobe.BaselineAuthRotationEvidence{}
-	request, err = guestShutdownRequestForRun(config, &ready, handoff, &perRun)
-	if err != nil || request.Credentials.IdentityFile != config.PromotionBootstrap.IdentityFile {
-		t.Fatalf("baseline shutdown request=%+v error=%v", request, err)
+		t.Fatalf("bootstrap-root shutdown request=%+v error=%v", request, err)
 	}
 }
 

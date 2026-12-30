@@ -840,16 +840,7 @@ func runDaemonWithGuestAndNativeReadinessProbes(ctx context.Context, configPath 
 		if validationCancel != nil {
 			validationCancel()
 		}
-		var jobCredentials *guestprobe.Credentials
-		if jobService != nil {
-			jobService.mu.Lock()
-			if jobService.authReady {
-				credentials := jobService.jobCredentials
-				jobCredentials = &credentials
-			}
-			jobService.mu.Unlock()
-		}
-		shutdownRequest, shutdownRequestErr := guestShutdownRequestForRun(config, readyEvidence, baselineHandoff, jobCredentials)
+		shutdownRequest, shutdownRequestErr := guestShutdownRequestForRun(config, readyEvidence)
 		if shutdownRequestErr == nil {
 			requestShutdown := guestprobe.RequestShutdown
 			if jobOps != nil && jobOps.requestShutdown != nil {
