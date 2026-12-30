@@ -3311,3 +3311,15 @@ Managed job `job-1c6339e2ff283a69b46a182b044d15b7` (`request-macemu-d555-runner-
 The supervisor requested QMP `system_powerdown`; macOS emitted `POWERDOWN` followed by `SHUTDOWN guest=true`. QEMU exited 0 with `forced=false`, and process and port cleanup passed. EACS compaction preserved the backing, passed a 1,942,245,376-byte content comparison over 36 ranges, and passed `qemu-img check`. Root-overlay allocation decreased from 1,075,314,688 to 920,825,856 bytes, reclaiming 154,488,832 bytes. Workspace free space recovered to 1,285,562,368 bytes after compaction. The strict unmapped-read log remained empty.
 
 This is another chained D-554 restart, not T18's three independent clean runs from one baseline. Prepare that common baseline and run the independent qualifications next; M4/M5, the full SPEC, and remaining T01–T27 evidence remain open. No external Mac is a prerequisite. Private evidence: `../macemu-private/runs/run-20261229T142734Z-79ae6c0859de7d62/`.
+
+## 2026-12-30 · D-570 · Reboot, stream toolchain, and native prewarm
+
+Run `run-20261230T074524Z-5356750dfef0f2a3` resumed the retained EACS root, booted macOS 14.6.1 / 23G93 / ARM64, authenticated over SSH, and verified guest file I/O. The pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets were streamed into the 2 GiB guest-RAM APFS build volume. Native prewarm produced and ran the ARM64 Mach-O with exit 0 and exact output `MACEMU_NATIVE_SMOKE_V1_OK`; all 15 readiness assertions passed. The executable SHA-256 is `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`. Private evidence is `private/native-smoke-prewarm.json`.
+
+The Foundation job did not start: request validation failed before a job ID was created because `/dev/shm/macemu-d570/source-v3.tar.gz` was missing. This was a local request-staging error, not a guest/compiler failure. The exact 350-byte archive was restored from `../macemu-private/job-inputs/d569-foundation-feature/source-v3.tar.gz`; SHA-256 `20a94bb27ecab9827182c036b86553374da5d6b259f0d061946b96dd73df4e93` was verified and the archive was staged for D-571.
+
+macOS shut down cleanly (`guest_shutdown=true`, `forced=false`, QEMU exit 0). EACS compaction preserved the backing, compared 2,106,593,280 bytes across 37 allocated ranges, and passed `qemu-img check`. Root allocation decreased from 1,128,816,640 to 1,005,989,888 bytes, reclaiming 122,826,752 bytes. Workspace free space briefly reached 0 during conversion, then recovered to 1,024,335,872 bytes after cleanup. Across 136 active-run samples, QEMU RSS peaked at 5,902,385,152 bytes and cgroup memory at 10,587,238,400 bytes; active-run workspace free space bottomed at 901,513,216 bytes. The complete goal and SPEC gates remain open.
+
+## 2026-12-30 · D-571 · Restart from compacted D-570 root
+
+Run `run-20261230T085930Z-38c7f94d7f6c7d0b` started successfully from D-570's compacted EACS root. At this checkpoint the evidence is only QMP launch; boot, SSH, toolchain reprovisioning, native-smoke, and the staged Foundation job are pending. The source archive and request spec are now present under `/dev/shm/macemu-d571/`.
