@@ -20,6 +20,7 @@ const DefaultSSHKeygenProgram = "/usr/bin/ssh-keygen"
 const (
 	maximumAuthRotationTimeout                = maximumGuestCommandSessionTimeout
 	maximumAuthRotationConnect                = 10 * time.Second
+	maximumAuthRotationCommandOutputBytes     = 64 << 10
 	maximumAuthRotationPrivateDiagnosticBytes = 4 << 10
 	maximumPublicKeyBytes                     = 16 << 10
 )
@@ -461,8 +462,8 @@ func createPerRunIdentity(ctx context.Context, request AuthRotationRequest, iden
 	cmd.Dir = request.RunDir
 	cmd.Env = []string{"HOME=" + filepath.Dir(identityPath), "PATH=/usr/bin:/bin", "LC_ALL=C"}
 	cmd.Stdin = strings.NewReader("")
-	stdout := &boundedBuffer{limit: maximumOutputSize}
-	stderr := &boundedBuffer{limit: maximumOutputSize}
+	stdout := &boundedBuffer{limit: maximumAuthRotationCommandOutputBytes}
+	stderr := &boundedBuffer{limit: maximumAuthRotationCommandOutputBytes}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("could not generate an ephemeral Ed25519 client identity"))
@@ -732,9 +733,18 @@ func runAuthRotationSSH(ctx context.Context, request AuthRotationRequest, creden
 		return "", failure
 	}
 	if stdout.Overflow || stderr.Overflow {
-		return "", probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("SSH authentication-rotation output exceeded its limit"))
+		failure := probeError("GUEST_AUTH_ROTATION_FAILED", errors.New("SSH authentication-rotation output exceeded its limit"))
+		appendAuthRotationPrivateDiagnostic(failure, authRotationOutputOverflowPrivateDiagnostic(
+			stdout.Overflow, len(stdout.String()), stderr.Overflow, len(stderr.String()),
+		))
+		return "", failure
 	}
 	return stdout.String(), nil
+}
+
+func authRotationOutputOverflowPrivateDiagnostic(stdoutOverflow bool, stdoutCapturedBytes int, stderrOverflow bool, stderrCapturedBytes int) string {
+	return fmt.Sprintf("ssh_stdout_overflow=%t; ssh_stdout_captured_bytes=%d; ssh_stderr_overflow=%t; ssh_stderr_captured_bytes=%d",
+		stdoutOverflow, stdoutCapturedBytes, stderrOverflow, stderrCapturedBytes)
 }
 
 func authRotationSSHPrivateDiagnostic(stderr string, processErr error) string {

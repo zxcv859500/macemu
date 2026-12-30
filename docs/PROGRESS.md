@@ -1,5 +1,9 @@
 # Implementation progress
 
+## 2026-12-30 · D-562 · Bound the SSH auth-rotation output
+
+D-561's private pre-dispatch record identifies `install_per_run_authorization`. The only code path there returning `GUEST_AUTH_ROTATION_FAILED` without SSH diagnostics was the 16 KiB stdout/stderr overflow guard. Raised the per-call capture bound to 64 KiB and added private evidence with stdout/stderr overflow flags and captured lengths only; raw output stays out of the record and public results. The Cloud diagnosis is evidence from D-561; this cap change is not yet Cloud-verified. Focused Go 1.26.5 `guestprobe` and `supervisor` tests pass. Rebuild both host binaries and the Darwin/ARM64 guest runner, then rerun T20 to confirm authorization rotation and collect actual egress results.
+
 ## 2026-12-30 · D-561 · Preserve private guest-auth rotation diagnostics
 
 The D-560 native validation passed, but T20's managed job stopped before command dispatch with `GUEST_AUTH_ROTATION_FAILED`; the private response only carried a stable reason code. Added authentication-rotation phase names and bounded OpenSSH process/stderr detail to `ProbeError.PrivateDiagnostic()`. The existing supervisor writes that detail only to the mode-0600 private pre-dispatch record, while public job results remain code-only. Go 1.26.5 `go test -count=1 ./internal/guestprobe ./internal/supervisor` passed. Next rebuild the host and Darwin/ARM64 guest runner, retry T20, and use the private record to repair the exact failed phase.

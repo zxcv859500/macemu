@@ -62,6 +62,18 @@ func TestAuthRotationPrivateDiagnosticIsBoundedAndNotPublic(t *testing.T) {
 	}
 }
 
+func TestAuthRotationOutputOverflowDiagnosticNamesOnlyStreamAndBound(t *testing.T) {
+	diagnostic := authRotationOutputOverflowPrivateDiagnostic(true, maximumAuthRotationCommandOutputBytes, false, 512)
+	for _, want := range []string{
+		"ssh_stdout_overflow=true", "ssh_stdout_captured_bytes=65536",
+		"ssh_stderr_overflow=false", "ssh_stderr_captured_bytes=512",
+	} {
+		if !strings.Contains(diagnostic, want) {
+			t.Fatalf("diagnostic=%q; want %q", diagnostic, want)
+		}
+	}
+}
+
 func TestAuthRotationEvidencePersistenceIsPrivateAndCreateOnly(t *testing.T) {
 	runDir := t.TempDir()
 	if err := os.Chmod(runDir, 0o700); err != nil {

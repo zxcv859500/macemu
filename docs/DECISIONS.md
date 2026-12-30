@@ -5183,3 +5183,11 @@ This file records consequential implementation choices. Each decision lists its 
 - **Finding:** the D-560 job result retained only `GUEST_AUTH_ROTATION_FAILED`; the per-run rotation failed before its success evidence was written, leaving no safe way to distinguish local identity setup from remote key installation or verification.
 - **Decision and implementation:** attach a bounded phase identifier and, for failed SSH calls, bounded process error and stderr to `ProbeError.PrivateDiagnostic()`. The supervisor already stores private diagnostics in a mode-0600 pre-dispatch record; public job results continue to expose only stable reason codes.
 - **Verification and next:** `go test -count=1 ./internal/guestprobe ./internal/supervisor` passed with Go 1.26.5. Rebuild the host and Darwin/ARM64 runner, retry T20, inspect the private pre-dispatch record, fix the failing rotation phase, and repeat the managed job plus shutdown/restart gates.
+
+
+## D-562 · Raise the bounded SSH auth-rotation output allowance
+
+- **Date/status:** 2026-12-30; focused Go 1.26.5 `guestprobe` and `supervisor` tests pass. The output-limit change is not yet Cloud-verified.
+- **Finding:** D-561 recorded `install_per_run_authorization` without process stderr. In that phase, `runAuthRotationSSH` only returns `GUEST_AUTH_ROTATION_FAILED` without an SSH-process diagnostic when stdout or stderr exceeds its bounded buffer; the prior per-stream cap was 16 KiB.
+- **Decision and implementation:** increase the per-stream auth-rotation output bound to 64 KiB. On a repeated overflow, private diagnostics now record the overflow flags and captured byte counts, without saving raw command output. Public results continue to carry stable reason codes only.
+- **Verification and next:** pinned Go 1.26.5 `go test -count=1 ./internal/guestprobe ./internal/supervisor` passed. Rebuild the Linux controller/supervisor and Darwin/ARM64 runner, rerun T20, and verify the managed command and complete egress evidence. Diagnose any further bounded-output failure from the private pre-dispatch record, then repeat the shutdown/restart gates.
