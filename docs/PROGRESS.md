@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-30 · D-568 · Diagnose Foundation failure and compact the retained root
+
+Run `run-20261230T042135Z-c9d7dbfe5c9294df` resumed the D-566 retained EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, streamed the pinned Swift 6.1.2/SDK 15.5 selections, and passed `VALIDATION_READY` with all 15 native-smoke assertions. The actual ARM64 smoke executable still printed `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+Managed Foundation job `job-3cb965a35387dfe6752ac97d30d9318a` finished `FAILED` with `COMMAND_EXIT_NONZERO`, no transport error, and no required artifact. Command 1 exited 1 after 2,723.70 seconds. Its 707,479-byte stderr starts with `SDKs/MacOSX15.5.sdk/usr/include/c_standard_library.modulemap:318:8: error: module '_stddef' requires feature 'found_incompatible_headers__check_search_paths'`. This is a compiler diagnostic rather than an unknown runner outcome; the exact cause within the pinned compiler version and injected resource/header search paths remains to be established.
+
+The supervisor requested QMP `system_powerdown`; macOS emitted `SHUTDOWN guest=true`, QEMU exited 0, and finalization completed with `forced=false`. The retained EACS root was compacted successfully. Allocation decreased from 1,273,290,752 to 959,631,360 bytes, reclaiming 313,659,392; the backing remained intact, `qemu-img check` passed, and content comparison passed for 2,047,844,352 bytes across 48 ranges. Across 171 host-resource samples, `/workspace` free space hit 0 twice during conversion (05:46:45Z and 05:47:15Z) and recovered to 1,076,264,960 bytes after cleanup. The zero-free transient remains unresolved. Maximum image tuple plus run allocation was 3,012,648,960 bytes, QEMU RSS 5,554,061,312 bytes, and cgroup memory 10,845,941,760 bytes.
+
+Next: inspect the pinned compiler resource headers and SDK module map, then change only the compiler/SDK compatibility input and rerun the Foundation probe inside Cloud. In parallel, design a compaction path that avoids the observed workspace high-water while preserving rollback safety. The full SPEC and M0–M5 remain active.
+
 ## 2026-12-30 · D-567 · Compact the stopped D-566 root and measure the high-water
 
 After D-566 finalized, `vm compact` ran against its retained EACS root with 941,383,680 bytes available at compaction start. The operation passed `qemu-img check`, preserved the backing, and compared 1,956,581,376 bytes across 36 root-owned ranges. Allocated root storage fell from 1,096,224,768 to 920,526,848 bytes, reclaiming 175,697,920 bytes.
