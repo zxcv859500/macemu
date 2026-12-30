@@ -1,5 +1,19 @@
 # Implementation progress
 
+## 2026-12-30 · D-564 · Reach native readiness and measure the T20 timeout
+
+Run `run-20261230T020605Z-7708b2f6d9678613` resumed the retained D-555 EACS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, with guest file I/O verified. The pinned Swift 6.1.2 and macOS SDK 15.5 subsets streamed onto the 2 GiB APFS build volume; all 15 native-smoke assertions passed and an ARM64 Mach-O compiled and ran with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+T20 was accepted with a 60-second whole-job deadline and a 35-second command deadline. Source transfer consumed most of the job budget; command 0 ran for 14.76 seconds before the job deadline sent SIGTERM. Its captured output showed two public TCP probes denied. UDP DNS, host-local probes, and the final offline assertion were not reached, so this is not a complete T20 result. There was no transport error and no allowed-egress result. The job finalized `TIMED_OUT/JOB_TIMEOUT`.
+
+The guest shut down by guest powerdown with `guest_shutdown=true`, `forced=false`, and QEMU exit 0. Across 93 resource samples, image tuple plus run allocation peaked at 837,320,704 bytes; `/workspace` free space bottomed at 925,319,168 bytes; QEMU RSS peaked at 5,550,350,336 bytes; cgroup memory peaked at 10,354,425,856 bytes. D-565 started from the retained D-555 overlay with an explicit cross-backend resume check and a 180-second job / 60-second command timeout. It is booting; its new OS_READY and native evidence remain pending.
+
+## 2026-12-30 · D-563 · Use the bootstrap root identity for guest shutdown
+
+Commit `8399c6b` changes supervised guest shutdown to use the pinned bootstrap identity and the root account. The managed job rotates per-run credentials only for the macemu account, so the previous root shutdown request could not authenticate. Focused Go 1.26.5 tests passed: `go test -count=1 ./internal/supervisor ./internal/guestprobe`.
+
+Run `run-20261230T012203Z-6ddbfe7c6db29e36` reached actual macOS 14.6.1/23G93/ARM64 `OS_READY` and `VALIDATION_READY`; direct bootstrap-key root SSH authentication passed. Its initial T20 request failed before command dispatch because the private spec used an invalid `sha256:`-prefixed source digest. A manual stop then produced guest-initiated powerdown, QEMU exit 0, and `forced=false`, confirming the shutdown change. No T20 probe result was produced. D-564 retried with a valid source digest and exposed the separate whole-job timeout budget issue.
+
 ## 2026-12-30 · D-562 · Bound the SSH auth-rotation output
 
 D-561's private pre-dispatch record identifies `install_per_run_authorization`. The only code path there returning `GUEST_AUTH_ROTATION_FAILED` without SSH diagnostics was the 16 KiB stdout/stderr overflow guard. Raised the per-call capture bound to 64 KiB and added private evidence with stdout/stderr overflow flags and captured lengths only; raw output stays out of the record and public results. The Cloud diagnosis is evidence from D-561; this cap change is not yet Cloud-verified. Focused Go 1.26.5 `guestprobe` and `supervisor` tests pass. Rebuild both host binaries and the Darwin/ARM64 guest runner, then rerun T20 to confirm authorization rotation and collect actual egress results.
