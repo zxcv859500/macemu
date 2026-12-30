@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-30 · D-572 · Pass Cloud native smoke and identify the run budget bound
+
+Run `run-20261230T101243Z-58c9f27b4bf86153` resumed the compacted D-571 root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned Swift 6.1.2 / CLT 16.4 and SDK 15.5 subsets streamed onto the 2 GiB guest-RAM APFS volume. The fixed native smoke passed all 15 assertions. The guest produced and ran the ARM64 Mach-O for `arm64-apple-macosx14.0` with exact output `MACEMU_NATIVE_SMOKE_V1_OK` and SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`.
+
+The run then ended `INFRASTRUCTURE_ERROR/RUN_WRITABLE_GROWTH_LIMIT_EXCEEDED`: the configured 1 GiB budget is a total allocation ceiling, and the retained baseline left only 63,479,808 bytes for new writes. The native-smoke run reached 63,651,840 bytes, exceeding that remainder by 172,032 bytes. The Foundation job was never dispatched. The supervisor sent QMP `system_powerdown`; macOS reported `SHUTDOWN guest=true`, QEMU exited 0, and journal finalization recorded `forced=false` with the EACS overlay retained. The status socket disappeared during that monitor-triggered stop, which explains the immediate post-provision status/stop RPC errors.
+
+After finalization, `vm compact` reopened the retained range-backed root and verified it: backing preserved, `qemu-img check` passed, and content comparison covered 2,107,154,432 bytes across 36 ranges. Allocation changed from 1,016,397,824 to 1,016,401,920 bytes, so this root had no measurable compaction savings. Workspace free space briefly reached zero while the temporary compacted copy existed, then recovered to 1,001,455,616 bytes after atomic replacement. D-573 raises the total run budget to 1.25 GiB and uses the already reserved 1 MiB job-artifact allowance before retrying Foundation. R-001/R-005, M0–M5, and the remaining SPEC gates stay open.
+
 ## 2026-12-30 · D-568 · Diagnose Foundation failure and compact the retained root
 
 Run `run-20261230T042135Z-c9d7dbfe5c9294df` resumed the D-566 retained EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, streamed the pinned Swift 6.1.2/SDK 15.5 selections, and passed `VALIDATION_READY` with all 15 native-smoke assertions. The actual ARM64 smoke executable still printed `MACEMU_NATIVE_SMOKE_V1_OK`.
