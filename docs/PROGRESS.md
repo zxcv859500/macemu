@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-31 · D-604 · Match the SwiftShims PCM importer configuration
+
+Run `run-20261231T192930Z-b8b7a6cc0a67fcb0` resumed the D-603 compacted EACS state. Authenticated SSH verified macOS 14.6.1 / 23G93 / ARM64 and guest file I/O (`OS_READY`) at 19:50:55Z. Pinned CLT 16.4 / Swift 6.1.2 (819,223,266-byte selected tree) and SDK 15.5 (101,476,716-byte selected tree) streamed to the 2 GiB guest-RAM APFS build volume. The native-smoke prewarm passed all 15 assertions at 20:03:52Z, compiled an ARM64 Mach-O, and ran with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
+
+Managed job `job-257362d9a5457e4556cf703afbecd436` verified that `-direct-clang-cc1-module-build`, the SDK SwiftShims module map, Clang resource module map, and explicit cached SwiftShims PCM were all present in the actual `swift-frontend` argv. The PCM failed to load because its C17 setting was disabled and its target was `arm64-apple-macosx14.0.0`, while the importing translation unit used C17 and target `arm64-apple-darwin23.6.0`. The nested `Swift.swiftmodule/arm64e-apple-macos.swiftinterface` consequently still reported `no such module 'SwiftShims'`. The `sys/types.h` command exited 1 after 801.88 seconds, with no transport error. This isolates the next experiment to matching PCM construction flags; forwarding the module map and PCM itself is no longer the unknown.
+
+The same managed job continued after the importer failure: its separate Swift source compiled for ARM64, ran with `MACEMU_MANAGED_SWIFT_JOB_V1_OK`, and the required 34,384-byte artifact was collected with SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`. The overall job correctly remains `FAILED/COMMAND_EXIT_NONZERO` with guest exit 1 and healthy transport because the importer stage failed. The guest shut down (`guest_shutdown=true`, QEMU exit 0); forced-shutdown status was not reported. Stop-triggered EACS compaction preserved the backing, passed content comparison and `qemu-img check`, and reclaimed 159,174,656 bytes (1,340,207,104 → 1,181,032,448 allocated).
+
+Across 102 resource samples, QEMU RSS peaked at 6,166,130,688 bytes and cgroup memory at 12,139,753,472 bytes; OOM counters stayed zero. Workspace free space bottomed at 447,115,264 bytes during compaction scratch and recovered to 1,921,421,312 bytes after cleanup. Next, build or select a SwiftShims PCM matching C17 and `arm64-apple-darwin23.6.0`, then rerun the importer before returning to Foundation. R-001/R-005, the complete SPEC, M0–M5, and Cloud restart validation remain open. No external Mac is a prerequisite. Private evidence: `../macemu-private/runs/run-20261231T192930Z-b8b7a6cc0a67fcb0/`.
+
 ## 2026-12-31 · D-594 · Forward direct Clang module construction to Swift frontend
 
 Run `run-20261231T105754Z-242712c7f893fc59` resumed the retained EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, provisioned pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5, and passed `VALIDATION_READY` with all 15 native-smoke assertions and actual ARM64 compile/run evidence.

@@ -5,6 +5,7 @@ clt="/Volumes/MacEmuBuild/Library/Developer/CommandLineTools"
 sdk="/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk"
 swiftc="${clt}/usr/bin/swiftc"
 resource_dir="${clt}/usr/lib/clang/17"
+resource_module_map="${resource_dir}/include/module.modulemap"
 swift_shims_dir="${sdk}/usr/lib/swift/shims"
 probe_dir="${TMPDIR:?TMPDIR must point to writable guest storage}/macemu-swift-cc1-module-build-probe"
 module_cache="${MACEMU_SWIFT_MODULE_CACHE:-/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1/apple-cltools-swift-6.1.2-macos15.5-sdk-15.5}"
@@ -24,6 +25,10 @@ if [[ ! -x "${swiftc}" || ! -f "${sdk}/SDKSettings.plist" ]]; then
 fi
 if [[ ! -f "${resource_dir}/include/stdarg.h" ]]; then
 	printf 'Clang resource header is missing: %s/include/stdarg.h\n' "${resource_dir}" >&2
+	exit 1
+fi
+if [[ ! -f "${resource_module_map}" ]]; then
+	printf 'Clang resource module map is missing: %s\n' "${resource_module_map}" >&2
 	exit 1
 fi
 if [[ ! -f "${swift_shims_dir}/module.modulemap" || ! -f "${swift_shims_dir}/SwiftStddef.h" ]]; then
@@ -62,6 +67,7 @@ swift_args=(
 	-Xcc -fmodule-feature
 	-Xcc "${module_feature}"
 	-Xcc "-fmodule-map-file=${swift_shims_dir}/module.modulemap"
+	-Xcc "-fmodule-map-file=${resource_module_map}"
 	-Xcc -I
 	-Xcc "${swift_shims_dir}"
 	-Xcc -resource-dir
@@ -78,6 +84,11 @@ fi
 printf '%s\n' 'SWIFT_CC1_MODULE_BUILD_FRONTEND_JOBS_BEGIN'
 cat "${driver_jobs}"
 printf '%s\n' 'SWIFT_CC1_MODULE_BUILD_FRONTEND_JOBS_END'
+if ! grep -Fq -- "-fmodule-map-file=${resource_module_map}" "${driver_jobs}"; then
+	printf '%s\n' 'Clang resource module map was not forwarded to swift-frontend' >&2
+	exit 1
+fi
+printf '%s\n' 'MACEMU_RESOURCE_MODULE_MAP_FORWARDED=true'
 if grep -Fq -- '-direct-clang-cc1-module-build' "${driver_jobs}"; then
 	printf '%s\n' 'MACEMU_SWIFT_CC1_MODULE_BUILD_MODE_FORWARDED=true'
 else
