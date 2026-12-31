@@ -1,5 +1,12 @@
 # Implementation decisions
 
+## D-584 · Trace Swift's Clang importer arguments
+
+- **Finding:** Cloud run `run-20261231T055401Z-a588ba5f9b5943e2` resumed the compacted retained root and reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`. Pinned Swift 6.1.2 / SDK 15.5 provisioning succeeded and `VALIDATION_READY` passed all 15 assertions. Command 0's real Clang module preflight imported `sys/types.h`, `stddef.h`, and `stdarg.h` and exited 0. Command 1 exited 1 after about 41 minutes; its first diagnostics again said `_stddef` requires `found_incompatible_headers__check_search_paths` and `stdarg.h` was not found. The checked-in Swift script passed the module feature and Clang resource include through `-Xcc`, so standalone Clang success does not prove those options reach Swift's implicit module build. No Foundation artifact was collected.
+- **Decision:** make the next guest run print the Swift driver's exact frontend jobs with `swiftc -###` using the same source, target, SDK, module feature, and resource directory. Verify option forwarding before spending another long Foundation compile. Test the Foundation path with an isolated module cache if the printed arguments are present; keep the pinned compiler, SDK, and writable limit unchanged until importer evidence is clear.
+- **Storage and shutdown:** D589 stopped through guest powerdown with `guest_shutdown=true`, `forced=false`, QEMU exit 0, and no transport error. Compaction preserved the backing, compared 2,832,285,696 bytes across 35 ranges, and passed `qemu-img check`; allocated root storage fell from 1,485,754,368 to 1,161,187,328 bytes, reclaiming 324,567,040 bytes. Full M0–M5 / P0–P9 / SPEC acceptance remains open.
+- **Private evidence:** `../macemu-private/runs/run-20261231T055401Z-a588ba5f9b5943e2/`.
+
 ## D-582 · Separate the Foundation compiler failure from the writable limit
 
 - **Finding:** run `run-20261230T225854Z-65a620cd5fdc7ce8` resumed the compacted EACS root, reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`, and passed `VALIDATION_READY` with all 15 native-smoke assertions. The managed Foundation job's setup command exited 0; the Swift command exited 1 after 1,620.89 seconds. Its diagnostics reported that the SDK `_stddef` module required `found_incompatible_headers__check_search_paths` and that `stdarg.h` could not be found. There was no supervisor writable-growth-limit result and no required artifact, so Foundation is not validated.
