@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-588 · Inspect SwiftShims discovery inside the Cloud guest
+
+- **Date/status:** 2026-12-31; actual Cloud boot, pinned toolchain provisioning, and ARM64 native smoke passed; Foundation import remains blocked by a guest module lookup error.
+- **Cloud evidence:** run `run-20261231T105754Z-242712c7f893fc59` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`, provisioned Apple CLT 16.4 / Swift 6.1.2 and SDK 15.5, and passed `VALIDATION_READY` 15/15. Job `job-bc0dbb887d97f8042daa2cdfa6fbc7ad` showed `-direct-clang-cc1-module-build` and the module-feature/resource arguments in the actual frontend argv. The nested `sys/types.h` import then exited 1 after 1,087.97 seconds while compiling `Swift.swiftmodule/arm64e-apple-macos.swiftinterface`, reporting `no such module: SwiftShims`. The command completed with `COMMAND_EXIT_NONZERO`, transport healthy, and no Foundation artifact.
+- **Decision:** treat the remaining failure as Swift/Clang module discovery inside the guest. Before another long Foundation attempt, inspect the installed SwiftShims module map and Swift/Clang search paths in a bounded guest job, then compare a plain Swift typecheck with the same typecheck under direct Clang module mode. Test an explicit module-map/search-path adjustment only when the installed guest paths support it; preserve the pinned compiler and SDK unless evidence requires otherwise.
+- **Shutdown/storage:** macOS powered down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0) with process/port cleanup verified. Stop-triggered compaction preserved backing, compared 2,833,215,488 bytes across 35 ranges, passed `qemu-img check`, and reclaimed 172,867,584 bytes (1,363,103,744 to 1,190,236,160 allocated). A second explicit compact found no additional savings. Workspace free space briefly reached zero during scratch and recovered to 1,270,784,000 bytes. Across 141 samples, QEMU RSS peaked at 6,075,293,696 bytes and cgroup memory at 11,294,060,544 bytes; OOM counters were zero.
+- **Boundary:** successful boot and native smoke are verified, but the nested SDK import, Foundation ARM64 artifact, full SPEC, R-001/R-005, and M0–M5 remain open. Private evidence: `../macemu-private/runs/run-20261231T105754Z-242712c7f893fc59/`.
+
 ## D-587 · Verify direct Clang module construction in Cloud
 
 - **Date/status:** 2026-12-31; D593 verified authenticated macOS boot, pinned toolchain provisioning, and actual ARM64 native compile/run. The first direct-cc1 experiment failed before resolving the nested SDK import; Foundation remains open.

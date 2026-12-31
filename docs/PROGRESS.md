@@ -1,5 +1,15 @@
 # Implementation progress
 
+## 2026-12-31 · D-594 · Forward direct Clang module construction to Swift frontend
+
+Run `run-20261231T105754Z-242712c7f893fc59` resumed the retained EACS root, reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`, provisioned pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5, and passed `VALIDATION_READY` with all 15 native-smoke assertions and actual ARM64 compile/run evidence.
+
+Job `job-bc0dbb887d97f8042daa2cdfa6fbc7ad` printed the real `swift-frontend` argv with `-direct-clang-cc1-module-build` and the Clang module-feature/resource arguments, confirming the direct mode reached the frontend. The fallback dependency-scanner warning remained. After 1,087.97 seconds, the `sys/types.h` importer stage exited 1 while loading `Swift.swiftmodule/arm64e-apple-macos.swiftinterface`: Swift reported `no such module: SwiftShims`. The managed job completed as `FAILED/COMMAND_EXIT_NONZERO`, with `transport_error=false`; no Foundation artifact was produced. This is a guest compiler/module-search failure, not a Cloud transport or memory-pressure failure.
+
+The supervisor requested powerdown; macOS reported guest shutdown, QEMU exited 0, and process/port cleanup passed (`forced=false`). Stop-triggered EACS compaction preserved backing, compared 2,833,215,488 bytes across 35 ranges, and passed `qemu-img check`. Root allocation changed from 1,363,103,744 to 1,190,236,160 bytes, reclaiming 172,867,584; the explicit second compact found no additional savings. Workspace free space reached zero during compact scratch and recovered to 1,270,784,000 bytes. Across 141 samples, QEMU RSS peaked at 6,075,293,696 bytes, cgroup memory at 11,294,060,544 bytes, and OOM counters remained zero.
+
+Next: in a short Cloud guest job, locate the SwiftShims module map and inspect Swift/Clang search paths; compare plain Swift typechecking with direct Clang module mode, then retry the header import and continue the Foundation ARM64 compile/run. Full SPEC, R-001/R-005, M0–M5, and Cloud boot→job→restart gates remain open. Private evidence: `../macemu-private/runs/run-20261231T105754Z-242712c7f893fc59/`.
+
 ## 2026-12-31 · D-593 · Test the direct Clang importer path
 
 Run `run-20261231T100111Z-6d1275d962f146f7` resumed the retained macOS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning passed, then `VALIDATION_READY` passed all 15 native-smoke assertions with actual ARM64 compile/run evidence.
