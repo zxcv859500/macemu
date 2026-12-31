@@ -46,6 +46,7 @@ if ! "${clt}/usr/bin/swiftc" \
 	-target arm64-apple-macosx14.0 \
 	-Xcc -Xclang -Xcc -fmodule-feature -Xcc -Xclang -Xcc "${module_feature}" \
 	-Xcc -resource-dir -Xcc "${resource_dir}" \
+	-Xcc -isystem -Xcc "${resource_dir}/include" \
 	"${source_file}" -o "${output}" >"${compile_stdout}" 2>"${compile_stderr}"; then
 	cat "${compile_stdout}" "${compile_stderr}" >&2
 	exit 1
