@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-586 · Isolate Swift importer module-feature propagation
+
+- **Date/status:** 2026-12-31; D592 verified authenticated macOS boot, pinned toolchain provisioning, and actual ARM64 native compile/run. The focused importer probe reproduced a Swift/Clang module failure; Foundation remains unvalidated.
+- **Cloud evidence:** run `run-20261231T090210Z-96796e84f54962a2` reached macOS 14.6.1 / 23G93 / ARM64 `OS_READY` through authenticated SSH and guest file I/O. Pinned Apple CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning completed, and `VALIDATION_READY` passed all 15 assertions with the actual ARM64 native-smoke executable.
+- **Importer finding:** job `job-617e8294e8f2d27dcb514a885b22c27d` finished `FAILED` / `COMMAND_EXIT_NONZERO` with no transport error. Reusing the native-smoke module cache let the isolated `stddef.h` import finish in 54 seconds. The following `sys/types.h` import exited 1 after 272.46 seconds: nested SDK module diagnostics say `_stddef` requires `found_incompatible_headers__check_search_paths` and `stdarg.h` is missing. The emitted `swiftc -###` frontend job contains the expected `-Xclang -fmodule-feature` value, SDK, resource directory, and resource include path. This is an actual nested SDK module/dependency-scanner failure, not an absent top-level option, job timeout, storage limit, or transport failure. The separate `stdarg.h` stage did not run.
+- **Decision and next:** keep the pinned compiler, SDK, and resource paths while testing the accepted Clang feature argument forms and module-cache behavior in a short Cloud job. Once the nested SDK module imports succeed, return to the Foundation compile and require an ARM64 executable and run output. Do not treat the earlier standalone Clang preflight or `stddef.h` stage as Foundation validation.
+- **Shutdown and storage:** macOS shut down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and process/port cleanup passed. Compaction preserved the backing, compared 2,832,785,408 bytes across 35 ranges, and passed `qemu-img check`; allocated root storage changed from 1,181,958,144 to 1,181,954,048 bytes, reclaiming 4,096. Workspace free space reached zero during the temporary compaction copy and recovered to about 1.29 GB after cleanup.
+- **Private evidence:** `../macemu-private/runs/run-20261231T090210Z-96796e84f54962a2/`.
+
 ## D-585 · Bound the Swift importer probe to measured Cloud progress
 
 - **Date/status:** 2026-12-31; D591 verified authenticated macOS boot, pinned toolchain provisioning, and actual ARM64 native compile/run. The isolated Swift C-module import probe timed out without a compiler diagnostic; importer completion remains open.

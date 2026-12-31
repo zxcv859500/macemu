@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-31 · D-592 · Isolate the failing Swift importer stage
+
+Run `run-20261231T090210Z-96796e84f54962a2` resumed the retained macOS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning passed, followed by `VALIDATION_READY` with all 15 native-smoke assertions and an actual ARM64 compile/run.
+
+The checked-in importer probe reused the populated native-smoke module cache and ran per-header stages. `stddef.h` passed in 54 seconds. The `sys/types.h` stage exited 1 after 272.46 seconds with nested SDK module errors saying `_stddef` requires `found_incompatible_headers__check_search_paths` and `stdarg.h` is missing. The printed Swift frontend invocation includes the feature flag and Clang resource paths; this reproduces the issue after top-level option forwarding. The `stdarg.h` stage did not run and no Foundation artifact was produced. The managed job completed with `COMMAND_EXIT_NONZERO`, not a timeout or transport failure.
+
+macOS then shut down cleanly (`guest_shutdown=true`, `forced=false`, QEMU exit 0). Compaction preserved the backing, passed `qemu-img check`, compared 2,832,785,408 bytes across 35 ranges, and reclaimed 4,096 bytes. `/workspace` free space briefly reached zero while the temporary compacted copy existed and recovered to about 1.29 GB after cleanup. Next: test accepted Clang module-feature argument forms and cache behavior in a short guest job, then resume the Foundation compile. Full SPEC and M0–M5 remain active.
+
 ## 2026-12-30 · D-572 · Pass Cloud native smoke and identify the run budget bound
 
 Run `run-20261230T101243Z-58c9f27b4bf86153` resumed the compacted D-571 root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned Swift 6.1.2 / CLT 16.4 and SDK 15.5 subsets streamed onto the 2 GiB guest-RAM APFS volume. The fixed native smoke passed all 15 assertions. The guest produced and ran the ARM64 Mach-O for `arm64-apple-macosx14.0` with exact output `MACEMU_NATIVE_SMOKE_V1_OK` and SHA-256 `d5d6aef0649c047fc9ab2ddd8e00e11b11f3b36089d48bd993387e06e6647a7a`.
