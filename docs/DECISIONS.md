@@ -8,6 +8,14 @@
 - **Next and boundary:** D-583 resumes this root and runs a checked-in Foundation import/ARM64 compile-run script in the Cloud guest. Foundation and the full M0–M5 / P0–P9 / SPEC acceptance remain open. No external Mac is a prerequisite; Apple's software-use applicability is a separate undetermined question.
 - **Private evidence:** `../macemu-private/runs/run-20261230T225854Z-65a620cd5fdc7ce8/`.
 
+## D-583 · Reject the launch without guest SSH readiness
+
+- **Finding:** run `run-20261231T001508Z-056bb1858af8b3a3` was launched without `--qualification-ssh-credential-ref`, `--qualification-ssh-host-key-ref`, or `--qualification-display reims-vnc`. Its daemon therefore recorded `network.mode=disabled`, no `guest_readiness`, and QEMU `-nic none`. Serial output showed Darwin kernel boot and Data unlock, but no authenticated SSH or `OS_READY`; do not count this as M2.
+- **Stop and retained state:** the QMP powerdown request produced no `SHUTDOWN guest=true` event. After five minutes, the recorded QEMU process group was terminated by identity-checked SIGTERM. The final run outcome is `CANCELLED`, `guest_shutdown=false`, QEMU exit 0, process/port cleanup verified, and `eacs_overlay_retained=true`; the supervisor reports `forced=false` and a finalization error. No Foundation command ran.
+- **Decision:** require both qualification SSH references and the Reims VNC display option in the next start command. The old `D582` run ID no longer directly held the moved root/AUX pair; a resume attempt through it failed because its prior ancestor's trimmed AUX was absent. D-584 resumes the latest retained D-583 EACS root directly. Do not use the malformed D-583 launch as a readiness or shutdown pass.
+- **Current boundary:** D-584 `run-20261231T003600Z-40c5b8c8706ea68f` started successfully with offline-validation networking, guest readiness, SSH port 41815, and Reims VNC. Preflight passed with 1,378,701,312 bytes available, 594,518,316 bytes planned, and a 134,217,728-byte retained floor. The guest has booted Darwin and unlocked Data; authenticated `OS_READY` remains pending.
+- **Private evidence:** `../macemu-private/runs/run-20261231T001508Z-056bb1858af8b3a3/` and `../macemu-private/runs/run-20261231T003600Z-40c5b8c8706ea68f/`.
+
 ## D-539 · Confirm fresh Cloud M2 and continue native provisioning
 
 - **Finding:** the D538 first-boot LaunchDaemon created the fresh `macemu` admin account as UID 501. The guest emitted an Ed25519 host-key proof over serial; the supervisor enrolled the empty host-key pin and authenticated SSH with guest file I/O.
