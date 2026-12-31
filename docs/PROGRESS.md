@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2026-12-31 · D-593 · Test the direct Clang importer path
+
+Run `run-20261231T100111Z-6d1275d962f146f7` resumed the retained macOS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning passed, then `VALIDATION_READY` passed all 15 native-smoke assertions with actual ARM64 compile/run evidence.
+
+The direct importer probe added `-experimental-clang-importer-direct-cc1-scan` and used plain `-Xcc -fmodule-feature` arguments. The `swiftc -###` output still contained the fallback dependency-scanner warning and did not contain `-direct-clang-cc1-module-build`; Clang rejected plain `-fmodule-feature` as an unknown driver argument. The command exited 1 after 95.46 seconds, transport remained healthy, and no Foundation artifact was produced. Next: pass `-direct-clang-cc1-module-build` to the frontend explicitly so Clang parses the feature as a cc1 argument, then inspect and run the resulting SDK import.
+
+The guest powered down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0). Compaction preserved backing, passed `qemu-img check`, compared 2,833,051,648 bytes across 35 ranges, and found no storage savings (root allocation 1,183,846,400 to 1,183,854,592 bytes). `/workspace` free space reached zero during compaction scratch and recovered to 1,283,567,616 bytes. Across 108 samples, QEMU RSS peaked at 5,963,304,960 bytes and cgroup memory at 11,574,575,104 bytes with zero OOM events. Full SPEC and M0–M5 remain active.
+
 ## 2026-12-31 · D-592 · Isolate the failing Swift importer stage
 
 Run `run-20261231T090210Z-96796e84f54962a2` resumed the retained macOS root and reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`. Pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning passed, followed by `VALIDATION_READY` with all 15 native-smoke assertions and an actual ARM64 compile/run.

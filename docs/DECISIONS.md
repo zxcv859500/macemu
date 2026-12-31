@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-587 · Verify direct Clang module construction in Cloud
+
+- **Date/status:** 2026-12-31; D593 verified authenticated macOS boot, pinned toolchain provisioning, and actual ARM64 native compile/run. The first direct-cc1 experiment failed before resolving the nested SDK import; Foundation remains open.
+- **Cloud evidence:** run `run-20261231T100111Z-6d1275d962f146f7` reached macOS 14.6.1 / 23G93 / ARM64 `OS_READY` through authenticated SSH and guest file I/O. Pinned Apple CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning passed, then `VALIDATION_READY` passed all 15 assertions.
+- **Importer finding:** job `job-12e695f7f42ad2ce1cc7198b8a07e1c0` invoked `swiftc` with `-experimental-clang-importer-direct-cc1-scan`, but its printed frontend command still reported the fallback dependency scanner and did not include `-direct-clang-cc1-module-build`. The experiment passed `-fmodule-feature` as a plain `-Xcc` option; the Clang driver rejected it as unknown after 95.46 seconds. This does not test the Swift frontend's direct module-build mode. The command failed with exit 1, no transport error, and no Foundation artifact.
+- **Decision and next:** pass `-direct-clang-cc1-module-build` directly to `swift-frontend` through the Swift driver, then inspect the actual emitted Clang invocation before spending time on the SDK import. In that mode, test the plain `-fmodule-feature` cc1 argument, resource path, and module map. Return to Foundation only after the nested SDK import works and require actual ARM64 artifact and execution evidence.
+- **Shutdown and storage:** macOS shut down cleanly (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and process/port cleanup passed. Compaction preserved the backing, compared 2,833,051,648 bytes across 35 ranges, and passed `qemu-img check`; root allocation changed from 1,183,846,400 to 1,183,854,592 bytes, yielding no storage savings. Workspace free space briefly reached zero during compaction scratch and recovered to about 1.28 GB. Across 108 samples, QEMU RSS peaked at 5,963,304,960 bytes and cgroup memory at 11,574,575,104 bytes; OOM counters stayed zero.
+- **Private evidence:** `../macemu-private/runs/run-20261231T100111Z-6d1275d962f146f7/`.
+
 ## D-586 · Isolate Swift importer module-feature propagation
 
 - **Date/status:** 2026-12-31; D592 verified authenticated macOS boot, pinned toolchain provisioning, and actual ARM64 native compile/run. The focused importer probe reproduced a Swift/Clang module failure; Foundation remains unvalidated.
