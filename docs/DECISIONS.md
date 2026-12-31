@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-582 · Separate the Foundation compiler failure from the writable limit
+
+- **Finding:** run `run-20261230T225854Z-65a620cd5fdc7ce8` resumed the compacted EACS root, reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`, and passed `VALIDATION_READY` with all 15 native-smoke assertions. The managed Foundation job's setup command exited 0; the Swift command exited 1 after 1,620.89 seconds. Its diagnostics reported that the SDK `_stddef` module required `found_incompatible_headers__check_search_paths` and that `stdarg.h` could not be found. There was no supervisor writable-growth-limit result and no required artifact, so Foundation is not validated.
+- **Decision:** treat this as Swift/Clang module configuration evidence, not a storage-cap failure. Preserve the 1.5 GiB EACS chain cap and test the `-Xcc` arguments and Clang resource path in a repeatable guest-side Foundation probe before changing storage limits or replacing the pinned Swift 6.1.2 / SDK 15.5 pair.
+- **Storage and shutdown:** preflight planned 635,171,116 bytes against 1,427,116,032 available with a 134,217,728-byte retained floor. The guest shut down cleanly (`guest_shutdown=true`, QEMU exit 0). Compaction preserved the backing, compared 2,277,269,504 bytes across 35 ranges, passed `qemu-img check`, and changed allocation from 1,117,945,856 to 1,117,908,992 bytes. Scratch raised sampled run allocation to 2,529,189,888 bytes and lowered workspace free space to 13,963,264 bytes; cleanup restored 1,425,084,416 bytes. Those scratch samples are not the supervisor's guest writable-growth counter.
+- **Next and boundary:** D-583 resumes this root and runs a checked-in Foundation import/ARM64 compile-run script in the Cloud guest. Foundation and the full M0–M5 / P0–P9 / SPEC acceptance remain open. No external Mac is a prerequisite; Apple's software-use applicability is a separate undetermined question.
+- **Private evidence:** `../macemu-private/runs/run-20261230T225854Z-65a620cd5fdc7ce8/`.
+
 ## D-539 · Confirm fresh Cloud M2 and continue native provisioning
 
 - **Finding:** the D538 first-boot LaunchDaemon created the fresh `macemu` admin account as UID 501. The guest emitted an Ed25519 host-key proof over serial; the supervisor enrolled the empty host-key pin and authenticated SSH with guest file I/O.
