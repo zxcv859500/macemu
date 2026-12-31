@@ -24,7 +24,7 @@ const (
 	appleCLTProfileSHA256                     = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
 	appleSDKProfileSHA256                     = "cdc55cafa45e72007d754f8250d2d09c40c49c689a9c388142fb87ba36cfe7b2"
 	appleCLTStreamerSHA256                    = "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec"
-	appleSDKStreamerSHA256                    = "8c5b9069e90b4876930a010a1419bee3d91450fd74ec1f09b348f8f28476a3fe"
+	appleSDKStreamerSHA256                    = "a43225947c8d5024190b2a918e152076035fc7b09ce962fb625d4c9aa3b15b12"
 	appleCLTArtifactSHA256                    = "43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"
 	appleSDKArtifactSHA256                    = "ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"
 	appleCLTTreeSHA256                        = "ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"

@@ -5,6 +5,7 @@ clt="/Volumes/MacEmuBuild/Library/Developer/CommandLineTools"
 sdk="/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk"
 swiftc="${clt}/usr/bin/swiftc"
 resource_dir="${clt}/usr/lib/clang/17"
+swift_shims_dir="${sdk}/usr/lib/swift/shims"
 probe_dir="${TMPDIR:?TMPDIR must point to writable guest storage}/macemu-swift-cc1-module-build-probe"
 module_cache="${MACEMU_SWIFT_MODULE_CACHE:-/Volumes/MacEmuBuild/Library/Caches/MacEmu/native-smoke-v1/apple-cltools-swift-6.1.2-macos15.5-sdk-15.5}"
 module_feature="found_incompatible_headers__check_search_paths"
@@ -23,6 +24,10 @@ if [[ ! -x "${swiftc}" || ! -f "${sdk}/SDKSettings.plist" ]]; then
 fi
 if [[ ! -f "${resource_dir}/include/stdarg.h" ]]; then
 	printf 'Clang resource header is missing: %s/include/stdarg.h\n' "${resource_dir}" >&2
+	exit 1
+fi
+if [[ ! -f "${swift_shims_dir}/module.modulemap" || ! -f "${swift_shims_dir}/SwiftStddef.h" ]]; then
+	printf 'SwiftShims module map or header is missing from the pinned SDK: %s\n' "${swift_shims_dir}" >&2
 	exit 1
 fi
 if [[ ! -d "${module_cache}" ]]; then
@@ -56,6 +61,9 @@ swift_args=(
 	-Xcc "-fmodule-map-file=${module_map}"
 	-Xcc -fmodule-feature
 	-Xcc "${module_feature}"
+	-Xcc "-fmodule-map-file=${swift_shims_dir}/module.modulemap"
+	-Xcc -I
+	-Xcc "${swift_shims_dir}"
 	-Xcc -resource-dir
 	-Xcc "${resource_dir}"
 	-Xcc -isystem

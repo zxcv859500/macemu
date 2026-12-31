@@ -746,6 +746,8 @@ def self_test():
     assert SDK_TAR_ROOT + "/System/Library/Frameworks/DiskArbitration.framework/Headers/DADisk.h" in names
     assert not any("usr/share" in name for name in names)
     assert selected_regular("usr/include/stdio.h")
+    assert selected_regular("usr/lib/swift/shims/module.modulemap")
+    assert selected_regular("usr/lib/swift/shims/SwiftStddef.h")
     assert selected_regular("System/Library/Frameworks/Foundation.framework/Foundation.tbd")
     assert selected_regular("System/Library/Frameworks/Foundation.framework/Versions/C/Modules/Foundation.swiftmodule/arm64e-apple-macos.swiftinterface")
     assert selected_regular("System/Library/Frameworks/CoreGraphics.framework/Headers/CGBase.h")
