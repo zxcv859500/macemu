@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D610 · Enable explicit C++ module import for SwiftShims
+
+Run `run-20270101T010006Z-b9a72f50c67f02ee` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 01:19:33Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets to guest-RAM APFS, and passed `VALIDATION_READY` 15/15 at 01:29:57Z. The separate managed Swift job compiled and ran an ARM64 executable and collected its 34,384-byte artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
+
+The job printed the installed SwiftShims module map, which declares `module SwiftShims` and lists `SwiftStddef.h`. D610 then tried `@import SwiftShims` from an Objective-C++ translation unit with `-fmodules`, but Clang stopped before module building with `use of '@import' when C++ modules are disabled, consider using -fmodules and -fcxx-modules`. This identifies the next required compiler flag: add `-fcxx-modules`, then inspect the emitted PCM and pass it to the Swift importer. The job outcome is `FAILED/COMMAND_EXIT_NONZERO` (guest exit 1, no transport error); the independent managed Swift artifact was collected.
+
+The guest powered down gracefully (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and process and port cleanup passed. Across 71 resource samples, QEMU RSS peaked at 5,951,229,952 bytes, cgroup memory at 11,352,616,960 bytes, run allocation at 142,966,784 bytes, and workspace free space bottomed at 1,745,100,800 bytes; OOM counters stayed at zero. The Cloud-only boot and toolchain path continues to work; SwiftShims module emission, SDK import, restart/revalidation, and the full SPEC remain open.
+
 ## 2027-01-01 · D608–D609 · Probe SwiftShims PCM construction in Cloud
 
 Both runs forked the retained Cloud macOS baseline and reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets to the guest-RAM APFS build volume, passed `VALIDATION_READY` 15/15, and gracefully shut down with QEMU exit 0. Each separate managed Swift job compiled and ran an ARM64 executable and collected the 34,384-byte artifact with SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`.
