@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D628 · Pass importer mode through the guest command
+
+Run `run-20270101T141820Z-a557588a6c4864c2` booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and completed the normal Swift ARM64 native smoke. Clang built the matching SwiftShims PCM, and the driver's dry-run command carried the PCM path.
+
+The guest stdout logged `MACEMU_SWIFT_IMPORTER_EXECUTION_MODE=driver-frontend`, proving `/usr/bin/env` passed the mode value to the probe. However, it contains neither `MACEMU_SWIFT_IMPORTER_EXECUTION_BRANCH=driver-frontend` nor `SWIFT_DRIVER_FRONTEND_COMMAND_BEGIN`; the intended invocation path is still unverified. Command 0 exited 1 after 66.712 seconds with the xcode-select error, transport healthy. This run does not establish that `swiftc -frontend` itself fails. The probe now accepts a positional mode argument and logs the selected branch before compiler work. D629 passes `driver-frontend` as an explicit argv value and checks for that branch marker and the printed command.
+
+The guest shut down gracefully at 15:09:21Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 101 samples, QEMU RSS peaked at 5,948,141,568 bytes, cgroup memory at 11,840,622,592 bytes, run allocation at 201,965,568 bytes, and workspace free space bottomed at 1,484,480,512 bytes. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T141820Z-a557588a6c4864c2/`.
+
 ## 2027-01-01 · D627 · Verify mode delivery before another importer attempt
 
 Run `run-20270101T132037Z-bd8fefe3b246dcbf` booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and completed the normal native ARM64 Swift smoke. Clang built exactly one SwiftShims PCM with C17, `__swift__`, and the matching `arm64-apple-macosx14.0.0` target; the dry-run frontend argv contained the explicit PCM and module maps.

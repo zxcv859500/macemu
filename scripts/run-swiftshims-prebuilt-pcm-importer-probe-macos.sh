@@ -13,7 +13,7 @@ target="arm64-apple-macosx14.0"
 module_feature="found_incompatible_headers__check_search_paths"
 probe_root="${TMPDIR:?TMPDIR must point to writable guest storage}/macemu-swiftshims-prebuilt-pcm-probe"
 stage="${SWIFT_IMPORTER_STAGE:-stddef}"
-execution_mode="${SWIFT_IMPORTER_EXECUTION_MODE:-driver}"
+execution_mode="${1:-${SWIFT_IMPORTER_EXECUTION_MODE:-driver}}"
 printf 'MACEMU_SWIFT_IMPORTER_EXECUTION_MODE=%s\n' "${execution_mode}"
 clang_cache="${probe_root}/clang-module-cache"
 swift_cache="${SWIFT_MODULE_CACHE:-/Volumes/MacEmuBuild/Library/Caches/MacEmu/swiftshims-prebuilt-pcm-${stage}}"
@@ -176,9 +176,11 @@ start_seconds=$(/bin/date +%s)
 swift_status=0
 case "${execution_mode}" in
 	driver)
+		printf '%s\n' 'MACEMU_SWIFT_IMPORTER_EXECUTION_BRANCH=driver'
 		"${swiftc}" "${swift_args[@]}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;
 	frontend|driver-frontend)
+		printf 'MACEMU_SWIFT_IMPORTER_EXECUTION_BRANCH=%s\n' "${execution_mode}"
 		if [[ "${execution_mode}" == 'frontend' ]]; then
 			command_label='SWIFT_DIRECT_FRONTEND'
 		else
