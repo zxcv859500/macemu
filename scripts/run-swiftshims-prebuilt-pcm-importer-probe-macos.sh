@@ -187,33 +187,19 @@ case "${execution_mode}" in
 			command_label='SWIFT_DRIVER_FRONTEND'
 		fi
 		direct_command_file="${stage_dir}/${execution_mode}-command.sh"
-		python3 - "${driver_jobs}" "${direct_command_file}" "${swiftc}" "${execution_mode}" <<'PY'
-import os
-import shlex
-import sys
-
-source_path, command_path, swiftc_path, execution_mode = sys.argv[1:]
-for line in open(source_path, encoding="utf-8", errors="replace"):
-    try:
-        argv = shlex.split(line)
-    except ValueError:
-        continue
-    if (
-        argv
-        and os.path.basename(argv[0]) == "swift-frontend"
-        and "-frontend" in argv
-        and "-typecheck" in argv
-        and "-primary-file" in argv
-    ):
-        if execution_mode == "driver-frontend":
-            argv[0] = swiftc_path
-        with open(command_path, "w", encoding="utf-8") as command_file:
-            command_file.write(" ".join(shlex.quote(argument) for argument in argv))
-            command_file.write("\n")
-        break
-else:
-    raise SystemExit("could not locate the swift-frontend typecheck command")
-PY
+		frontend_binary="${clt}/usr/bin/swift-frontend"
+		direct_command="$(/usr/bin/awk -v prefix="${frontend_binary} -frontend -typecheck -primary-file " 'index($0, prefix) == 1 { print; exit }' "${driver_jobs}")"
+		if [[ -z "${direct_command}" ]]; then
+			printf '%s\n' 'could not locate the swift-frontend typecheck command' >&2
+			exit 1
+		fi
+		if [[ "${execution_mode}" == 'driver-frontend' ]]; then
+			case "${direct_command}" in
+				"${frontend_binary}"*) direct_command="${swiftc}${direct_command#"${frontend_binary}"}" ;;
+				*) printf '%s\n' 'swift-frontend command did not start with its expected binary' >&2; exit 1 ;;
+			esac
+		fi
+		printf '%s\n' "${direct_command}" >"${direct_command_file}"
 		direct_command="$(cat "${direct_command_file}")"
 		printf '%s_COMMAND_BEGIN\n' "${command_label}"
 		cat "${direct_command_file}"

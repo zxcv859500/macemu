@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D629 · Reach driver-frontend dispatch without an implicit environment
+
+Run `run-20270101T151253Z-2affa6f49a8f24c4` booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and completed the native Swift ARM64 smoke. The managed job passed `driver-frontend` positionally: stdout has both `MACEMU_SWIFT_IMPORTER_EXECUTION_MODE=driver-frontend` and `MACEMU_SWIFT_IMPORTER_EXECUTION_BRANCH=driver-frontend`. It then exited 1 after 46.702 seconds with the xcode-select error before `SWIFT_DRIVER_FRONTEND_COMMAND_BEGIN` appeared. The direct compiler command was not shown to execute. The only external program between the branch marker and command marker was `python3` parsing `swiftc -###`; the xcode-select diagnostic is consistent with the guest's Python launcher requiring an active Xcode/CLT selection. D630 removes that dependency and uses system `awk` plus Bash to extract and rewrite the command.
+
+The guest shut down gracefully at 16:05:21Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 104 samples, QEMU RSS peaked at 5,916,770,304 bytes, cgroup memory at 11,827,318,784 bytes, run allocation at 192,327,680 bytes, and workspace free space bottomed at 1,489,039,360 bytes. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T151253Z-2affa6f49a8f24c4/`.
+
 ## 2027-01-01 · D628 · Pass importer mode through the guest command
 
 Run `run-20270101T141820Z-a557588a6c4864c2` booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and completed the normal Swift ARM64 native smoke. Clang built the matching SwiftShims PCM, and the driver's dry-run command carried the PCM path.
