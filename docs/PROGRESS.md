@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D612 · Emit SwiftShims PCM and identify importer configuration
+
+Run `run-20270101T021820Z-c30d8a8764aecc4a` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 02:39:21Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets, and passed `VALIDATION_READY` 15/15 at 02:51:44Z with actual ARM64 compile/run. The managed Swift job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
+
+The explicit Clang build used `__swift__`, C17, and Objective-C mode; it emitted exactly one `SwiftShims-WYHNOSGXR7NB.pcm`, and `-cc1 -module-file-info` confirmed target `arm64-apple-macosx14.0`. The Swift driver printed the actual frontend argv and confirmed that it forwarded the PCM, Clang resource module map, and `-direct-clang-cc1-module-build`. The importer then rejected the PCM configuration: `Objective-C was enabled in PCH file but is currently disabled`, and the PCM target `arm64-apple-macosx14.0.0` did not match importer target `arm64-apple-darwin23.6.0`. The nested Swift interface consequently reported `no such module: SwiftShims`. This isolates the next experiment: build SwiftShims in C17 mode with `__swift__` and the importer target `arm64-apple-darwin23.6.0`; use a mapped header include to trigger PCM construction without Objective-C `@import`.
+
+The managed job ended `FAILED/COMMAND_EXIT_NONZERO` (guest exit 1, no transport error), while the independent ARM64 Swift smoke artifact was collected. macOS shut down gracefully (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and process/port cleanup passed. Across 89 samples, QEMU RSS peaked at 6,172,680,192 bytes, cgroup memory at 11,653,488,640 bytes, run allocation at 205,824,000 bytes, and workspace free space bottomed at 1,671,929,856 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T021820Z-c30d8a8764aecc4a/`.
+
 ## 2027-01-01 · D611 · Enable C++ module import and reach SwiftShims build
 
 Run `run-20270101T013442Z-e744be58bbd05ba9` booted authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 01:56:43Z. It streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets to guest-RAM APFS and passed `VALIDATION_READY` 15/15 at 02:09:35Z with an actual ARM64 compile/run. Its separate managed Swift job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
