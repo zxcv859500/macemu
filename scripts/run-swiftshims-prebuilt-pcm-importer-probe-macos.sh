@@ -14,6 +14,7 @@ module_feature="found_incompatible_headers__check_search_paths"
 probe_root="${TMPDIR:?TMPDIR must point to writable guest storage}/macemu-swiftshims-prebuilt-pcm-probe"
 stage="${SWIFT_IMPORTER_STAGE:-stddef}"
 execution_mode="${SWIFT_IMPORTER_EXECUTION_MODE:-driver}"
+printf 'MACEMU_SWIFT_IMPORTER_EXECUTION_MODE=%s\n' "${execution_mode}"
 clang_cache="${probe_root}/clang-module-cache"
 swift_cache="${SWIFT_MODULE_CACHE:-/Volumes/MacEmuBuild/Library/Caches/MacEmu/swiftshims-prebuilt-pcm-${stage}}"
 stage_dir="${probe_root}/${stage}"
@@ -178,6 +179,11 @@ case "${execution_mode}" in
 		"${swiftc}" "${swift_args[@]}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;
 	frontend|driver-frontend)
+		if [[ "${execution_mode}" == 'frontend' ]]; then
+			command_label='SWIFT_DIRECT_FRONTEND'
+		else
+			command_label='SWIFT_DRIVER_FRONTEND'
+		fi
 		direct_command_file="${stage_dir}/${execution_mode}-command.sh"
 		python3 - "${driver_jobs}" "${direct_command_file}" "${swiftc}" "${execution_mode}" <<'PY'
 import os
@@ -207,9 +213,9 @@ else:
     raise SystemExit("could not locate the swift-frontend typecheck command")
 PY
 		direct_command="$(cat "${direct_command_file}")"
-		printf 'SWIFT_%s_COMMAND_BEGIN\n' "${execution_mode^^}"
+		printf '%s_COMMAND_BEGIN\n' "${command_label}"
 		cat "${direct_command_file}"
-		printf 'SWIFT_%s_COMMAND_END\n' "${execution_mode^^}"
+		printf '%s_COMMAND_END\n' "${command_label}"
 		export DEVELOPER_DIR="${clt}"
 		eval "${direct_command}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;
