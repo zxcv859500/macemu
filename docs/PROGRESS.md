@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D613 · Test C-mode SwiftShims PCM construction
+
+Run `run-20270101T030505Z-aa821ffd75c058ba` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 03:26:11Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets, and passed `VALIDATION_READY` 15/15 at 03:40:29Z with actual ARM64 compile/run. The managed Swift job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
+
+The C17 probe defined `__swift__` and included mapped `SwiftStddef.h`, so Clang emitted a SwiftShims PCM without Objective-C mode. The command requested target `arm64-apple-darwin23.6.0`, but `-cc1 -module-file-info` showed the PCM's normalized target as `arm64-apple-macosx14.0.0`. A target guard stopped before invoking the importer, since D612 had already shown that the importer context rejects a `macosx14.0.0` PCM while compiling for `darwin23.6.0`. The job ended `FAILED/COMMAND_EXIT_NONZERO` (guest exit 1, no transport error); its separate native ARM64 Swift artifact was still collected.
+
+macOS shut down gracefully (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and process/port cleanup passed. Across 76 samples, QEMU RSS peaked at 5,949,362,176 bytes, cgroup memory at 11,349,897,216 bytes, run allocation at 213,118,976 bytes, and workspace free space bottomed at 1,658,249,216 bytes; OOM counters stayed at zero. Next, omit the prebuilt `-fmodule-file` path and let `swift-frontend` build SwiftShims directly in its Clang importer context, forwarding the module map, resource map, `__swift__`, and direct module-build mode. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T030505Z-aa821ffd75c058ba/`.
+
 ## 2027-01-01 · D612 · Emit SwiftShims PCM and identify importer configuration
 
 Run `run-20270101T021820Z-c30d8a8764aecc4a` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 02:39:21Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets, and passed `VALIDATION_READY` 15/15 at 02:51:44Z with actual ARM64 compile/run. The managed Swift job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
