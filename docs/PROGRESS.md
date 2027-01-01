@@ -1,5 +1,20 @@
 # Implementation progress
 
+## 2027-01-01 · D615 · Let the Swift importer build SwiftShims
+
+Run `run-20270101T042741Z-bd91dc5113cfd057` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 04:46:56Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets, and passed `VALIDATION_READY` 15/15 at 05:00:15Z with actual ARM64 compile/run. Auth rotation passed, confirming the D614 failure was not a persistent guest key-state problem. The managed job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
+
+With a fresh module cache and no prebuilt PCM, Swift frontend received the SwiftShims and Clang resource module maps, `__swift__`, C17, and direct Clang module-build mode. The frontend rejected its implicit SwiftShims dependency because direct mode disables implicit module-file use; no SwiftShims PCM was produced. The importer stage ran for 629 seconds and exited 1, while the separate managed Swift compile/run artifact was collected successfully. Next remove direct module-build mode and explicitly request SwiftShims from the probe header so the importer can build it in its own Clang context.
+
+macOS shut down gracefully (`guest_shutdown=true`, `forced=false`, QEMU exit 0), base integrity and process/port cleanup passed. Across 91 samples, QEMU RSS peaked at 6,082,510,848 bytes, cgroup memory at 11,994,476,544 bytes, run allocation at 242,376,704 bytes, and workspace free space bottomed at 1,515,651,072 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T042741Z-bd91dc5113cfd057/`.
+
+## 2027-01-01 · D614 · Check importer-owned SwiftShims module build
+
+Run `run-20270101T034715Z-94a502cb2aa53c33` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 04:07:42Z and `VALIDATION_READY` 15/15 at 04:22:31Z with actual ARM64 compile/run. The managed job failed before command 0 with `GUEST_AUTH_ROTATION_FAILED` during `install_per_run_authorization`; no importer command or artifact collection ran. Guest shutdown was graceful, QEMU exited 0, and base integrity and process/port cleanup passed.
+
+The private pre-dispatch record retained only the phase because `wrapAuthRotationSSHError` replaced a child SSH error without carrying its bounded private diagnostic. Commit `41323fd` preserves this detail in private records while keeping public errors sanitized. Focused Go 1.26.5 tests passed for `internal/guestprobe` and `internal/supervisor`. D615 then completed auth rotation and the managed job, so this failure was transient or state-specific rather than a permanent key mismatch. Across 72 samples, QEMU RSS peaked at 5,985,886,208 bytes, cgroup memory at 11,445,346,304 bytes, run allocation at 187,875,328 bytes, and workspace free space bottomed at 1,678,397,440 bytes; OOM counters stayed at zero.
+
+
 ## 2027-01-01 · D613 · Test C-mode SwiftShims PCM construction
 
 Run `run-20270101T030505Z-aa821ffd75c058ba` reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY` at 03:26:11Z, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets, and passed `VALIDATION_READY` 15/15 at 03:40:29Z with actual ARM64 compile/run. The managed Swift job collected the 34,384-byte ARM64 artifact (SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`).
