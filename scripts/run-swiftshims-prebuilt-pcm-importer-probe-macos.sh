@@ -177,14 +177,14 @@ case "${execution_mode}" in
 	driver)
 		"${swiftc}" "${swift_args[@]}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;
-	frontend)
-		direct_command_file="${stage_dir}/direct-frontend-command.sh"
-		python3 - "${driver_jobs}" "${direct_command_file}" <<'PY'
+	frontend|driver-frontend)
+		direct_command_file="${stage_dir}/${execution_mode}-command.sh"
+		python3 - "${driver_jobs}" "${direct_command_file}" "${swiftc}" "${execution_mode}" <<'PY'
 import os
 import shlex
 import sys
 
-source_path, command_path = sys.argv[1:]
+source_path, command_path, swiftc_path, execution_mode = sys.argv[1:]
 for line in open(source_path, encoding="utf-8", errors="replace"):
     try:
         argv = shlex.split(line)
@@ -197,6 +197,8 @@ for line in open(source_path, encoding="utf-8", errors="replace"):
         and "-typecheck" in argv
         and "-primary-file" in argv
     ):
+        if execution_mode == "driver-frontend":
+            argv[0] = swiftc_path
         with open(command_path, "w", encoding="utf-8") as command_file:
             command_file.write(" ".join(shlex.quote(argument) for argument in argv))
             command_file.write("\n")
@@ -205,9 +207,9 @@ else:
     raise SystemExit("could not locate the swift-frontend typecheck command")
 PY
 		direct_command="$(cat "${direct_command_file}")"
-		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_BEGIN'
+		printf 'SWIFT_%s_COMMAND_BEGIN\n' "${execution_mode^^}"
 		cat "${direct_command_file}"
-		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_END'
+		printf 'SWIFT_%s_COMMAND_END\n' "${execution_mode^^}"
 		export DEVELOPER_DIR="${clt}"
 		eval "${direct_command}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;

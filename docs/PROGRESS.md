@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D626 · Test frontend arguments through swiftc
+
+Run `run-20270101T122746Z-d177b6ac69233c86` booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and completed the normal ARM64 Swift native-smoke compile/run. The managed job built exactly one SwiftShims PCM with C17, `__swift__`, and target `arm64-apple-macosx14.0.0`; `swiftc -###` showed that the PCM path and module maps reached its frontend command. Direct execution of that extracted `swift-frontend` command exited 1 after 93.814 seconds with `xcode-select: No developer tools were found and no install could be requested`, despite exporting the provisioned CLT path in `DEVELOPER_DIR`. Transport was healthy; this is a guest-side toolchain discovery failure and no importer result was produced.
+
+The guest shut down gracefully (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 93 samples, QEMU RSS peaked at 5,974,746,112 bytes, cgroup memory at 11,887,759,360 bytes, run allocation at 207,773,696 bytes, and workspace free space bottomed at 1,488,801,792 bytes. D627 changes one invocation boundary: preserve the extracted frontend arguments but invoke them through `swiftc -frontend`, which should retain Swift driver toolchain initialization while skipping the outer dependency-scanner orchestration. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T122746Z-d177b6ac69233c86/`.
+
 ## 2027-01-01 · D625 · Supply the developer directory to direct Swift frontend
 
 Run `run-20270101T114654Z-3d31bbb0b4219d41` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 12:09:34Z and `VALIDATION_READY` 15/15 at 12:24:16Z. The corrected Swift cache path passed its volume guard, and Clang built the target-matched SwiftShims PCM. The direct frontend command was constructed from the `swiftc -###` typecheck job, then exited 1 after 38.324 seconds. Its stderr was `xcode-select: error: No developer tools were found and no install could be requested`; no importer result was produced. This direct process lacked the developer-directory environment that the Swift driver normally supplies.
