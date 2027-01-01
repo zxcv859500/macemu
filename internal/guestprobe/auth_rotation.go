@@ -19,7 +19,7 @@ const DefaultSSHKeygenProgram = "/usr/bin/ssh-keygen"
 
 const (
 	maximumAuthRotationTimeout                = maximumGuestCommandSessionTimeout
-	maximumAuthRotationConnect                = 10 * time.Second
+	maximumAuthRotationConnect                = 30 * time.Second
 	maximumAuthRotationCommandOutputBytes     = 64 << 10
 	maximumAuthRotationPrivateDiagnosticBytes = 4 << 10
 	maximumPublicKeyBytes                     = 16 << 10

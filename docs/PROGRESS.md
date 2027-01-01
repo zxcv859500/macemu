@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D621 · Retry prebuilt SwiftShims PCM after extending SSH budget
+
+Run `run-20270101T090101Z-7ffebce3c3854e8a` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 09:20:54Z and `VALIDATION_READY` 15/15 at 09:35:29Z. The corrected source archive, with `project/` at its root, passed source extraction. Job `job-cb53340ed9a8baf52af516fe61b9b272` then failed before command 0 during per-run auth rotation. Private pre-dispatch evidence records `install_per_run_authorization` and `ssh_process_error=signal: killed`. The job elapsed 10.05 seconds, matching the auth-rotation SSH command's 10-second cap; no Clang PCM or importer command ran. This points to the cap expiring while the guest's SSH/APFS path was slow, rather than a compiler failure.
+
+Raised `maximumAuthRotationConnect` from 10 to 30 seconds to allow the key-install command to complete under the measured guest startup/storage latency. D622 will rebuild the supervisor from this source and retry the same source archive and importer probe. macOS shut down gracefully at 09:36:29Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 70 samples, QEMU RSS peaked at 6,004,125,696 bytes, cgroup memory at 11,910,762,496 bytes, run allocation at 158,412,800 bytes, and workspace free space bottomed at 1,567,305,728 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T090101Z-7ffebce3c3854e8a/`.
+
 ## 2027-01-01 · D620 · Boot Cloud macOS and fix probe archive layout
 
 Run `run-20270101T081957Z-93b380107529e61b` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 08:40:59Z, then passed `VALIDATION_READY` 15/15 at 08:57:41Z, including the guest's actual ARM64 native compile/run prewarm. The D620 managed job was accepted, but source extraction failed at 08:58:26Z with `GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no PCM/importer evidence was produced. Inspection found the job requires a `project/` directory in the source archive, but the generated archive placed the probe script at its root. This is a packaging error, not a compiler result.
