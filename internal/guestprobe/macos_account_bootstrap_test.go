@@ -111,7 +111,7 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 		"created=yes",
 		"account_kind=admin",
 		"Remote Login: Off",
-		"SSH service: On",
+		"SSH service: pending host verification",
 		macOSAccountBootstrapToken,
 		"",
 	}, "\n")
@@ -120,7 +120,7 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 		t.Fatalf("parse valid account bootstrap result: %v", err)
 	}
 	if result.Username != "macemu" || result.UID != 505 || !result.Created || result.AccountKind != "admin" ||
-		result.RemoteLogin || !result.SSHServiceReady || result.BuildVolume != appleToolchainBuildVolume ||
+		result.RemoteLogin || result.SSHServiceReady || result.BuildVolume != appleToolchainBuildVolume ||
 		result.BuildVolumeMaxBytes != 2147483648 || result.BuildVolumeStorage != "guest-root-apfs-sparse-image" {
 		t.Fatalf("account bootstrap result=%+v", result)
 	}
@@ -128,8 +128,8 @@ func TestParseMacOSAccountBootstrapOutputRequiresAllGuestState(t *testing.T) {
 	if err != nil || !onResult.RemoteLogin {
 		t.Fatalf("account bootstrap failed to preserve Remote Login On: result=%+v err=%v", onResult, err)
 	}
-	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "SSH service: On", "SSH service: Off", 1)); err == nil {
-		t.Fatal("account bootstrap accepted an unavailable SSH service")
+	if _, err := parseMacOSAccountBootstrapOutput(strings.Replace(output, "SSH service: pending host verification", "SSH service: Off", 1)); err == nil {
+		t.Fatal("account bootstrap accepted output without deferred SSH verification")
 	}
 	ramOutput := strings.Replace(output, "storage=guest-root-apfs-sparse-image", "storage=guest-ram-apfs", 1)
 	ramResult, err := parseMacOSAccountBootstrapOutput(ramOutput)
@@ -208,7 +208,7 @@ func TestNormalizeMacOSBuildVolumeMode(t *testing.T) {
 	}
 }
 
-func TestMacOSAccountBootstrapVerifiesOpenSSHWithoutSystemsetupWrite(t *testing.T) {
+func TestMacOSAccountBootstrapDefersSSHVerificationToPinnedHostConnection(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -219,12 +219,14 @@ func TestMacOSAccountBootstrapVerifiesOpenSSHWithoutSystemsetupWrite(t *testing.
 	}
 	for _, expected := range []string{
 		"/usr/sbin/systemsetup -getremotelogin 2>&1 || true",
-		"/usr/bin/nc -n -w 1 127.0.0.1 22",
-		"SSH service: On",
+		"SSH service: pending host verification",
 	} {
 		if !strings.Contains(string(script), expected) {
 			t.Errorf("account bootstrap script does not verify the SSH service with %q", expected)
 		}
+	}
+	if strings.Contains(string(script), "/usr/bin/nc -n -w 1 127.0.0.1 22") {
+		t.Fatal("account bootstrap probes guest loopback instead of the pinned host-side SSH connection")
 	}
 	if strings.Contains(string(script), "systemsetup -setremotelogin") || strings.Contains(string(script), "Remote Login did not report On") {
 		t.Fatal("account bootstrap still depends on changing the protected SystemConfiguration preference")

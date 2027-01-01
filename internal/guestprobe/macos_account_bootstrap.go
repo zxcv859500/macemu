@@ -22,7 +22,7 @@ const (
 	macOSAccountBootstrapTimeout = 10 * time.Minute
 	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
 	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "11e922ca7a64097305702ae98fabfb71ae0c9dfd849cc7985ff322d5135ea9db"
+	macOSAccountScriptSHA256     = "db27a76d86aa582cc4a2f972dd839884d91f40271fcb85f810ab3ee94e45a5ad"
 	macOSBuildVolumeScriptSHA256 = "85ea03b585cae6faf6caacceb3e4bf6b5f7c85e59b49805732a615df6f20def7"
 	MacOSBuildVolumeModeRAM      = "ram"
 	MacOSBuildVolumeModeSparse   = "sparse"
@@ -202,6 +202,7 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
 	result.ManagedAccountSSHAuthenticated = true
+	result.SSHServiceReady = true
 	return result, nil
 }
 
@@ -341,8 +342,8 @@ func parseMacOSAccountBootstrapOutput(output string) (MacOSAccountBootstrapResul
 		if line == "Remote Login: On" {
 			result.RemoteLogin = true
 		}
-		if line == "SSH service: On" {
-			result.SSHServiceReady = true
+		if line == "SSH service: pending host verification" {
+			fields["ssh_service"] = "pending-host-verification"
 		}
 	}
 	uid, err := strconv.Atoi(fields["uid"])
@@ -350,7 +351,8 @@ func parseMacOSAccountBootstrapOutput(output string) (MacOSAccountBootstrapResul
 		(fields["created"] != "yes" && fields["created"] != "no") || fields["account_kind"] != "admin" ||
 		fields["volume"] != appleToolchainBuildVolume || fields["owner"] != macOSAccountBootstrapName ||
 		fields["max_bytes"] != "2147483648" ||
-		(fields["storage"] != "guest-root-apfs-sparse-image" && fields["storage"] != "guest-ram-apfs") || !result.SSHServiceReady {
+		(fields["storage"] != "guest-root-apfs-sparse-image" && fields["storage"] != "guest-ram-apfs") ||
+		fields["ssh_service"] != "pending-host-verification" {
 		return MacOSAccountBootstrapResult{}, errors.New("guest did not report the complete first-account, SSH-service, and build-volume bootstrap")
 	}
 	result.Username, result.UID = macOSAccountBootstrapName, uid
