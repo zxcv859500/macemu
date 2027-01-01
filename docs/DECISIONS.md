@@ -1,5 +1,14 @@
 # Implementation decisions
 
+## D-590 · Retry account bootstrap after guest SSH recovery
+
+- **Date/status:** 2027-01-01; the bounded retry implementation and focused Go 1.26.5 test pass. Cloud validation is pending.
+- **D634 evidence:** run `run-20270101T193457Z-b1ced96d13da1a37` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` and verified guest file I/O. RAM-backed APFS account/build-volume provisioning then failed with SSH exit status 255. Serial output records `com.apple.MobileSoftwareUpdate` requesting an APFS unmount of `Macintosh HD`, with the volume waiting for its purgatory cleaner. The controller immediately requested stop; guest powerdown produced no guest `SHUTDOWN` event in 600 seconds, so QMP quit was forced (`guest_shutdown=false`, QEMU exit 0). The guest booted and SSH had authenticated; this run does not show a permanent image, TSS, or license blocker.
+- **Decision and implementation:** on bootstrap SSH exit 255, check the pinned root identity over SSH until it recovers, for up to two minutes, then replay the bounded account/build-volume stream once. Reuse the existing overall bootstrap deadline. Repeated account setup and volume preparation validate managed state before writing; a script-level error still fails normally. No retry is made for other exit statuses.
+- **Verification:** `go test -count=1 ./internal/guestprobe` passed with pinned Go 1.26.5, including a test that simulates a reset, successful pinned-root recovery, a second bootstrap attempt, and managed-account UID verification.
+- **Next:** rebuild the Cloud CLI from this source and retry the same D634 importer work from the retained EACS parent. Confirm whether root SSH recovers, then continue provisioning, actual ARM64 job validation, graceful shutdown, restart, and revalidation. Full SPEC, R-001/R-005, and M0–M5 remain open.
+- **Private evidence:** `../macemu-private/runs/run-20270101T193457Z-b1ced96d13da1a37/`.
+
 ## D-589 · Extend the actual Cloud SwiftShims frontend compile
 
 - **Date/status:** 2027-01-01; D633 booted real macOS in Cloud, passed pinned toolchain provisioning and the ARM64 native smoke, and executed the direct importer frontend. Import completion remains unproven.

@@ -19,13 +19,17 @@ import (
 )
 
 const (
-	macOSAccountBootstrapTimeout = 10 * time.Minute
-	macOSAccountBootstrapToken   = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
-	macOSAccountBootstrapName    = "macemu"
-	macOSAccountScriptSHA256     = "db27a76d86aa582cc4a2f972dd839884d91f40271fcb85f810ab3ee94e45a5ad"
-	macOSBuildVolumeScriptSHA256 = "85ea03b585cae6faf6caacceb3e4bf6b5f7c85e59b49805732a615df6f20def7"
-	MacOSBuildVolumeModeRAM      = "ram"
-	MacOSBuildVolumeModeSparse   = "sparse"
+	macOSAccountBootstrapTimeout               = 10 * time.Minute
+	macOSAccountBootstrapRetryCount            = 1
+	macOSAccountBootstrapReconnectTimeout      = 2 * time.Minute
+	macOSAccountBootstrapReconnectInterval     = 2 * time.Second
+	macOSAccountBootstrapReconnectProbeTimeout = 5 * time.Second
+	macOSAccountBootstrapToken                 = "MACEMU_FIRST_BOOT_ACCOUNT_V1_OK"
+	macOSAccountBootstrapName                  = "macemu"
+	macOSAccountScriptSHA256                   = "db27a76d86aa582cc4a2f972dd839884d91f40271fcb85f810ab3ee94e45a5ad"
+	macOSBuildVolumeScriptSHA256               = "85ea03b585cae6faf6caacceb3e4bf6b5f7c85e59b49805732a615df6f20def7"
+	MacOSBuildVolumeModeRAM                    = "ram"
+	MacOSBuildVolumeModeSparse                 = "sparse"
 )
 
 // MacOSAccountBootstrapRequest binds the first-account setup operation to the
@@ -143,33 +147,47 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	remoteCommand := macOSAccountBootstrapRemoteCommand(workspace, request.BuildVolumeMode)
 	operation, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
-	consumer := exec.CommandContext(operation, request.SSHProgram, sshCommandArgs(sshRequest, remoteCommand)...)
-	consumer.Dir = request.RunDir
-	consumer.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
-	consumerStdin, err := consumer.StdinPipe()
-	if err != nil {
-		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("open authenticated guest bootstrap stream"))
+	var consumerStdout, consumerStderr *boundedBuffer
+	var consumerErr, producerErr error
+	for attempt := 0; ; attempt++ {
+		consumer := exec.CommandContext(operation, request.SSHProgram, sshCommandArgs(sshRequest, remoteCommand)...)
+		consumer.Dir = request.RunDir
+		consumer.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+		consumerStdin, pipeErr := consumer.StdinPipe()
+		if pipeErr != nil {
+			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("open authenticated guest bootstrap stream"))
+		}
+		consumerStdout = &boundedBuffer{limit: 8192}
+		consumerStderr = &boundedBuffer{limit: 64 << 10}
+		consumer.Stdout = consumerStdout
+		consumer.Stderr = consumerStderr
+		if err := consumer.Start(); err != nil {
+			_ = consumerStdin.Close()
+			return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("start authenticated guest bootstrap"))
+		}
+		producerDone := make(chan error, 1)
+		go func() {
+			writeErr := writeMacOSAccountBootstrapArchive(consumerStdin, accountScript, buildVolumeScript, publicKeyBytes)
+			closeErr := consumerStdin.Close()
+			producerDone <- errors.Join(writeErr, closeErr)
+		}()
+		consumerErr = consumer.Wait()
+		if consumerErr != nil {
+			_ = consumerStdin.Close()
+		}
+		producerErr = <-producerDone
+
+		if ctx.Err() != nil || operation.Err() != nil || attempt >= macOSAccountBootstrapRetryCount || !isSSHExitStatus(consumerErr, 255) {
+			break
+		}
+		// A guest can briefly drop SSH while first-boot APFS and software-update
+		// work is running. Account and build-volume setup are idempotent, so wait
+		// for the pinned root connection to recover and replay the bounded stream
+		// once instead of immediately abandoning an OS_READY guest.
+		if err := waitForPinnedRootSSH(operation, sshRequest); err != nil {
+			break
+		}
 	}
-	consumerStdout := &boundedBuffer{limit: 8192}
-	consumerStderr := &boundedBuffer{limit: 64 << 10}
-	consumer.Stdout = consumerStdout
-	consumer.Stderr = consumerStderr
-	if err := consumer.Start(); err != nil {
-		_ = consumerStdin.Close()
-		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", errors.New("start authenticated guest bootstrap"))
-	}
-	producerDone := make(chan error, 1)
-	go func() {
-		writeErr := writeMacOSAccountBootstrapArchive(consumerStdin, accountScript, buildVolumeScript, publicKeyBytes)
-		closeErr := consumerStdin.Close()
-		producerDone <- errors.Join(writeErr, closeErr)
-	}()
-	consumerErr := consumer.Wait()
-	if consumerErr != nil {
-		cancel()
-		_ = consumerStdin.Close()
-	}
-	producerErr := <-producerDone
 	if err := ctx.Err(); err != nil {
 		return MacOSAccountBootstrapResult{}, probeError("MACOS_ACCOUNT_BOOTSTRAP_FAILED", err)
 	}
@@ -204,6 +222,45 @@ func BootstrapMacOSAccount(ctx context.Context, request MacOSAccountBootstrapReq
 	result.ManagedAccountSSHAuthenticated = true
 	result.SSHServiceReady = true
 	return result, nil
+}
+
+func isSSHExitStatus(err error, status int) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == status
+}
+
+func waitForPinnedRootSSH(ctx context.Context, request Request) error {
+	if ctx == nil || ctx.Err() != nil {
+		return errors.New("guest SSH recovery context is unavailable")
+	}
+	deadline := time.NewTimer(macOSAccountBootstrapReconnectTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(macOSAccountBootstrapReconnectInterval)
+	defer ticker.Stop()
+	for {
+		probeCtx, cancel := context.WithTimeout(ctx, macOSAccountBootstrapReconnectProbeTimeout)
+		probeRequest := request
+		probeRequest.Timeout = macOSAccountBootstrapReconnectProbeTimeout
+		command := exec.CommandContext(probeCtx, request.SSHProgram, sshCommandArgs(probeRequest, "/usr/bin/id -u")...)
+		command.Dir = request.RunDir
+		command.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+		stdout := &boundedBuffer{limit: 64}
+		stderr := &boundedBuffer{limit: 4096}
+		command.Stdout = stdout
+		command.Stderr = stderr
+		err := command.Run()
+		cancel()
+		if err == nil && !stdout.Overflow && !stderr.Overflow && strings.TrimSpace(stdout.String()) == "0" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return errors.New("pinned root SSH did not recover within the bootstrap retry window")
+		case <-ticker.C:
+		}
+	}
 }
 
 func normalizeMacOSBuildVolumeMode(mode string) (string, error) {

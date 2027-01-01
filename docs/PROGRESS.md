@@ -3652,3 +3652,16 @@ Job `job-26e1e1ff968101214b35f890a36e5182` built the matching SwiftShims PCM for
 The guest shut down cleanly (`guest_shutdown=true`, QEMU exit 0). Across 158 samples, QEMU RSS peaked at 5,939,707,904 bytes, cgroup memory at 11,838,767,104 bytes, run allocation at 247,693,312 bytes, and workspace free space bottomed at 1,575,968,768 bytes. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T181056Z-fff28a641826821a/`.
 
 ## 2027-01-01 · D631 · Rebuild host runtime after changing the pinned bootstrap script
+
+
+## 2027-01-01 · D634 · Diagnose an interrupted account bootstrap
+
+Run `run-20270101T193457Z-b1ced96d13da1a37` booted macOS 14.6.1/23G93/ARM64, authenticated the pinned root SSH connection, verified guest identity and file I/O, and reached `OS_READY` after about 27 minutes. Provisioning then failed while preparing the measured-headroom 2 GiB RAM-backed APFS build volume: the guest bootstrap SSH command exited 255. Guest serial output records `com.apple.MobileSoftwareUpdate` requesting an unmount of `Macintosh HD`; APFS reported it was waiting for the purgatory cleaner. This timing is consistent with transient guest-side storage/update work overlapping SSH bootstrap, but the available log does not prove the exact cause of SSH exit 255.
+
+The workflow requested `system_powerdown`, but no guest `SHUTDOWN` event arrived within the configured 600-second grace period. The supervisor escalated to QMP `quit`: `forced=true`, `guest_shutdown=false`, QEMU exit 0, and run outcome `CANCELLED`. This is not a clean guest shutdown and is not counted as restart evidence. Across 78 samples, QEMU RSS peaked at 5,896,253,440 bytes, cgroup memory at 11,553,341,440 bytes, run allocation at 119,652,352 bytes, and workspace free space bottomed at 1,698,447,360 bytes.
+
+D635 adds one bounded replay of the idempotent account/build-volume bootstrap after a status-255 SSH failure, but only after the pinned root identity authenticates again. Focused `go test -count=1 ./internal/guestprobe` passes with Go 1.26.5. Cloud validation of the retry is pending; a new run will use the same retained EACS parent, then continue the D634 3,500-second Swift frontend probe if provisioning succeeds. Full SPEC, R-001/R-005, M0–M5, managed ARM64 job completion, clean shutdown, restart, and revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T193457Z-b1ced96d13da1a37/`.
+
+## 2027-01-01 · D635 · Retry bootstrap after pinned SSH recovers
+
+The guest account bootstrap can lose its SSH transport while a booted system performs APFS/software-update work. The D635 host-side change keeps the existing 10-minute operation deadline, detects only SSH client exit status 255, probes root access through the same pinned identity, waits up to two minutes for recovery, and replays the bounded stream once. Other exit statuses retain the existing fail-fast behavior. The recovery test simulates a reset, authenticated root recovery, a successful replay, and managed UID 501 verification. `go test -count=1 ./internal/guestprobe` passed using Go 1.26.5. No guest script digest changed. Cloud CLI rebuild and actual guest verification are the next actions; this does not establish successful provisioning or a graceful restart.

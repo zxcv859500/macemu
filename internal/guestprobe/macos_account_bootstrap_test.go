@@ -280,3 +280,61 @@ func TestMacOSAccountBootstrapReportsSSHExitInsteadOfSelfCancellation(t *testing
 		t.Fatalf("bootstrap error exposed unfiltered SSH stderr: %v", err)
 	}
 }
+
+func TestMacOSAccountBootstrapRetriesAfterPinnedSSHRecovers(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is unavailable")
+	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDir := t.TempDir()
+	identity := filepath.Join(runDir, "identity")
+	keyCommand := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", identity)
+	if output, err := keyCommand.CombinedOutput(); err != nil {
+		t.Fatalf("generate temporary test identity: %v (%s)", err, output)
+	}
+	knownHosts := filepath.Join(runDir, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte(HostKeyAlias("hostkey://test/account-bootstrap-retry")+" ssh-ed25519 c3ludGhldGlj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshProgram := filepath.Join(runDir, "ssh-recovers")
+	state := filepath.Join(runDir, "bootstrap-attempts")
+	sshScript := "#!/bin/sh\nset -eu\n" +
+		"remote=''\nfor arg in \"$@\"; do remote=\"$arg\"; done\n" +
+		"if [ \"$remote\" = '/usr/bin/id -u' ]; then\n" +
+		"  case \"$*\" in\n" +
+		"    *root@127.0.0.1*) printf '0\\n' ;;\n" +
+		"    *macemu@127.0.0.1*) printf '501\\n' ;;\n" +
+		"    *) exit 90 ;;\n" +
+		"  esac\n  exit 0\nfi\n" +
+		"/bin/cat >/dev/null\n" +
+		"attempt=0\nif [ -f " + shellQuote(state) + " ]; then attempt=$(/bin/cat " + shellQuote(state) + "); fi\n" +
+		"attempt=$((attempt + 1))\nprintf '%s\\n' \"$attempt\" > " + shellQuote(state) + "\n" +
+		"if [ \"$attempt\" -eq 1 ]; then printf '%s\\n' 'Connection reset by peer' >&2; exit 255; fi\n" +
+		"printf '%s\\n' 'account=macemu' 'uid=501' 'created=yes' 'account_kind=admin' 'Remote Login: On' 'SSH service: pending host verification' 'volume=/Volumes/MacEmuBuild' 'max_bytes=2147483648' 'storage=guest-ram-apfs' 'owner=macemu' 'MACEMU_FIRST_BOOT_ACCOUNT_V1_OK'\n"
+	if err := os.WriteFile(sshProgram, []byte(sshScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := BootstrapMacOSAccount(context.Background(), MacOSAccountBootstrapRequest{
+		SSHProgram: sshProgram, ResourceRoot: root, Port: 2222, RunDir: runDir,
+		Credentials: Credentials{
+			Username: "root", IdentityFile: identity, KnownHostsFile: knownHosts,
+			HostKeyAlias: HostKeyAlias("hostkey://test/account-bootstrap-retry"),
+		},
+		ExpectedOSVersion: "14.6.1", ExpectedOSBuild: "23G93", ExpectedArchitecture: "arm64",
+		BuildVolumeMode: MacOSBuildVolumeModeRAM, Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("bootstrap after pinned SSH recovery: %v", err)
+	}
+	if result.UID != 501 || !result.ManagedAccountSSHAuthenticated || !result.SSHServiceReady || result.BuildVolumeStorage != "guest-ram-apfs" {
+		t.Fatalf("bootstrap result after retry=%+v", result)
+	}
+	if got, err := os.ReadFile(state); err != nil || string(got) != "2\n" {
+		t.Fatalf("bootstrap attempts=%q err=%v, want one replay after recovery", got, err)
+	}
+}
