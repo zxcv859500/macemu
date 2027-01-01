@@ -3,6 +3,7 @@ package guestprobe
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,26 @@ func TestAuthRotationPrivateDiagnosticIsBoundedAndNotPublic(t *testing.T) {
 	appendAuthRotationPrivateDiagnostic(probeErr, strings.Repeat("x", maximumAuthRotationPrivateDiagnosticBytes+256))
 	if got := probeErr.PrivateDiagnostic(); len(got) > maximumAuthRotationPrivateDiagnosticBytes {
 		t.Fatalf("private diagnostic has %d bytes; limit=%d", len(got), maximumAuthRotationPrivateDiagnosticBytes)
+	}
+}
+
+func TestWrappedAuthRotationSSHErrorPreservesPrivateDiagnostic(t *testing.T) {
+	inner := &ProbeError{
+		Code:              "GUEST_AUTH_ROTATION_FAILED",
+		Err:               errors.New("SSH command failed"),
+		privateDiagnostic: "ssh_process_error=exit status 73",
+	}
+	wrapped := wrapAuthRotationSSHError("could not install the per-run public key with the bootstrap identity", inner)
+
+	probeErr, ok := wrapped.(*ProbeError)
+	if !ok {
+		t.Fatalf("wrapped error type=%T; want *ProbeError", wrapped)
+	}
+	if got := probeErr.PrivateDiagnostic(); !strings.Contains(got, "ssh_process_error=exit status 73") {
+		t.Fatalf("private diagnostic=%q; want wrapped SSH process detail", got)
+	}
+	if strings.Contains(probeErr.Error(), "exit status 73") {
+		t.Fatalf("public error exposed private SSH detail: %q", probeErr.Error())
 	}
 }
 

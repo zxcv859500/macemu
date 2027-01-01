@@ -784,7 +784,12 @@ func wrapAuthRotationSSHError(action string, err error) error {
 		hasProbeErrorCode(err, "SSH_UNAVAILABLE") || hasProbeErrorCode(err, "SSH_CREDENTIAL_UNAVAILABLE") {
 		return err
 	}
-	return probeError("GUEST_AUTH_ROTATION_FAILED", errors.New(action))
+	failure := probeError("GUEST_AUTH_ROTATION_FAILED", errors.New(action))
+	var probeErr *ProbeError
+	if errors.As(err, &probeErr) {
+		appendAuthRotationPrivateDiagnostic(failure, probeErr.PrivateDiagnostic())
+	}
+	return failure
 }
 
 func hasProbeErrorCode(err error, code string) bool {
