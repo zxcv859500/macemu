@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D622 · Build a target-matched SwiftShims PCM in Cloud
+
+Run `run-20270101T094106Z-2d7d3dac82b37b1c` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 10:02:32Z and passed `VALIDATION_READY` 15/15 at 10:17:50Z. D622 used the rebuilt supervisor with the 30-second SSH auth-rotation allowance; per-run key installation and the corrected `project/` source extraction both passed.
+
+The guest ran pinned Clang in C17/`__swift__` mode and emitted exactly one `SwiftShims-*.pcm`. `-cc1 -module-file-info` identified module `SwiftShims` with triple `arm64-apple-macosx14.0.0`, matching the requested Swift/Clang target `arm64-apple-macosx14.0`. The probe then stopped at its own target guard: it searched for a `Target:` line, while Clang emits the target under `Target options` as `Triple:`. No Swift importer invocation occurred. The command ended `FAILED/COMMAND_EXIT_NONZERO` (guest exit 1 after 11.37 seconds; transport healthy). The guard now checks the `Triple:` field and accepts the normalized `.0.0` suffix, so the next run can test the explicit `-fmodule-file` import.
+
+macOS shut down gracefully at 10:19:35Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 77 samples, QEMU RSS peaked at 6,110,187,520 bytes, cgroup memory at 12,000,190,464 bytes, run allocation at 204,517,376 bytes, and workspace free space bottomed at 1,516,183,552 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T094106Z-2d7d3dac82b37b1c/`.
+
 ## 2027-01-01 · D621 · Retry prebuilt SwiftShims PCM after extending SSH budget
 
 Run `run-20270101T090101Z-7ffebce3c3854e8a` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 09:20:54Z and `VALIDATION_READY` 15/15 at 09:35:29Z. The corrected source archive, with `project/` at its root, passed source extraction. Job `job-cb53340ed9a8baf52af516fe61b9b272` then failed before command 0 during per-run auth rotation. Private pre-dispatch evidence records `install_per_run_authorization` and `ssh_process_error=signal: killed`. The job elapsed 10.05 seconds, matching the auth-rotation SSH command's 10-second cap; no Clang PCM or importer command ran. This points to the cap expiring while the guest's SSH/APFS path was slow, rather than a compiler failure.

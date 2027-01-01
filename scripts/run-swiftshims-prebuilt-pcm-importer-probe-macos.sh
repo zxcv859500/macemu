@@ -97,7 +97,7 @@ fi
 swift_shims_pcm="${pcm_list}"
 "${clang}" -cc1 -module-file-info "${swift_shims_pcm}" >"${module_info}" 2>"${stage_dir}/module-file-info.stderr"
 cat "${module_info}"
-if ! grep -Eq '^Target: arm64-apple-macosx14\.0(\.0)?$' "${module_info}"; then
+if ! grep -Eq '^[[:space:]]*Triple: arm64-apple-macosx14\.0(\.0)?$' "${module_info}"; then
 	printf 'SwiftShims PCM does not target %s\n' "${target}" >&2
 	exit 1
 fi
