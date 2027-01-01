@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D624 · Correct the direct-frontend probe cache path
+
+Run `run-20270101T110707Z-c4f886cc0838007a` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 11:27:36Z and `VALIDATION_READY` 15/15 at 11:43:54Z. The direct-frontend job did not reach Clang or Swift: the job environment set `SWIFT_MODULE_CACHE` to `/Volumes/MacEmu/Library/...`, which is not the guest build volume. Command 0 exited 1 after 2.938 seconds with `mkdir: /Volumes/MacEmu: Permission denied` (`COMMAND_EXIT_NONZERO`, transport healthy). This is a private job-spec path typo; no importer evidence was produced.
+
+D625 corrects the cache path to `/Volumes/MacEmuBuild/Library/...` and retries the direct `swift-frontend -typecheck` command extracted from `swiftc -###`. macOS shut down gracefully at 11:45:34Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 76 samples, QEMU RSS peaked at 6,200,651,776 bytes, cgroup memory at 12,162,347,008 bytes, run allocation at 181,665,792 bytes, and workspace free space bottomed at 1,527,177,216 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T110707Z-c4f886cc0838007a/`.
+
 ## 2027-01-01 · D623 · Pass the PCM directly to the Swift importer
 
 Run `run-20270101T102048Z-bdb868631a6faf87` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 10:42:52Z and `VALIDATION_READY` 15/15 at 10:57:03Z. With D622's 30-second SSH auth allowance and corrected `Triple:` check, the guest built exactly one SwiftShims PCM in C17/`__swift__` mode. Clang reported `Triple: arm64-apple-macosx14.0.0`; the guard accepted this normalized form for requested target `arm64-apple-macosx14.0`.

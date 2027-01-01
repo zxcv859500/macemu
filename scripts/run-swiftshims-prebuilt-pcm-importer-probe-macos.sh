@@ -48,6 +48,13 @@ if [[ ! -f "${swift_shims_module_map}" || ! -f "${swift_shims_dir}/SwiftStddef.h
 	printf '%s\n' 'SwiftShims or Clang resource module map is missing' >&2
 	exit 1
 fi
+case "${swift_cache}" in
+	/Volumes/MacEmuBuild/*) ;;
+	*)
+		printf 'Swift module cache must be on /Volumes/MacEmuBuild: %s\n' "${swift_cache}" >&2
+		exit 2
+		;;
+esac
 
 mkdir -p "${stage_dir}"
 rm -rf "${clang_cache}" "${swift_cache}"
