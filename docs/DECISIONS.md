@@ -1,12 +1,19 @@
 # Implementation decisions
 
+## D-591 · Keep the long Swift importer probe out of the boot acceptance path
+
+- **Date/status:** 2027-01-01; Cloud provisioning and the real ARM64 native-smoke compile/run passed in D635. The separate SwiftShims importer probe remains incomplete after the maximum practical guest-job command window.
+- **Evidence:** D635 built a `SwiftShims` PCM matching `arm64-apple-macosx14.0`, then invoked the pinned `swiftc -frontend -typecheck -primary-file` command. The guest process was active until the 3,500-second command limit sent SIGTERM; transport remained healthy, there was no compiler exit code, diagnostic, or completed importer output. The VM powered down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0). Available workspace space stayed above 1.43 GB, so this result is not evidence of host disk exhaustion.
+- **Decision and next:** preserve this as an unresolved diagnostic result rather than making the optional importer probe a boot gate. D636 will exercise the already-passing pinned ARM64 native smoke through the managed job runner, then a new Cloud run will verify restart and repeat native validation. If SwiftShims interoperability is required by a SPEC requirement, resume it using the observed command and the prewarmed native-smoke module cache; do not repeat another cold 3,500-second probe unchanged.
+- **Boundary:** D635 verifies actual Cloud macOS boot, authenticated managed account, pinned toolchain/SDK staging, 15/15 readiness assertions, native ARM64 compile/run, and graceful shutdown. It does not verify a successful managed job, restart/revalidation, the SwiftShims importer, or the full SPEC. Private evidence: `../macemu-private/runs/run-20270101T202210Z-2fe88473eb7fba61/`.
+
 ## D-590 · Retry account bootstrap after guest SSH recovery
 
-- **Date/status:** 2027-01-01; the bounded retry implementation and focused Go 1.26.5 test pass. Cloud validation is pending.
+- **Date/status:** 2027-01-01; the bounded retry implementation and focused Go 1.26.5 test pass. D635 then completed account/build-volume provisioning, pinned toolchain staging, and native readiness in Cloud; the specific SSH-reset retry branch was not separately reported by guest evidence.
 - **D634 evidence:** run `run-20270101T193457Z-b1ced96d13da1a37` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` and verified guest file I/O. RAM-backed APFS account/build-volume provisioning then failed with SSH exit status 255. Serial output records `com.apple.MobileSoftwareUpdate` requesting an APFS unmount of `Macintosh HD`, with the volume waiting for its purgatory cleaner. The controller immediately requested stop; guest powerdown produced no guest `SHUTDOWN` event in 600 seconds, so QMP quit was forced (`guest_shutdown=false`, QEMU exit 0). The guest booted and SSH had authenticated; this run does not show a permanent image, TSS, or license blocker.
 - **Decision and implementation:** on bootstrap SSH exit 255, check the pinned root identity over SSH until it recovers, for up to two minutes, then replay the bounded account/build-volume stream once. Reuse the existing overall bootstrap deadline. Repeated account setup and volume preparation validate managed state before writing; a script-level error still fails normally. No retry is made for other exit statuses.
 - **Verification:** `go test -count=1 ./internal/guestprobe` passed with pinned Go 1.26.5, including a test that simulates a reset, successful pinned-root recovery, a second bootstrap attempt, and managed-account UID verification.
-- **Next:** rebuild the Cloud CLI from this source and retry the same D634 importer work from the retained EACS parent. Confirm whether root SSH recovers, then continue provisioning, actual ARM64 job validation, graceful shutdown, restart, and revalidation. Full SPEC, R-001/R-005, and M0–M5 remain open.
+- **Next:** D636 will run a short managed ARM64 native-smoke job against the already verified toolchain, then continue with graceful shutdown, fresh boot, and revalidation. Full SPEC, R-001/R-005, and M0–M5 remain open.
 - **Private evidence:** `../macemu-private/runs/run-20270101T193457Z-b1ced96d13da1a37/`.
 
 ## D-589 · Extend the actual Cloud SwiftShims frontend compile
