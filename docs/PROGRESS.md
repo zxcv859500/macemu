@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D620 · Boot Cloud macOS and fix probe archive layout
+
+Run `run-20270101T081957Z-93b380107529e61b` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 08:40:59Z, then passed `VALIDATION_READY` 15/15 at 08:57:41Z, including the guest's actual ARM64 native compile/run prewarm. The D620 managed job was accepted, but source extraction failed at 08:58:26Z with `GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no PCM/importer evidence was produced. Inspection found the job requires a `project/` directory in the source archive, but the generated archive placed the probe script at its root. This is a packaging error, not a compiler result.
+
+The guest shut down gracefully at 08:59:24Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 78 resource samples, QEMU RSS peaked at 6,159,081,472 bytes, cgroup memory at 12,003,663,872 bytes, run allocation at 183,078,912 bytes, and workspace free space bottomed at 1,548,943,360 bytes; OOM counters stayed at zero. Next, add `project/` to the archive and repeat the Clang-built C17/`__swift__` SwiftShims PCM plus explicit Swift import experiment. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T081957Z-93b380107529e61b/`.
+
 ## 2027-01-01 · D617–D619 · Reach SwiftShims importer probes inside Cloud macOS
 
 D617 (`run-20270101T055237Z-fbc7b0d7bc7dafd5`) and D618 (`run-20270101T070001Z-7e2a8c69fb3c114c`) booted authenticated macOS 14.6.1/23G93/ARM64, passed `VALIDATION_READY` 15/15, and rotated per-run SSH auth. D617 dispatched the `sys/types.h` Swift importer stage; the guest command ran its full 1,800-second deadline without producing a PCM, output, or diagnostic and ended `TIMED_OUT/JOB_TIMEOUT` with transport healthy. D618 then rejected its job specification before command execution (`GUEST_COMMAND_REQUEST_INVALID`, `RESULT_UNKNOWN`, transport error): two environment keys used the reserved `MACEMU_*` prefix. The public probe now uses `SWIFT_IMPORTER_STAGE` and `SWIFT_MODULE_CACHE`, and the protocol test covers the reserved-prefix rejection.
