@@ -13,6 +13,7 @@ target="arm64-apple-macosx14.0"
 module_feature="found_incompatible_headers__check_search_paths"
 probe_root="${TMPDIR:?TMPDIR must point to writable guest storage}/macemu-swiftshims-prebuilt-pcm-probe"
 stage="${SWIFT_IMPORTER_STAGE:-stddef}"
+execution_mode="${SWIFT_IMPORTER_EXECUTION_MODE:-driver}"
 clang_cache="${probe_root}/clang-module-cache"
 swift_cache="${SWIFT_MODULE_CACHE:-/Volumes/MacEmuBuild/Library/Caches/MacEmu/swiftshims-prebuilt-pcm-${stage}}"
 stage_dir="${probe_root}/${stage}"
@@ -165,7 +166,48 @@ printf '%s\n' 'SWIFT_PREBUILT_PCM_FRONTEND_JOBS_END'
 printf '%s\n' 'MACEMU_SWIFTSHIMS_PREBUILT_PCM_IMPORT_BEGIN'
 start_seconds=$(/bin/date +%s)
 swift_status=0
-"${swiftc}" "${swift_args[@]}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
+case "${execution_mode}" in
+	driver)
+		"${swiftc}" "${swift_args[@]}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
+		;;
+	frontend)
+		direct_command_file="${stage_dir}/direct-frontend-command.sh"
+		python3 - "${driver_jobs}" "${direct_command_file}" <<'PY'
+import os
+import shlex
+import sys
+
+source_path, command_path = sys.argv[1:]
+for line in open(source_path, encoding="utf-8", errors="replace"):
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        continue
+    if (
+        argv
+        and os.path.basename(argv[0]) == "swift-frontend"
+        and "-frontend" in argv
+        and "-typecheck" in argv
+        and "-primary-file" in argv
+    ):
+        with open(command_path, "w", encoding="utf-8") as command_file:
+            command_file.write(" ".join(shlex.quote(argument) for argument in argv))
+            command_file.write("\n")
+        break
+else:
+    raise SystemExit("could not locate the swift-frontend typecheck command")
+PY
+		direct_command="$(cat "${direct_command_file}")"
+		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_BEGIN'
+		cat "${direct_command_file}"
+		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_END'
+		eval "${direct_command}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
+		;;
+	*)
+		printf 'unsupported Swift importer execution mode: %s\n' "${execution_mode}" >&2
+		exit 2
+		;;
+esac
 end_seconds=$(/bin/date +%s)
 cat "${swift_stdout}" "${swift_stderr}"
 if [[ "${swift_status}" -ne 0 ]]; then

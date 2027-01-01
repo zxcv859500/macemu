@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D623 · Pass the PCM directly to the Swift importer
+
+Run `run-20270101T102048Z-bdb868631a6faf87` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 10:42:52Z and `VALIDATION_READY` 15/15 at 10:57:03Z. With D622's 30-second SSH auth allowance and corrected `Triple:` check, the guest built exactly one SwiftShims PCM in C17/`__swift__` mode. Clang reported `Triple: arm64-apple-macosx14.0.0`; the guard accepted this normalized form for requested target `arm64-apple-macosx14.0`.
+
+The Swift driver printed an actual `swift-frontend -typecheck` invocation containing `-fmodule-file=SwiftShims=<pcm>`, the SwiftShims and Clang resource module maps, C17, `__swift__`, and the module feature. The run omitted direct module-build mode. Swift importer execution began but produced no further stdout/stderr or success/error diagnostic for 356.585 seconds, then command timeout sent SIGTERM at 360 seconds. The job ended `FAILED/COMMAND_SIGNALED`, `transport_error=false`. The prebuilt PCM reached the frontend, but this run did not establish whether the stall was in Swift's fallback dependency scanner or the importer itself.
+
+Next isolate those stages: use `swiftc -###` to capture the frontend command, then run the exact `swift-frontend -typecheck` invocation directly so the driver's fallback dependency-scanner orchestration is bypassed. Compare output and completion time against this run. macOS shut down gracefully at 11:04:35Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 87 samples, QEMU RSS peaked at 6,153,728,000 bytes, cgroup memory at 12,114,685,952 bytes, run allocation at 250,994,688 bytes, and workspace free space bottomed at 1,463,783,424 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T102048Z-bdb868631a6faf87/`.
+
 ## 2027-01-01 · D622 · Build a target-matched SwiftShims PCM in Cloud
 
 Run `run-20270101T094106Z-2d7d3dac82b37b1c` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 10:02:32Z and passed `VALIDATION_READY` 15/15 at 10:17:50Z. D622 used the rebuilt supervisor with the 30-second SSH auth-rotation allowance; per-run key installation and the corrected `project/` source extraction both passed.
