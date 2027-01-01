@@ -1,10 +1,17 @@
 # Implementation decisions
 
+## D-592 · Match the managed-job archive root to its working directory
+
+- **Date/status:** 2027-01-01; D636 reached Cloud `VALIDATION_READY` 15/15 and shut down normally, but the managed native smoke command was not dispatched.
+- **Evidence and diagnosis:** job `job-e7ed46fdd548ba40131c3113409d46c1` finalized as `INFRASTRUCTURE_ERROR/GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no source archive digest was recorded. D636's archive placed `scripts/...` and `internal/...` at its root while the job spec selected `working_directory: project`. The prior accepted D635 archive contains an explicit top-level `project/` directory. The next archive will use the same project-root layout.
+- **Next:** rerun the D636 native-smoke job as D637 with `project/scripts/...` and `project/internal/...` archive members. Keep the same pinned source, SDK, target, and prewarmed module cache; verify the job marker, then continue to graceful shutdown and a fresh Cloud boot/revalidation.
+- **Private evidence:** `../macemu-private/runs/run-20270101T224458Z-e9526b9212159b25/`.
+
 ## D-591 · Keep the long Swift importer probe out of the boot acceptance path
 
 - **Date/status:** 2027-01-01; Cloud provisioning and the real ARM64 native-smoke compile/run passed in D635. The separate SwiftShims importer probe remains incomplete after the maximum practical guest-job command window.
 - **Evidence:** D635 built a `SwiftShims` PCM matching `arm64-apple-macosx14.0`, then invoked the pinned `swiftc -frontend -typecheck -primary-file` command. The guest process was active until the 3,500-second command limit sent SIGTERM; transport remained healthy, there was no compiler exit code, diagnostic, or completed importer output. The VM powered down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0). Available workspace space stayed above 1.43 GB, so this result is not evidence of host disk exhaustion.
-- **Decision and next:** preserve this as an unresolved diagnostic result rather than making the optional importer probe a boot gate. D636 will exercise the already-passing pinned ARM64 native smoke through the managed job runner, then a new Cloud run will verify restart and repeat native validation. If SwiftShims interoperability is required by a SPEC requirement, resume it using the observed command and the prewarmed native-smoke module cache; do not repeat another cold 3,500-second probe unchanged.
+- **Decision and next:** preserve this as an unresolved diagnostic result rather than making the optional importer probe a boot gate. D636's first managed-smoke attempt did not reach guest command dispatch because its source archive omitted the required `project/` root; D637 corrects the archive layout and retries the same pinned ARM64 native smoke. If SwiftShims interoperability is required by a SPEC requirement, resume it using the observed command and the prewarmed native-smoke module cache; do not repeat another cold 3,500-second probe unchanged.
 - **Boundary:** D635 verifies actual Cloud macOS boot, authenticated managed account, pinned toolchain/SDK staging, 15/15 readiness assertions, native ARM64 compile/run, and graceful shutdown. It does not verify a successful managed job, restart/revalidation, the SwiftShims importer, or the full SPEC. Private evidence: `../macemu-private/runs/run-20270101T202210Z-2fe88473eb7fba61/`.
 
 ## D-590 · Retry account bootstrap after guest SSH recovery
