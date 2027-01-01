@@ -1,5 +1,13 @@
 # Implementation progress
 
+## 2027-01-01 · D608–D609 · Probe SwiftShims PCM construction in Cloud
+
+Both runs forked the retained Cloud macOS baseline and reached authenticated macOS 14.6.1 / 23G93 / ARM64 `OS_READY`, streamed the pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 subsets to the guest-RAM APFS build volume, passed `VALIDATION_READY` 15/15, and gracefully shut down with QEMU exit 0. Each separate managed Swift job compiled and ran an ARM64 executable and collected the 34,384-byte artifact with SHA-256 `1e1df480b92fbb998f3150f5f992e90029f38d6e7b64ab53678beb561be7d892`.
+
+D608 (`run-20261231T234209Z-12e40b79845d5ca4`, OS_READY at 00:01:47Z) switched the SwiftShims PCM probe to C++17 and libc++; this cleared the earlier C-mode libc++ parser errors. The next diagnostic was `no member named 'nullptr_t' in the global namespace`. D609 (`run-20270101T001956Z-2268356bd63dfdb9`, OS_READY at 00:40:28Z) injected `typedef decltype(nullptr) nullptr_t;` into both the candidate PCM and importer compile. The missing-type errors disappeared, but no `SwiftShims-*.pcm` appeared in the module cache, and the job failed with `expected exactly one SwiftShims PCM, found 0` (`COMMAND_EXIT_NONZERO`, guest exit 1, transport healthy). The managed Swift smoke succeeded independently in both failed probe jobs.
+
+D609 resource samples peaked at 5,966,012,416 bytes QEMU RSS and 11,349,168,128 bytes cgroup memory, with 208,822,272 bytes run allocation and a minimum 1,684,283,392 bytes workspace free. OOM counters remained zero. This shows the remaining blocker in this probe is module emission/configuration, not host storage or memory exhaustion. Next: inspect the installed SwiftShims module map and invoke an explicit module build, then verify the produced PCM is passed into `swift-frontend`. Full SPEC and Cloud restart/revalidation gates remain open.
+
 ## 2026-12-31 · D-604 · Match the SwiftShims PCM importer configuration
 
 Run `run-20261231T192930Z-b8b7a6cc0a67fcb0` resumed the D-603 compacted EACS state. Authenticated SSH verified macOS 14.6.1 / 23G93 / ARM64 and guest file I/O (`OS_READY`) at 19:50:55Z. Pinned CLT 16.4 / Swift 6.1.2 (819,223,266-byte selected tree) and SDK 15.5 (101,476,716-byte selected tree) streamed to the 2 GiB guest-RAM APFS build volume. The native-smoke prewarm passed all 15 assertions at 20:03:52Z, compiled an ARM64 Mach-O, and ran with exact output `MACEMU_NATIVE_SMOKE_V1_OK`.
