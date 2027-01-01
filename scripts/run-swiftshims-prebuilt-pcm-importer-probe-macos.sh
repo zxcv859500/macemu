@@ -208,6 +208,7 @@ PY
 		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_BEGIN'
 		cat "${direct_command_file}"
 		printf '%s\n' 'SWIFT_DIRECT_FRONTEND_COMMAND_END'
+		export DEVELOPER_DIR="${clt}"
 		eval "${direct_command}" >"${swift_stdout}" 2>"${swift_stderr}" || swift_status=$?
 		;;
 	*)

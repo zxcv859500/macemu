@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-01 · D625 · Supply the developer directory to direct Swift frontend
+
+Run `run-20270101T114654Z-3d31bbb0b4219d41` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 12:09:34Z and `VALIDATION_READY` 15/15 at 12:24:16Z. The corrected Swift cache path passed its volume guard, and Clang built the target-matched SwiftShims PCM. The direct frontend command was constructed from the `swiftc -###` typecheck job, then exited 1 after 38.324 seconds. Its stderr was `xcode-select: error: No developer tools were found and no install could be requested`; no importer result was produced. This direct process lacked the developer-directory environment that the Swift driver normally supplies.
+
+The probe now exports `DEVELOPER_DIR=/Volumes/MacEmuBuild/Library/Developer/CommandLineTools` for direct frontend execution. D626 retries with that path. macOS shut down gracefully at 12:26:31Z (`guest_shutdown=true`, `forced=false`, QEMU exit 0); base integrity, process, and port cleanup passed. Across 79 samples, QEMU RSS peaked at 6,158,811,136 bytes, cgroup memory at 11,908,579,328 bytes, run allocation at 186,077,184 bytes, and workspace free space bottomed at 1,516,859,392 bytes; OOM counters stayed at zero. Full SPEC, R-001/R-005, M0–M5, and Cloud restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270101T114654Z-3d31bbb0b4219d41/`.
+
 ## 2027-01-01 · D624 · Correct the direct-frontend probe cache path
 
 Run `run-20270101T110707Z-c4f886cc0838007a` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY` at 11:27:36Z and `VALIDATION_READY` 15/15 at 11:43:54Z. The direct-frontend job did not reach Clang or Swift: the job environment set `SWIFT_MODULE_CACHE` to `/Volumes/MacEmu/Library/...`, which is not the guest build volume. Command 0 exited 1 after 2.938 seconds with `mkdir: /Volumes/MacEmu: Permission denied` (`COMMAND_EXIT_NONZERO`, transport healthy). This is a private job-spec path typo; no importer evidence was produced.
