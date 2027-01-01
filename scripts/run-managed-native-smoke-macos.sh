@@ -29,6 +29,7 @@ if [[ "${sdk_identity}" != '15.5' ]]; then
 	exit 1
 fi
 
+/bin/mkdir -p "${tmp_root}"
 run_dir="$(/usr/bin/mktemp -d "${tmp_root}/macemu-managed-native-smoke.XXXXXX")"
 /bin/chmod 700 "${run_dir}"
 trap '/bin/rm -rf "${run_dir}"' EXIT
