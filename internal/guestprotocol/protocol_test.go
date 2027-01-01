@@ -268,6 +268,7 @@ func TestProtocolRejectsUnsafeAndUnresolvedRequests(t *testing.T) {
 		{"relative executable traversal", func(r *Request) { r.Argv[0] = "../../tool" }},
 		{"secret reference", func(r *Request) { r.SecretRefs = []string{"token"} }},
 		{"reserved environment", func(r *Request) { r.Environment = map[string]string{"PATH": "/tmp"} }},
+		{"reserved MacEmu environment", func(r *Request) { r.Environment = map[string]string{"MACEMU_SWIFT_IMPORTER_STAGE": "stddef"} }},
 		{"invalid nonce", func(r *Request) { r.Nonce = strings.Repeat("G", 64) }},
 		{"dot run identifier", func(r *Request) { r.RunID = ".." }},
 		{"empty job identifier suffix", func(r *Request) { r.JobID = "job-" }},
