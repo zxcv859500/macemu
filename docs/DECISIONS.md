@@ -1,5 +1,13 @@
 # Implementation decisions
 
+## D-589 · Extend the actual Cloud SwiftShims frontend compile
+
+- **Date/status:** 2027-01-01; D633 booted real macOS in Cloud, passed pinned toolchain provisioning and the ARM64 native smoke, and executed the direct importer frontend. Import completion remains unproven.
+- **Cloud evidence:** run `run-20270101T181056Z-fff28a641826821a` reached authenticated macOS 14.6.1/23G93/ARM64 `OS_READY`; the managed account SSH check passed. The 2 GiB guest-RAM APFS volume received the selected 819,223,266-byte CLT/Swift tree and 101,476,716-byte SDK tree. `VALIDATION_READY` passed 15/15 assertions, including an ARM64 Mach-O compile/run with exact output `MACEMU_NATIVE_SMOKE_V1_OK`. Job `job-26e1e1ff968101214b35f890a36e5182` built the matching SwiftShims PCM, selected the `driver-frontend` branch, and ran the emitted `swiftc -frontend -typecheck` command for 1,189.095 seconds. The 1,200-second command limit ended it with SIGTERM: `FAILED/COMMAND_SIGNALED`, no compiler exit code, and `transport_error=false`. No compiler diagnostic or completed importer result was captured.
+- **Decision and next:** D634 retries the same diagnostic probe with a 3,500-second command deadline and 3,600-second job deadline. Both fit the existing 3,600-second hard limits, leaving time for result finalization. The frontend was observed CPU-active, so this timeout does not establish a compiler rejection, transport failure, or impossibility. If it reaches the longer deadline, narrow the SDK/module work based on the live frontend evidence before another full-duration attempt.
+- **Shutdown/storage:** the run stopped through guest powerdown (`guest_shutdown=true`, QEMU exit 0). Across 158 samples, QEMU RSS peaked at 5,939,707,904 bytes, cgroup memory at 11,838,767,104 bytes, run allocation at 247,693,312 bytes, and workspace free space bottomed at 1,575,968,768 bytes. No full CLT/SDK package was committed to the public repository.
+- **Boundary:** D633 proves Cloud boot, authenticated account SSH, pinned toolchain provisioning, and native ARM64 compile/run. It does not prove the SwiftShims importer completed, a Foundation artifact, the full SPEC, R-001/R-005, or M0–M5. Private evidence: `../macemu-private/runs/run-20270101T181056Z-fff28a641826821a/`.
+
 ## D-588 · Inspect SwiftShims discovery inside the Cloud guest
 
 - **Date/status:** 2026-12-31; actual Cloud boot, pinned toolchain provisioning, and ARM64 native smoke passed; Foundation import remains blocked by a guest module lookup error.
