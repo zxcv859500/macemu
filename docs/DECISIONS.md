@@ -1,24 +1,24 @@
 # Implementation decisions
 
-## D-593 · Avoid a missing xcrun in the managed native smoke
+## D-593 · Provide a valid developer directory to the managed native smoke
 
-- **Date/status:** 2027-01-02; D637 validated the corrected archive layout and reached the managed smoke command, but the command exited before compilation.
-- **Evidence:** job `job-48d264035d7d0011b6fdd8c9ff9916a3` ran for 69.36 seconds and exited 1 with healthy transport. Stderr reports `xcrun: error: invalid DEVELOPER_DIR path (/Volumes/MacEmuBuild/Library/Developer/CommandLineTools), missing xcrun at: .../usr/bin/xcrun`. The staged CLT subset provides `swiftc` but not `xcrun`; the smoke script already invokes the pinned `swiftc` path and passes the pinned SDK explicitly.
-- **Decision and next:** clear inherited `DEVELOPER_DIR` instead of pointing it at a CLT subset without `xcrun`. D638 will retry the same pinned source, ARM64 target, SDK, and module cache with the updated runner. Verify the managed success marker and clean shutdown before restart/revalidation.
-- **Private evidence:** `../macemu-private/runs/run-20270101T232936Z-71a601921b55914e/`.
+- **Date/status:** 2027-01-02; D637 and D638 reached the managed smoke command, but both stopped before compilation during developer-directory discovery.
+- **Evidence:** D637 job `job-48d264035d7d0011b6fdd8c9ff9916a3` ran for 69.36 seconds and reported that the staged CLT path was invalid because it lacks `usr/bin/xcrun`. D638 job `job-d3fa4ab76974f6abb989c9a22c913b32` ran for 153.97 seconds after clearing `DEVELOPER_DIR`, then `xcode-select` reported that no developer tools were active. Both had healthy transport and clean guest shutdown. The CLT subset contains the pinned compiler but not xcrun; it must remain unmodified.
+- **Decision and next:** create a job-private developer-directory shim with symlinks to the pinned CLT tools/resources and the guest's `/usr/bin/xcrun`, then set `DEVELOPER_DIR` to that shim for the managed compile. D639 will retry the same pinned source, ARM64 target, SDK, and prewarmed module cache. Verify the managed success marker and clean shutdown before restart/revalidation.
+- **Private evidence:** `../macemu-private/runs/run-20270101T232936Z-71a601921b55914e/` and `../macemu-private/runs/run-20270102T001157Z-69611be21d9cadef/`.
 
 ## D-592 · Match the managed-job archive root to its working directory
 
-- **Date/status:** 2027-01-02; D636 reached Cloud `VALIDATION_READY` 15/15 and shut down normally, but the managed native smoke command was not dispatched. D637 confirmed the archive-root correction and advanced to command execution.
+- **Date/status:** 2027-01-02; D636 reached Cloud `VALIDATION_READY` 15/15 and shut down normally, but the managed native smoke command was not dispatched. D637 and D638 confirmed the archive-root correction and advanced to command execution.
 - **Evidence and diagnosis:** job `job-e7ed46fdd548ba40131c3113409d46c1` finalized as `INFRASTRUCTURE_ERROR/GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no source archive digest was recorded. D636's archive placed `scripts/...` and `internal/...` at its root while the job spec selected `working_directory: project`. The prior accepted D635 archive contains an explicit top-level `project/` directory. D637 used that root and reached the managed command; its separate `DEVELOPER_DIR` failure is recorded in D-593.
-- **Decision and next:** preserve `project/` as the root directory in managed job archives. D638 retries the native-smoke job with the corrected archive layout and cleared `DEVELOPER_DIR`; then continue through graceful shutdown and fresh Cloud boot/revalidation.
+- **Decision and next:** preserve `project/` as the root directory in managed job archives. D639 retries with the corrected archive layout and a valid developer-directory shim; then continue through graceful shutdown and fresh Cloud boot/revalidation.
 - **Private evidence:** `../macemu-private/runs/run-20270101T224458Z-e9526b9212159b25/`.
 
 ## D-591 · Keep the long Swift importer probe out of the boot acceptance path
 
 - **Date/status:** 2027-01-01; Cloud provisioning and the real ARM64 native-smoke compile/run passed in D635. The separate SwiftShims importer probe remains incomplete after the maximum practical guest-job command window.
 - **Evidence:** D635 built a `SwiftShims` PCM matching `arm64-apple-macosx14.0`, then invoked the pinned `swiftc -frontend -typecheck -primary-file` command. The guest process was active until the 3,500-second command limit sent SIGTERM; transport remained healthy, there was no compiler exit code, diagnostic, or completed importer output. The VM powered down normally (`guest_shutdown=true`, `forced=false`, QEMU exit 0). Available workspace space stayed above 1.43 GB, so this result is not evidence of host disk exhaustion.
-- **Decision and next:** preserve this as an unresolved diagnostic result rather than making the optional importer probe a boot gate. D636's first managed-smoke attempt did not reach guest command dispatch because its source archive omitted the required `project/` root; D637 corrects the archive layout and retries the same pinned ARM64 native smoke. If SwiftShims interoperability is required by a SPEC requirement, resume it using the observed command and the prewarmed native-smoke module cache; do not repeat another cold 3,500-second probe unchanged.
+- **Decision and next:** preserve this as an unresolved diagnostic result rather than making the optional importer probe a boot gate. D636's archive-root issue was fixed in D637, and D637/D638 identified developer-directory setup failures recorded in D-593. After the managed smoke succeeds, continue through clean shutdown and fresh Cloud boot/revalidation. If SwiftShims interoperability is required by a SPEC requirement, resume it using the observed command and the prewarmed native-smoke module cache; do not repeat another cold 3,500-second probe unchanged.
 - **Boundary:** D635 verifies actual Cloud macOS boot, authenticated managed account, pinned toolchain/SDK staging, 15/15 readiness assertions, native ARM64 compile/run, and graceful shutdown. It does not verify a successful managed job, restart/revalidation, the SwiftShims importer, or the full SPEC. Private evidence: `../macemu-private/runs/run-20270101T202210Z-2fe88473eb7fba61/`.
 
 ## D-590 · Retry account bootstrap after guest SSH recovery
