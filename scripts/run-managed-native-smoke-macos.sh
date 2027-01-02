@@ -40,7 +40,7 @@ compile_stderr="${run_dir}/compile.stderr"
 execution_stdout="${run_dir}/execution.stdout"
 execution_stderr="${run_dir}/execution.stderr"
 
-export DEVELOPER_DIR="${clt}"
+unset DEVELOPER_DIR
 if ! "${swiftc}" -module-cache-path "${module_cache}" -sdk "${sdk}" -target "${target}" "${source_file}" -o "${executable}" >"${compile_stdout}" 2>"${compile_stderr}"; then
 	cat "${compile_stdout}" "${compile_stderr}" >&2
 	exit 1
