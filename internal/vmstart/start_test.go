@@ -798,6 +798,11 @@ func TestWriteNativeToolchainStreamRecordCreatesPrivateDirectory(t *testing.T) {
 			CompilerTreeSHA256: strings.Repeat("d", 64), SDKPackageSHA256: strings.Repeat("e", 64),
 			SDKTreeSHA256: strings.Repeat("f", 64), BuildVolume: "/Volumes/MacEmuBuild",
 		},
+		NativeToolchainRuntime: &guestprobe.AppleCLTRuntimeEvidence{
+			SwiftCompilerPath: "/Volumes/MacEmuBuild/Library/Developer/CommandLineTools/usr/bin/swiftc",
+			SDKPath:           "/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk",
+			CompilerVersion:   "Apple Swift version 6.1.2 (swiftlang)",
+		},
 	}
 	if err := writeNativeToolchainStreamRecord(root, "run-toolchain-stream-001", stage); err != nil {
 		t.Fatalf("write toolchain stream record without a preexisting private directory: %v", err)
@@ -816,7 +821,8 @@ func TestWriteNativeToolchainStreamRecordCreatesPrivateDirectory(t *testing.T) {
 	}
 	var decoded nativeToolchainStreamRecord
 	if err := json.Unmarshal(data, &decoded); err != nil || decoded.RunID != "run-toolchain-stream-001" ||
-		decoded.Stream.SDKTreeSHA256 != stage.NativeToolchainStream.SDKTreeSHA256 {
+		decoded.Stream.SDKTreeSHA256 != stage.NativeToolchainStream.SDKTreeSHA256 ||
+		decoded.Runtime.SDKPath != stage.NativeToolchainRuntime.SDKPath {
 		t.Fatalf("decoded stream record=%+v err=%v", decoded, err)
 	}
 	if err := writeNativeToolchainStreamRecord(root, "run-toolchain-stream-001", stage); err == nil {

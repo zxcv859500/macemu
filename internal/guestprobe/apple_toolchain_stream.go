@@ -21,6 +21,8 @@ const (
 	appleToolchainBuildVolumeReadyWaitSeconds = 120
 	appleToolchainBuildVolumeMaxBytes         = uint64(2 << 30)
 	appleToolchainBuildVolumeStorage          = "guest-root-apfs-sparse-image"
+	appleCLTStreamedPath                      = "/Volumes/MacEmuBuild/Library/Developer/CommandLineTools"
+	appleCLTRuntimeToken                      = "MACEMU_APPLE_CLT_RUNTIME_V1_OK"
 	appleCLTProfileSHA256                     = "b7ddb7fb73f1d6b5b3c1fdf0d6bd6ee72f9be0b3aea4c363b7d9768f996a47df"
 	appleSDKProfileSHA256                     = "cdc55cafa45e72007d754f8250d2d09c40c49c689a9c388142fb87ba36cfe7b2"
 	appleCLTStreamerSHA256                    = "7424a1c282735cc97f36ee622aa1ec63723db382dc8205a99e7295efd9f221ec"
@@ -63,6 +65,105 @@ type AppleToolchainStreamResult struct {
 	BuildVolume           string `json:"build_volume"`
 	BuildVolumeMaxBytes   uint64 `json:"build_volume_max_bytes"`
 	BuildVolumeStorage    string `json:"build_volume_storage"`
+}
+
+// AppleCLTRuntimeEvidence records the pinned compiler and SDK paths that
+// managed jobs invoke directly with an explicit SDK.
+type AppleCLTRuntimeEvidence struct {
+	SwiftCompilerPath string `json:"swift_compiler_path"`
+	SDKPath           string `json:"sdk_path"`
+	CompilerVersion   string `json:"compiler_version"`
+}
+
+// VerifyAppleCLTRuntime confirms that the range-streamed compiler and SDK are
+// usable from the guest build volume. It does not require a full Xcode or CLT
+// developer-directory installation.
+func VerifyAppleCLTRuntime(ctx context.Context, request Request) (AppleCLTRuntimeEvidence, error) {
+	if ctx == nil {
+		return AppleCLTRuntimeEvidence{}, probeError("APPLE_CLT_RUNTIME_INVALID", errors.New("context is required"))
+	}
+	if err := ctx.Err(); err != nil {
+		return AppleCLTRuntimeEvidence{}, err
+	}
+	if request.Timeout <= 0 || request.Timeout > maximumSSHTimeout {
+		return AppleCLTRuntimeEvidence{}, probeError("APPLE_CLT_RUNTIME_INVALID", errors.New("runtime verification timeout is outside the bounded SSH operation window"))
+	}
+	if err := validateRequest(request); err != nil {
+		return AppleCLTRuntimeEvidence{}, probeError("APPLE_CLT_RUNTIME_INVALID", err)
+	}
+
+	operation, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+	command := exec.CommandContext(operation, request.SSHProgram, sshCommandArgs(request, appleCLTRuntimeVerificationCommand())...)
+	command.Dir = request.RunDir
+	command.Env = []string{"HOME=" + request.RunDir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
+	stdout := &boundedBuffer{limit: 4096}
+	stderr := &boundedBuffer{limit: 64 << 10}
+	command.Stdout = stdout
+	command.Stderr = stderr
+	if err := command.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return AppleCLTRuntimeEvidence{}, ctxErr
+		}
+		if errors.Is(operation.Err(), context.DeadlineExceeded) {
+			return AppleCLTRuntimeEvidence{}, context.DeadlineExceeded
+		}
+		if stdout.Overflow || stderr.Overflow {
+			return AppleCLTRuntimeEvidence{}, errors.New("Apple CLT runtime diagnostics exceeded the bounded output limit")
+		}
+		return AppleCLTRuntimeEvidence{}, fmt.Errorf("verify the pinned Apple CLT runtime: %w%s", err, formatAppleStreamDiagnostic(stderr.String()))
+	}
+	if stdout.Overflow || stderr.Overflow {
+		return AppleCLTRuntimeEvidence{}, errors.New("Apple CLT runtime diagnostics exceeded the bounded output limit")
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	expectedCompiler := filepath.Join(appleCLTStreamedPath, "usr/bin/swiftc")
+	expectedSDK := filepath.Join(appleToolchainBuildVolume, "SDKs/MacOSX15.5.sdk")
+	if len(lines) != 4 || lines[0] != appleCLTRuntimeToken || lines[1] != expectedCompiler ||
+		lines[2] != expectedSDK || !strings.Contains(lines[3], "Apple Swift version 6.1.2") {
+		return AppleCLTRuntimeEvidence{}, errors.New("guest did not return the expected pinned Apple CLT compiler and SDK evidence")
+	}
+	return AppleCLTRuntimeEvidence{SwiftCompilerPath: lines[1], SDKPath: lines[2], CompilerVersion: lines[3]}, nil
+}
+
+func appleCLTRuntimeVerificationCommand() string {
+	return `set -eu
+step=verify_clt_tree
+failure_handler() {
+	exit_code=$?
+	if [ "$exit_code" -ne 0 ]; then
+		/usr/bin/printf 'MACEMU_APPLE_CLT_RUNTIME_FAILURE step=%s status=%s\n' "$step" "$exit_code" >&2
+	fi
+	exit "$exit_code"
+}
+trap failure_handler EXIT
+clt='/Volumes/MacEmuBuild/Library/Developer/CommandLineTools'
+sdk='/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk'
+marker='/Volumes/MacEmuBuild/.macemu-cltools-swift-6.1.2-validated.json'
+/bin/test -x "$clt/usr/bin/swiftc"
+step=check_marker_presence
+/bin/test -s "$marker"
+step=check_package_digest
+/usr/bin/grep -Fq '"artifact_sha256":"43c15c1f952c7a4c1a8f67c6b46350b83e217c610d7d3c14aa09e88bb251a4b6"' "$marker"
+step=check_tree_digest
+/usr/bin/grep -Fq '"selected_tree_sha256":"ab0148738632151dea4f46e76f0b625c02b518b1e1c20acfda3af61e87b2a461"' "$marker"
+step=verify_sdk_marker
+/bin/test -s "$sdk/.macemu-sdk-package-validated.json"
+/usr/bin/grep -Fq '"artifact_sha256":"ba3453d62b3d2babf67f3a4a44e8073d6555c85f114856f4390a1f53bd76e24a"' "$sdk/.macemu-sdk-package-validated.json"
+/usr/bin/grep -Fq '"selected_tree_sha256":"b9c8890e393104735c7df3f0ae6f24a4f86feba27a1ab52606292ce7c3235f6f"' "$sdk/.macemu-sdk-package-validated.json"
+step=verify_sdk_settings
+/bin/test -s "$sdk/SDKSettings.plist"
+sdk_version=$(/usr/libexec/PlistBuddy -c 'Print :Version' "$sdk/SDKSettings.plist")
+[ "$sdk_version" = 15.5 ]
+step=verify_swiftc_version
+if compiler_output=$("$clt/usr/bin/swiftc" --version 2>&1); then :; else exit 1; fi
+compiler_version=$(/usr/bin/printf '%s\n' "$compiler_output" | /usr/bin/grep -F 'Apple Swift version 6.1.2' | /usr/bin/head -n 1 || true)
+if [ -z "$compiler_version" ]; then
+	/usr/bin/printf 'streamed compiler did not report pinned Apple Swift 6.1.2: %s\n' "$compiler_output" >&2
+	exit 1
+fi
+step=report_success
+/usr/bin/printf '%s\n%s\n%s\n%s\n' 'MACEMU_APPLE_CLT_RUNTIME_V1_OK' "$clt/usr/bin/swiftc" "$sdk" "$compiler_version"`
 }
 
 // StreamAppleToolchain validates the pinned local streamer/profile resources,

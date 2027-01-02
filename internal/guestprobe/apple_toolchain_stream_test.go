@@ -170,6 +170,61 @@ func TestAppleToolchainExtractCommandRequiresPackageAndTreeMarkers(t *testing.T)
 	}
 }
 
+func TestAppleCLTRuntimeVerificationCommandIsPinned(t *testing.T) {
+	command := appleCLTRuntimeVerificationCommand()
+	for _, expected := range []string{
+		"/Volumes/MacEmuBuild/Library/Developer/CommandLineTools",
+		"/Volumes/MacEmuBuild/SDKs/MacOSX15.5.sdk",
+		"/Volumes/MacEmuBuild/.macemu-cltools-swift-6.1.2-validated.json",
+		appleCLTArtifactSHA256,
+		appleCLTTreeSHA256,
+		appleSDKArtifactSHA256,
+		appleSDKTreeSHA256,
+		"/usr/libexec/PlistBuddy -c 'Print :Version'",
+		"\"$clt/usr/bin/swiftc\" --version",
+		"MACEMU_APPLE_CLT_RUNTIME_FAILURE step=%s status=%s",
+		"step=check_marker_presence",
+		"step=check_package_digest",
+		"step=check_tree_digest",
+		"step=verify_sdk_marker",
+		"step=verify_sdk_settings",
+		"step=verify_swiftc_version",
+		"grep -F 'Apple Swift version 6.1.2'",
+		appleCLTRuntimeToken,
+	} {
+		if !strings.Contains(command, expected) {
+			t.Fatalf("Apple CLT runtime verification command is missing %q: %s", expected, command)
+		}
+	}
+	for _, forbidden := range []string{"xcode-select", "xcrun", "sudo", "DEVELOPER_DIR"} {
+		if strings.Contains(command, forbidden) {
+			t.Fatalf("runtime verification unexpectedly depends on %q: %s", forbidden, command)
+		}
+	}
+}
+
+func TestVerifyAppleCLTRuntimeValidatesPinnedGuestEvidence(t *testing.T) {
+	compiler := filepath.Join(appleCLTStreamedPath, "usr/bin/swiftc")
+	sdk := filepath.Join(appleToolchainBuildVolume, "SDKs/MacOSX15.5.sdk")
+	version := "swift-driver version: 1.120.5 Apple Swift version 6.1.2 (swiftlang-6.1.2.1.2 clang-1700.0.13.5)"
+	request := newProbeFixture(t, "printf '%s\\n' '"+appleCLTRuntimeToken+"' '"+compiler+"' '"+sdk+"' '"+version+"'\n")
+	result, err := VerifyAppleCLTRuntime(context.Background(), request)
+	if err != nil {
+		t.Fatalf("verify streamed Apple CLT runtime: %v", err)
+	}
+	if result.SwiftCompilerPath != compiler || result.SDKPath != sdk || result.CompilerVersion != version {
+		t.Fatalf("runtime evidence=%+v; want pinned compiler, SDK, and version", result)
+	}
+}
+
+func TestVerifyAppleCLTRuntimeRejectsUnexpectedGuestEvidence(t *testing.T) {
+	request := newProbeFixture(t, "printf '%s\\n' '"+appleCLTRuntimeToken+"' '/usr/bin/swiftc' '/Library/Developer/SDKs/MacOSX15.5.sdk' 'Apple Swift version 6.1.2'\n")
+	if _, err := VerifyAppleCLTRuntime(context.Background(), request); err == nil ||
+		!strings.Contains(err.Error(), "expected pinned Apple CLT compiler and SDK evidence") {
+		t.Fatalf("runtime verification error=%v; want unexpected compiler/SDK rejection", err)
+	}
+}
+
 func TestAppleToolchainSDKExtractRequiresNonemptySettings(t *testing.T) {
 	command := appleToolchainExtractCommand(
 		filepath.Join(appleToolchainBuildVolume, "SDKs"), "MacOSX15.5.sdk", "MacOSX15.5.sdk",

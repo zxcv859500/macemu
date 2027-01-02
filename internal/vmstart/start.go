@@ -134,6 +134,7 @@ type ProvisioningStage struct {
 	Install                   *guestprotocol.ProvisioningInstallResult      `json:"install,omitempty"`
 	FirstBootAccountBootstrap *guestprobe.MacOSAccountBootstrapResult       `json:"first_boot_account_bootstrap,omitempty"`
 	NativeToolchainStream     *guestprobe.AppleToolchainStreamResult        `json:"native_toolchain_stream,omitempty"`
+	NativeToolchainRuntime    *guestprobe.AppleCLTRuntimeEvidence           `json:"native_toolchain_runtime,omitempty"`
 	ExistingToolchainReused   bool                                          `json:"existing_toolchain_reused,omitempty"`
 	NativeSmokePrewarm        *nativeSmokePrewarmEvidence                   `json:"native_smoke_prewarm,omitempty"`
 	NativeReadiness           *supervisor.NativeReadinessEvidence           `json:"-"`
@@ -980,6 +981,7 @@ type nativeToolchainStreamRecord struct {
 	PlanSHA256       string                                  `json:"plan_sha256"`
 	AccountBootstrap *guestprobe.MacOSAccountBootstrapResult `json:"account_bootstrap,omitempty"`
 	Stream           guestprobe.AppleToolchainStreamResult   `json:"stream"`
+	Runtime          guestprobe.AppleCLTRuntimeEvidence      `json:"runtime"`
 }
 
 func readProvisioningManifest(path string) (provisioning.Manifest, error) {
@@ -1241,6 +1243,16 @@ func stageCloudNativeToolchainStream(ctx context.Context, inputs Inputs, config 
 			return stage, fmt.Errorf("stream pinned Apple CLT/SDK subsets into the Cloud guest after the existing toolchain failed its native probe: %w", streamErr)
 		}
 		stage.NativeToolchainStream = &stream
+		runtimeEvidence, runtimeErr := guestprobe.VerifyAppleCLTRuntime(ctx, guestprobe.Request{
+			SSHProgram: config.GuestReadiness.SSHProgram, Port: config.Network.SSHHostPort,
+			Credentials: credentials, RunDir: runDir,
+			ExpectedOSVersion: expected.GuestOSVersion, ExpectedOSBuild: expected.GuestOSBuild,
+			ExpectedArchitecture: expected.GuestArchitecture, Timeout: 12 * time.Minute,
+		})
+		if runtimeErr != nil {
+			return stage, fmt.Errorf("verify the pinned Apple CLT runtime on the guest build volume: %w", runtimeErr)
+		}
+		stage.NativeToolchainRuntime = &runtimeEvidence
 		if err := writeNativeToolchainStreamRecord(runDir, config.RunID, *stage); err != nil {
 			return stage, fmt.Errorf("persist Cloud native toolchain stream evidence: %w", err)
 		}
@@ -1572,9 +1584,9 @@ func writeNativeSmokePrewarmFailureRecord(runDir, runID string, cause error) err
 }
 
 func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningStage) error {
-	if stage.NativeToolchainStream == nil || stage.PlanID == "" || len(stage.PlanSHA256) != 64 ||
+	if stage.NativeToolchainStream == nil || stage.NativeToolchainRuntime == nil || stage.PlanID == "" || len(stage.PlanSHA256) != 64 ||
 		strings.ToLower(stage.PlanSHA256) != stage.PlanSHA256 {
-		return errors.New("native toolchain stream evidence is incomplete")
+		return errors.New("native toolchain stream and runtime evidence are incomplete")
 	}
 	if _, err := hex.DecodeString(stage.PlanSHA256); err != nil {
 		return errors.New("native toolchain stream evidence has an invalid plan digest")
@@ -1586,6 +1598,7 @@ func writeNativeToolchainStreamRecord(runDir, runID string, stage ProvisioningSt
 	data, err := json.MarshalIndent(nativeToolchainStreamRecord{
 		SchemaVersion: 1, RunID: runID, PlanID: stage.PlanID, PlanSHA256: stage.PlanSHA256,
 		AccountBootstrap: stage.FirstBootAccountBootstrap, Stream: *stage.NativeToolchainStream,
+		Runtime: *stage.NativeToolchainRuntime,
 	}, "", "  ")
 	if err != nil {
 		return err
