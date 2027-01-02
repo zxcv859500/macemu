@@ -1,10 +1,17 @@
 # Implementation decisions
 
+## D-593 · Avoid a missing xcrun in the managed native smoke
+
+- **Date/status:** 2027-01-02; D637 validated the corrected archive layout and reached the managed smoke command, but the command exited before compilation.
+- **Evidence:** job `job-48d264035d7d0011b6fdd8c9ff9916a3` ran for 69.36 seconds and exited 1 with healthy transport. Stderr reports `xcrun: error: invalid DEVELOPER_DIR path (/Volumes/MacEmuBuild/Library/Developer/CommandLineTools), missing xcrun at: .../usr/bin/xcrun`. The staged CLT subset provides `swiftc` but not `xcrun`; the smoke script already invokes the pinned `swiftc` path and passes the pinned SDK explicitly.
+- **Decision and next:** clear inherited `DEVELOPER_DIR` instead of pointing it at a CLT subset without `xcrun`. D638 will retry the same pinned source, ARM64 target, SDK, and module cache with the updated runner. Verify the managed success marker and clean shutdown before restart/revalidation.
+- **Private evidence:** `../macemu-private/runs/run-20270101T232936Z-71a601921b55914e/`.
+
 ## D-592 · Match the managed-job archive root to its working directory
 
-- **Date/status:** 2027-01-01; D636 reached Cloud `VALIDATION_READY` 15/15 and shut down normally, but the managed native smoke command was not dispatched.
-- **Evidence and diagnosis:** job `job-e7ed46fdd548ba40131c3113409d46c1` finalized as `INFRASTRUCTURE_ERROR/GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no source archive digest was recorded. D636's archive placed `scripts/...` and `internal/...` at its root while the job spec selected `working_directory: project`. The prior accepted D635 archive contains an explicit top-level `project/` directory. The next archive will use the same project-root layout.
-- **Next:** rerun the D636 native-smoke job as D637 with `project/scripts/...` and `project/internal/...` archive members. Keep the same pinned source, SDK, target, and prewarmed module cache; verify the job marker, then continue to graceful shutdown and a fresh Cloud boot/revalidation.
+- **Date/status:** 2027-01-02; D636 reached Cloud `VALIDATION_READY` 15/15 and shut down normally, but the managed native smoke command was not dispatched. D637 confirmed the archive-root correction and advanced to command execution.
+- **Evidence and diagnosis:** job `job-e7ed46fdd548ba40131c3113409d46c1` finalized as `INFRASTRUCTURE_ERROR/GUEST_SOURCE_EXTRACTION_FAILED`; command 0 remained `not_started`, transport was healthy, and no source archive digest was recorded. D636's archive placed `scripts/...` and `internal/...` at its root while the job spec selected `working_directory: project`. The prior accepted D635 archive contains an explicit top-level `project/` directory. D637 used that root and reached the managed command; its separate `DEVELOPER_DIR` failure is recorded in D-593.
+- **Decision and next:** preserve `project/` as the root directory in managed job archives. D638 retries the native-smoke job with the corrected archive layout and cleared `DEVELOPER_DIR`; then continue through graceful shutdown and fresh Cloud boot/revalidation.
 - **Private evidence:** `../macemu-private/runs/run-20270101T224458Z-e9526b9212159b25/`.
 
 ## D-591 · Keep the long Swift importer probe out of the boot acceptance path
