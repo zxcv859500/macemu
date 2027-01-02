@@ -42,7 +42,12 @@ execution_stderr="${run_dir}/execution.stderr"
 
 xcrun_path="${clt}/usr/bin/xcrun"
 remove_xcrun_link=0
+sdk_dir="${clt}/SDKs"
+remove_sdk_link=0
 cleanup() {
+	if [[ "${remove_sdk_link}" -eq 1 ]]; then
+		/bin/rm -f "${sdk_dir}"
+	fi
 	if [[ "${remove_xcrun_link}" -eq 1 ]]; then
 		/bin/rm -f "${xcrun_path}"
 	fi
@@ -57,6 +62,15 @@ if [[ -e "${xcrun_path}" || -L "${xcrun_path}" ]]; then
 else
 	/bin/ln -s /usr/bin/xcrun "${xcrun_path}"
 	remove_xcrun_link=1
+fi
+if [[ -e "${sdk_dir}" || -L "${sdk_dir}" ]]; then
+	if [[ ! -d "${sdk_dir}" ]]; then
+		printf 'pinned SDK directory path exists but is not a directory: %s\n' "${sdk_dir}" >&2
+		exit 1
+	fi
+else
+	/bin/ln -s /Volumes/MacEmuBuild/SDKs "${sdk_dir}"
+	remove_sdk_link=1
 fi
 export DEVELOPER_DIR="${clt}"
 if ! /usr/bin/xcrun --find swiftc >"${run_dir}/xcrun.stdout" 2>"${run_dir}/xcrun.stderr"; then
