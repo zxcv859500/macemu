@@ -40,7 +40,29 @@ compile_stderr="${run_dir}/compile.stderr"
 execution_stdout="${run_dir}/execution.stdout"
 execution_stderr="${run_dir}/execution.stderr"
 
-unset DEVELOPER_DIR
+developer_dir="${run_dir}/developer"
+/bin/mkdir -p "${developer_dir}/usr/bin"
+for tool_path in "${clt}/usr/bin/"*; do
+	[[ -x "${tool_path}" && ! -d "${tool_path}" ]] || continue
+	/bin/ln -s "${tool_path}" "${developer_dir}/usr/bin/${tool_path##*/}"
+done
+/bin/ln -s /usr/bin/xcrun "${developer_dir}/usr/bin/xcrun"
+for resource_dir in lib include local; do
+	[[ -d "${clt}/usr/${resource_dir}" ]] || continue
+	/bin/ln -s "${clt}/usr/${resource_dir}" "${developer_dir}/usr/${resource_dir}"
+done
+/bin/ln -s /Volumes/MacEmuBuild/SDKs "${developer_dir}/SDKs"
+export DEVELOPER_DIR="${developer_dir}"
+if ! /usr/bin/xcrun --find swiftc >"${run_dir}/xcrun.stdout" 2>"${run_dir}/xcrun.stderr"; then
+	cat "${run_dir}/xcrun.stdout" "${run_dir}/xcrun.stderr" >&2
+	exit 1
+fi
+resolved_swiftc="$(/usr/bin/awk 'NR == 1 { print; exit }' "${run_dir}/xcrun.stdout")"
+if [[ ! -x "${resolved_swiftc}" ]]; then
+	printf 'xcrun returned a missing Swift compiler: %s\n' "${resolved_swiftc}" >&2
+	exit 1
+fi
+
 if ! "${swiftc}" -module-cache-path "${module_cache}" -sdk "${sdk}" -target "${target}" "${source_file}" -o "${executable}" >"${compile_stdout}" 2>"${compile_stderr}"; then
 	cat "${compile_stdout}" "${compile_stderr}" >&2
 	exit 1
