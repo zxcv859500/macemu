@@ -1,5 +1,11 @@
 # Implementation progress
 
+## 2027-01-02 · D639 · Reach the pinned developer directory from a managed job
+
+Run `run-20270102T011135Z-ede84846ff54847d` booted authenticated macOS 14.6.1/23G93/ARM64 and reached `OS_READY` after 26m50s. Pinned CLT 16.4 / Swift 6.1.2 and SDK 15.5 provisioning completed; all 15 `VALIDATION_READY` assertions passed, including the actual ARM64 native smoke. Managed job `job-8bb2493c8fc958478d14b7c645ed74b3` started with healthy transport and exited 1 after 18.366 seconds, before compiler dispatch. Its exact stderr was `xcode-select: error: malformed developer path ("/Volumes/MacEmuBuild/macemu-job-tmp-d639/macemu-managed-native-smoke.C9NKnJ/developer")`. The temporary developer-directory shim was not accepted; no compile or execution result was produced. The guest shut down through guest powerdown (`guest_shutdown=true`, `forced=false`, QEMU exit 0), and base integrity/process/port cleanup passed.
+
+Across 88 resource samples, workspace free space ranged from 1,592,852,480 to 1,787,011,072 bytes; the image tuple stayed at 637,698,048 allocated bytes; the run reached 196,493,312 allocated bytes; QEMU RSS peaked at 6,032,523,264 bytes; cgroup memory peaked at 12,290,826,240 bytes; OOM counters remained zero. D640 will keep `DEVELOPER_DIR` at the pinned CLT root and temporarily symlink the guest's `/usr/bin/xcrun` into its `usr/bin`, removing the link on all job exits. This tests the real CLT directory shape while keeping the staged tree restored after the managed command. Full SPEC, R-001/R-005, M0–M5, managed job success, and restart/revalidation remain open. Private evidence: `../macemu-private/runs/run-20270102T011135Z-ede84846ff54847d/`.
+
 ## 2027-01-01 · D629 · Reach driver-frontend dispatch without an implicit environment
 
 ## 2027-01-01 · D630 · Reach authenticated OS_READY and remove the false loopback SSH prerequisite

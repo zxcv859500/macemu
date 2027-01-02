@@ -40,19 +40,25 @@ compile_stderr="${run_dir}/compile.stderr"
 execution_stdout="${run_dir}/execution.stdout"
 execution_stderr="${run_dir}/execution.stderr"
 
-developer_dir="${run_dir}/developer"
-/bin/mkdir -p "${developer_dir}/usr/bin"
-for tool_path in "${clt}/usr/bin/"*; do
-	[[ -x "${tool_path}" && ! -d "${tool_path}" ]] || continue
-	/bin/ln -s "${tool_path}" "${developer_dir}/usr/bin/${tool_path##*/}"
-done
-/bin/ln -s /usr/bin/xcrun "${developer_dir}/usr/bin/xcrun"
-for resource_dir in lib include local; do
-	[[ -d "${clt}/usr/${resource_dir}" ]] || continue
-	/bin/ln -s "${clt}/usr/${resource_dir}" "${developer_dir}/usr/${resource_dir}"
-done
-/bin/ln -s /Volumes/MacEmuBuild/SDKs "${developer_dir}/SDKs"
-export DEVELOPER_DIR="${developer_dir}"
+xcrun_path="${clt}/usr/bin/xcrun"
+remove_xcrun_link=0
+cleanup() {
+	if [[ "${remove_xcrun_link}" -eq 1 ]]; then
+		/bin/rm -f "${xcrun_path}"
+	fi
+	/bin/rm -rf "${run_dir}"
+}
+trap cleanup EXIT
+if [[ -e "${xcrun_path}" || -L "${xcrun_path}" ]]; then
+	if [[ ! -x "${xcrun_path}" ]]; then
+		printf 'pinned xcrun path exists but is not executable: %s\n' "${xcrun_path}" >&2
+		exit 1
+	fi
+else
+	/bin/ln -s /usr/bin/xcrun "${xcrun_path}"
+	remove_xcrun_link=1
+fi
+export DEVELOPER_DIR="${clt}"
 if ! /usr/bin/xcrun --find swiftc >"${run_dir}/xcrun.stdout" 2>"${run_dir}/xcrun.stderr"; then
 	cat "${run_dir}/xcrun.stdout" "${run_dir}/xcrun.stderr" >&2
 	exit 1
